@@ -23,6 +23,8 @@ export interface PenData {
     reduced?: boolean;
     /** Live values came faster than the gateway could buffer: some were skipped. */
     overrun?: boolean;
+    /** Width of the slices live values were folded into, once folding started. */
+    foldMs?: number;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
@@ -36,6 +38,8 @@ export interface OpenSlice {
     sum: number;
     /** Source timestamps counted, so a value sent again is not counted twice. */
     ts: number[];
+    /** The values at those timestamps, so a refresh can rebuild the slice from what it lacks. */
+    vs: number[];
 }
 
 /** How a live pen folds its values once it has more than it should draw raw. */
@@ -110,7 +114,8 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
     let mode = d.mode;
     // The open slice is only valid while it is still the last point.
     let open: OpenSlice | undefined = d.open && d.t.length && d.t[d.t.length - 1] === Math.max(...d.open.ts)
-        ? { ...d.open, ts: d.open.ts.slice() } : undefined;
+        ? { ...d.open, ts: d.open.ts.slice(), vs: d.open.vs.slice() } : undefined;
+    let foldMs = d.foldMs;
     const exact: Record<number, string> = d.exact ? { ...d.exact } : {};
     // Values older than the newest point (a batch out of order) are merged in at their
     // place afterwards rather than dropped.
@@ -129,6 +134,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             open.n++;
             open.sum += value as number;
             open.ts.push(ti);
+            open.vs.push(value as number);
             v[k] = open.sum / open.n;
             delete exact[k]; // a mean has no exact digits
             min![k] = Math.min(min![k] ?? (value as number), value as number);
@@ -157,7 +163,8 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
                 max = min.slice();
             }
             mode = 'agg';
-            open = { slice: Math.floor(ti / fold!.sliceMs), n: 1, sum: value as number, ts: [ti] };
+            foldMs = fold!.sliceMs;
+            open = { slice: Math.floor(ti / fold!.sliceMs), n: 1, sum: value as number, ts: [ti], vs: [value as number] };
         } else {
             open = undefined;
         }
@@ -208,6 +215,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
         out.q = q.slice(cut);
     }
     if (open) out.open = open;
+    if (foldMs) out.foldMs = foldMs;
     // Exact digits follow their points as the start is trimmed.
     const kept = Object.entries(exact).filter(([k]) => +k >= cut);
     if (kept.length) out.exact = Object.fromEntries(kept.map(([k, x]) => [+k - cut, x]));
@@ -272,16 +280,47 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         if (history.t[i] <= readEnd) { last = history.t[i]; break; }
     }
     const from = current.t.findIndex((x) => x > last);
-    const merged = from < 0 ? history : mergePoints(history, {
-        mode: current.mode, t: current.t.slice(from), v: current.v.slice(from),
-        q: current.q ? current.q.slice(from) : undefined,
-        min: current.min ? current.min.slice(from) : undefined,
-        max: current.max ? current.max.slice(from) : undefined
-    });
-    const out: PenData = current.overrun && !merged.overrun ? { ...merged, overrun: true } : { ...merged };
+    if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
+    const tail: PenData = {
+        mode: current.mode, t: [], v: [], q: current.q ? [] : undefined,
+        min: current.min ? [] : undefined, max: current.max ? [] : undefined
+    };
+    const openAt = current.open ? current.t.length - 1 : -1;
+    for (let i = from; i < current.t.length; i++) {
+        let v = current.v[i];
+        let lo = current.min?.[i] ?? null;
+        let hi = current.max?.[i] ?? null;
+        if (i === openAt && current.open) {
+            // The open slice is rebuilt from its samples the history does not have yet.
+            const keep = current.open.ts.map((ts, k) => [ts, current.open!.vs[k]]).filter(([ts]) => ts > last);
+            if (!keep.length) continue;
+            const vals = keep.map(([, x]) => x);
+            v = vals.reduce((a, x) => a + x, 0) / vals.length;
+            lo = Math.min(...vals);
+            hi = Math.max(...vals);
+        } else if (current.foldMs && current.mode === 'agg' && current.min && current.max
+            && current.min[i] !== current.max[i] && Math.floor(current.t[i] / current.foldMs) * current.foldMs <= last) {
+            // A closed slice that began before the history's last point holds samples the
+            // history has too: its mean would count them twice, so it is left out.
+            continue;
+        }
+        tail.t.push(current.t[i]);
+        tail.v.push(v);
+        tail.q?.push(current.q![i]);
+        tail.min?.push(lo);
+        tail.max?.push(hi);
+    }
+    const merged = tail.t.length ? mergePoints(history, tail) : history;
+    const out: PenData = { ...merged };
+    // Folded live points keep the series aggregated, with its band.
+    if (tail.t.length && current.mode === 'agg') out.mode = 'agg';
+    if (current.overrun) out.overrun = true;
+    if (current.foldMs) out.foldMs = current.foldMs;
     // A live slice still filling stays open if it is still the last point.
     if (current.open && out.t.length && out.t[out.t.length - 1] === current.t[current.t.length - 1]) {
-        out.open = current.open;
+        const keep = current.open.ts.map((ts, k) => [ts, current.open!.vs[k]]).filter(([ts]) => ts > last);
+        out.open = { slice: current.open.slice, n: keep.length, sum: keep.reduce((a, [, x]) => a + x, 0),
+            ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x) };
     }
     return out;
 }
@@ -304,10 +343,10 @@ export function indexAtOrBefore(t: number[], at: number): number {
 }
 
 /** Points with a timestamp in [start, end]: [first index, last index + 1). */
-/** The points in [start, end] and the one before start (which draws the line into it). */
-export function sliceData(d: PenData, start: number, end: number): PenData {
+/** The points in [start, end], with the one before start (which draws the line into it) if asked. */
+export function sliceData(d: PenData, start: number, end: number, withPrior = true): PenData {
     const [a0, b] = windowOf(d.t, start, end);
-    const a = Math.max(0, a0 - 1);
+    const a = withPrior ? Math.max(0, a0 - 1) : a0;
     const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
     if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
     if (d.q) out.q = d.q.slice(a, b);

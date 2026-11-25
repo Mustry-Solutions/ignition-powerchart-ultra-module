@@ -11,7 +11,7 @@ import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { Geometry, geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, emptyData, PenData, PenResult, readSeries, sampleAt, sliceData, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -434,7 +434,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const a = chart.start - shift;
                     const e = chart.end - shift;
                     if (b && boundCovers(b, a, e)) {
-                        const earlier = sliceData(b.data, a, e);
+                        // Rows inside the earlier period only: a sparse pen with none there
+                        // has no comparison, rather than an old value held across it.
+                        const earlier = sliceData(b.data, a, e, false);
                         if (earlier.t.length) inputs[p.id] = { data: shiftForward(earlier, shift) };
                     }
                 }
@@ -586,9 +588,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
             // History is there (or on its way); the comparison may still need its own read.
-            if (chart.compare && compareKey !== this.compareKey) this.queryCompare();
-            else if (chart.compare && chart.live && this.compareCover && end > this.compareCover.end
-                + (chart.end - chart.start) / 50) this.queryCompare();
+            // It is read again when the visible range leaves what it was read for (Back,
+            // Reset, a pan), and as a live chart moves past its look-ahead.
+            const cover = this.compareCover;
+            const slack = chart.live ? (chart.end - chart.start) / 50 : 1;
+            if (chart.compare && (compareKey !== this.compareKey || !cover || chart.start < cover.start - 1
+                || end > cover.end + slack)) this.queryCompare();
             return;
         }
         window.clearTimeout(this.queryTimer);
@@ -868,25 +873,36 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private syncTicker() {
         const chart = this.state.chart;
-        window.clearInterval(this.ticker);
-        window.clearInterval(this.alarmTicker);
-        this.ticker = 0;
-        this.alarmTicker = 0;
-        if (!chart.live) return;
-        const every = Math.max(1000, Math.min(60_000, (chart.end - chart.start) / Math.max(200, this.state.size.w)));
-        this.ticker = window.setInterval(() => {
-            if (!this.mounted || !this.state.chart.live) return;
-            const now = Date.now();
-            this.setState((s) => ({ chart: tick(s.chart, now) }));
-        }, every);
+        const every = chart.live
+            ? Math.round(Math.max(1000, Math.min(60_000, (chart.end - chart.start) / Math.max(200, this.state.size.w)))) : 0;
+        // Timers are made again only when what drives them changes, not on every tick
+        // (a timer cleared each tick would never fire if its period is the longer one).
+        if (every !== this.tickerEvery) {
+            window.clearInterval(this.ticker);
+            this.ticker = 0;
+            this.tickerEvery = every;
+            if (every) {
+                this.ticker = window.setInterval(() => {
+                    if (!this.mounted || !this.state.chart.live) return;
+                    const now = Date.now();
+                    this.setState((s) => ({ chart: tick(s.chart, now) }));
+                }, every);
+            }
+        }
         // Alarms on their own clock: the chart ticker may run only once a minute.
-        window.clearInterval(this.alarmTicker);
-        this.alarmTicker = window.setInterval(() => {
-            if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms) return;
-            if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
-        }, 30_000);
+        const alarmsLive = chart.live && chart.alarms;
+        if (alarmsLive && !this.alarmTicker) {
+            this.alarmTicker = window.setInterval(() => {
+                if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms) return;
+                if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
+            }, 30_000);
+        } else if (!alarmsLive && this.alarmTicker) {
+            window.clearInterval(this.alarmTicker);
+            this.alarmTicker = 0;
+        }
     }
 
+    private tickerEvery = 0;
     private alarmTicker = 0;
 
     // ----- URL and outputs -----
@@ -937,35 +953,41 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private scheduleOutput() {
         window.clearTimeout(this.outputTimer);
-        this.outputTimer = window.setTimeout(() => {
-            if (!this.mounted) return;
-            const { chart, saved } = this.state;
-            const out = {
-                start: chart.start,
-                end: chart.end,
-                // A comparison needs the binding's rows of the earlier period too.
-                dataStart: chart.compare ? chart.start - compareShift(chart.start, chart.compare, this.tz) : chart.start,
-                live: chart.live,
-                chartId: saved?.id ?? '',
-                title: saved?.title ?? '',
-                changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0
-            };
-            const last = this.lastOutput;
-            // A live chart moves every tick: tell bindings only when it moved a twentieth of
-            // its span, so a query binding on output does not run every second.
-            if (last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
-                && out.changed === last.changed && out.end - out.start === last.end - last.start
-                && out.start - out.dataStart === last.start - last.dataStart
-                && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
-                return;
-            }
-            this.lastOutput = out;
-            try {
-                this.props.store.props.write('output', out);
-            } catch {
-                // Read-only in some designer states.
-            }
-        }, 500);
+        this.outputTimer = window.setTimeout(() => this.writeOutput(false), 500);
+    }
+
+    /**
+     * Writes props.output. With `force` (an export about to check its bound pens) it goes
+     * out at once, with `end` as the end, even if a live chart moved only a little.
+     */
+    private writeOutput(force: boolean, end?: number) {
+        if (!this.mounted) return;
+        const { chart, saved } = this.state;
+        const out = {
+            start: chart.start,
+            end: end ?? chart.end,
+            // A comparison needs the binding's rows of the earlier period too.
+            dataStart: chart.compare ? chart.start - compareShift(chart.start, chart.compare, this.tz) : chart.start,
+            live: chart.live,
+            chartId: saved?.id ?? '',
+            title: saved?.title ?? '',
+            changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0
+        };
+        const last = this.lastOutput;
+        // A live chart moves every tick: tell bindings only when it moved a twentieth of
+        // its span, so a query binding on output does not run every second.
+        if (!force && last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
+            && out.changed === last.changed && out.end - out.start === last.end - last.start
+            && out.start - out.dataStart === last.start - last.dataStart
+            && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
+            return;
+        }
+        this.lastOutput = out;
+        try {
+            this.props.store.props.write('output', out);
+        } catch {
+            // Read-only in some designer states.
+        }
     }
 
     // ----- chart state changes -----
@@ -1395,6 +1417,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const tags = this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path! }));
         this.setState({ exporting: 'Exporting…' });
+        // Bindings on output learn the exact range of this export now, not only when a live
+        // chart has moved a twentieth of its span.
+        if (chart.pens.some((p) => p.kind === 'bound')) this.writeOutput(true, end);
         try {
             // A bound pen that follows the range may not have its rows for this range yet:
             // wait a little for the binding, then refuse rather than export old rows.
@@ -1541,16 +1566,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private legendValue(p: RenderPen): string {
         if (!p.data || !p.data.t.length) return '';
+        // A bad value is not shown as a reading; an uncertain one says so.
+        const show = (v: Value, q: number): string => q === BAD ? 'Bad quality'
+            : v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states)
+                + (q === UNCERTAIN ? ' (uncertain)' : '');
         const t = this.state.hoverT ?? this.state.chart.traces[0] ?? null;
         if (t !== null) {
             const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
-            return s && s.v !== null ? formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states) : '';
+            return s ? show(s.v, s.q) : '';
         }
         const [, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
         const i = b - 1;
         if (i < 0) return '';
-        const v = p.data.v[i];
-        return v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states);
+        return show(p.data.v[i], p.data.q ? p.data.q[i] : 0);
     }
 
     render() {
