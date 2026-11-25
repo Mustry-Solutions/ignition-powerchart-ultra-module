@@ -329,6 +329,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         }
         tail.t.push(current.t[i]);
         tail.v.push(v);
+        const x = current.exact?.[i];
+        if (x !== undefined && i !== openAt) (tail.exact ||= {})[tail.t.length - 1] = x;
         if (qi !== GOOD && !tail.q) tail.q = new Array(tail.t.length - 1).fill(GOOD);
         tail.q?.push(qi);
         tail.min?.push(lo);

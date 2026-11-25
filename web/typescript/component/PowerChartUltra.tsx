@@ -613,7 +613,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 || end > cover.end + slack)) this.queryCompare();
             // Alarms likewise: read again when the range leaves what they were read for.
             const ac = this.alarmCover;
-            if (chart.alarms && !this.alarmsInFlight && (!ac || chart.start < ac.start - 1 || end > ac.end + slack)) {
+            // (A live chart's moving end is left to the 30-second alarm timer; a range ending
+            // in the future counts as reaching now.)
+            const alarmEnd = Math.min(end, Date.now());
+            if (chart.alarms && !this.alarmsInFlight
+                && (!ac || chart.start < ac.start - 1 || (!chart.live && alarmEnd > ac.end + 1))) {
                 this.refreshAlarms();
             }
             return;
