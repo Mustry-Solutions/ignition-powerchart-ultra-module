@@ -1,0 +1,14 @@
+{
+  "driver": "PostgreSQL",
+  "translator": "POSTGRES",
+  "connectURL": "jdbc:postgresql://db:5432/powerchart",
+  "username": "powerchart",
+  "password": {
+    "type": "Referenced",
+    "data": {
+      "providerName": "dev-files",
+      "secretName": "db-password"
+    }
+  },
+  "validationQuery": "SELECT 1"
+}

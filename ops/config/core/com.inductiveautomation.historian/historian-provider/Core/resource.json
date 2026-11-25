@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "d78a5aaf-42d0-4cc9-8238-b4d647efd9df",
+    "enabled": true,
+    "description": "Demo tag history."
+  }
+}

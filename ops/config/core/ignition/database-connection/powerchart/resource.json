@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "2f6b9e0d-5a3c-4b71-8e2f-0c9d1a7b3e55",
+    "enabled": true,
+    "description": "Dev PostgreSQL (docker-compose.yml): saved charts, lab samples, alarm journal."
+  }
+}

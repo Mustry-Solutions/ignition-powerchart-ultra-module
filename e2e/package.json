@@ -1,0 +1,11 @@
+{
+    "name": "powerchart-ultra-e2e",
+    "description": "Playwright tests against a real Ignition 8.3 gateway with the sample project (see ops/e2e.sh).",
+    "private": true,
+    "scripts": {
+        "test": "playwright test"
+    },
+    "devDependencies": {
+        "@playwright/test": "^1.54.0"
+    }
+}

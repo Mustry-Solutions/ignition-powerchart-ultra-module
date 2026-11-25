@@ -1,0 +1,83 @@
+# Local development stack for PowerChart Ultra: a disposable Ignition 8.3.6 gateway and
+# PostgreSQL (saved charts, the bound-pen example table, the alarm journal).
+#
+# DEVELOPMENT ONLY: the gateway accepts the EULA automatically and uses a fixed weak
+# admin password. Drive it with the scripts in ./ops (setup.sh, deploy.sh, e2e.sh, ...).
+
+services:
+  # One-shot volume prep: hand data/projects to the ignition user before the gateway
+  # starts, so the bind-mounted sample project does not fault on a new volume.
+  init:
+    image: inductiveautomation/ignition:8.3.6
+    user: root
+    entrypoint:
+      - sh
+      - -c
+      - mkdir -p /usr/local/bin/ignition/data/projects
+        && chown ignition:ignition /usr/local/bin/ignition/data/projects
+    volumes:
+      - gateway-data:/usr/local/bin/ignition/data
+    restart: "no"
+
+  db:
+    image: postgres:16
+    container_name: pcu-db
+    environment:
+      POSTGRES_DB: powerchart
+      POSTGRES_USER: powerchart
+      POSTGRES_PASSWORD: PowerChartDev-2026
+    ports:
+      - "${DB_PORT:-5437}:5432"
+    volumes:
+      # The bound-pen example table (lab samples) and its demo rows.
+      - ./ops/db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "powerchart"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: "no"
+
+  gateway:
+    image: inductiveautomation/ignition:8.3.6
+    container_name: pcu-ignition
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    ports:
+      - "${GATEWAY_HTTP_PORT:-9188}:8088"
+    environment:
+      ACCEPT_IGNITION_EULA: "Y"
+      GATEWAY_ADMIN_USERNAME: "admin"
+      GATEWAY_ADMIN_PASSWORD: "password"
+      # "standard" includes Perspective and the historian (trial mode without a licence).
+      IGNITION_EDITION: "standard"
+      TZ: "${GATEWAY_TZ:-Europe/Brussels}"
+    volumes:
+      - gateway-data:/usr/local/bin/ignition/data
+      # ops/deploy.sh stages the freshly built, dev-signed .modl here.
+      - ./ops/modules:/external-modules
+      # The sample project: /trends and /trends/:chartId with the component, demo
+      # tags, history backfill, a bound-pen example. Served as "powerchart".
+      - ./sample/project:/usr/local/bin/ignition/data/projects/powerchart
+      # Database password, read through the "dev-files" file secret provider.
+      - ./ops/db/db-password:/run/secrets/db-password:ro
+    command:
+      - "-n"
+      - "pcu-dev"
+      - "--"
+      - "-Dignition.gateway.externalModulesFolder=/external-modules"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8088/StatusPing"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    restart: "no"
+
+volumes:
+  gateway-data:
+  db-data:

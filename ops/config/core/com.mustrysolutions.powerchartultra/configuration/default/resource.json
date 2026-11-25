@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "0b7e2c1a-4d6f-4f3e-9a8b-1c2d3e4f5a61",
+    "enabled": true,
+    "description": "Sample project trends: every demo tag, saving in the powerchart database."
+  }
+}
