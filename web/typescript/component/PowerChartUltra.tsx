@@ -183,6 +183,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         this.lastHash = encoded;
+        this.fromLink = true;
         // On a saved chart's page the state applies only once its access is checked again.
         const chartId = this.state.saved?.id ?? this.routeId;
         if (chartId) {
@@ -195,6 +196,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     private lastHash: string | null = null;
+    /** Bound pen ids seen so far: one that appears later and is marked visible joins the chart. */
+    private knownBound = new Set<string>();
+    /** The chart on screen came from a link's state, which lists its pens itself. */
+    private fromLink = false;
     /**
      * The saved chart id of the address on screen. Perspective can keep the bound chartId
      * of an earlier page after the component changed the address (New, Delete), so the
@@ -229,8 +234,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.start();
             return;
         }
+        if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
         if (this.state.phase !== 'ready') return;
         const chart = this.state.chart;
+        if (prevState.chart.alarms !== chart.alarms) {
+            // The overlay reads alarms only: no history read for it.
+            this.refreshAlarms();
+            this.syncTicker();
+        }
         if (prevState.chart.live && !chart.live) {
             // Live values stop: what is loaded no longer reaches the present.
             this.liveBreaks++;
@@ -285,8 +296,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
                 format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear' });
         }
-        // Bound pens marked visible start on the chart.
+        // Bound pens marked visible start on the chart (and ones whose binding answers later
+        // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
+            this.knownBound.add(b.id);
             if (b.visible) {
                 pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
@@ -317,6 +330,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const d = decodeState(hash, now);
             if (d.ok) {
                 fromUrl = d.state;
+                this.fromLink = true;
             } else {
                 notice = { kind: 'error', text: d.reason === 'newer'
                     ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
@@ -577,7 +591,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private scheduleQuery(force: boolean) {
         const chart = this.state.chart;
         const pens = this.neededTagPens(chart);
-        const key = JSON.stringify([pens.map((p) => [p.id, p.path, this.penDiscrete(p)]), chart.alarms]);
+        const key = JSON.stringify(pens.map((p) => [p.id, p.path, this.penDiscrete(p)]));
         const keyChanged = key !== this.queryKey;
         const end = chart.live ? Date.now() : chart.end;
         const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
@@ -1047,6 +1061,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }]);
     };
 
+    /**
+     * A bound pen whose binding answered after the chart started, marked visible, joins the
+     * page's own chart (not a saved chart or a link, which list their pens themselves).
+     * Pens seen before are left as the user has them.
+     */
+    private addLateBoundPens() {
+        const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
+        fresh.forEach((b) => this.knownBound.add(b.id));
+        if (this.state.saved || this.routeId || this.fromLink) return;
+        const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id));
+        if (!add.length) return;
+        this.setState((s) => {
+            const pens = [...s.chart.pens];
+            for (const b of add) {
+                pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
+                    axis: 'auto', line: b.discrete ? 'step' : 'linear' });
+            }
+            return { chart: { ...s.chart, pens } };
+        });
+    }
+
     private toggleBound = (id: string) => {
         const existing = this.state.chart.pens.find((p) => p.kind === 'bound' && p.ref === id);
         if (existing) {
@@ -1287,6 +1322,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private newChart(push: boolean) {
         this.chartGen++;
+        this.fromLink = false;
         const chart = this.initialChart(Date.now());
         this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null,
             alarms: [], alarmError: null, alarmsTruncated: false });
@@ -1447,6 +1483,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onExport = async (kind: 'csv' | 'xlsx') => {
         const chart = this.state.chart;
+        const title = this.state.saved?.title ?? '';
         const now = Date.now();
         const start = chart.start;
         const end = chart.live ? now : Math.min(chart.end, now);
@@ -1506,7 +1543,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     });
                     return this.evaluateCalcs(chart.pens, inputs);
                 },
-                info: { title: this.state.saved?.title ?? '', start, end, timeZone: this.tz, exportedAt: now,
+                info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 request: (op, payload) => this.request(op, payload),
                 progress: (text) => this.mounted && this.setState({ exporting: text })

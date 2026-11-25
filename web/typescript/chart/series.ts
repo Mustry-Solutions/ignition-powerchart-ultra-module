@@ -289,9 +289,10 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     // replaces (at its own resolution).
     last = Math.max(last, liveFrom);
     // An aggregated read's slices sit at their start but hold every sample up to the read's
-    // end: live samples before it are in them already.
-    if (history.mode === 'agg' && Number.isFinite(readEnd)) last = Math.max(last, readEnd);
-    const from = current.t.findIndex((x) => x > last);
+    // end: good live samples before it are in them already. A bad or uncertain one is kept
+    // (the historian may not have stored it yet, and a held fault must not vanish).
+    const goodFrom = history.mode === 'agg' && Number.isFinite(readEnd) ? Math.max(last, readEnd) : last;
+    const from = current.t.findIndex((x, i) => x > goodFrom || (x > last && current.q !== undefined && current.q[i] !== GOOD));
     if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
     const tail: PenData = {
         mode: current.mode, t: [], v: [], q: current.q ? [] : undefined,
@@ -299,6 +300,7 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     };
     const openAt = current.open ? current.t.length - 1 : -1;
     for (let i = from; i < current.t.length; i++) {
+        if (current.t[i] <= goodFrom && !(current.q && current.q[i] !== GOOD)) continue;
         let v = current.v[i];
         let lo = current.min?.[i] ?? null;
         let hi = current.max?.[i] ?? null;
