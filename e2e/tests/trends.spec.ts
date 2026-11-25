@@ -207,3 +207,15 @@ test('a live chart refreshes its alarms on their own, without reading history ag
     expect(later.filter((o) => o.op === 'alarms').length).toBeGreaterThanOrEqual(1);
     expect(later.filter((o) => o.op === 'history').length).toBe(0);
 });
+
+test('slices without stored values are left out, not drawn as numbers', async ({ page }) => {
+    await openChart(page);
+    // A year of which only the last month has demo history: about a twelfth of the slices.
+    await page.getByTestId('pcu-preset-1y').click();
+    await openTab(page, 'pens');
+    const pen = page.getByTestId('pcu-pen').first();
+    await expect(pen).toContainText('aggregated to the chart width');
+    const n = Number((/([\d,]+) point\(s\)/.exec(await pen.textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
+    expect(n).toBeGreaterThan(20);
+    expect(n).toBeLessThan(300);
+});

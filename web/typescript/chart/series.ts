@@ -270,15 +270,20 @@ export function mergePoints(base: PenData, add: PenData): PenData {
 /**
  * History that replaces a live pen's data keeps the live values it does not have: every
  * point newer than its last stored point within the read (a bounding point after the
- * read's end does not count), so a refresh never takes back values already on screen,
- * even when the historian has not stored the last seconds yet.
+ * read's end does not count) and newer than the previous read (`liveFrom`), so a refresh
+ * never takes back values already on screen, even when the historian has not stored the
+ * last seconds yet.
  */
-export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity): PenData {
+export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity,
+    liveFrom = -Infinity): PenData {
     if (!current) return history;
     let last = -Infinity;
     for (let i = history.t.length - 1; i >= 0; i--) {
         if (history.t[i] <= readEnd) { last = history.t[i]; break; }
     }
+    // Only what came in live after the previous read: what that read brought, the new one
+    // replaces (at its own resolution).
+    last = Math.max(last, liveFrom);
     const from = current.t.findIndex((x) => x > last);
     if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
     const tail: PenData = {
