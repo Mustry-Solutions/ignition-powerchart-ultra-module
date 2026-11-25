@@ -187,3 +187,23 @@ test('going back to now from yesterday reads the hours in between', async ({ pag
         return Number((/([\d,]+) point\(s\)/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
     }, { timeout: 20_000 }).toBeGreaterThan(400);
 });
+
+test('a live chart refreshes its alarms on their own, without reading history again', async ({ page }) => {
+    test.setTimeout(90_000);
+    const ops: Array<{ op: string; at: number }> = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const m = /"op":"(history|alarms)"/.exec(String(f.payload));
+        if (m) ops.push({ op: m[1], at: Date.now() });
+    }));
+    const state = encodeStateForTest(['[default]PowerChartDemo/Tank/Level']);
+    await openChart(page, `/trends#pcu=${state}`);
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-alarms').click();
+    await expect(page.getByTestId('pcu-alarm-count')).toBeVisible();
+    await page.waitForTimeout(2000);
+    const from = Date.now();
+    await page.waitForTimeout(36_000);
+    const later = ops.filter((o) => o.at >= from);
+    expect(later.filter((o) => o.op === 'alarms').length).toBeGreaterThanOrEqual(1);
+    expect(later.filter((o) => o.op === 'history').length).toBe(0);
+});
