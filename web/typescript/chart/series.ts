@@ -19,6 +19,12 @@ export interface PenData {
     /** Quality per point; absent when all good. */
     q?: number[];
     truncated?: boolean;
+    /** A discrete pen whose changes were reduced to two per slice: zoom in for all of them. */
+    reduced?: boolean;
+    /** Live values came faster than the gateway could buffer: some were skipped. */
+    overrun?: boolean;
+    /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
+    exact?: Record<number, string>;
 }
 
 export interface PenResult {
@@ -53,6 +59,16 @@ export function readSeries(raw: unknown): PenResult {
     if (o.truncated === true) {
         data.truncated = true;
     }
+    if (o.reduced === true) {
+        data.reduced = true;
+    }
+    if (typeof o.exact === 'object' && o.exact !== null) {
+        const exact: Record<number, string> = {};
+        for (const [k, v] of Object.entries(o.exact as Record<string, unknown>)) {
+            if (typeof v === 'string' && /^\d+$/.test(k)) exact[+k] = v;
+        }
+        data.exact = exact;
+    }
     return { data };
 }
 
@@ -66,16 +82,18 @@ function quality(d: PenData, i: number): number {
  * before it, which still draws the line into the chart.
  */
 export function appendLive(d: PenData, incoming: PenData, keepFrom: number): PenData {
-    const last = d.t.length ? d.t[d.t.length - 1] : -Infinity;
+    let last = d.t.length ? d.t[d.t.length - 1] : -Infinity;
     const t = d.t.slice();
     const v = d.v.slice();
     const min = d.min ? d.min.slice() : undefined;
     const max = d.max ? d.max.slice() : undefined;
     let q = d.q ? d.q.slice() : undefined;
     for (let i = 0; i < incoming.t.length; i++) {
-        if (incoming.t[i] <= last) {
+        // Only newer values: the series stays in time order even if a batch is not.
+        if (!(incoming.t[i] > last)) {
             continue;
         }
+        last = incoming.t[i];
         const qi = quality(incoming, i);
         if (qi !== GOOD && !q) {
             q = new Array(t.length).fill(GOOD);
@@ -105,10 +123,23 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number): Pen
     if (q) {
         out.q = q.slice(cut);
     }
-    if (d.truncated) {
-        out.truncated = true;
-    }
+    if (d.truncated) out.truncated = true;
+    if (d.reduced) out.reduced = true;
+    if (d.overrun || incoming.truncated) out.overrun = true;
     return out;
+}
+
+/**
+ * History that replaces a live pen's data keeps the live values newer than what the
+ * history read covered, so a refresh never takes back values already on screen.
+ */
+export function withLiveTail(history: PenData, current: PenData | undefined, coveredUntil: number): PenData {
+    if (!current) return history;
+    const from = current.t.findIndex((x) => x > coveredUntil);
+    if (from < 0) return history;
+    const tail: PenData = { mode: 'raw', t: current.t.slice(from), v: current.v.slice(from),
+        q: current.q ? current.q.slice(from) : undefined };
+    return appendLive(history, tail, -Infinity);
 }
 
 /** Index of the last point at or before t, or -1. */

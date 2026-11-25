@@ -1,5 +1,5 @@
 import { needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf } from '../chart/series';
+import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
 import { parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -33,6 +33,32 @@ describe('aggregation sizing', () => {
         expect(needsQuery(loaded, 100, 1100, 800)).toBe(true);
         expect(needsQuery(loaded, 100, 1100, 800, true)).toBe(false);
         expect(needsQuery(loaded, -100, 900, 800, true)).toBe(true);
+    });
+});
+
+describe('live merges', () => {
+    test('a live batch out of order keeps the series in order', () => {
+        const d: PenData = { mode: 'raw', t: [90], v: [1] };
+        const out = appendLive(d, { mode: 'raw', t: [100, 103, 102, 104], v: [2, 3, 4, 5] }, 0);
+        expect(out.t).toEqual([90, 100, 103, 104]);
+    });
+
+    test('a gateway buffer overrun is kept as a flag', () => {
+        const out = appendLive({ mode: 'raw', t: [1], v: [1] }, { mode: 'raw', t: [2], v: [2], truncated: true }, 0);
+        expect(out.overrun).toBe(true);
+    });
+
+    test('history replacing a live pen keeps the newer live values', () => {
+        const current: PenData = { mode: 'raw', t: [10, 20, 30, 40], v: [1, 2, 3, 4] };
+        const history: PenData = { mode: 'raw', t: [5, 10, 20, 25], v: [0, 1, 2, 2.5] };
+        expect(withLiveTail(history, current, 25).t).toEqual([5, 10, 20, 25, 30, 40]);
+        expect(withLiveTail(history, undefined, 25)).toBe(history);
+    });
+
+    test('exact text of large integers and the reduced flag are read', () => {
+        const r = readSeries({ mode: 'raw', t: [1], v: [9007199254740992], exact: { 0: '9007199254740993' }, reduced: true });
+        expect(r.data!.exact).toEqual({ 0: '9007199254740993' });
+        expect(r.data!.reduced).toBe(true);
     });
 });
 

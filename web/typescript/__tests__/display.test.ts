@@ -2,10 +2,12 @@ import { autoFormat, formatDateTime, formatInput, formatIso, formatNumber, forma
     wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
+import { BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
 import { layoutLabels, overlaps } from '../chart/traceLayout';
 import { distinctStates, segments, stateColor } from '../chart/discrete';
-import { earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
+import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
+import { buildOption } from '../chart/options';
 
 const BXL = 'Europe/Brussels';
 
@@ -82,6 +84,19 @@ describe('time axis', () => {
         const t = ticks(start, start + 5 * 3600_000, { unit: 'h', n: 1, ms: 3600_000 }, BXL);
         expect(t.map((x) => wallTime(x, BXL).hour)).toEqual([0, 1, 2, 2, 3, 4]);
         expect(new Set(t).size).toBe(t.length);
+    });
+
+    test('15-minute ticks cover both occurrences of the repeated hour, labelled apart', () => {
+        const start = Date.UTC(2026, 9, 24, 23, 55); // 01:55 +02:00
+        const end = start + 74 * 60_000;
+        const step = { unit: 'min' as const, n: 15, ms: 15 * 60_000 };
+        const t = ticks(start, end, step, BXL);
+        expect(t.length).toBeGreaterThanOrEqual(4);
+        for (let i = 1; i < t.length; i++) expect(t[i] - t[i - 1]).toBe(15 * 60_000);
+        const l = labels(t, step, BXL);
+        expect(new Set(l).size).toBe(l.length);
+        expect(l.some((x) => x.startsWith('02:00 +02'))).toBe(true);
+        expect(l.some((x) => x.startsWith('02:00 +01'))).toBe(true);
     });
 
     test('day, week and month ticks at local midnights', () => {
@@ -191,7 +206,7 @@ describe('discrete lanes', () => {
 describe('period comparison', () => {
     test('UTC: whole days and weeks', () => {
         expect(earlierRange(1e12, 1e12 + 10, 'day')).toEqual([1e12 - 86_400_000, 1e12 + 10 - 86_400_000]);
-        expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, 'week').t).toEqual([7 * 86_400_000]);
+        expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, compareShift(0, 'week')).t).toEqual([7 * 86_400_000]);
     });
 
     test('a day earlier is the same wall-clock time across a clock change', () => {
@@ -201,7 +216,21 @@ describe('period comparison', () => {
         const before = shiftCalendar(t, 'day', -1, BXL);
         expect(t - before).toBe(23 * 3600_000);
         expect(wallTime(before, BXL)).toMatchObject({ day: 28, hour: 8, minute: 0 });
-        expect(shiftForward({ mode: 'raw', t: [before], v: [1] }, 'day', BXL).t).toEqual([t]);
+        expect(shiftForward({ mode: 'raw', t: [before], v: [1] }, compareShift(t, 'day', BXL)).t).toEqual([t]);
+    });
+
+    test('a range across the repeated hour reads an earlier range in order', () => {
+        // 02:45 +02:00 to 02:15 +01:00 on 25 October 2026: 30 minutes.
+        const start = Date.UTC(2026, 9, 25, 0, 45);
+        const end = Date.UTC(2026, 9, 25, 1, 15);
+        const [a, b] = earlierRange(start, end, 'day', BXL);
+        expect(b - a).toBe(end - start);
+        expect(wallTime(a, BXL)).toMatchObject({ day: 24, hour: 2, minute: 45 });
+        // Leap day: 29 February maps to 28 February and back to 29 February.
+        const leap = Date.UTC(2028, 1, 29, 11);
+        const shift = compareShift(leap, 'year', BXL);
+        expect(wallTime(leap - shift, BXL)).toMatchObject({ month: 2, day: 28 });
+        expect(shiftForward({ mode: 'raw', t: [leap - shift], v: [1] }, shift).t).toEqual([leap]);
     });
 
     test('a year earlier keeps the date; 29 February becomes 28 February', () => {
@@ -229,6 +258,45 @@ describe('typed times around clock changes', () => {
         expect(formatInput(second, BXL)).toBe('2026-10-25 02:30:00 +01:00');
         expect(fromInputValue(formatInput(second, BXL), BXL)).toBe(second);
         expect(formatInput(Date.UTC(2026, 10, 25, 9), BXL)).toBe('2026-11-25 10:00:00');
+    });
+});
+
+describe('chart geometry', () => {
+    test('more lanes than fit make the chart taller, with the time axis below the last lane', () => {
+        const pens = Array.from({ length: 20 }, (_, i) => ({ id: `d${i}`, unit: '', side: 'auto' as const, visible: true,
+            discrete: true, data: { mode: 'raw' as const, t: [0], v: [1] } }));
+        const g = geometry(400, 400, layoutAxes(pens, 0, 10, false, {}));
+        const last = g.lanes[g.lanes.length - 1];
+        expect(g.height).toBeGreaterThan(400);
+        expect(g.timeAxis.top).toBeGreaterThanOrEqual(last.top + last.height);
+        expect(g.timeAxis.height).toBeGreaterThanOrEqual(BOTTOM - 4);
+    });
+
+    test('stacked plots keep a readable height and the chart grows instead', () => {
+        const pens = Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, unit: `u${i}`, side: 'auto' as const, visible: true,
+            discrete: false, data: { mode: 'raw' as const, t: [0, 1], v: [i, i + 1] } }));
+        const g = geometry(400, 300, layoutAxes(pens, 0, 10, true, {}));
+        expect(g.plots.every((p) => p.height >= MIN_PLOT)).toBe(true);
+        expect(g.height).toBeGreaterThan(300);
+    });
+
+    test('a chart that fits keeps the height it was given', () => {
+        const g = geometry(800, 400, layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false,
+            data: { mode: 'raw', t: [0, 1], v: [1, 2] } }], 0, 10, false, {}));
+        expect(g.height).toBe(400);
+    });
+});
+
+describe('comparison in step lanes', () => {
+    test('a discrete pen with a comparison draws both strips', () => {
+        const data = { mode: 'raw' as const, t: [0, 50], v: [0, 1] };
+        const pen = { id: 'm', name: 'Mode', unit: '', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: true,
+            line: 'step' as const, data, compare: { mode: 'raw' as const, t: [0, 30], v: [1, 0] } };
+        const layout = layoutAxes([{ id: 'm', unit: '', side: 'auto', visible: true, discrete: true, data }], 0, 100, false, {});
+        const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 100, until: 100,
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [], compareLabel: '1 day earlier' }) as any;
+        const ids = (option.series as any[]).map((x) => x.id);
+        expect(ids).toEqual(expect.arrayContaining(['lane:m', 'lanecmp:m']));
     });
 });
 

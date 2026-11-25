@@ -197,43 +197,56 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const lane = layout.lanes.indexOf(pen.id);
             if (lane < 0) continue;
             const order = distinctStates(pen.data);
-            const segs = segments(pen.data, start, end, input.until, pen.states, pen.format);
-            series.push({
-                id: `lane:${pen.id}`,
-                name: pen.name,
-                type: 'custom',
-                xAxisIndex: g.plots.length + lane,
-                yAxisIndex: laneAxis[lane],
-                silent: true,
-                animation: false,
-                clip: true,
-                encode: { x: [0, 1], y: 2 },
-                data: segs.map((s) => [s.start, s.end, 0.5, s.text, s.bad ? '#d03b3b' : stateColor(s.value, pen.color,
-                    order, PALETTE), s.bad ? 1 : 0]),
-                renderItem: (_params: unknown, api: any) => {
-                    const x0 = api.coord([api.value(0), 0])[0];
-                    const x1 = api.coord([api.value(1), 0])[0];
-                    const r = g.lanes[lane];
-                    const w = Math.max(1, x1 - x0);
-                    const fill = api.value(4) as string;
-                    const text = String(api.value(3));
-                    const bad = api.value(5) === 1;
-                    const children: any[] = [{
-                        type: 'rect',
-                        shape: { x: x0, y: r.top + 2, width: w, height: r.height - 4, r: 2 },
-                        style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
-                            lineWidth: bad ? 1 : 1, lineDash: bad ? [3, 2] : undefined }
-                    }];
-                    if (w > text.length * 6.5 + 8) {
-                        children.push({
-                            type: 'text',
-                            style: { text, x: x0 + 4, y: r.top + r.height / 2, verticalAlign: 'middle',
-                                fill: fill === '#c8c7c1' || bad ? INK.primary : '#ffffff', fontSize: 11 }
-                        });
+            // With a comparison the lane splits: the states now on top, the earlier ones
+            // below in a lighter strip, so both read at the same x.
+            const split = !!pen.compare;
+            const laneOf = (id: string, d: PenData, top: number, bottom: number, opacity: number,
+                name: string) => {
+                const segs = segments(d, start, end, input.until, pen.states, pen.format);
+                return {
+                    id,
+                    name,
+                    type: 'custom',
+                    xAxisIndex: g.plots.length + lane,
+                    yAxisIndex: laneAxis[lane],
+                    silent: true,
+                    animation: false,
+                    clip: true,
+                    encode: { x: [0, 1], y: 2 },
+                    data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.color,
+                        order, PALETTE), sg.bad ? 1 : 0]),
+                    renderItem: (_params: unknown, api: any) => {
+                        const x0 = api.coord([api.value(0), 0])[0];
+                        const x1 = api.coord([api.value(1), 0])[0];
+                        const r = g.lanes[lane];
+                        const y = r.top + 2 + (r.height - 4) * top;
+                        const h = Math.max(2, (r.height - 4) * (bottom - top) - (split ? 1 : 0));
+                        const w = Math.max(1, x1 - x0);
+                        const fill = api.value(4) as string;
+                        const text = String(api.value(3));
+                        const bad = api.value(5) === 1;
+                        const children: any[] = [{
+                            type: 'rect',
+                            shape: { x: x0, y, width: w, height: h, r: 2 },
+                            style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
+                                lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity }
+                        }];
+                        if (h >= 12 && w > text.length * 6.5 + 8) {
+                            children.push({
+                                type: 'text',
+                                style: { text, x: x0 + 4, y: y + h / 2, verticalAlign: 'middle',
+                                    fill: fill === '#c8c7c1' || bad || opacity < 1 ? INK.primary : '#ffffff', fontSize: 11 }
+                            });
+                        }
+                        return { type: 'group', children };
                     }
-                    return { type: 'group', children };
-                }
-            });
+                };
+            };
+            series.push(laneOf(`lane:${pen.id}`, pen.data, 0, split ? 0.62 : 1, 1, pen.name));
+            if (pen.compare) {
+                series.push(laneOf(`lanecmp:${pen.id}`, pen.compare, 0.62, 1, 0.45,
+                    `${pen.name} (${input.compareLabel ?? 'earlier'})`));
+            }
             continue;
         }
         const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
