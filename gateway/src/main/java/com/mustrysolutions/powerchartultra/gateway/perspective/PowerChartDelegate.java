@@ -584,7 +584,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             int skip = x.skip[pen];
             Series page = new Series(Series.Mode.RAW);
-            boolean complete = history.readExport(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip, page);
+            long to = history.pageEnd(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
+            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
+            boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
             int skipped = 0;
             for (int i = 0; i < page.size(); i++) {
@@ -616,6 +618,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             if (complete) {
                 x.done[pen] = true;
+            } else if (whole && out.size() == 0) {
+                // Nothing new up to the page end (the points lie later): carry on from there.
+                x.cursor[pen] = to;
+                x.skip[pen] = 0;
             } else if (out.size() == 0) {
                 // A page of only skipped points cannot advance: a timestamp holds more points
                 // than an export page.

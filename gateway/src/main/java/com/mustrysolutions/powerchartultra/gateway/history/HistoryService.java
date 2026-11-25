@@ -63,7 +63,9 @@ public final class HistoryService {
         long count = countPoints(tag, start, end);
         if (count < 0 || count <= rawLimit) {
             Series raw = new Series(Series.Mode.RAW);
-            if (readRaw(tag, start, end, rawLimit, raw)) {
+            // Room for the bounding value on each side, so a pen of exactly rawLimit points
+            // is not cut off (and the read not stopped).
+            if (readRaw(tag, start, end, rawLimit + 2, raw)) {
                 return withPrior(tag, start, raw);
             }
         }
@@ -88,15 +90,22 @@ public final class HistoryService {
         return slices.result();
     }
 
+    /**
+     * Longest slice of one Count: the Core historian cannot sample by more than 2^31
+     * milliseconds (about 24.8 days), so a longer range is counted in several slices.
+     */
+    static final long COUNT_SLICE_MS = 20 * 86_400_000L;
+
     /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
     public long countPoints(TagRef tag, long start, long end) {
+        int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
         try {
             BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
                 .paths(List.of(qualified(tag)))
                 .aggregationMode(AggregationMode.Count)
                 .startDate(new Date(start))
                 .endDate(new Date(end))
-                .returnSize(1)
+                .returnSize(slices)
                 .returnFormat(ReturnFormat.Wide)
                 .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
                 .build();
@@ -174,6 +183,16 @@ public final class HistoryService {
         if (to < from) {
             return null;
         }
+        long count = countPoints(tag, from, to);
+        if (count == 0) {
+            return null;
+        }
+        if (count > LAST_READ && depth <= 40 && to - from >= 2) {
+            // Too many to read whole: split before reading, so no read is ever stopped.
+            long mid = from + (to - from) / 2;
+            Point later = lastIn(tag, mid + 1, to, depth + 1);
+            return later != null ? later : lastIn(tag, from, mid, depth + 1);
+        }
         Series s = new Series(Series.Mode.RAW);
         boolean complete = readExport(tag, from, to, LAST_READ, s);
         if (complete || depth > 40 || to - from < 2) {
@@ -223,6 +242,24 @@ public final class HistoryService {
         TallWriter w = new TallWriter(out, limit);
         run(rawParams(tag, start, end, false), w);
         return !w.limited;
+    }
+
+    /**
+     * The end of the next export page from {@code from}: the whole range when it holds at
+     * most {@code limit} points, else halved until it does, so each page is read whole and
+     * never stopped (a stopped read makes the platform log an error). The range end when
+     * the historian cannot count.
+     */
+    public long pageEnd(TagRef tag, long from, long end, int limit) {
+        long to = end;
+        for (int i = 0; i < 48; i++) {
+            long count = countPoints(tag, from, to);
+            if (count < 0 || count <= limit || to - from < 2) {
+                return to;
+            }
+            to = from + (to - from) / 2;
+        }
+        return to;
     }
 
     /** Mean, minimum and maximum per slice, as three columns of one wide query. */
