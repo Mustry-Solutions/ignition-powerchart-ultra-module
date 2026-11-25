@@ -812,7 +812,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             for (const key of refused) {
                 data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
             }
-            return { data };
+            // A pen that started folding live values is no longer raw: zooming in reads again.
+            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && s.data[k]?.data?.mode !== 'agg');
+            return { data, loaded: folded && s.loaded && !s.loaded.aggregated ? { ...s.loaded, aggregated: true } : s.loaded };
         });
     }
 
@@ -1250,7 +1252,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private newChart(push: boolean) {
         this.chartGen++;
         const chart = this.initialChart(Date.now());
-        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null });
+        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null,
+            alarms: [], alarmError: null, alarmsTruncated: false });
         this.navigate(null, push);
         this.afterChartChange(chart);
     }

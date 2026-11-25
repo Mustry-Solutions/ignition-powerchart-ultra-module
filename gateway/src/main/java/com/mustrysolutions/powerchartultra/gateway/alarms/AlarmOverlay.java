@@ -58,7 +58,11 @@ public final class AlarmOverlay {
         // it) belongs on the chart too: the journal is read from a while before the start,
         // and the alarms active now come from the live alarm status.
         AlarmFilter journalFilter = new AlarmFilter();
-        journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(start - LOOKBACK_MS), new Date(end)));
+        // From a week before the range (alarms still active at its start) to a week after
+        // it (the clears of alarms still active at its end), never past now.
+        long until = Math.min(System.currentTimeMillis(), end + LOOKBACK_MS);
+        journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(start - LOOKBACK_MS),
+            new Date(Math.max(end, until))));
         journalFilter.and(AlarmFilter.SOURCE, sources);
         // The journal can hold an event's transitions (active, acknowledged, cleared) as
         // separate rows: they are grouped by event id first, and only the assembled period
