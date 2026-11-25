@@ -28,6 +28,7 @@ public final class Series {
     private final List<Integer> q = new ArrayList<>();
     private boolean anyNotGood;
     private boolean truncated;
+    private boolean reduced;
 
     public Series(Mode mode) {
         this.mode = mode;
@@ -91,14 +92,47 @@ public final class Series {
         truncated = true;
     }
 
+    /** A discrete pen with more changes than the chart can show, kept per slice. */
+    public void markReduced() {
+        reduced = true;
+    }
+
+    public boolean reduced() {
+        return reduced;
+    }
+
+    /** Integers JavaScript cannot hold exactly (beyond 2^53) also go as text. */
+    static final long EXACT_LIMIT = 1L << 53;
+
+    static String exactText(Object val) {
+        if (val instanceof Long l && (l > EXACT_LIMIT || l < -EXACT_LIMIT)) {
+            return Long.toString(l);
+        }
+        if (val instanceof java.math.BigInteger b && b.abs().compareTo(java.math.BigInteger.valueOf(EXACT_LIMIT)) > 0) {
+            return b.toString();
+        }
+        if (val instanceof java.math.BigDecimal d) {
+            return d.toPlainString();
+        }
+        return null;
+    }
+
     public JsonObject toJson() {
         JsonObject o = new JsonObject();
         o.addProperty("mode", mode == Mode.RAW ? "raw" : "agg");
         JsonArray ts = new JsonArray();
         JsonArray vs = new JsonArray();
+        JsonObject exact = null;
         for (int i = 0; i < t.size(); i++) {
             ts.add(t.get(i));
             Object val = v.get(i);
+            String text = mode == Mode.RAW ? exactText(val) : null;
+            if (text != null) {
+                if (exact == null) {
+                    exact = new JsonObject();
+                }
+                exact.addProperty(Integer.toString(i), text);
+            }
             if (val == null) {
                 vs.add(JsonNull.INSTANCE);
             } else if (val instanceof Number n) {
@@ -125,8 +159,14 @@ public final class Series {
             q.forEach(qs::add);
             o.add("q", qs);
         }
+        if (exact != null) {
+            o.add("exact", exact);
+        }
         if (truncated) {
             o.addProperty("truncated", true);
+        }
+        if (reduced) {
+            o.addProperty("reduced", true);
         }
         return o;
     }
