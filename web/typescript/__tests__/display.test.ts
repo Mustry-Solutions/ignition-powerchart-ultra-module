@@ -108,6 +108,17 @@ describe('time axis', () => {
             .filter((x) => x >= start && x <= end));
     });
 
+    test('a window in the first occurrence of a half-hour fold has ticks, and typed times take it', () => {
+        const tz = 'Australia/Lord_Howe';
+        // 01:35 to 01:55 +11:00 on 5 April 2026, before clocks go back to 01:30 +10:30.
+        const start = Date.UTC(2026, 3, 4, 14, 35);
+        const end = Date.UTC(2026, 3, 4, 14, 55);
+        const t = ticks(start, end, { unit: 'min', n: 5, ms: 5 * 60_000 }, tz);
+        expect(t.length).toBe(5);
+        expect(fromInputValue('2026-04-05 01:45', tz)).toBe(Date.UTC(2026, 3, 4, 14, 45));
+        expect(fromInputValue('2026-04-05 01:45 +10:30', tz)).toBe(Date.UTC(2026, 3, 4, 15, 15));
+    });
+
     test('half-hour clock changes (Lord Howe Island) are folds too', () => {
         const tz = 'Australia/Lord_Howe';
         // Clocks go back from 02:00 +11:00 to 01:30 +10:30 on 5 April 2026.

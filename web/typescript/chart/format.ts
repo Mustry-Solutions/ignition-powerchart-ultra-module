@@ -220,6 +220,26 @@ export function fromWallTime(w: Omit<WallTime, 'weekday'>, tz: string): number {
     return t;
 }
 
+/**
+ * Every instant at which the zone's clock shows this wall time: none in a gap (clocks
+ * going forward), two in a fold (clocks going back, by an hour or by 30 minutes), else
+ * one. In time order. The one resolver behind typed times and the time axis.
+ */
+export function wallInstants(w: Omit<WallTime, 'weekday'>, tz: string): number[] {
+    const guess = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second, w.ms);
+    // Each offset the zone has around this wall time gives one candidate instant.
+    // (probed around the real instant, which is the wall time less roughly its offset).
+    const near = guess - offsetAt(guess, tz);
+    const offsets = new Set<number>();
+    for (const probe of [-3, -1, 0, 1, 3]) offsets.add(offsetAt(near + probe * 3_600_000, tz));
+    const out: number[] = [];
+    for (const off of offsets) {
+        const t = guess - off;
+        if (offsetAt(t, tz) === off && !out.includes(t)) out.push(t);
+    }
+    return out.sort((a, b) => a - b);
+}
+
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -232,11 +252,11 @@ export function formatDateTime(t: number, tz: string, ms = false): string {
         + (ms ? `.${pad(w.ms, 3)}` : '');
 }
 
-/** Tue 25 Nov 2026 14:03:07 */
+/** Tue 25 Nov 2026 14:03:07, with the offset when the time happens twice that night. */
 export function formatLong(t: number, tz: string, withMs = false): string {
     const w = wallTime(t, tz);
     return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]} ${w.year} ${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
-        + (withMs ? `.${pad(w.ms, 3)}` : '');
+        + (withMs ? `.${pad(w.ms, 3)}` : '') + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
 }
 
 /** ISO 8601 with the zone's offset: 2026-11-25T14:03:07.123+01:00. */
@@ -262,15 +282,7 @@ function offsetText(off: number): string {
 
 /** Whether the wall-clock time of t happens twice in the zone (the hour clocks go back). */
 export function isAmbiguous(t: number, tz: string): boolean {
-    // The clocks went back by `d` near t if the offset a few hours before is larger.
-    const d = offsetAt(t - 3 * 3_600_000, tz) - offsetAt(t + 3 * 3_600_000, tz);
-    if (d <= 0) return false;
-    const w = wallTime(t, tz);
-    const same = (x: number) => {
-        const o = wallTime(x, tz);
-        return o.hour === w.hour && o.minute === w.minute && o.second === w.second && o.day === w.day;
-    };
-    return same(t + d) || same(t - d);
+    return wallInstants(wallTime(t, tz), tz).length > 1;
 }
 
 /**
@@ -302,16 +314,8 @@ export function fromInputValue(text: string, tz: string): number | null {
         const t = asUtc - off;
         return offsetAt(t, tz) === off ? t : null;
     }
-    const t = fromWallTime(w, tz);
-    const back = wallTime(t, tz);
-    if (back.year !== w.year || back.month !== w.month || back.day !== w.day || back.hour !== w.hour
-        || back.minute !== w.minute || back.second !== w.second) {
-        return null; // skipped by a clock change
-    }
-    // A time that happens twice means its first occurrence unless an offset was typed.
-    const earlier = wallTime(t - 3_600_000, tz);
-    if (earlier.day === w.day && earlier.hour === w.hour && earlier.minute === w.minute && earlier.second === w.second) {
-        return t - 3_600_000;
-    }
-    return t;
+    // A skipped time (clocks going forward) has no instant; a doubled one means its first
+    // occurrence unless an offset was typed.
+    const at = wallInstants(w, tz);
+    return at.length ? at[0] : null;
 }

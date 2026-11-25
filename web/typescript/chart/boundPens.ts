@@ -25,6 +25,11 @@ export interface BoundPenDef {
     data: PenData;
     /** Rows that could not be read. */
     skipped: number;
+    /**
+     * The range the rows cover, when the binding says so (`start`, `end`): a pen bound to a
+     * query of the visible range. The chart then knows when the rows have not caught up.
+     */
+    covers?: { start: number; end: number };
 }
 
 const T_KEYS = ['t', 'ts', 'time', 'timestamp', 't_stamp', 'tstamp', 'date', 'datetime'];
@@ -222,6 +227,17 @@ function s(x: unknown): string {
     return typeof x === 'string' ? x : x === undefined || x === null ? '' : String(x);
 }
 
+function coverOf(start: unknown, end: unknown): { start: number; end: number } | undefined {
+    const a = parseTime(start);
+    const b = parseTime(end);
+    return a !== null && b !== null && a > 0 && b >= a ? { start: a, end: b } : undefined;
+}
+
+/** Whether a bound pen's rows cover [start, end] (always, when it does not say). */
+export function boundCovers(def: BoundPenDef, start: number, end: number, slack = 1000): boolean {
+    return !def.covers || (def.covers.start <= start + slack && def.covers.end >= end - slack);
+}
+
 /** props.boundPens to pen definitions; entries without an id get one from their position. */
 export function parseBoundPens(raw: unknown): BoundPenDef[] {
     if (!Array.isArray(raw)) {
@@ -257,7 +273,8 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             states,
             visible: o.visible !== false,
             data,
-            skipped
+            skipped,
+            covers: coverOf(o.start, o.end)
         });
     });
     return out;

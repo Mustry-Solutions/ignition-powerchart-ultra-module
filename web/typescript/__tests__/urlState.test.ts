@@ -56,4 +56,10 @@ describe('URL state', () => {
         expect(withStateInHash(h, null)).toBe('#foo=bar');
         expect(withStateInHash('#pcu=1.x', null)).toBe('');
     });
+
+    test('a damaged percent escape does not throw and the state is refused', () => {
+        const h = parseHash('#pcu=1.abc%E0%A4%A');
+        expect(h.get('pcu')).toBe('1.abc%E0%A4%A');
+        expect(decodeState(h.get('pcu')!, Date.now()).ok).toBe(false);
+    });
 });

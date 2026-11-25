@@ -195,7 +195,8 @@ def setup():
 
 def _range(output):
 	now = system.date.toMillis(system.date.now())
-	start = output.get("start") if output else 0
+	# dataStart reaches back for a period comparison; start is the visible start.
+	start = (output.get("dataStart") or output.get("start")) if output else 0
 	end = output.get("end") if output else 0
 	if not start or not end or end <= start:
 		return now - 30 * 86400000, now
@@ -217,11 +218,12 @@ def labPens(output):
 			"v": r["value"],
 			"q": 192 if r["approved"] else "Uncertain"})
 	return [
+		# start and end say which range the rows cover, so the chart knows when they lag.
 		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
-			"data": pens["pH"]},
+			"start": long(start), "end": long(end), "data": pens["pH"]},
 		# The same rows as a dataset, the shape a query binding returns by default.
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
-			"data": system.dataset.toDataSet(["t_stamp", "value"],
+			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["t_stamp", "value"],
 				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
 	]
 
