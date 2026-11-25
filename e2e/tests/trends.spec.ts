@@ -306,3 +306,47 @@ test('alarms are read again when Back widens the range, without a history read',
     await expect.poll(() => ops.filter((o) => o.at >= from && o.op === 'alarms').length).toBeGreaterThan(0);
     expect(ops.filter((o) => o.at >= from && o.op === 'history').length).toBe(0);
 });
+
+test('zooming in after the alarm range error reads alarms again', async ({ page }) => {
+    const ops: Array<{ op: string; at: number }> = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const m = /"op":"(history|alarms)"/.exec(String(f.payload));
+        if (m) ops.push({ op: m[1], at: Date.now() });
+    }));
+    const end = Date.now() - 3_600_000;
+    const state = '1.' + Buffer.from(JSON.stringify({ pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6',
+        path: '[default]PowerChartDemo/Tank/Level' }], live: false, start: end - 44 * 86_400_000, end, alarms: true }))
+        .toString('base64url');
+    await openChart(page, `/trends#pcu=${state}`);
+    await expect(page.getByTestId('pcu-legend')).toContainText('up to 31 days');
+    const from = Date.now();
+    // Zoom to about half of it (22 days), as the message asks.
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.move(plot!.x + plot!.width * 0.45, plot!.y + plot!.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(plot!.x + plot!.width * 0.95, plot!.y + plot!.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => ops.filter((o) => o.at >= from && o.op === 'alarms').length).toBeGreaterThan(0);
+    await expect(page.getByTestId('pcu-legend')).not.toContainText('up to 31 days');
+    await expect(page.getByTestId('pcu-alarm-count')).toBeVisible();
+});
+
+test('switching live off keeps what is on screen, without a history read', async ({ page }) => {
+    const ops: Array<{ op: string; at: number }> = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const m = /"op":"(history)"/.exec(String(f.payload));
+        if (m) ops.push({ op: m[1], at: Date.now() });
+    }));
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line1/Flow'])}`);
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\)/);
+    await page.waitForTimeout(5000);
+    const count = async () => Number((/([\d,]+) point\(s\)/.exec(await page.getByTestId('pcu-pen').first().textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
+    const before = await count();
+    const from = Date.now();
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+    await page.waitForTimeout(2000);
+    expect(ops.filter((o) => o.at >= from).length).toBe(0);
+    expect(await count()).toBeGreaterThanOrEqual(before);
+});
