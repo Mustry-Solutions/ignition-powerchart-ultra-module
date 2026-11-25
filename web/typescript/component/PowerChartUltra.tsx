@@ -325,8 +325,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const now = Date.now();
-        // The page's own chart again, now that the pen limit is known.
-        let chart = this.initialChart(now, maxPens);
+        // The page's own chart again, now that the pen limit is known (on the first start
+        // only: a later configuration change keeps the chart on screen).
+        let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
         let notice = this.state.notice;
         const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(HASH_KEY) : undefined;
         let fromUrl: ChartState | null = null;
@@ -612,14 +613,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (chart.compare && (compareKey !== this.compareKey || !cover || chart.start < cover.start - 1
                 || end > cover.end + slack)) this.queryCompare();
             // Alarms likewise: read again when the range leaves what they were read for.
-            const ac = this.alarmCover;
             // (A live chart's moving end is left to the 30-second alarm timer; a range ending
             // in the future counts as reaching now.)
+            // Judged against the range last tried, whatever its outcome: a failed or cut-off
+            // answer is not asked again for the same range (a live chart retries on its timer).
+            const tried = this.alarmTried;
             const alarmEnd = Math.min(end, Date.now());
-            const wanted = chart.alarms && (!ac || chart.start < ac.start - 1 || (!chart.live && alarmEnd > ac.end + 1));
-            // A live chart whose last read failed tries again on the alarm timer, not every tick.
-            const retryLater = chart.live && !ac && Date.now() - this.alarmsReadAt < 30_000;
-            if (wanted && !retryLater) {
+            const wanted = chart.alarms && (!tried || chart.start < tried.start - 1 || (!chart.live && alarmEnd > tried.end + 1));
+            if (wanted) {
                 // One read at a time: a range change during a read is read when it settles.
                 if (this.alarmsInFlight) this.alarmsAgain = true;
                 else this.refreshAlarms();
@@ -883,9 +884,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private alarmSeq = 0;
-    /** The range the alarms on screen were read for, once a complete answer came. */
-    private alarmCover: { start: number; end: number } | null = null;
     private alarmsInFlight = false;
+    /** The range of the last alarm read, whatever its outcome. */
+    private alarmTried: { start: number; end: number } | null = null;
     /** The range changed while an alarm read ran. */
     private alarmsAgain = false;
     private alarmsReadAt = 0;
@@ -899,23 +900,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const gen = this.chartGen;
         const seq = ++this.alarmSeq;
         this.alarmsReadAt = Date.now();
-        this.alarmsInFlight = true;
         if (!chart.alarms || !this.state.config?.alarms) {
-            this.alarmCover = null;
+            this.alarmTried = null;
             if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
             return;
         }
         const pens = this.neededTagPens(chart);
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        // Covered only once a complete answer is in: a failed or cut-off read is tried
-        // again when the range changes.
-        this.alarmCover = null;
+        // A failed or cut-off answer is not asked again for the same range.
+        this.alarmTried = { start: chart.start, end };
+        this.alarmsInFlight = true;
         try {
             const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
                 { paths: pens.map((p) => p.path), start: chart.start, end });
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
                 this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
-                if (r.truncated !== true) this.alarmCover = { start: chart.start, end };
             }
         } catch (e) {
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
@@ -928,9 +927,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     this.alarmsAgain = false;
                     // The range moved while the read ran: read it if the answer does not cover it.
                     const c = this.state.chart;
-                    const ac = this.alarmCover;
+                    const tr = this.alarmTried;
                     const e = c.live ? Date.now() : Math.min(c.end, Date.now());
-                    if (c.alarms && (!ac || c.start < ac.start - 1 || e > ac.end + 1)) this.refreshAlarms();
+                    if (c.alarms && (!tr || c.start < tr.start - 1 || (!c.live && e > tr.end + 1))) this.refreshAlarms();
                 }
             }
         }

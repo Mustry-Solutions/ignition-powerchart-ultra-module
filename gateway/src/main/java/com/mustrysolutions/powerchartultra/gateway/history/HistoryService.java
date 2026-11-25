@@ -321,8 +321,9 @@ public final class HistoryService {
         long width = Math.max(1, (end - start) / Math.max(1, buckets));
         // Only a slice still filling (one that reaches now) has part of it in the future; a
         // past range's last slice is judged like any other.
-        boolean open = end > System.currentTimeMillis() - width;
-        run(params, new WideWriter(out, open ? end - width - width / 2 : Long.MAX_VALUE));
+        long now = System.currentTimeMillis();
+        boolean open = end > now - width;
+        run(params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE));
         return out;
     }
 
