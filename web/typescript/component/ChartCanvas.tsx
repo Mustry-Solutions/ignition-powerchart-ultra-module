@@ -74,10 +74,13 @@ export class ChartCanvas extends React.Component<Props, State> {
     private hoverFrame = 0;
 
     componentDidMount(): void {
-        if (!this.host) return;
+        if (!this.host || !this.viewport) return;
         this.chart = echarts.init(this.host, undefined, { renderer: 'canvas' });
+        // The viewport's size goes to the layout; the chart itself may be taller and scroll.
         this.resize = new ResizeObserver(() => this.measure());
+        this.resize.observe(this.viewport);
         this.resize.observe(this.host);
+        this.overlay?.addEventListener('wheel', this.onWheel, { passive: false });
         this.measure();
         this.apply();
     }
@@ -87,17 +90,20 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     componentWillUnmount(): void {
+        this.overlay?.removeEventListener('wheel', this.onWheel);
         this.resize?.disconnect();
         this.chart?.dispose();
         cancelAnimationFrame(this.hoverFrame);
     }
 
     private measure(): void {
-        if (!this.host) return;
+        if (!this.host || !this.viewport) return;
         const r = this.host.getBoundingClientRect();
         this.chart?.resize({ width: r.width, height: r.height });
-        this.props.onSize(Math.round(r.width), Math.round(r.height));
+        this.props.onSize(Math.round(this.viewport.clientWidth), Math.round(this.viewport.clientHeight));
     }
+
+    private viewport: HTMLDivElement | null = null;
 
     private apply(): void {
         if (this.chart && this.props.option) {
@@ -224,7 +230,14 @@ export class ChartCanvas extends React.Component<Props, State> {
         }
     };
 
-    private onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    /** Whether the chart is taller than its viewport, so it scrolls. */
+    private scrolls(): boolean {
+        const g = this.props.geometry;
+        return !!g && !!this.viewport && g.height > this.viewport.clientHeight + 1;
+    }
+
+    /** A native, non-passive listener: a wheel the chart uses must not also scroll the page. */
+    private onWheel = (e: WheelEvent) => {
         const p = this.local(e);
         const g = this.props.geometry;
         if (!g) return;
@@ -233,10 +246,15 @@ export class ChartCanvas extends React.Component<Props, State> {
         const axis = this.axisAt(p.x, p.y);
         const factor = Math.pow(1.0015, Math.max(-400, Math.min(400, delta)));
         if (axis) {
+            e.preventDefault();
             this.props.onAxisZoom(axis.key, factor, (p.y - axis.top) / axis.height);
             return;
         }
+        const inPlot = hit(g.plots, p.x, p.y) >= 0;
+        // A chart that scrolls takes a plain vertical wheel over its lanes to scroll.
+        if (this.scrolls() && !inPlot && !e.shiftKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) return;
         if (!this.inPlots(p.x, p.y) && !this.inTimeAxis(p.x, p.y)) return;
+        e.preventDefault();
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
             this.props.onPan(delta * this.msPerPx(), false);
             this.props.onPan(0, true);
@@ -244,6 +262,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         }
         this.props.onWheelZoom(factor, (p.x - g.plotLeft) / g.plotWidth);
     };
+
+    private overlay: HTMLDivElement | null = null;
 
     private onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
         const p = this.local(e);
@@ -304,12 +324,14 @@ export class ChartCanvas extends React.Component<Props, State> {
         const box = this.state.box;
         const g = this.props.geometry;
         return (
-            <div className="pcu-canvas">
+            <div className="pcu-canvas" ref={(el) => { this.viewport = el; }} data-testid="pcu-canvas">
+                <div className="pcu-canvas__inner" style={{ height: g ? g.height : undefined }}>
                 <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} />
-                <div className="pcu-canvas__overlay" style={{ cursor: this.cursor() }}
+                <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
+                    style={{ cursor: this.cursor(), touchAction: g && this.viewport && g.height > this.viewport.clientHeight + 1 ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
-                    onPointerLeave={this.onLeave} onWheel={this.onWheel} onDoubleClick={this.onDoubleClick}
+                    onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
                     data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
@@ -322,6 +344,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     )}
                     {this.props.traces.map((t) => this.renderTrace(t, `t${t.t}`))}
                     {this.props.hover && this.renderTrace(this.props.hover, 'hover')}
+                </div>
                 </div>
             </div>
         );

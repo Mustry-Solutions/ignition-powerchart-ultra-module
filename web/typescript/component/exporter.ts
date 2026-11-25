@@ -45,6 +45,8 @@ async function readAll(r: ExportRequest, token: string, pen: number, name: strin
     let prior = false;
     const push = (d: PenData) => {
         for (let i = 0; i < d.t.length; i++) {
+            const text = d.exact?.[i];
+            if (text !== undefined) (out.exact ||= {})[out.t.length] = text;
             out.t.push(d.t[i]);
             out.v.push(d.v[i]);
             const qi = d.q ? d.q[i] : 0;
@@ -62,7 +64,7 @@ async function readAll(r: ExportRequest, token: string, pen: number, name: strin
                 prior = true;
             }
         }
-        const s = readSeries({ t: page.t, v: page.v, q: page.q, mode: 'raw' });
+        const s = readSeries({ ...page, mode: 'raw' });
         if (s.error || !s.data) {
             throw new Error(`${name}: ${s.error?.message ?? 'the gateway sent no points'}`);
         }

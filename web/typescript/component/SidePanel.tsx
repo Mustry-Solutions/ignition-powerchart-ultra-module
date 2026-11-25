@@ -45,6 +45,10 @@ export interface PenRow {
     error?: string;
     points: number;
     aggregated: boolean;
+    /** A discrete lane with its changes reduced to the chart width. */
+    reduced?: boolean;
+    /** Live values were skipped because they came too fast. */
+    overrun?: boolean;
 }
 
 export interface BoundRow {
@@ -310,7 +314,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 </div>
                                 {r.error && <div className="pcu-error">{r.error}</div>}
                                 {!r.error && <div className="pcu-pen__stat">{r.points ? `${r.points.toLocaleString('en')} point(s)${r.aggregated
-                                    ? ', aggregated to the chart width' : ', raw'}` : 'No data in this range'}</div>}
+                                    ? ', aggregated to the chart width' : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
+                                        : ', raw'}` : 'No data in this range'}</div>}
+                                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
                                 {open && !p.readOnly && (
                                     <div className="pcu-pen__edit">
                                         <label>Name <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name}
