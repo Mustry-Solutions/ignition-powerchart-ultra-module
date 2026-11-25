@@ -39,6 +39,8 @@ export const PLOT_GAP = 14;
 export const TOP = 26;
 export const BOTTOM = 40;
 export const SIDE_PAD = 10;
+/** Smallest analog plot; with more plots and lanes than fit, the chart grows and scrolls. */
+export const MIN_PLOT = 60;
 
 export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0): Geometry {
     const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
@@ -50,7 +52,7 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     const analog = layout.axes.length > 0 ? layout.plots : 0;
     const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
-    const plotHeight = analog ? Math.max(40, Math.floor(avail / analog)) : 0;
+    const plotHeight = analog ? Math.max(MIN_PLOT, Math.floor(avail / analog)) : 0;
     const plots: Rect[] = [];
     let y = TOP;
     for (let i = 0; i < analog; i++) {
@@ -73,15 +75,18 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
             : left + plotWidth + axis.slot * AXIS_WIDTH;
         return { axis, rect: { left: x, top: plot.top, width: AXIS_WIDTH, height: plot.height } };
     });
+    // Taller than the space given when plots and lanes need it: the canvas then scrolls,
+    // and the time axis stays below the last lane.
+    const full = Math.max(height, Math.ceil(y + BOTTOM));
     return {
         width,
-        height,
+        height: full,
         plotLeft: left,
         plotWidth,
         plots,
         lanes,
         axes,
-        timeAxis: { left, top: y, width: plotWidth, height: Math.max(0, height - y) }
+        timeAxis: { left, top: y, width: plotWidth, height: Math.max(0, full - y) }
     };
 }
 

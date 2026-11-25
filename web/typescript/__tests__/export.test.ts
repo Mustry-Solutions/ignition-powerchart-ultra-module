@@ -39,6 +39,12 @@ describe('export table, edge cases', () => {
         expect(t.values[1]).toEqual([9, undefined, undefined]);
     });
 
+    test('large integers are written with their exact digits', () => {
+        const p = { name: 'Counter', unit: '', source: 'x',
+            data: { mode: 'raw' as const, t: [T0], v: [9007199254740992], exact: { 0: '9007199254740993' } } };
+        expect(toCsv(buildTable([p], T0, T0), 'UTC')).toContain(',9007199254740993');
+    });
+
     test('text that a spreadsheet would run is neutralised, header included', () => {
         expect(safeText('=HYPERLINK("x")')).toBe("'=HYPERLINK(\"x\")");
         expect(safeText('+1')).toBe("'+1");

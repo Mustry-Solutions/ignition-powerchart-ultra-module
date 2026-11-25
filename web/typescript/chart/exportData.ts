@@ -70,7 +70,8 @@ export function buildTable(pens: ExportPen[], start: number, end: number): Table
             times.push(next);
             pens.forEach((p, k) => {
                 if (r < at[k]) {
-                    values[k].push(p.data.v[idx[k] + r]);
+                    // A large integer goes as its exact digits (text), never rounded.
+                    values[k].push(p.data.exact?.[idx[k] + r] ?? p.data.v[idx[k] + r]);
                     qualities[k].push(p.data.q ? p.data.q[idx[k] + r] : 0);
                 } else {
                     values[k].push(undefined);

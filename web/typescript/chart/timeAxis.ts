@@ -3,7 +3,7 @@
  * of the month) in the chart's time zone, with readable 24-hour labels: the date is
  * written on the first tick and wherever the day changes. Pure.
  */
-import { DAYS, fromWallTime, MONTHS, wallTime } from './format';
+import { DAYS, fromWallTime, isAmbiguous, MONTHS, offsetAt, wallTime } from './format';
 
 const S = 1000;
 const M = 60 * S;
@@ -60,6 +60,10 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
         // Align on the wall clock from local midnight, so 3 h ticks fall on 00, 03, 06 ...
         let day = new Date(Date.UTC(w.year, w.month - 1, w.day));
         let k = Math.ceil((w.hour * H + w.minute * M + w.second * S + w.ms) / size);
+        // Wall-clock times that happen twice (clocks going back) get a tick at both
+        // instants, so the candidates are gathered and put in time order at the end.
+        const found = new Set<number>();
+        const done = () => [...found].sort((a, b) => a - b).slice(0, max);
         for (let days = 0; days < 400; days++) {
             for (; k * size < D; k++) {
                 const off = k * size;
@@ -68,24 +72,23 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
                     hour: Math.floor(off / H), minute: Math.floor((off % H) / M), second: Math.floor((off % M) / S),
                     ms: off % S
                 }, tz);
-                if (t > end || out.length >= max) {
-                    return out;
+                if (t - H > end || found.size >= max + 2) {
+                    return done();
                 }
-                // The hour that repeats when clocks go back gets a tick at both occurrences.
+                const b = wallTime(t, tz);
                 const same = (x: number) => {
                     const a = wallTime(x, tz);
-                    const b = wallTime(t, tz);
-                    return a.hour === b.hour && a.minute === b.minute && a.second === b.second;
+                    return a.hour === b.hour && a.minute === b.minute && a.second === b.second && a.ms === b.ms;
                 };
-                const at = size === H ? [t - H, t, t + H].filter((x) => x === t || same(x)) : [t];
+                const at = size <= H ? [t - H, t, t + H].filter((x) => x === t || same(x)) : [t];
                 for (const x of at) {
-                    if (x >= start && x <= end && (out.length === 0 || x > out[out.length - 1])) out.push(x);
+                    if (x >= start && x <= end) found.add(x);
                 }
             }
             k = 0;
             day = new Date(day.getTime() + D);
         }
-        return out;
+        return done();
     }
     // Days and up: walk the calendar.
     let y = w.year;
@@ -155,6 +158,11 @@ export function labels(tickTimes: number[], step: Step, tz: string): string[] {
             }
             if (step.unit === 'ms') {
                 time += `.${pad(w.ms, 3)}`;
+            }
+            // In the hour that happens twice, the offset tells the two apart.
+            if (isAmbiguous(t, tz)) {
+                const off = Math.round(offsetAt(t, tz) / 60_000);
+                time += ` ${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}`;
             }
             label = i === 0 || dayKey !== lastDay ? `${time}\n${dateText}` : time;
         }
