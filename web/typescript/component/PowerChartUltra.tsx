@@ -91,6 +91,8 @@ interface State {
     tagInfo: Record<string, TagNodeInfo | { error: string }>;
     alarms: AlarmEvent[];
     alarmError: string | null;
+    /** The journal had more alarm periods than the chart shows. */
+    alarmsTruncated: boolean;
     history: RangeHistory;
     hoverT: number | null;
     size: { w: number; h: number };
@@ -149,7 +151,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
             notice: null, toast: null, data: {}, compare: {}, loading: 0, loaded: null, tagInfo: {}, alarms: [],
-            alarmError: null, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
+            alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null
         };
@@ -613,8 +615,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.queryCompare();
             if (chart.alarms && this.state.config?.alarms) {
                 try {
-                    const r = await this.request<{ events: AlarmEvent[] }>('alarms', { paths: pens.map((p) => p.path), start, end });
-                    if (this.mounted && gen === this.chartGen && seq === this.querySeq) this.setState({ alarms: r.events, alarmError: null });
+                    const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
+                        { paths: pens.map((p) => p.path), start, end });
+                    if (this.mounted && gen === this.chartGen && seq === this.querySeq) {
+                        this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
+                    }
                 } catch (e) {
                     if (this.mounted && gen === this.chartGen) this.setState({ alarms: [], alarmError: errorText(e) });
                 }
@@ -1545,6 +1550,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 );
                             })}
                             {s.alarmError && chart.alarms && <span className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>}
+                            {!s.alarmError && chart.alarms && s.config?.alarms && (
+                                <span className="pcu-legend__value" data-testid="pcu-alarm-count"
+                                    title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Alarm periods of the pens in this range'}>
+                                    {s.alarms.length === 0 ? 'No alarms' : `${s.alarms.length.toLocaleString('en')} alarm period(s)`}
+                                    {s.alarmsTruncated ? ', more not shown' : ''}
+                                </span>
+                            )}
                         </div>
                         <div className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}`}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
