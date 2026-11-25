@@ -29,10 +29,44 @@ describe('aggregation sizing', () => {
     });
 
     test('a live window moving forward is fed by live values, not a new query', () => {
-        const loaded = { start: 0, end: 1000, aggregated: false, width: 800 };
+        const loaded = { start: 0, end: 1000, aggregated: false, width: 800, live: true };
         expect(needsQuery(loaded, 100, 1100, 800)).toBe(true);
         expect(needsQuery(loaded, 100, 1100, 800, true)).toBe(false);
         expect(needsQuery(loaded, -100, 900, 800, true)).toBe(true);
+    });
+
+    test('going live from a past or paused range reads the gap', () => {
+        const past = { start: 0, end: 1000, aggregated: false, width: 800 };
+        expect(needsQuery(past, 100_000, 101_000, 800, true)).toBe(true);
+        expect(needsQuery({ ...past, live: false }, 500, 1500, 800, true)).toBe(true);
+    });
+
+    test('a long live pen folds values into slices once past its raw budget', () => {
+        let d: PenData = { mode: 'raw', t: [], v: [] };
+        const fold = { sliceMs: 1000, rawBudget: 100 };
+        for (let t = 1; t <= 10_000; t += 10) {
+            d = appendLive(d, { mode: 'raw', t: [t], v: [t % 7] }, 0, fold);
+        }
+        // 100 raw points, then one point per 1 s slice for the rest.
+        expect(d.t.length).toBeLessThan(115);
+        expect(d.mode).toBe('agg');
+        for (let i = 1; i < d.t.length; i++) expect(d.t[i]).toBeGreaterThan(d.t[i - 1]);
+        // A closed slice keeps its value as more come in.
+        const k = d.v.length - 3;
+        const before = d.v[k];
+        d = appendLive(d, { mode: 'raw', t: [10_005], v: [3] }, 0, fold);
+        expect(d.v[k]).toBe(before);
+        expect(d.min!.every((x, i) => x === null || x <= (d.v[i] as number))).toBe(true);
+    });
+
+    test('exact digits follow their live points', () => {
+        const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
+            { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);
+        expect(d.t).toEqual([1, 2, 3]);
+        expect(d.exact).toEqual({ 2: '9007199254740993' });
+        const e = appendLive(d, { mode: 'raw', t: [4], v: [1] }, 3.5);
+        expect(e.t).toEqual([3, 4]);
+        expect(e.exact).toEqual({ 0: '9007199254740993' });
     });
 });
 
@@ -51,8 +85,10 @@ describe('live merges', () => {
     test('history replacing a live pen keeps the newer live values', () => {
         const current: PenData = { mode: 'raw', t: [10, 20, 30, 40], v: [1, 2, 3, 4] };
         const history: PenData = { mode: 'raw', t: [5, 10, 20, 25], v: [0, 1, 2, 2.5] };
-        expect(withLiveTail(history, current, 25).t).toEqual([5, 10, 20, 25, 30, 40]);
-        expect(withLiveTail(history, undefined, 25)).toBe(history);
+        expect(withLiveTail(history, current).t).toEqual([5, 10, 20, 25, 30, 40]);
+        expect(withLiveTail(history, undefined)).toBe(history);
+        // The historian lags: values after its last stored point stay on screen.
+        expect(withLiveTail({ mode: 'raw', t: [5, 10], v: [0, 1] }, current).t).toEqual([5, 10, 20, 30, 40]);
     });
 
     test('exact text of large integers and the reduced flag are read', () => {

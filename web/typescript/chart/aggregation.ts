@@ -31,6 +31,11 @@ export interface Loaded {
     /** True when at least one pen came back aggregated. */
     aggregated: boolean;
     width: number;
+    /**
+     * Read while live, and followed by live values ever since: only then does the
+     * time after `end` count as loaded.
+     */
+    live?: boolean;
 }
 
 /**
@@ -43,9 +48,10 @@ export function needsQuery(loaded: Loaded | null, start: number, end: number, wi
     if (!loaded) {
         return true;
     }
-    // A live chart's end is covered by the live values: only moving its start back, or
-    // zooming into aggregated data, needs the historian.
-    if (start < loaded.start - 1 || (!live && end > loaded.end + 1)) {
+    // A live chart that has followed live values since its read has its end covered by
+    // them: only moving its start back, or zooming into aggregated data, needs the
+    // historian. Going (back) to live from a past or paused range reads again.
+    if (start < loaded.start - 1 || (!(live && loaded.live) && end > loaded.end + 1)) {
         return true;
     }
     if (loaded.aggregated) {

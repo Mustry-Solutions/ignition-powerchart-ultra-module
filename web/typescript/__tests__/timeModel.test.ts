@@ -72,6 +72,12 @@ describe('time model', () => {
         expect(setEnd(locked, NOW - H, NOW, MAX)).toMatchObject({ start: NOW - 9 * H, end: NOW - H });
         expect(setStart(fixed, NOW - 20 * H, NOW, MAX)).toMatchObject({ start: NOW - 20 * H, end: fixed.end });
         expect(setEnd(fixed, NOW - 5 * H, NOW, MAX)).toMatchObject({ start: fixed.start, end: NOW - 5 * H });
+        // An end before the start (or a start after the end) moves the range, keeping its span.
+        const span = fixed.end - fixed.start;
+        expect(setEnd(fixed, fixed.start - 24 * H, NOW, MAX)).toMatchObject({ start: fixed.start - 24 * H - span,
+            end: fixed.start - 24 * H, spanLock: false });
+        const moved = setStart(fixed, fixed.end + 10 * 60_000, NOW, MAX);
+        expect(moved.end - moved.start).toBe(span);
     });
 
     test('history goes back and restores live ranges at now', () => {
