@@ -1,4 +1,4 @@
-import { buildTable, columnName, excelDate, fileName, toCsv, toXlsx } from '../chart/exportData';
+import { buildTable, columnName, excelDate, fileName, safeText, toCsv, toXlsx } from '../chart/exportData';
 import { crc32, unzipStored, zip } from '../chart/zip';
 
 const T0 = Date.UTC(2026, 10, 25, 9);
@@ -28,6 +28,28 @@ function concat(chunks: Uint8Array[]): Uint8Array {
     for (const c of chunks) { out.set(c, o); o += c.length; }
     return out;
 }
+
+describe('export table, edge cases', () => {
+    test('several points of one pen at one timestamp each get a row', () => {
+        const a = { name: 'A', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0, T0, T0 + 1], v: [1, 2, 3] } };
+        const b = { name: 'B', unit: '', source: 'y', data: { mode: 'raw' as const, t: [T0], v: [9] } };
+        const t = buildTable([a, b], T0, T0 + 1);
+        expect(t.times).toEqual([T0, T0, T0 + 1]);
+        expect(t.values[0]).toEqual([1, 2, 3]);
+        expect(t.values[1]).toEqual([9, undefined, undefined]);
+    });
+
+    test('text that a spreadsheet would run is neutralised, header included', () => {
+        expect(safeText('=HYPERLINK("x")')).toBe("'=HYPERLINK(\"x\")");
+        expect(safeText('+1')).toBe("'+1");
+        expect(safeText('@x')).toBe("'@x");
+        expect(safeText('Running')).toBe('Running');
+        const p = { name: '=cmd', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-2+3'] } };
+        const csv = toCsv(buildTable([p], T0, T0), 'UTC');
+        expect(csv).toContain("'=cmd");
+        expect(csv).toContain("'-2+3");
+    });
+});
 
 describe('export table', () => {
     test('one row per timestamp in range, blanks where a pen has no point', () => {

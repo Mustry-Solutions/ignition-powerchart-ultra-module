@@ -109,13 +109,21 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
 }
 
-export function newPenId(pens: PenState[]): string {
+/** A pen id not used on the chart yet, with the prefix of its kind (p for tags, c for calculations). */
+export function newPenId(pens: PenState[], prefix = 'p'): string {
     let n = pens.length + 1;
     const ids = new Set(pens.map((p) => p.id));
-    while (ids.has(`p${n}`)) {
+    while (ids.has(`${prefix}${n}`)) {
         n++;
     }
-    return `p${n}`;
+    return `${prefix}${n}`;
+}
+
+/** Largest time a JavaScript Date holds, in ms. */
+export const MAX_TIME = 8.64e15;
+
+function time(x: unknown, dflt: number): number {
+    return typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < MAX_TIME ? x : dflt;
 }
 
 export function span(state: ChartState): number {
@@ -124,10 +132,6 @@ export function span(state: ChartState): number {
 
 function isObj(x: unknown): x is Record<string, unknown> {
     return typeof x === 'object' && x !== null && !Array.isArray(x);
-}
-
-function num(x: unknown, dflt: number): number {
-    return typeof x === 'number' && Number.isFinite(x) ? x : dflt;
 }
 
 function str(x: unknown, max = 500): string | undefined {
@@ -201,8 +205,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         seen.add(id);
         pens.push(pen);
     }
-    const end = num(raw.end, now);
-    let start = num(raw.start, end - 8 * HOUR);
+    const end = time(raw.end, now);
+    let start = time(raw.start, end - 8 * HOUR);
     if (start >= end) {
         start = end - HOUR;
     }
@@ -217,7 +221,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const notes: Note[] = [];
     if (Array.isArray(raw.notes)) {
         for (const n of raw.notes.slice(0, MAX_NOTES)) {
-            if (isObj(n) && typeof n.t === 'number' && typeof n.text === 'string') {
+            if (isObj(n) && typeof n.t === 'number' && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
                 const note: Note = { id: str(n.id, 40) ?? `n${notes.length + 1}`, t: n.t, text: n.text.slice(0, 1000) };
                 if (typeof n.t2 === 'number' && n.t2 > n.t) {
                     note.t2 = n.t2;
@@ -243,7 +247,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         alarms: raw.alarms === true,
         axes,
         traces: Array.isArray(raw.traces)
-            ? raw.traces.filter((t): t is number => typeof t === 'number' && Number.isFinite(t)).slice(0, MAX_TRACES)
+            ? raw.traces.filter((t): t is number => typeof t === 'number' && Math.abs(t) < MAX_TIME).slice(0, MAX_TRACES)
             : [],
         notes
     };

@@ -71,8 +71,15 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
                 if (t > end || out.length >= max) {
                     return out;
                 }
-                if (t >= start && (out.length === 0 || t > out[out.length - 1])) {
-                    out.push(t);
+                // The hour that repeats when clocks go back gets a tick at both occurrences.
+                const same = (x: number) => {
+                    const a = wallTime(x, tz);
+                    const b = wallTime(t, tz);
+                    return a.hour === b.hour && a.minute === b.minute && a.second === b.second;
+                };
+                const at = size === H ? [t - H, t, t + H].filter((x) => x === t || same(x)) : [t];
+                for (const x of at) {
+                    if (x >= start && x <= end && (out.length === 0 || x > out[out.length - 1])) out.push(x);
                 }
             }
             k = 0;

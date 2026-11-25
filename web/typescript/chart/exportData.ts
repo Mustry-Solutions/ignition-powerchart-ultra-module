@@ -37,14 +37,17 @@ export function columnName(p: ExportPen): string {
     return p.unit ? `${p.name} (${p.unit})` : p.name;
 }
 
-/** Points of every pen on the union of their timestamps, within [start, end]. */
+/**
+ * Points of every pen on the union of their timestamps, within [start, end]. When a pen
+ * has several points at one timestamp, that timestamp gets as many rows, so no stored
+ * value is lost.
+ */
 export function buildTable(pens: ExportPen[], start: number, end: number): Table {
     const idx = pens.map(() => 0);
     const times: number[] = [];
     const values: Table['values'] = pens.map(() => []);
     const qualities: Table['qualities'] = pens.map(() => []);
     const quality = pens.map((p) => !!p.data.q && p.data.q.some((q) => q !== 0));
-    // Skip points before the start.
     pens.forEach((p, k) => {
         while (idx[k] < p.data.t.length && p.data.t[idx[k]] < start) idx[k]++;
     });
@@ -56,23 +59,26 @@ export function buildTable(pens: ExportPen[], start: number, end: number): Table
         if (next === Infinity || next > end) {
             break;
         }
-        times.push(next);
-        pens.forEach((p, k) => {
-            if (idx[k] < p.data.t.length && p.data.t[idx[k]] === next) {
-                values[k].push(p.data.v[idx[k]]);
-                qualities[k].push(p.data.q ? p.data.q[idx[k]] : 0);
-                idx[k]++;
-                // Several points at one timestamp: the last one wins in a wide table.
-                while (idx[k] < p.data.t.length && p.data.t[idx[k]] === next) {
-                    values[k][values[k].length - 1] = p.data.v[idx[k]];
-                    qualities[k][qualities[k].length - 1] = p.data.q ? p.data.q[idx[k]] : 0;
-                    idx[k]++;
-                }
-            } else {
-                values[k].push(undefined);
-                qualities[k].push(undefined);
-            }
+        // Points of each pen at this timestamp.
+        const at = pens.map((p, k) => {
+            let n = 0;
+            while (idx[k] + n < p.data.t.length && p.data.t[idx[k] + n] === next) n++;
+            return n;
         });
+        const rows = Math.max(...at);
+        for (let r = 0; r < rows; r++) {
+            times.push(next);
+            pens.forEach((p, k) => {
+                if (r < at[k]) {
+                    values[k].push(p.data.v[idx[k] + r]);
+                    qualities[k].push(p.data.q ? p.data.q[idx[k] + r] : 0);
+                } else {
+                    values[k].push(undefined);
+                    qualities[k].push(undefined);
+                }
+            });
+        }
+        pens.forEach((_, k) => { idx[k] += at[k]; });
     }
     const header = ['Timestamp'];
     pens.forEach((p, k) => {
@@ -87,6 +93,14 @@ export function qualityText(q: number | undefined): string {
     return q === BAD ? 'Bad' : q === UNCERTAIN ? 'Uncertain' : 'Good';
 }
 
+/**
+ * Text that a spreadsheet would run as a formula (starting with = + - @ or a control
+ * character) gets a leading apostrophe; numbers are written as numbers and never touched.
+ */
+export function safeText(x: string): string {
+    return /^[=+\-@\t\r]/.test(x) ? `'${x}` : x;
+}
+
 function csvCell(x: string): string {
     return /[",\r\n;]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
 }
@@ -94,7 +108,7 @@ function csvCell(x: string): string {
 function plain(v: number | string | null | undefined): string {
     if (v === undefined || v === null) return '';
     if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-    return v;
+    return safeText(v);
 }
 
 /** CSV with a UTF-8 BOM (so Excel reads accents), ISO timestamps with the zone's offset. */
@@ -102,7 +116,7 @@ export function toCsv(table: Table, tz: string): string {
     const lines: string[] = [];
     const header = table.header.slice();
     header[0] = `Timestamp (${tz})`;
-    lines.push(header.map(csvCell).join(','));
+    lines.push(header.map((h) => csvCell(safeText(h))).join(','));
     for (let r = 0; r < table.times.length; r++) {
         const row = [formatIso(table.times[r], tz)];
         table.values.forEach((col, k) => {
@@ -173,13 +187,15 @@ function sheetXml(rows: Iterable<string>, widths: number[]): Uint8Array[] {
 }
 
 function* dataRows(table: Table, tz: string, from: number, to: number): Generator<string> {
-    const header = table.header.slice();
-    header[0] = `Timestamp (${tz})`;
+    // Local wall-clock time as an Excel date, and the instant in UTC as text: in the hour
+    // that repeats when clocks go back, only the second column tells the two apart.
+    const header = [`Timestamp (${tz})`, 'Timestamp (UTC)', ...table.header.slice(1)];
     yield `<row r="1">${header.map((h, i) => cell(`${colName(i)}1`, h, 2)).join('')}</row>`;
     for (let r = from; r < to; r++) {
         const rowNo = r - from + 2;
-        let s = `<row r="${rowNo}">` + cell(`A${rowNo}`, excelDate(table.times[r], tz), 1);
-        let c = 1;
+        let s = `<row r="${rowNo}">` + cell(`A${rowNo}`, excelDate(table.times[r], tz), 1)
+            + cell(`B${rowNo}`, new Date(table.times[r]).toISOString());
+        let c = 2;
         table.values.forEach((col, k) => {
             s += cell(`${colName(c++)}${rowNo}`, col[r]);
             if (table.quality[k]) s += cell(`${colName(c++)}${rowNo}`, qualityText(table.qualities[k][r]));
@@ -246,7 +262,7 @@ const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 /** The xlsx parts: sheet "Chart" first, then "Data" (more sheets past Excel's row limit). */
 export function xlsxEntries(table: Table, pens: ExportPen[], info: ExportInfo): ZipEntry[] {
     const tz = info.timeZone;
-    const widths = [24, ...table.header.slice(1).map((h) => Math.min(60, Math.max(12, h.length + 2)))];
+    const widths = [24, 26, ...table.header.slice(1).map((h) => Math.min(60, Math.max(12, h.length + 2)))];
     const sheets: Array<{ name: string; data: Uint8Array[] }> = [
         { name: 'Chart', data: sheetXml(infoRows(info, pens), [18, 40, 40, 12]) }
     ];

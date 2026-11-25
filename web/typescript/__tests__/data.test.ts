@@ -27,6 +27,13 @@ describe('aggregation sizing', () => {
         expect(needsQuery({ ...loaded, aggregated: true }, 100, 400, 800)).toBe(true);
         expect(needsQuery({ ...loaded, aggregated: true }, 0, 1000, 1600)).toBe(true);
     });
+
+    test('a live window moving forward is fed by live values, not a new query', () => {
+        const loaded = { start: 0, end: 1000, aggregated: false, width: 800 };
+        expect(needsQuery(loaded, 100, 1100, 800)).toBe(true);
+        expect(needsQuery(loaded, 100, 1100, 800, true)).toBe(false);
+        expect(needsQuery(loaded, -100, 900, 800, true)).toBe(true);
+    });
 });
 
 describe('series', () => {

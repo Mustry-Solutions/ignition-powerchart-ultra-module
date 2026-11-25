@@ -53,4 +53,10 @@ describe('chart state', () => {
         expect(penDash([...pens, ninth], pens[0])).toBe('solid');
         expect(newPenId(pens)).toBe('p9');
     });
+
+    test('new pen ids are unique per prefix', () => {
+        const pens = [{ id: 'p1' }, { id: 'c2' }] as never[];
+        expect(newPenId(pens)).toBe('p3');
+        expect(newPenId(pens, 'c')).toBe('c3');
+    });
 });

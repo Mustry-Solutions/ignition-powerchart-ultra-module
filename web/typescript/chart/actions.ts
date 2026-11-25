@@ -41,7 +41,8 @@ export function chartActions(user: UserInfo, chart: OpenChart | null, changed: b
         save: chart.canEdit && changed,
         saveCopy: user.canSave,
         rename: chart.canEdit,
-        share: chart.canEdit && chart.canShare,
+        // Someone who may not share can still make a shared chart of theirs private.
+        share: chart.canEdit,
         revert: changed,
         remove: chart.canEdit,
         saveHint: chart.canEdit ? '' : saveHint || 'Only the owner can change this chart. Save a copy to keep your changes.'
