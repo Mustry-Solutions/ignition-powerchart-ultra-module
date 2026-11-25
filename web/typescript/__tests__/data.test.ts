@@ -131,6 +131,22 @@ describe('aggregation sizing', () => {
         expect(r2.t[r2.t.length - 1]).toBe(cur.t[cur.t.length - 1]);
     });
 
+    test('a recovery still in the open live slice survives two refreshes', () => {
+        const fold = { sliceMs: 10, rawBudget: 0 };
+        const cur = appendLive({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] },
+            { mode: 'raw', t: [990, 995, 997], v: [0, 7, 8], q: [2, 0, 0] }, 0, fold);
+        const agg: PenData = { mode: 'agg', t: [0, 980], v: [5, 6], min: [5, 6], max: [5, 6] };
+        const r1 = withLiveTail(agg, cur, 1000, 0);
+        const r2 = withLiveTail(agg, r1, 1000, 1002);
+        for (const r of [r1, r2]) {
+            const bad = r.t.findIndex((_, i) => r.q?.[i] === 2);
+            expect(bad).toBeGreaterThan(0);
+            // The fault ends at the recovery: a good point follows it.
+            expect(r.t.length).toBeGreaterThan(bad + 1);
+            expect(r.q![r.t.length - 1]).toBe(0);
+        }
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);

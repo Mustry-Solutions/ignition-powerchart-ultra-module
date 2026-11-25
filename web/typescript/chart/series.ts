@@ -314,7 +314,9 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         if (i === openAt && current.open) {
             // The open slice is rebuilt from its samples the history does not have yet.
             const o = current.open;
-            const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > last);
+            // While a fault is kept, by what the history itself holds (not the previous read).
+            const cut = keepAll ? stored : last;
+            const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > cut);
             if (!keep.length) continue;
             const vals = keep.map(([, x]) => x);
             v = vals.reduce((a, x) => a + x, 0) / vals.length;
@@ -345,7 +347,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     // A live slice still filling stays open if it is still the last point.
     if (current.open && out.t.length && out.t[out.t.length - 1] === current.t[current.t.length - 1]) {
         const o = current.open;
-        const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > last);
+        const cut = keepAll ? stored : last;
+        const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > cut);
         out.open = { slice: o.slice, n: keep.length, sum: keep.reduce((a, [, x]) => a + x, 0),
             ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x), qs: keep.map(([, , q]) => q) };
     }
