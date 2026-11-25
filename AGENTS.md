@@ -1,0 +1,119 @@
+# AGENTS.md
+
+PowerChart Ultra is a free, open source (Apache-2.0) Ignition 8.3 module by
+Mustry Solutions. It adds a Perspective trend component that replaces the
+built-in Power Chart for people who need trustworthy data and saved,
+shareable charts. Module id `com.mustrysolutions.powerchartultra`; Java
+packages match.
+
+## Product decisions (agreed with Jasper, 2026-11-25)
+
+- **Name:** PowerChart Ultra. "Power Chart Pro" is a third-party module by
+  krautomasjon; never use that name.
+- **Shape:** a Perspective component that integrators drop on a view. A saved
+  chart opens through a project page such as `/trends/:chartId`, with the page
+  parameter bound to the component's `chartId` prop. Ship a sample project
+  with that page so it works almost out of the box.
+- **Engine:** our own component on Apache ECharts. IA's Power Chart is closed
+  source and is not extended. The UX takes its lead from the Explorer that Sam
+  built in revolve-wateros (`apps/web/src/features/explorer/`, ADR 0009 for
+  saved charts). Rebuild it; do not copy Revolve code.
+- **Licence:** free and open source, `isFreeModule()=true`, Apache-2.0, in this
+  standalone repository (not the commercial `ignition-modules` monorepo).
+- **Ignition:** 8.3 only.
+
+### Pens
+
+Pens come from two routes, freely mixed on one chart:
+
+1. **Selected pens:** the user picks historian tags in the tag browser. Reads
+   go through the 8.3 historian query API on the gateway, so any historian
+   works (Core, SQL Historian, Mustry TimescaleDB, Factry, ...).
+2. **Bound pens:** integrators bind a pen's data (for example with a script
+   binding or a named query) in a documented format, so SQL, LIMS, lab or
+   calculated data can be trended. Document the exact format (rows of
+   timestamp and value, with optional quality, min and max, plus pen metadata
+   such as name, unit, format and colour) in the README, with examples.
+
+Realtime tags give live values. Live mode appends incrementally; it never
+re-queries and resamples the whole window, so values do not jitter.
+
+### Saved charts and sharing
+
+- A chart belongs to the Perspective session user (user source plus username).
+- Visibility: private, shared with everyone, or shared with specific roles.
+- Anonymous sessions can explore and open shared charts but cannot save.
+- Owners edit and delete their charts. An admin role from the configuration
+  manages every chart.
+- Actions: save, save a copy, rename, share or make private, revert to saved,
+  delete with confirmation, and a "changed" mark while the chart on screen
+  differs from the saved one.
+- The full chart state also lives in the URL, so an unsaved chart can be
+  shared as a link. A chart that cannot be read says why (no access, removed,
+  not found) and never leaks its title.
+
+### Gateway configuration
+
+A gateway page lists named PowerChart Ultra configurations, each with at
+least: database connection (an Ignition DB connection, picked from a list),
+table prefix, admin role, roles allowed to save and share, allowed historian
+providers and tag browser root, maximum pens and maximum range. The component
+has a `configuration` prop naming the configuration it uses. Tables are
+created and migrated automatically with Ignition's `DBTableSchema` on any
+database Ignition supports, with the prefix in front of each table name.
+A change applies without a gateway restart.
+
+### v1 features (all in scope)
+
+- Tag browser with search, friendly names and an "already on the chart" mark.
+- Pens with engineering units, number format and colour; per-unit axes, left
+  and right; auto-range on visible pens only; drag an axis to scale it.
+- Stack and unstack pens into separate plots in one click.
+- Raw as-stored data for many pens, automatic aggregation sized to the chart
+  width, min/max band.
+- One time model: span presets, absolute range, span lock, "Go to now", live
+  toggle. No separate realtime and historical modes.
+- Readable time axis: full date and time labels, logical tick boundaries,
+  24-hour clock, the chart's time zone.
+- Zoom and pan (box zoom, wheel, axis drag) with history and reset.
+- X-trace with values in each pen's units and format; traces stay at their
+  timestamp while panning; no overlapping boxes.
+- Boolean and discrete pens as step lanes, with text values for enums and
+  strings.
+- Data point markers, gaps and bad quality shown clearly.
+- Saved charts, URL state and sharing as above.
+- CSV and xlsx export with pen names and real timestamps (raw, full range).
+- Loading and "no data" states.
+- Calculated pens (expressions over other pens: derivative, delta, offset,
+  scale, sum).
+- Period comparison (the same pens shifted by a day, week or year).
+- Alarm and annotation overlays.
+- Chart folders for saved charts.
+- Mobile-friendly layout.
+- Runtime restrictions from the configuration: no typing of arbitrary tag
+  paths outside the allowed providers and root.
+
+## Conventions
+
+- Follow `mustry-perspective-component-module` for the component toolchain
+  (React class components, strict TypeScript, Webpack, Jest, Playwright,
+  props schema in `common/src/main/resources/*.props.json`, component id in
+  four places) and for its `ops/` scripts and release workflow.
+- Gateway config page: copy the hand-written React page loaded through
+  SystemJS with named resources, as in `ignition-secrets-module` and
+  `ignition-screen-census-module` (DB connection picker, `DBTableSchema`).
+  Read `docs/ignition-notes.md` in `Mustry-Solutions/ignition-modules`
+  (PR #11) before writing gateway code.
+- Credentials are Ignition secrets only. Failures are visible. A fresh install
+  is quiet. The module never contacts Mustry. An upgrade never loses saved
+  charts or configuration.
+- Never edit or reformat `license.html` once it exists: Ignition remembers
+  EULA acceptance by its checksum.
+- Module version in `module.xml` is a plain `x.y.z`.
+- Local dev gateway in Docker on host port **9188** (Postgres on **5437**).
+  Ports 8088, 8090, 9088, 9488, 9788, 5433, 5435 and 9464 belong to other
+  Mustry stacks.
+- Commits follow Conventional Commits. After the initial build, changes reach
+  `main` through pull requests.
+- Agent instructions live in this file only; never add `CLAUDE.md`.
+- Never use em dashes or en dashes in prose.
