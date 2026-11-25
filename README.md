@@ -189,7 +189,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
 | `color` | no | CSS colour. Default: the next palette colour. |
 | `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
-| `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. |
+| `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true` and no `states`, text values stay text, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen. |
 | `data` | yes | The rows, as below. |
 

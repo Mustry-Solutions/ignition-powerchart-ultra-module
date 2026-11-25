@@ -58,7 +58,7 @@ export function parseTime(x: unknown): number | null {
     return null;
 }
 
-export function parseValue(x: unknown): Value {
+export function parseValue(x: unknown, keepText = false): Value {
     if (x === null || x === undefined) {
         return null;
     }
@@ -70,13 +70,14 @@ export function parseValue(x: unknown): Value {
     }
     if (typeof x === 'string') {
         const s = x.trim();
-        if (s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
+        // Text of a discrete pen stays text: "001" and "1" are different states.
+        if (!keepText && s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
             return parseFloat(s);
         }
         return x;
     }
     if (typeof x === 'object' && 'value' in (x as Record<string, unknown>)) {
-        return parseValue((x as Record<string, unknown>).value);
+        return parseValue((x as Record<string, unknown>).value, keepText);
     }
     return String(x);
 }
@@ -185,8 +186,11 @@ function toRows(data: unknown): Row[] {
     return [];
 }
 
-/** Rows to pen data, sorted by time; rows without a readable time are skipped. */
-export function parseRows(data: unknown): { data: PenData; skipped: number } {
+/**
+ * Rows to pen data, sorted by time; rows without a readable time are skipped. With
+ * keepText, numeric-looking strings stay strings (an explicitly discrete pen).
+ */
+export function parseRows(data: unknown, keepText = false): { data: PenData; skipped: number } {
     const rows = toRows(data);
     const parsed: Array<{ t: number; v: Value; q: number; min: number | null; max: number | null }> = [];
     let skipped = 0;
@@ -200,7 +204,7 @@ export function parseRows(data: unknown): { data: PenData; skipped: number } {
         const min = typeof r.min === 'number' ? r.min : null;
         const max = typeof r.max === 'number' ? r.max : null;
         band = band || min !== null || max !== null;
-        parsed.push({ t, v: parseValue(r.v), q: parseQuality(r.q), min, max });
+        parsed.push({ t, v: parseValue(r.v, keepText), q: parseQuality(r.q), min, max });
     }
     parsed.sort((a, b) => a.t - b.t);
     const d: PenData = { mode: band ? 'agg' : 'raw', t: parsed.map((p) => p.t), v: parsed.map((p) => p.v) };
@@ -241,7 +245,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
                 states[k] = s(v);
             }
         }
-        const { data, skipped } = parseRows(o.data);
+        const { data, skipped } = parseRows(o.data, o.discrete === true && Object.keys(states).length === 0);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
             id,

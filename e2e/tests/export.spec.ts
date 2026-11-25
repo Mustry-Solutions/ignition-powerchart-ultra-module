@@ -49,5 +49,5 @@ test('a long export is read page by page with every stored point, each once', as
         expect(flow[i]).toBeGreaterThan(flow[i - 1]);
         gap = Math.max(gap, flow[i] - flow[i - 1]);
     }
-    expect(gap).toBeLessThan(5 * 60_000);
+    expect(gap).toBeLessThan(150_000);
 });

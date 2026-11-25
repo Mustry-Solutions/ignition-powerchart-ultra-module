@@ -74,7 +74,10 @@ describe('live merges', () => {
     test('a live batch out of order keeps the series in order', () => {
         const d: PenData = { mode: 'raw', t: [90], v: [1] };
         const out = appendLive(d, { mode: 'raw', t: [100, 103, 102, 104], v: [2, 3, 4, 5] }, 0);
-        expect(out.t).toEqual([90, 100, 103, 104]);
+        expect(out.t).toEqual([90, 100, 102, 103, 104]);
+        expect(out.v).toEqual([1, 2, 4, 3, 5]);
+        // A value at a timestamp already there is not doubled.
+        expect(appendLive(out, { mode: 'raw', t: [102], v: [9] }, 0).t).toEqual([90, 100, 102, 103, 104]);
     });
 
     test('a gateway buffer overrun is kept as a flag', () => {
@@ -87,6 +90,12 @@ describe('live merges', () => {
         const history: PenData = { mode: 'raw', t: [5, 10, 20, 25], v: [0, 1, 2, 2.5] };
         expect(withLiveTail(history, current).t).toEqual([5, 10, 20, 25, 30, 40]);
         expect(withLiveTail(history, undefined)).toBe(history);
+        // A bounding point after the read's end does not hide the live values before it.
+        const bounded: PenData = { mode: 'raw', t: [5, 10, 51], v: [0, 1, 5] };
+        const live: PenData = { mode: 'raw', t: [10, 31, 41], v: [1, 3, 4], overrun: true };
+        const m = withLiveTail(bounded, live, 30);
+        expect(m.t).toEqual([5, 10, 31, 41, 51]);
+        expect(m.overrun).toBe(true);
         // The historian lags: values after its last stored point stay on screen.
         expect(withLiveTail({ mode: 'raw', t: [5, 10], v: [0, 1] }, current).t).toEqual([5, 10, 20, 30, 40]);
     });
@@ -140,6 +149,15 @@ describe('series', () => {
         expect(badPeriods({ mode: 'raw', t: [0, 5], v: [1, null] }, 100)).toEqual([[5, 100]]);
         expect(windowOf(d.t, 10, 20)).toEqual([1, 3]);
         expect(windowOf(d.t, 11, 19)).toEqual([2, 2]);
+    });
+});
+
+describe('bound pens, discrete text', () => {
+    test('an explicitly discrete pen keeps numeric-looking text as distinct states', () => {
+        const [p] = parseBoundPens([{ id: 'x', discrete: true, data: [{ t: 1, v: '001' }, { t: 2, v: '1' }, { t: 3, v: '01' }] }]);
+        expect(p.data.v).toEqual(['001', '1', '01']);
+        const [n] = parseBoundPens([{ id: 'y', data: [{ t: 1, v: '001' }] }]);
+        expect(n.data.v).toEqual([1]);
     });
 });
 

@@ -262,8 +262,15 @@ function offsetText(off: number): string {
 
 /** Whether the wall-clock time of t happens twice in the zone (the hour clocks go back). */
 export function isAmbiguous(t: number, tz: string): boolean {
-    return wallTime(t + 3_600_000, tz).hour === wallTime(t, tz).hour
-        || wallTime(t - 3_600_000, tz).hour === wallTime(t, tz).hour;
+    // The clocks went back by `d` near t if the offset a few hours before is larger.
+    const d = offsetAt(t - 3 * 3_600_000, tz) - offsetAt(t + 3 * 3_600_000, tz);
+    if (d <= 0) return false;
+    const w = wallTime(t, tz);
+    const same = (x: number) => {
+        const o = wallTime(x, tz);
+        return o.hour === w.hour && o.minute === w.minute && o.second === w.second && o.day === w.day;
+    };
+    return same(t + d) || same(t - d);
 }
 
 /**

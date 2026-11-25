@@ -93,17 +93,24 @@ function quality(d: PenData, i: number): number {
  */
 export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold?: LiveFold): PenData {
     let last = d.t.length ? d.t[d.t.length - 1] : -Infinity;
-    const t = d.t.slice();
-    const v = d.v.slice();
+    let t = d.t.slice();
+    let v = d.v.slice();
     let min = d.min ? d.min.slice() : undefined;
     let max = d.max ? d.max.slice() : undefined;
     let q = d.q ? d.q.slice() : undefined;
     let mode = d.mode;
     let open = d.open ? { ...d.open } : undefined;
     const exact: Record<number, string> = d.exact ? { ...d.exact } : {};
+    // Values older than the newest point (a batch out of order) are merged in at their
+    // place afterwards rather than dropped.
+    const late: PenData = { mode: 'raw', t: [], v: [], q: [] };
     for (let i = 0; i < incoming.t.length; i++) {
-        // Only newer values: the series stays in time order even if a batch is not.
         if (!(incoming.t[i] > last)) {
+            late.t.push(incoming.t[i]);
+            late.v.push(incoming.v[i]);
+            late.q!.push(quality(incoming, i));
+            const x = incoming.exact?.[i];
+            if (x !== undefined) (late.exact ||= {})[late.t.length - 1] = x;
             continue;
         }
         last = incoming.t[i];
@@ -149,6 +156,23 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             q.push(qi);
         }
     }
+    if (late.t.length) {
+        const order = late.t.map((_, i) => i).sort((a, b) => late.t[a] - late.t[b]);
+        const sorted: PenData = { mode: 'raw', t: order.map((i) => late.t[i]), v: order.map((i) => late.v[i]),
+            q: late.q!.some((x) => x !== GOOD) ? order.map((i) => late.q![i]) : undefined };
+        if (late.exact) {
+            sorted.exact = {};
+            order.forEach((i, k) => { if (late.exact![i] !== undefined) sorted.exact![k] = late.exact![i]; });
+        }
+        const merged = mergePoints({ mode, t, v, min, max, q, exact: Object.keys(exact).length ? exact : undefined }, sorted);
+        t = merged.t;
+        v = merged.v;
+        min = merged.min;
+        max = merged.max;
+        q = merged.q;
+        for (const k of Object.keys(exact)) delete exact[+k];
+        Object.assign(exact, merged.exact ?? {});
+    }
     // Drop what scrolled out, keeping one point before the window for the line.
     let cut = 0;
     while (cut + 1 < t.length && t[cut + 1] < keepFrom) {
@@ -173,18 +197,66 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
 }
 
 /**
- * History that replaces a live pen's data keeps the live values newer than the history's
- * last point, so a refresh never takes back values already on screen, even when the
- * historian has not stored the last seconds yet.
+ * Both series' points in time order. At a timestamp both have, `base` wins. Bands and
+ * qualities are kept; exact digits follow their points.
  */
-export function withLiveTail(history: PenData, current: PenData | undefined): PenData {
+export function mergePoints(base: PenData, add: PenData): PenData {
+    if (!add.t.length) return base;
+    const band = !!(base.min && base.max) || !!(add.min && add.max) || base.mode === 'agg';
+    const anyQ = !!base.q || !!add.q;
+    const out: PenData = { mode: base.mode, t: [], v: [] };
+    if (band) { out.min = []; out.max = []; }
+    if (anyQ) out.q = [];
+    const exact: Record<number, string> = {};
+    const push = (d: PenData, i: number) => {
+        const k = out.t.length;
+        out.t.push(d.t[i]);
+        out.v.push(d.v[i]);
+        if (band) {
+            const n = typeof d.v[i] === 'number' ? d.v[i] as number : null;
+            out.min!.push(d.min ? d.min[i] : n);
+            out.max!.push(d.max ? d.max[i] : n);
+        }
+        if (anyQ) out.q!.push(d.q ? d.q[i] : GOOD);
+        const x = d.exact?.[i];
+        if (x !== undefined) exact[k] = x;
+    };
+    let i = 0;
+    let j = 0;
+    while (i < base.t.length || j < add.t.length) {
+        if (j >= add.t.length || (i < base.t.length && base.t[i] <= add.t[j])) {
+            if (j < add.t.length && base.t[i] === add.t[j]) j++;
+            push(base, i++);
+        } else {
+            push(add, j++);
+        }
+    }
+    if (Object.keys(exact).length) out.exact = exact;
+    if (base.truncated) out.truncated = true;
+    if (base.reduced) out.reduced = true;
+    if (base.overrun || add.overrun) out.overrun = true;
+    return out;
+}
+
+/**
+ * History that replaces a live pen's data keeps the live values it does not have: every
+ * point newer than its last stored point within the read (a bounding point after the
+ * read's end does not count), so a refresh never takes back values already on screen,
+ * even when the historian has not stored the last seconds yet.
+ */
+export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity): PenData {
     if (!current) return history;
-    const histLast = history.t.length ? history.t[history.t.length - 1] : -Infinity;
-    const from = current.t.findIndex((x) => x > histLast);
-    if (from < 0) return history;
-    const tail: PenData = { mode: 'raw', t: current.t.slice(from), v: current.v.slice(from),
-        q: current.q ? current.q.slice(from) : undefined };
-    return appendLive(history, tail, -Infinity);
+    let last = -Infinity;
+    for (let i = history.t.length - 1; i >= 0; i--) {
+        if (history.t[i] <= readEnd) { last = history.t[i]; break; }
+    }
+    const from = current.t.findIndex((x) => x > last);
+    const merged = from < 0 ? history : mergePoints(history, {
+        mode: 'raw', t: current.t.slice(from), v: current.v.slice(from),
+        q: current.q ? current.q.slice(from) : undefined
+    });
+    if (current.overrun && !merged.overrun) return { ...merged, overrun: true };
+    return merged;
 }
 
 /** Index of the last point at or before t, or -1. */

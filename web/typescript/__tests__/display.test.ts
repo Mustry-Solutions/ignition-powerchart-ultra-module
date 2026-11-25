@@ -95,8 +95,25 @@ describe('time axis', () => {
         for (let i = 1; i < t.length; i++) expect(t[i] - t[i - 1]).toBe(15 * 60_000);
         const l = labels(t, step, BXL);
         expect(new Set(l).size).toBe(l.length);
-        expect(l.some((x) => x.startsWith('02:00 +02'))).toBe(true);
-        expect(l.some((x) => x.startsWith('02:00 +01'))).toBe(true);
+        expect(l.some((x) => x.startsWith('02:00 +02:00'))).toBe(true);
+        expect(l.some((x) => x.startsWith('02:00 +01:00'))).toBe(true);
+    });
+
+    test('a window starting inside the repeated hour gets every tick', () => {
+        // 02:40 +02:00 to 02:25 +01:00 on 25 October 2026.
+        const start = Date.UTC(2026, 9, 25, 0, 40);
+        const end = Date.UTC(2026, 9, 25, 1, 25);
+        const t = ticks(start, end, { unit: 'min', n: 15, ms: 15 * 60_000 }, BXL);
+        expect(t).toEqual([0, 15, 30, 45, 60, 75].map((m) => Date.UTC(2026, 9, 25, 0, 45) + m * 60_000 - 0)
+            .filter((x) => x >= start && x <= end));
+    });
+
+    test('half-hour clock changes (Lord Howe Island) are folds too', () => {
+        const tz = 'Australia/Lord_Howe';
+        // Clocks go back from 02:00 +11:00 to 01:30 +10:30 on 5 April 2026.
+        const t = Date.UTC(2026, 3, 4, 14, 40); // 01:40 +10:30, the second 01:40
+        expect(isAmbiguous(t, tz)).toBe(true);
+        expect(isAmbiguous(Date.UTC(2026, 3, 4, 10), tz)).toBe(false);
     });
 
     test('day, week and month ticks at local midnights', () => {
