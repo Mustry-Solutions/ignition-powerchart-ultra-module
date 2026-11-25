@@ -315,6 +315,19 @@ describe('chart geometry', () => {
     });
 });
 
+describe('bands of bad readings', () => {
+    test('the min/max band has a gap where the reading is bad', () => {
+        const data = { mode: 'agg' as const, t: [0, 10, 20, 30], v: [1, 2, 3, 4], min: [0, 1, 2, 3], max: [2, 3, 4, 5], q: [0, 2, 2, 0] };
+        const pen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
+            line: 'linear' as const, data };
+        const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+        const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+            tz: 'UTC', markers: 'auto', band: true, notes: [], alarms: [] }) as any;
+        const lo = (option.series as any[]).find((x) => x.id === 'bandlo:a').data as Array<[number, number | null]>;
+        expect(lo.map((p) => p[1])).toEqual([0, null, null, 3]);
+    });
+});
+
 describe('comparison in step lanes', () => {
     test('a discrete pen with a comparison draws both strips', () => {
         const data = { mode: 'raw' as const, t: [0, 50], v: [0, 1] };

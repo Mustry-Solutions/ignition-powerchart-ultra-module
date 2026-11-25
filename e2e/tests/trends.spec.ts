@@ -247,3 +247,36 @@ test('a bad value stored once and held shows as bad in an aggregated month view'
     await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
     await expect.poll(() => bad.length).toBeGreaterThan(0);
 });
+
+test('a range that ends during a held fault ends on bad quality, at the fault', async ({ browser }) => {
+    test.setTimeout(90_000);
+    const path = '[default]PowerChartDemo/Line2/Pressure';
+    const link = (start: number, end: number) => '1.' + Buffer.from(JSON.stringify({
+        pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path }], live: false, start, end
+    })).toString('base64url');
+    const read = async (start: number, end: number) => {
+        const page = await browser.newPage();
+        const frames: string[] = [];
+        page.on('websocket', (ws) => ws.on('framereceived', (f) => {
+            const s = String(f.payload).replace(/\s+/g, '');
+            if (s.includes('"key":"p1"') && s.includes('"t":[')) frames.push(s);
+        }));
+        await openChart(page, `/trends#pcu=${link(start, end)}`);
+        await expect.poll(() => frames.length, { timeout: 20_000 }).toBeGreaterThan(0);
+        const s = frames[frames.length - 1];
+        const t = /"t":\[([^\]]*)\]/.exec(s)![1].split(',').map(Number);
+        const q = /"q":\[([^\]]*)\]/.exec(s)?.[1].split(',').map(Number) ?? t.map(() => 0);
+        await page.close();
+        return { t, q, agg: s.includes('"mode":"agg"') };
+    };
+    // The demo fault began three days before the demo was set up: find it in raw history.
+    const now = Date.now();
+    const raw = await read(now - 3 * 86_400_000 - 4 * 3_600_000, now - 3 * 86_400_000 + 4 * 3_600_000);
+    const fault = raw.t[raw.q.indexOf(2)];
+    expect(fault).toBeGreaterThan(0);
+    // Three weeks ending five minutes into it: aggregated, and its last point is the fault.
+    const agg = await read(fault + 300_000 - 21 * 86_400_000, fault + 300_000);
+    expect(agg.agg).toBe(true);
+    expect(agg.q[agg.q.length - 1]).toBe(2);
+    expect(agg.t[agg.t.length - 1]).toBe(fault);
+});

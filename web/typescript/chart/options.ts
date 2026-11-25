@@ -95,7 +95,9 @@ function bandPoints(d: PenData, start: number, end: number): { lo: Array<[number
     for (let i = a; i < b; i++) {
         const mn = d.min?.[i];
         const mx = d.max?.[i];
-        if (typeof mn === 'number' && typeof mx === 'number') {
+        // A bad reading has no band either: it is a gap like the line.
+        const bad = d.q ? d.q[i] === 2 : false;
+        if (!bad && typeof mn === 'number' && typeof mx === 'number') {
             lo.push([d.t[i], mn]);
             span.push([d.t[i], mx - mn]);
         } else {
