@@ -130,6 +130,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             open.sum += value as number;
             open.ts.push(ti);
             v[k] = open.sum / open.n;
+            delete exact[k]; // a mean has no exact digits
             min![k] = Math.min(min![k] ?? (value as number), value as number);
             max![k] = Math.max(max![k] ?? (value as number), value as number);
             if (qi !== GOOD) {

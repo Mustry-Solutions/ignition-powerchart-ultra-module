@@ -54,4 +54,18 @@ class AlarmOverlayTest {
         // Without the status, both are kept rather than guessed away.
         assertEquals(2, AlarmOverlay.assemble(rows, null, 100, 600).size());
     }
+
+    @Test
+    void anAlarmSpanningAPastRangeIsShownWithItsLaterClear() {
+        // Active at 80, cleared at 1200 (after the range's end): active through the range.
+        var p = AlarmOverlay.assemble(List.of(row("e1", 80, 0, 0), row("e1", 0, 0, 1200)), Set.of(), 100, 600);
+        assertEquals(1, p.size());
+        assertEquals(1200, p.get(0).clear);
+    }
+
+    @Test
+    void aClearedButUnacknowledgedStatusRowEndsTheJournalPeriod() {
+        var p = AlarmOverlay.assemble(List.of(row("e1", 100, 0, 0), row("e1", 100, 0, 300)), Set.of(), 50, 600);
+        assertEquals(300, p.get(0).clear);
+    }
 }
