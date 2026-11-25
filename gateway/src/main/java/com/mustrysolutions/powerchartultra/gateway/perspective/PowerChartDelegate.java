@@ -155,19 +155,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             lastActive = act;
             infos.clear();
         }
-        PathRules rules = act.config().pathRules();
-        if (!rules.allowsTag(tag)) {
-            return false;
-        }
-        if (rules.historians().isEmpty()) {
-            return true;
-        }
-        try {
-            TagInfo i = infos.read(tag);
-            return i != null && rules.allowsHistorian(i.historyProvider());
-        } catch (Exception e) {
-            return false;
-        }
+        // Live values are tag reads: the browse roots decide, not the historians, and
+        // nothing here blocks the shared live scheduler.
+        return act.config().pathRules().allowsTag(tag);
     }
 
     private volatile Configurations.Active lastActive;
@@ -411,6 +401,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /** A pen path the configuration allows, with its info, or an exception saying why not. */
+    /** A tag for live values: inside the roots; the allowed historians only govern history. */
+    private TagRef liveTag(ChartConfiguration cfg, String path) {
+        return cfg.pathRules().allowedTag(path)
+            .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
+    }
+
     private TagRef checkedTag(ChartConfiguration cfg, String path) throws Exception {
         PathRules rules = cfg.pathRules();
         TagRef tag = rules.allowedTag(path)
@@ -570,8 +566,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             tags.add(checkedTag(cfg, p));
         }
         exports.values().removeIf(x -> System.currentTimeMillis() - x.createdAt > EXPORT_TTL_MS);
-        if (exports.size() >= 2) {
-            throw new IllegalArgumentException("Another export of this chart is still running.");
+        // At most two at once; an abandoned one (a closed tab, a failed download) gives way
+        // to the new export instead of blocking it.
+        while (exports.size() >= 2) {
+            exports.entrySet().stream().min(java.util.Comparator.comparingLong(e -> e.getValue().createdAt))
+                .ifPresent(e -> exports.remove(e.getKey()));
         }
         String token = ChartService.newId();
         exports.put(token, new ExportSession(start, end, List.copyOf(tags), cfg.maxExportPoints()));
@@ -701,7 +700,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         for (JsonObject pen : pens) {
             String key = str(pen, "key", "");
             try {
-                want.put(key, checkedTag(cfg, str(pen, "path", "")));
+                want.put(key, liveTag(cfg, str(pen, "path", "")));
             } catch (SecurityException e) {
                 refused.add(key);
             }
