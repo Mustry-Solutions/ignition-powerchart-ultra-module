@@ -24,7 +24,11 @@ export interface CanvasHandlers {
     onBoxZoom(start: number, end: number): void;
     onPan(deltaMs: number, done: boolean): void;
     onWheelZoom(factor: number, anchor: number): void;
-    onAxisDrag(key: string, dyPx: number, heightPx: number, done: boolean): void;
+    /**
+     * An axis drag: `totalPx` since the press. Scales around the point pressed (`at`, a
+     * fraction from the top), or with `move` (Shift) shifts the scale.
+     */
+    onAxisDrag(key: string, totalPx: number, heightPx: number, at: number, move: boolean, done: boolean): void;
     onAxisZoom(key: string, factor: number, at: number): void;
     onAxisReset(key: string): void;
     onBack(): void;
@@ -44,7 +48,7 @@ interface Props extends CanvasHandlers {
 type Drag =
     | { kind: 'box'; x0: number; x1: number; pointer: number }
     | { kind: 'pan'; lastX: number; pointer: number }
-    | { kind: 'axis'; key: string; lastY: number; height: number; pointer: number }
+    | { kind: 'axis'; key: string; y0: number; at: number; move: boolean; height: number; pointer: number }
     | { kind: 'pinch'; dist: number; mid: number };
 
 interface State {
@@ -141,7 +145,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         }
         const axis = this.axisAt(p.x, p.y);
         if (axis) {
-            this.drag = { kind: 'axis', key: axis.key, lastY: p.y, height: axis.height, pointer: e.pointerId };
+            this.drag = { kind: 'axis', key: axis.key, y0: p.y, at: (p.y - axis.top) / Math.max(1, axis.height), move: e.shiftKey,
+                height: axis.height, pointer: e.pointerId };
             return;
         }
         if (this.inTimeAxis(p.x, p.y)) {
@@ -186,11 +191,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 d.lastX = p.x;
             }
         } else if (d.kind === 'axis') {
-            const dy = p.y - d.lastY;
-            if (dy !== 0) {
-                this.props.onAxisDrag(d.key, dy, d.height, false);
-                d.lastY = p.y;
-            }
+            this.props.onAxisDrag(d.key, p.y - d.y0, d.height, d.at, d.move, false);
         }
     };
 
@@ -217,7 +218,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey);
             }
         } else if (d.kind === 'axis') {
-            this.props.onAxisDrag(d.key, 0, d.height, true);
+            this.props.onAxisDrag(d.key, p.y - d.y0, d.height, d.at, d.move, true);
         } else if (d.kind === 'pinch') {
             this.props.onPan(0, true);
         }
@@ -312,7 +313,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
-                            title={`${a.axis.unit || 'Axis'}: drag to move, scroll to scale, double-click for auto`}
+                            title={`${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
                             style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }} />
                     ))}
                     {box && g && (
