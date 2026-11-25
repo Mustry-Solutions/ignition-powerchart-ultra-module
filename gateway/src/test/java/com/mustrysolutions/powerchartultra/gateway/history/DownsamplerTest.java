@@ -1,0 +1,81 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+class DownsamplerTest {
+
+    @Test
+    void fewPointsStayRaw() {
+        Series raw = new Series(Series.Mode.RAW);
+        raw.add(1, 1.0, Series.GOOD);
+        raw.add(2, 2.0, Series.GOOD);
+        assertSame(raw, Downsampler.downsample(raw, 0, 100, 10));
+    }
+
+    @Test
+    void bucketsKeepTrueMinimumAndMaximum() {
+        Series raw = new Series(Series.Mode.RAW);
+        for (int i = 0; i < 1000; i++) {
+            raw.add(i, i == 500 ? 99.0 : (double) (i % 10), Series.GOOD);
+        }
+        Series out = Downsampler.downsample(raw, 0, 1000, 10);
+        assertEquals(Series.Mode.AGGREGATED, out.mode());
+        assertEquals(10, out.size());
+        double max = 0;
+        for (int i = 0; i < out.size(); i++) {
+            max = Math.max(max, out.max(i));
+            assertEquals(0.0, out.min(i));
+        }
+        // The spike is never averaged away from the band.
+        assertEquals(99.0, max);
+        assertEquals(4.5, (double) out.value(1), 1e-9);
+    }
+
+    @Test
+    void sliceWithOnlyBadPointsIsAGap() {
+        Series raw = new Series(Series.Mode.RAW);
+        for (int i = 0; i < 100; i++) {
+            raw.add(i, (double) i, i < 50 ? Series.GOOD : Series.BAD);
+        }
+        Series out = Downsampler.downsample(raw, 0, 100, 2);
+        assertEquals(2, out.size());
+        assertEquals(Series.GOOD, out.quality(0));
+        assertNull(out.value(1));
+        assertEquals(Series.BAD, out.quality(1));
+    }
+
+    @Test
+    void boundingValuesOutsideTheRangeArePassedThrough() {
+        Series raw = new Series(Series.Mode.RAW);
+        raw.add(-5, 7.0, Series.GOOD);
+        for (int i = 0; i < 100; i++) {
+            raw.add(i, 1.0, Series.GOOD);
+        }
+        raw.add(200, 8.0, Series.GOOD);
+        Series out = Downsampler.downsample(raw, 0, 100, 4);
+        assertEquals(-5, out.time(0));
+        assertEquals(200, out.time(out.size() - 1));
+        assertEquals(6, out.size());
+    }
+
+    @Test
+    void textValuesKeepEveryChangeUpToOnePerSlice() {
+        Series raw = new Series(Series.Mode.RAW);
+        String[] states = {"Stopped", "Running"};
+        for (int i = 0; i < 400; i++) {
+            raw.add(i, states[(i / 100) % 2], Series.GOOD);
+        }
+        Series out = Downsampler.downsample(raw, 0, 400, 40);
+        assertEquals(Series.Mode.RAW, out.mode());
+        assertEquals(4, out.size());
+        assertEquals("Stopped", out.value(0));
+        assertEquals("Running", out.value(1));
+        assertEquals(100, out.time(1));
+        assertTrue(out.size() <= 40);
+    }
+}

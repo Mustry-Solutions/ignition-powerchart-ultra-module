@@ -1,0 +1,83 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class PathRulesTest {
+
+    final PathRules plant = new PathRules(List.of("[default]Plant/Line1", "[other]"), List.of("Core"));
+    final PathRules open = new PathRules(List.of(), List.of());
+
+    @Test
+    void tagsUnderARootAreAllowedIgnoringCase() {
+        assertTrue(plant.allowedTag("[default]Plant/Line1/Flow").isPresent());
+        assertTrue(plant.allowedTag("[DEFAULT]plant/line1/sub/Level").isPresent());
+        assertTrue(plant.allowedTag("[other]Anything/Deep").isPresent());
+    }
+
+    @Test
+    void tagsOutsideTheRootsAreRefused() {
+        assertFalse(plant.allowedTag("[default]Plant/Line2/Flow").isPresent());
+        assertFalse(plant.allowedTag("[default]Plant/Line10/Flow").isPresent());
+        assertFalse(plant.allowedTag("[default]Secret").isPresent());
+        assertFalse(plant.allowedTag("[System]Gateway/CPU").isPresent());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Plant/Line1/Flow", "[~]Plant/Line1/Flow", "[.]Flow", "[default]Plant/Line1/../Secret",
+        "[default]Plant/Line1/./Flow", "[default]Plant/Line1/{indirect}", "[default]Plant/Line1/Flow.Value",
+        "[default]Plant/Line1/Flow.documentation", "[default]Plant/Line1//Flow", "[default]Plant/Line1/Flow/",
+        "[default][x]Plant", "", "[]Plant/Line1/Flow"})
+    void refusesRelativeIndirectAndPropertyPaths(String p) {
+        assertFalse(plant.allowedTag(p).isPresent());
+        assertFalse(open.allowedTag(p).isPresent());
+    }
+
+    @Test
+    void browsingAllowsFoldersOnTheWayDownToARoot() {
+        assertTrue(plant.allowsBrowse(PathRules.parse("[default]").orElseThrow()));
+        assertTrue(plant.allowsBrowse(PathRules.parse("[default]Plant").orElseThrow()));
+        assertTrue(plant.allowsBrowse(PathRules.parse("[default]Plant/Line1/Sub").orElseThrow()));
+        assertFalse(plant.allowsBrowse(PathRules.parse("[default]Plant/Line2").orElseThrow()));
+        assertFalse(plant.allowsBrowse(PathRules.parse("[default]Other").orElseThrow()));
+        assertTrue(plant.allowsProvider("Default"));
+        assertFalse(plant.allowsProvider("System"));
+    }
+
+    @Test
+    void noRootsAllowsEveryAbsoluteTag() {
+        assertTrue(open.allowedTag("[default]Anything/At/All").isPresent());
+        assertTrue(open.allowsProvider("x"));
+    }
+
+    @Test
+    void historiansAreCheckedWhenConfigured() {
+        assertTrue(plant.allowsHistorian("core"));
+        assertFalse(plant.allowsHistorian("Timescale"));
+        assertFalse(plant.allowsHistorian(""));
+        assertTrue(open.allowsHistorian(""));
+        assertTrue(open.allowsHistorian("Anything"));
+    }
+
+    @Test
+    void parsedPathKeepsProviderAndParts() {
+        PathRules.TagRef t = PathRules.parse(" [default]A/B C/D ").orElseThrow();
+        assertEquals("default", t.provider());
+        assertEquals(List.of("A", "B C", "D"), t.parts());
+        assertEquals("[default]A/B C/D", t.full());
+        assertEquals("D", t.name());
+    }
+
+    @Test
+    void badRootIsAConfigurationError() {
+        assertThrows(IllegalArgumentException.class, () -> new PathRules(List.of("Plant"), List.of()));
+    }
+}

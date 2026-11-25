@@ -1,0 +1,49 @@
+package com.mustrysolutions.powerchartultra.gateway.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+class ChartConfigurationTest {
+
+    @Test
+    void missingValuesFallBackToDefaults() {
+        ChartConfiguration c = new ChartConfiguration(null, null, null, null, null, null, null, null, null, null, null);
+        assertEquals("pcu_", c.tablePrefix());
+        assertEquals(20, c.maxPens());
+        assertEquals(366, c.maxRangeDays());
+        assertEquals(List.of(), c.saveRoles());
+        assertTrue(!c.savesCharts());
+    }
+
+    @Test
+    void listsAreTrimmedAndDeduplicated() {
+        ChartConfiguration c = new ChartConfiguration("db", "pcu_", "Admin", Arrays.asList(" A ", "A", "", null),
+            List.of(), List.of(), List.of(), 5, 30, "", 5000);
+        assertEquals(List.of("A"), c.saveRoles());
+    }
+
+    @Test
+    void limitsAreClamped() {
+        ChartConfiguration c = new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of(),
+            100_000, -4, "", 1);
+        assertEquals(ChartConfiguration.LIMIT_MAX_PENS, c.maxPens());
+        assertEquals(1, c.maxRangeDays());
+        assertEquals(1000, c.maxExportPoints());
+    }
+
+    @Test
+    void validateRefusesUnsafePrefixAndBadRoots() {
+        assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "x; drop", "", List.of(),
+            List.of(), List.of(), List.of(), 5, 5, "", 5000).validate());
+        assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", "", List.of(),
+            List.of(), List.of(), List.of("Plant/Line1"), 5, 5, "", 5000).validate());
+        new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of("[default]Plant"), 5, 5,
+            "", 5000).validate();
+    }
+}

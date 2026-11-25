@@ -1,0 +1,7 @@
+{
+    "type": "object",
+    "properties": {
+        "chartId": { "type": "string", "description": "Id of the saved chart." },
+        "title": { "type": "string", "description": "Title of the saved chart." }
+    }
+}
