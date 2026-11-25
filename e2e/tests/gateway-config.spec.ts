@@ -14,6 +14,10 @@ test('gateway page: list, create, edit, test, refuse a bad prefix, delete', asyn
     await page.getByTestId('pcu-f-prefix').fill('bad prefix;');
     await page.getByTestId('pcu-f-save').click();
     await expect(page.getByText(/Table prefix must start with a letter/)).toBeVisible();
+    // The default configuration's table: refused, two configurations never share charts.
+    await page.getByTestId('pcu-f-prefix').fill('pcu_');
+    await page.getByTestId('pcu-f-save').click();
+    await expect(page.getByText(/already stores its charts in database 'powerchart' with table prefix 'pcu_'/)).toBeVisible();
     await page.getByTestId('pcu-f-prefix').fill('e2e_');
     await page.getByTestId('pcu-f-roots').fill('[default]PowerChartDemo/Tank');
     await page.getByTestId('pcu-f-max-pens').fill('4');
