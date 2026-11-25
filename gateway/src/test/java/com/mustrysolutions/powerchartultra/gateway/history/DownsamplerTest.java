@@ -78,4 +78,46 @@ class DownsamplerTest {
         assertEquals(100, out.time(1));
         assertTrue(out.size() <= 40);
     }
+
+    @Test
+    void discreteNumbersAreNeverAveraged() {
+        Series raw = new Series(Series.Mode.RAW);
+        for (int i = 0; i < 1000; i++) {
+            raw.add(i, (i / 3) % 2 == 0 ? 0 : 1, Series.GOOD);
+        }
+        Series out = Downsampler.downsample(raw, 0, 1000, 10, true);
+        assertEquals(Series.Mode.RAW, out.mode());
+        for (int i = 0; i < out.size(); i++) {
+            Object v = out.value(i);
+            assertTrue(v.equals(0) || v.equals(1), "state " + v);
+        }
+        assertTrue(out.size() <= 10);
+    }
+
+    @Test
+    void streamingKeepsOnlyTheNearestBoundingValues() {
+        Buckets b = new Buckets(100, 200, 4, false);
+        b.add(10, 1.0, Series.GOOD);
+        b.add(50, 2.0, Series.GOOD);
+        for (int t = 100; t <= 200; t++) {
+            b.add(t, 5.0, Series.GOOD);
+        }
+        b.add(300, 7.0, Series.GOOD);
+        b.add(400, 8.0, Series.GOOD);
+        Series out = b.result();
+        assertEquals(50, out.time(0));
+        assertEquals(300, out.time(out.size() - 1));
+        assertEquals(6, out.size());
+    }
+
+    @Test
+    void negativeValuesKeepTheirBand() {
+        Series raw = new Series(Series.Mode.RAW);
+        for (int i = 0; i < 100; i++) {
+            raw.add(i, -10.0 + (i % 6), Series.GOOD);
+        }
+        Series out = Downsampler.downsample(raw, 0, 100, 5);
+        assertEquals(-10.0, out.min(0));
+        assertEquals(-5.0, out.max(0));
+    }
 }
