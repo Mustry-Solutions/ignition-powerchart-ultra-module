@@ -219,3 +219,17 @@ test('slices without stored values are left out, not drawn as numbers', async ({
     expect(n).toBeGreaterThan(20);
     expect(n).toBeLessThan(300);
 });
+
+test('a sensor fault shows as bad quality in an aggregated month view too', async ({ page }) => {
+    const bad: string[] = [];
+    page.on('websocket', (ws) => ws.on('framereceived', (f) => {
+        const s = String(f.payload).replace(/\s+/g, '');
+        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+    }));
+    // Line 2 had a two-hour fault three days ago (demo data), stored as bad quality.
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
+    await page.getByTestId('pcu-preset-30d').click();
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+    await expect.poll(() => bad.length).toBeGreaterThan(0);
+});
