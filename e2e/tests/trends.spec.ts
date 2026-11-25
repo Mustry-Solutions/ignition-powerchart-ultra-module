@@ -1,0 +1,127 @@
+import { expect, fromText, openChart, openTab, test, toggleTag } from './helpers';
+
+test.describe('trend basics', () => {
+    test('opens with raw history, units in the legend and a 24-hour time axis', async ({ page }) => {
+        await openChart(page);
+        const legend = page.getByTestId('pcu-legend');
+        await expect(legend.getByText('Line 1 outlet flow')).toBeVisible();
+        await expect(legend).toContainText('m³/h');
+        await expect(legend).toContainText('bar');
+        await openTab(page, 'pens');
+        await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\), raw/);
+        expect(await fromText(page)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+    });
+
+    test('tag browser: search, on-chart mark, add and remove', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-search').fill('tank level');
+        const hit = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]');
+        await expect(hit).toBeVisible();
+        await expect(hit).toHaveAttribute('aria-pressed', 'false');
+        await hit.click();
+        await expect(hit).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Buffer tank level');
+        await page.getByTestId('pcu-search').fill('');
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
+        const flow = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+        await expect(flow).toHaveAttribute('aria-pressed', 'true');
+        await flow.click();
+        await expect(page.getByTestId('pcu-legend')).not.toContainText('Line 1 outlet flow');
+    });
+
+    test('box zoom, back, reset; presets and live', async ({ page }) => {
+        await openChart(page);
+        const before = await fromText(page);
+        const plot = await page.getByTestId('pcu-plot').boundingBox();
+        await page.mouse.move(plot!.x + plot!.width * 0.3, plot!.y + plot!.height * 0.5);
+        await page.mouse.down();
+        await page.mouse.move(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.5, { steps: 6 });
+        await page.mouse.up();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        await expect(page.getByTestId('pcu-back')).toBeEnabled();
+        expect(await fromText(page)).not.toBe(before);
+        await page.getByTestId('pcu-back').click();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+        await page.getByTestId('pcu-preset-1h').click();
+        await expect(page.getByTestId('pcu-preset-1h')).toHaveAttribute('aria-pressed', 'true');
+        await page.getByTestId('pcu-live').click();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        await page.getByTestId('pcu-now').click();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+    });
+
+    test('wheel zoom changes the span, span lock keeps it', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-live').click();
+        const plot = await page.getByTestId('pcu-plot').boundingBox();
+        await page.mouse.move(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.5);
+        const before = await fromText(page);
+        await page.mouse.wheel(0, -300);
+        await expect.poll(() => fromText(page)).not.toBe(before);
+        await page.getByTestId('pcu-spanlock').click();
+        const span = await page.locator('.pcu-span').innerText();
+        await page.mouse.wheel(0, -300);
+        await page.waitForTimeout(500);
+        await expect(page.locator('.pcu-span')).toHaveText(span);
+    });
+
+    test('x-trace shows each pen in its unit and stays at its time', async ({ page }) => {
+        await openChart(page);
+        const plot = await page.getByTestId('pcu-plot').boundingBox();
+        await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.4);
+        const boxes = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
+        await expect(boxes).toHaveCount(2);
+        await expect(boxes.filter({ hasText: 'Line 1 outlet flow' })).toContainText('m³/h');
+        await expect(boxes.filter({ hasText: 'discharge pressure' })).toContainText('bar');
+        const time = await page.locator('.pcu-trace--pinned .pcu-trace__label').innerText();
+        expect(time).toMatch(/\d{2}:\d{2}:\d{2}/);
+        // Panning moves the trace with its timestamp.
+        const x0 = (await page.locator('.pcu-trace--pinned .pcu-trace__line').boundingBox())!.x;
+        await page.keyboard.down('Shift');
+        await page.mouse.move(plot!.x + plot!.width * 0.6, plot!.y + plot!.height * 0.6);
+        await page.mouse.down();
+        await page.mouse.move(plot!.x + plot!.width * 0.75, plot!.y + plot!.height * 0.6, { steps: 5 });
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        await expect.poll(async () => (await page.locator('.pcu-trace--pinned .pcu-trace__line').boundingBox())!.x)
+            .toBeGreaterThan(x0 + 50);
+        await expect(page.locator('.pcu-trace--pinned .pcu-trace__label')).toHaveText(time);
+    });
+
+    test('boolean and string pens are step lanes with text; stack splits units', async ({ page }) => {
+        await openChart(page);
+        await toggleTag(page, '[default]PowerChartDemo/Line1/Mode');
+        await toggleTag(page, '[default]PowerChartDemo/Line1/PumpRunning');
+        await expect(page.getByTestId('pcu-legend')).toContainText(/Line 1 operating mode\s*(Auto|Manual|Cleaning)/);
+        await expect(page.getByTestId('pcu-legend')).toContainText(/pump P-101 running\s*(True|False)/);
+        const plot = await page.getByTestId('pcu-plot').boundingBox();
+        await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.3);
+        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'operating mode' }))
+            .toContainText(/Auto|Manual|Cleaning/);
+        await page.getByTestId('pcu-stack').click();
+        await expect(page.getByTestId('pcu-stack')).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    test('a long range is aggregated to the chart width with a band; no data says so', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-preset-30d').click();
+        await openTab(page, 'pens');
+        await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+        // Ten years ago there is nothing.
+        await page.getByTestId('pcu-live').click();
+        const end = page.getByTestId('pcu-end');
+        await end.fill('2016-01-02 00:00:00');
+        await end.press('Enter');
+        await expect(page.getByTestId('pcu-nodata')).toBeVisible();
+    });
+
+    test('mobile width: the panel overlays the chart and closes', async ({ page }) => {
+        await page.setViewportSize({ width: 420, height: 800 });
+        await openChart(page);
+        await expect(page.locator('.pcu-main--narrow')).toBeVisible();
+        await page.getByLabel('Close the side panel').click();
+        await expect(page.locator('.pcu-panel')).toHaveCount(0);
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    });
+});
