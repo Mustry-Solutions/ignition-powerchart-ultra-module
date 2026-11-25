@@ -29,8 +29,10 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await expect(alice.page.locator('.pcu-folder__name').filter({ hasText: 'E2E/Line 1' })).toBeVisible();
 
     // A change shows the Changed mark; Revert takes it back.
-    await alice.page.getByTestId('pcu-preset-8h').click();
+    await alice.page.getByTestId('pcu-preset-30d').click();
     await expect(alice.page.getByTestId('pcu-changed')).toBeVisible();
+    await expect(alice.page).toHaveURL(/#pcu=/);
+    const withState = alice.page.url();
     await alice.page.getByTestId('pcu-revert').click();
     await expect(alice.page.getByTestId('pcu-changed')).toHaveCount(0);
 
@@ -38,6 +40,13 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     const bob = await sessionAs(browser, 'bob');
     await bob.page.goto(`${SESSION}/trends/${id}`);
     await expect(bob.page.getByTestId('pcu-notice')).toContainText('You do not have access to this chart');
+    await expect(bob.page.locator('body')).not.toContainText(title);
+    // A link with the chart state next to the id shows nothing of it either.
+    await bob.page.goto(withState.replace(/^.*\/trends\//, `${SESSION}/trends/`));
+    await expect(bob.page.getByTestId('pcu-notice')).toContainText('You do not have access to this chart');
+    await expect(bob.page).not.toHaveURL(/#pcu=/);
+    // The page's own default chart (8 hours), not the 30 days in the link.
+    await expect(bob.page.locator('.pcu-span')).toHaveText('8 h');
     await expect(bob.page.locator('body')).not.toContainText(title);
 
     // Shared with Engineer: Bob opens it read-only and may save a copy.

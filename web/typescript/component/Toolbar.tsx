@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Actions } from '../chart/actions';
 import { COMPARE_LABEL } from '../chart/compare';
-import { formatDateTime, fromInputValue } from '../chart/format';
+import { formatInput, fromInputValue } from '../chart/format';
 import { CompareOffset, MarkerMode } from '../chart/state';
 import { formatSpan, Preset } from '../chart/timeModel';
 
@@ -103,8 +103,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const p = this.props;
         const a = p.actions;
         const span = p.end - p.start;
-        const startValue = this.state.startText ?? formatDateTime(p.start, p.tz);
-        const endValue = this.state.endText ?? formatDateTime(p.end, p.tz);
+        const startValue = this.state.startText ?? formatInput(p.start, p.tz);
+        const endValue = this.state.endText ?? formatInput(p.end, p.tz);
         return (
             <div className="pcu-toolbar">
                 <div className="pcu-toolbar__row">

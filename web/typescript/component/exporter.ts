@@ -12,11 +12,10 @@ export interface ExportRequest {
     /** Tag pens to read raw: id and path. */
     tags: Array<{ id: string; path: string }>;
     /** Pens in the file, in order; data for tag and calculated pens is filled in here. */
-    pens: Array<{ id: string; name: string; unit: string; source: string; data?: PenData }>;
+    pens: Array<{ id: string; name: string; unit: string; source: string; kind: string; data?: PenData }>;
     /** Evaluates calculated pens once the raw data is in. */
-    calculate(raw: Record<string, PenData>): Record<string, PenData>;
+    calculate(raw: Record<string, PenData>): Record<string, { data?: PenData; error?: { message: string } }>;
     info: ExportInfo;
-    maxPoints: number;
     request<T>(op: string, payload: Record<string, unknown>): Promise<T>;
     progress(text: string): void;
 }
@@ -26,46 +25,54 @@ interface Page {
     v: Array<number | string | null>;
     q?: number[];
     done: boolean;
-    nextStart?: number;
-    nextSkip?: number;
+    prior?: { t: number[]; v: Array<number | string | null>; q?: number[] };
 }
 
 export class ExportTooLarge extends Error {}
 
-const PAGE = 20_000;
+/** Most pages read for one pen: far beyond any export budget, so a loop that never ends stops. */
+const MAX_PAGES = 100_000;
 
-async function readAll(r: ExportRequest, path: string, name: string, budget: { left: number }): Promise<PenData> {
+/**
+ * Every stored point of one pen in the range, page by page; the gateway keeps the cursor
+ * and the point budget. The value held from before the range comes first, flagged
+ * so it feeds calculated pens without becoming a row of the file.
+ */
+async function readAll(r: ExportRequest, token: string, pen: number, name: string): Promise<{ data: PenData; prior: boolean }> {
     const out: PenData = { mode: 'raw', t: [], v: [] };
     const q: number[] = [];
     let anyQ = false;
-    let start = r.info.start;
-    let skip = 0;
-    for (let guard = 0; guard < 100_000; guard++) {
-        const page = await r.request<Page>('export', { path, start, end: r.info.end, skip, limit: PAGE });
-        const s = readSeries({ ...page, mode: 'raw' });
-        if (s.error || !s.data) {
-            throw new Error(`${name}: ${s.error?.message ?? 'no data'}`);
-        }
-        budget.left -= s.data.t.length;
-        if (budget.left < 0) {
-            throw new ExportTooLarge(`More than ${r.maxPoints.toLocaleString('en')} points: choose a shorter range or fewer pens.`);
-        }
-        for (let i = 0; i < s.data.t.length; i++) {
-            out.t.push(s.data.t[i]);
-            out.v.push(s.data.v[i]);
-            const qi = s.data.q ? s.data.q[i] : 0;
+    let prior = false;
+    const push = (d: PenData) => {
+        for (let i = 0; i < d.t.length; i++) {
+            out.t.push(d.t[i]);
+            out.v.push(d.v[i]);
+            const qi = d.q ? d.q[i] : 0;
             anyQ = anyQ || qi !== 0;
             q.push(qi);
         }
-        r.progress(`Exporting ${name}: ${out.t.length.toLocaleString('en')} points`);
-        if (page.done || page.nextStart === undefined) {
-            break;
+    };
+    for (let n = 0; ; n++) {
+        if (n >= MAX_PAGES) throw new Error(`${name}: the export did not finish.`);
+        const page = await r.request<Page>('export.page', { token, pen });
+        if (page.prior) {
+            const p = readSeries({ ...page.prior, mode: 'raw' });
+            if (p.data && p.data.t.length) {
+                push(p.data);
+                prior = true;
+            }
         }
-        start = page.nextStart;
-        skip = page.nextSkip ?? 0;
+        const s = readSeries({ t: page.t, v: page.v, q: page.q, mode: 'raw' });
+        if (s.error || !s.data) {
+            throw new Error(`${name}: ${s.error?.message ?? 'the gateway sent no points'}`);
+        }
+        push(s.data);
+        r.progress(`Exporting ${name}: ${(out.t.length - (prior ? 1 : 0)).toLocaleString('en')} points`);
+        if (page.done === true) break;
+        if (typeof page.done !== 'boolean') throw new Error(`${name}: the gateway sent an incomplete page.`);
     }
     if (anyQ) out.q = q;
-    return out;
+    return { data: out, prior };
 }
 
 async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> {
@@ -80,17 +87,43 @@ async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> 
     }
 }
 
+/** The gateway's "too many points" refusal, as its own kind so the chart can say what to do. */
+function tooLarge(e: unknown): unknown {
+    const text = e instanceof Error ? e.message : String(e);
+    return /^More than \d+ points/.test(text) ? new ExportTooLarge(text) : e;
+}
+
 export async function runExport(r: ExportRequest): Promise<string> {
-    const budget = { left: r.maxPoints };
     const raw: Record<string, PenData> = {};
-    for (const t of r.tags) {
-        const pen = r.pens.find((p) => p.id === t.id);
-        raw[t.id] = await readAll(r, t.path, pen?.name ?? t.path, budget);
+    if (r.tags.length) {
+        let start: { token: string };
+        try {
+            start = await r.request<{ token: string }>('export.start', {
+                paths: r.tags.map((t) => t.path), start: r.info.start, end: r.info.end
+            });
+        } catch (e) {
+            throw tooLarge(e);
+        }
+        for (let i = 0; i < r.tags.length; i++) {
+            const t = r.tags[i];
+            const pen = r.pens.find((p) => p.id === t.id);
+            try {
+                raw[t.id] = (await readAll(r, start.token, i, pen?.name ?? t.path)).data;
+            } catch (e) {
+                throw tooLarge(e);
+            }
+        }
     }
     const calc = r.calculate(raw);
-    const pens: ExportPen[] = r.pens.map((p) => ({
-        name: p.name, unit: p.unit, source: p.source, data: raw[p.id] ?? calc[p.id] ?? p.data ?? { mode: 'raw', t: [], v: [] }
-    }));
+    const pens: ExportPen[] = r.pens.map((p) => {
+        if (p.kind === 'calc') {
+            const c = calc[p.id];
+            if (!c?.data) throw new Error(`${p.name} cannot be exported: ${c?.error?.message ?? 'it could not be calculated'}`);
+            return { name: p.name, unit: p.unit, source: p.source, data: c.data };
+        }
+        if (p.kind === 'tag' && !raw[p.id]) throw new Error(`${p.name}: no points were read.`);
+        return { name: p.name, unit: p.unit, source: p.source, data: raw[p.id] ?? p.data ?? { mode: 'raw', t: [], v: [] } };
+    });
     r.progress('Writing the file…');
     const table = buildTable(pens, r.info.start, r.info.end);
     const name = fileName(r.info.title, r.info.start, r.info.timeZone, r.kind);

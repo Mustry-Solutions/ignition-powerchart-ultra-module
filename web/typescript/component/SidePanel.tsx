@@ -157,7 +157,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private onQuery(query: string) {
-        this.setState({ query });
+        // Results of an earlier query never land after the text changed.
+        this.searchSeq++;
+        this.setState({ query, results: null, searchError: null });
         window.clearTimeout(this.searchTimer);
         if (query.trim().length < 2) {
             this.setState({ results: null, searching: false, searchError: null });
