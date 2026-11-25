@@ -116,3 +116,64 @@ A change applies without a gateway restart.
   `main` through pull requests.
 - Agent instructions live in this file only; never add `CLAUDE.md`.
 - Never use em dashes or en dashes in prose.
+
+## Build, test and dev loop
+
+```bash
+./gradlew build          # .modl + Java unit tests (H2, SQLite) + Jest (web/)
+cd web && npm test && npx tsc --noEmit
+ops/setup.sh             # fresh stack, unattended: gateway :9188, PostgreSQL :5437, demo data
+ops/deploy.sh            # rebuild, restart the gateway (also re-reads sample/project)
+ops/e2e.sh [--fresh|--no-deploy] [playwright args]   # Playwright suite (e2e/)
+```
+
+JDK 17: `ops/lib.sh` uses `JAVA_HOME`, the macOS Temurin install or
+`~/.local/jdks/jdk-17*`. Demo users `alice`, `bob`, `carol` (password
+`Trend-Demo-2026`), gateway admin `admin` / `password`. Sample project files are
+read at gateway start; regenerate views with `python3 sample/tools/gen_views.py`.
+Never call a change done on a green build alone: deploy it and look at it in a
+Perspective session.
+
+## Architecture
+
+- `common`: module constants and the component descriptor
+  (`PowerChartUltraModule`, component id `mustrysolutions.powerchartultra.chart`,
+  also in `web/typescript/component/PowerChartUltra.tsx`), props schema
+  `common/src/main/resources/powerchartultra.props.json`.
+- `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
+  at once) and DBTableSchema setup; `charts/` the saved-chart store, service and
+  permissions (pure, unit tested); `history/` path rules, history queries through
+  `TagHistoryManager`, downsampling, live feed; `tags/` browse and tag info;
+  `alarms/` journal overlay; `perspective/PowerChartDelegate` the component's
+  gateway end; `web/ConfigRoutes` and `resources/mounted/configurations-page.js`
+  the gateway page.
+- `web/typescript/chart/`: pure logic (state, URL state, time model, aggregation
+  sizing, series and live appends, bound pens, calculated pens, formats, time
+  axis, axes, trace layout, lanes, export, zip, ECharts option), all Jest tested.
+  `web/typescript/component/`: the React class component and its parts.
+
+Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
+answers with `response` `{rid, ok, data|error}`, streams history per pen as
+`series` events and live values as `live` events. Every request is checked on
+the gateway: the user comes from the session, the configuration from the
+component's props (read on the session queue), every tag path against the
+configuration's roots and historians.
+
+## Ignition 8.3 facts learned here
+
+- Read a component's property tree only on the session's execution queue
+  (`session.queue().runOrSubmit`). From other threads the read fails.
+- `system.tag.storeTagHistory` does not reach the 8.3 Core historian; use
+  `system.historian.storeDataPoints(paths, values, dates, qualityCodes)` with
+  integer quality codes.
+- A Core historian seeded as a file needs a store-and-forward engine of the same
+  name (`ignition/store-and-forward-engine/<name>`).
+- The Core historian returns no bounding value before a raw range; the gateway
+  looks up the last earlier value itself (`HistoryService.withPrior`).
+- Stopping a raw history read from the writer makes the platform log an error;
+  ask the Count aggregate first.
+- Perspective's login action needs an identity provider on the project
+  (`ignition/global-props`); the Perspective `idp` property `"default"` did not
+  match, `null` (use the project's) did.
+- Perspective 8.3 runs React 18; the component is a React 16-style class
+  component, which works unchanged.
