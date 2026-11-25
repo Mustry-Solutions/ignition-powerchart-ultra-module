@@ -112,7 +112,9 @@ public final class Series {
             return b.toString();
         }
         if (val instanceof java.math.BigDecimal d) {
-            return d.toPlainString();
+            // Only when a double would lose digits; an ordinary decimal stays a number.
+            double x = d.doubleValue();
+            return Double.isFinite(x) && java.math.BigDecimal.valueOf(x).compareTo(d) == 0 ? null : d.toPlainString();
         }
         return null;
     }

@@ -130,6 +130,13 @@ class DownsamplerTest {
         var json = s.toJson();
         assertEquals("9007199254740993", json.getAsJsonObject("exact").get("0").getAsString());
         assertNull(json.getAsJsonObject("exact").get("1"));
+        // An ordinary decimal stays a number; one a double cannot hold goes as text too.
+        Series d = new Series(Series.Mode.RAW);
+        d.add(1, new java.math.BigDecimal("-1.5"), Series.GOOD);
+        d.add(2, new java.math.BigDecimal("0.12345678901234567890"), Series.GOOD);
+        var dj = d.toJson();
+        assertNull(dj.getAsJsonObject("exact").get("0"));
+        assertEquals("0.12345678901234567890", dj.getAsJsonObject("exact").get("1").getAsString());
     }
 
     @Test

@@ -49,6 +49,7 @@ public final class LiveFeed {
     private final Map<String, Series> pending = new LinkedHashMap<>();
     private final List<String> refused = new ArrayList<>();
     private ScheduledFuture<?> flusher;
+    private long flushEvery;
     private long generation = Long.MIN_VALUE;
     private boolean stopped;
 
@@ -110,10 +111,13 @@ public final class LiveFeed {
                 return null;
             });
         }
+        long every = Math.max(200, Math.min(5000, intervalMs));
         if (subs.isEmpty()) {
             stopFlusher();
-        } else if (flusher == null) {
-            long every = Math.max(200, Math.min(5000, intervalMs));
+        } else if (flusher == null || every != flushEvery) {
+            // A new span changes how often values go out (a short span updates faster).
+            stopFlusher();
+            flushEvery = every;
             flusher = scheduler.scheduleWithFixedDelay(this::flush, every, every, TimeUnit.MILLISECONDS);
         }
         return true;
