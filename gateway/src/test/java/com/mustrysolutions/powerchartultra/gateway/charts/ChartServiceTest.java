@@ -218,5 +218,9 @@ class ChartServiceTest {
         // Once the first is gone (renamed or deleted), the table passes on.
         b.claim("lab", n -> false);
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> a.claim("plant", n -> n.equals("lab"))).code());
+        // A configuration's store claims on first use (after a database outage at start, say):
+        // while "lab" exists, "plant" cannot use the table at all.
+        ChartStore late = new ChartStore("pcu_", db::open, db, "plant", n -> n.equals("lab"));
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> late.listLive()).code());
     }
 }

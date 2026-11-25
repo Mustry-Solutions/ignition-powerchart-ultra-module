@@ -143,13 +143,14 @@ public final class Configurations {
             return new Active(name, c, null, null);
         }
         String db = c.databaseConnection();
+        // The table is claimed for this configuration whenever its schema is checked; another
+        // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
-            () -> context.getDatasourceManager().getConnection(db), new SchemaSetup());
+            () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name,
+            n -> !n.equalsIgnoreCase(name) && enabledNames.contains(n.toLowerCase(Locale.ROOT)));
         String problem = null;
         try {
             store.ensureSchema();
-            java.util.Set<String> others = enabledNames;
-            store.claim(name, n -> !n.equalsIgnoreCase(name) && others.contains(n.toLowerCase(Locale.ROOT)));
         } catch (ChartException e) {
             log.warnf("Configuration '%s': %s", name, e.getMessage());
             return new Active(name, c, null, e.getMessage());

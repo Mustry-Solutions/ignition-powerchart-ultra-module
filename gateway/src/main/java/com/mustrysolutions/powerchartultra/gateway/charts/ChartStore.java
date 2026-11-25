@@ -42,9 +42,22 @@ public final class ChartStore {
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
     private final String ownerTable;
+    private final String owner;
+    private final java.util.function.Predicate<String> otherExists;
     private volatile boolean schemaReady;
 
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
+        this(tablePrefix, connections, installer, null, n -> false);
+    }
+
+    /**
+     * A store for a configuration: before first use its table is claimed for {@code owner}
+     * (see {@link #claim}), so it is never used while another configuration owns it.
+     */
+    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
+            java.util.function.Predicate<String> otherExists) {
+        this.owner = owner;
+        this.otherExists = otherExists;
         this.table = StoreSchema.chartTable(tablePrefix);
         this.ownerTable = StoreSchema.ownerTable(tablePrefix);
         this.connections = connections;
@@ -61,6 +74,11 @@ public final class ChartStore {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
             installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+            if (owner != null) {
+                // Ready only once the table is this configuration's: a store first used after
+                // a database outage claims it then, not never.
+                claim(c, owner, otherExists);
+            }
             schemaReady = true;
         }
     }
@@ -80,44 +98,55 @@ public final class ChartStore {
      */
     public void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
         try (Connection c = open()) {
-            for (int attempt = 0; attempt < 2; attempt++) {
-                String owner = null;
-                try (PreparedStatement ps = c.prepareStatement("SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
-                     ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        owner = rs.getString(1);
-                    }
-                }
-                if (owner != null && owner.equalsIgnoreCase(configName)) {
-                    return;
-                }
-                if (owner != null && otherExists.test(owner)) {
-                    throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
-                        + "configuration '" + owner + "', which reaches the same database. Give this configuration its "
-                        + "own table prefix.");
-                }
-                try {
-                    if (owner == null) {
-                        try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + ownerTable
-                                + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
-                            ps.setString(1, configName);
-                            ps.setLong(2, System.currentTimeMillis());
-                            ps.executeUpdate();
-                        }
-                    } else {
-                        try (PreparedStatement ps = c.prepareStatement("UPDATE " + ownerTable
-                                + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
-                            ps.setString(1, configName);
-                            ps.setLong(2, System.currentTimeMillis());
-                            ps.setString(3, owner);
-                            ps.executeUpdate();
-                        }
-                    }
-                } catch (java.sql.SQLException e) {
-                    // Another configuration claimed it at the same moment: read again.
-                    continue;
+            claim(c, configName, otherExists);
+        }
+    }
+
+    private void claim(Connection c, String configName, java.util.function.Predicate<String> otherExists) throws Exception {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String current = null;
+            try (PreparedStatement ps = c.prepareStatement("SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    current = rs.getString(1);
                 }
             }
+            if (current != null && current.equalsIgnoreCase(configName)) {
+                return;
+            }
+            if (current != null && otherExists.test(current)) {
+                throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
+                    + "configuration '" + current + "', which reaches the same database. Give this configuration its "
+                    + "own table prefix.");
+            }
+            try {
+                if (current == null) {
+                    try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + ownerTable
+                            + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
+                        ps.setString(1, configName);
+                        ps.setLong(2, System.currentTimeMillis());
+                        ps.executeUpdate();
+                    }
+                } else {
+                    try (PreparedStatement ps = c.prepareStatement("UPDATE " + ownerTable
+                            + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
+                        ps.setString(1, configName);
+                        ps.setLong(2, System.currentTimeMillis());
+                        ps.setString(3, current);
+                        if (ps.executeUpdate() == 0) {
+                            continue; // changed meanwhile: read again
+                        }
+                    }
+                }
+            } catch (java.sql.SQLException e) {
+                // Another configuration claimed it at the same moment: read again.
+                if (attempt == 1) {
+                    throw new ChartException(ChartException.Code.STORAGE,
+                        "The chart table's owner could not be recorded: " + e.getMessage());
+                }
+                continue;
+            }
+            return;
         }
     }
 
