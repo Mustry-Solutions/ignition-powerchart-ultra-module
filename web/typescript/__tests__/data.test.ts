@@ -108,6 +108,11 @@ describe('aggregation sizing', () => {
         const r = withLiveTail(agg, current, 1000);
         expect(r.t).toEqual([0, 990]);
         expect(r.q![1]).toBe(2);
+        // A recovery after it stays too, so the fault ends where it ended.
+        const rec: PenData = { mode: 'raw', t: [980, 990, 995], v: [90, 0, 70], q: [0, 2, 0] };
+        const r2 = withLiveTail(agg, rec, 1000);
+        expect(r2.t).toEqual([0, 990, 995]);
+        expect(r2.q!.slice(1)).toEqual([2, 0]);
     });
 
     test('exact digits follow their live points', () => {

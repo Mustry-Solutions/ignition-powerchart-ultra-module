@@ -299,8 +299,13 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         min: current.min ? [] : undefined, max: current.max ? [] : undefined
     };
     const openAt = current.open ? current.t.length - 1 : -1;
+    // Once a bad or uncertain reading is kept, everything after it is kept too: its
+    // recovery must not be dropped, or the fault would seem to last until the next change.
+    let keepAll = false;
     for (let i = from; i < current.t.length; i++) {
-        if (current.t[i] <= goodFrom && !(current.q && current.q[i] !== GOOD)) continue;
+        const notGood = !!current.q && current.q[i] !== GOOD;
+        if (notGood) keepAll = true;
+        if (!keepAll && current.t[i] <= goodFrom) continue;
         let v = current.v[i];
         let lo = current.min?.[i] ?? null;
         let hi = current.max?.[i] ?? null;
