@@ -964,8 +964,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * Writes props.output. With `force` (an export about to check its bound pens) it goes
      * out at once, with `end` as the end, even if a live chart moved only a little.
      */
+    private outputHold = false;
+
     private writeOutput(force: boolean, end?: number) {
-        if (!this.mounted) return;
+        if (!this.mounted || (this.outputHold && !force)) return;
         const { chart, saved } = this.state;
         const out = {
             start: chart.start,
@@ -1409,6 +1411,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- export -----
 
+    /** Pens an export needs: the visible ones and everything visible calculated pens use. */
+    private exportedPens(chart: ChartState): Set<string> {
+        const out = new Set<string>();
+        const visit = (p: PenState, depth: number) => {
+            if (depth > 20 || out.has(p.id)) return;
+            out.add(p.id);
+            if (p.kind === 'calc' && p.expr) {
+                try {
+                    for (const ref of references(parse(p.expr))) {
+                        const t = chart.pens.find((x) => x.id === ref || this.penName(x).toLowerCase() === ref.toLowerCase());
+                        if (t) visit(t, depth + 1);
+                    }
+                } catch {
+                    // An invalid expression needs nothing.
+                }
+            }
+        };
+        chart.pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
+        return out;
+    }
+
     private onExport = async (kind: 'csv' | 'xlsx') => {
         const chart = this.state.chart;
         const now = Date.now();
@@ -1423,11 +1446,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ exporting: 'Exporting…' });
         // Bindings on output learn the exact range of this export now, not only when a live
         // chart has moved a twentieth of its span.
-        if (chart.pens.some((p) => p.kind === 'bound')) this.writeOutput(true, end);
+        if (chart.pens.some((p) => p.kind === 'bound')) {
+            this.writeOutput(true, end);
+            // Until the export has its rows, the binding is not sent elsewhere by live ticks.
+            this.outputHold = true;
+        }
         try {
             // A bound pen that follows the range may not have its rows for this range yet:
             // wait a little for the binding, then refuse rather than export old rows.
-            const behind = () => chart.pens.filter((p) => p.kind === 'bound' && (p.visible || chart.pens.some((c) => c.kind === 'calc' && c.visible)))
+            const used = this.exportedPens(chart);
+            const behind = () => chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id))
                 .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
                 .filter((x) => x.def && !boundCovers(x.def, start, end));
             for (let waited = 0; behind().length && waited < 10_000; waited += 250) {
@@ -1440,6 +1468,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 throw new Error(`${late.map((x) => this.penName(x.p)).join(', ')}: the binding has not delivered rows `
                     + 'for this range yet. Try again in a moment.');
             }
+            this.outputHold = false;
+            this.scheduleOutput();
             const data = this.penData();
             const msg = await runExport({
                 kind,
@@ -1464,6 +1494,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.toast(`Exported ${msg}`);
             }
         } catch (e) {
+            if (this.outputHold) {
+                this.outputHold = false;
+                this.scheduleOutput();
+            }
             if (this.mounted) {
                 this.setState({ exporting: null, notice: { kind: 'error', text: e instanceof ExportTooLarge
                     ? `Export too large. ${e.message}` : `Export failed: ${errorText(e)}` } });

@@ -38,9 +38,13 @@ activation, no fee per gateway.
   pen shows its value in its own unit and number format; boxes never overlap
   and stay at their timestamp while you pan. Hover shows the same readout.
 - **Boolean, string and state pens** as step lanes with the state's text.
-- **Data quality**: bad-quality periods are gaps with a red band, uncertain
-  values are marked in the readout, data point markers appear when points are
-  sparse (or always, or never).
+- **Data quality**: bad-quality periods are gaps with a red band, also when a
+  long range is aggregated (a slice of only bad samples is a gap, a partly bad
+  one is uncertain); uncertain values are marked in the readout and the legend.
+  A time with nothing stored is drawn as a line between its neighbours, as the
+  historian stores values on change: an outage shows as a gap only when bad
+  quality was stored for it. Data point markers appear when points are sparse
+  (or always, or never).
 - **Saved charts** with folders: save, save a copy, rename, share or make
   private, revert, delete with confirmation, and a "Changed" mark.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
@@ -88,7 +92,7 @@ Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
 | Setting | Meaning |
 |---|---|
 | Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
-| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. |
+| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to, and one that is disabled or renamed hands them on to the next configuration that uses them. |
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
