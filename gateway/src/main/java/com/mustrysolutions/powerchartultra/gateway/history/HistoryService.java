@@ -319,7 +319,10 @@ public final class HistoryService {
         // The last slice starts about one slice width before the end (half a width of margin
         // for the historian's rounding of slice times).
         long width = Math.max(1, (end - start) / Math.max(1, buckets));
-        run(params, new WideWriter(out, end - width - width / 2));
+        // Only a slice still filling (one that reaches now) has part of it in the future; a
+        // past range's last slice is judged like any other.
+        boolean open = end > System.currentTimeMillis() - width;
+        run(params, new WideWriter(out, open ? end - width - width / 2 : Long.MAX_VALUE));
         return out;
     }
 
