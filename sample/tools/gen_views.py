@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Writes the sample project's Perspective views and page configuration (sample/project).
+Run after changing it: python3 sample/tools/gen_views.py"""
+import json
+import os
+
+ROOT = os.path.join(os.path.dirname(__file__), '..', 'project', 'com.inductiveautomation.perspective')
+RESOURCE = {"scope": "G", "version": 1, "restricted": False, "overridable": True, "files": ["view.json"],
+            "attributes": {}}
+
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(obj, f, indent=2, ensure_ascii=False)
+        f.write('\n')
+
+
+def label(name, text=None, binding=None, style=None):
+    c = {"type": "ia.display.label", "version": 0, "meta": {"name": name},
+         "props": {"style": style or {"fontSize": "13px"}}, "position": {"shrink": 0}}
+    if text is not None:
+        c["props"]["text"] = text
+    if binding:
+        c["propConfig"] = {"props.text": {"binding": binding}}
+    return c
+
+
+def button(name, text, script, visible_expr):
+    return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
+            "props": {"text": text, "style": {"fontSize": "13px"}},
+            "position": {"shrink": 0, "basis": "90px"},
+            "propConfig": {"position.display": {"binding": {"type": "expr", "config": {"expression": visible_expr}}}},
+            "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G",
+                                                            "config": {"script": "\t" + script}}}}}
+
+
+def link(name, text, url):
+    return {"type": "ia.navigation.link", "version": 0, "meta": {"name": name},
+            "props": {"text": text, "url": url, "style": {"fontSize": "13px", "marginLeft": "12px"}},
+            "position": {"shrink": 0}}
+
+
+def header(title):
+    user_expr = ("if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}"
+                 " + ' (' + stringFormat('%s', {session.props.auth.user.roles}) + ')', 'Not signed in')")
+    return {"type": "ia.container.flex", "version": 0, "meta": {"name": "header"},
+            "position": {"shrink": 0, "basis": "44px"},
+            "props": {"direction": "row", "alignItems": "center",
+                      "style": {"padding": "0 12px", "borderBottom": "1px solid #e0dfd9", "gap": "10px",
+                                "backgroundColor": "#ffffff"}},
+            "children": [
+                label("title", title, style={"fontSize": "16px", "fontWeight": "600"}),
+                link("trends", "Trends", "/trends"),
+                link("overview", "Overview", "/overview"),
+                link("restricted", "Restricted", "/restricted"),
+                {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
+                 "props": {}},
+                label("user", binding={"type": "expr", "config": {"expression": user_expr}},
+                      style={"fontSize": "12px", "color": "#52514e"}),
+                button("signIn", "Sign in", "system.perspective.login()", "!{session.props.auth.authenticated}"),
+                button("signOut", "Sign out", "system.perspective.logout()", "{session.props.auth.authenticated}"),
+            ]}
+
+
+def chart(props, bound=False, chart_id=True):
+    c = {"type": "mustrysolutions.powerchartultra.chart", "version": 0, "meta": {"name": "PowerChartUltra"},
+         "position": {"grow": 1, "basis": "400px"}, "props": props, "propConfig": {}}
+    if chart_id:
+        c["propConfig"]["props.chartId"] = {"binding": {"type": "property", "config": {"path": "view.params.chartId"}}}
+    if bound:
+        # Bound pens and annotations from PostgreSQL, re-read when the visible range moves
+        # (the component writes it to props.output). See pcudemo.labPens and the README.
+        c["propConfig"]["props.boundPens"] = {"binding": {
+            "type": "property", "config": {"path": "this.props.output"},
+            "transforms": [{"type": "script", "code": "\treturn pcudemo.labPens(value)"}]}}
+        c["propConfig"]["props.annotations"] = {"binding": {
+            "type": "property", "config": {"path": "this.props.output"},
+            "transforms": [{"type": "script", "code": "\treturn pcudemo.batchNotes(value)"}]}}
+    return c
+
+
+def view(title, chart_component, params=None):
+    return {"custom": {}, "params": params or {},
+            "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header(title), chart_component]}}
+
+
+views = {
+    "Trends": view("PowerChart Ultra", chart({
+        "configuration": "default",
+        "chartUrl": "/trends/{chartId}",
+        "newChartUrl": "/trends",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
+                             {"path": "[default]PowerChartDemo/Line1/Pressure"}],
+                    "span": "8h", "live": True, "stacked": False},
+        "boundPens": [], "annotations": [],
+    }, bound=True), {"chartId": ""}),
+    "Restricted": view("PowerChart Ultra: restricted configuration", chart({
+        "configuration": "restricted",
+        "chartUrl": "",
+        "newChartUrl": "",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "1h", "live": True,
+                    "stacked": False},
+    }, chart_id=False)),
+    "Overview": view("PowerChart Ultra: fixed overview trend", chart({
+        "configuration": "default",
+        "chartUrl": "",
+        "newChartUrl": "",
+        "urlState": False,
+        "readOnly": True,
+        "panel": {"open": False, "width": 320},
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Tank/Level"},
+                             {"path": "[default]PowerChartDemo/Line1/Temperature"},
+                             {"path": "[default]PowerChartDemo/Line1/PumpRunning"},
+                             {"path": "[default]PowerChartDemo/Line1/Mode"}],
+                    "span": "1d", "live": True, "stacked": True},
+    }, chart_id=False)),
+}
+
+for name, v in views.items():
+    write(os.path.join(ROOT, 'views', name, 'view.json'), v)
+    write(os.path.join(ROOT, 'views', name, 'resource.json'), RESOURCE)
+
+pages = {"pages": {
+    "/": {"title": "Trends", "viewPath": "Trends"},
+    "/trends": {"title": "Trends", "viewPath": "Trends"},
+    "/trends/:chartId": {"title": "Trend", "viewPath": "Trends"},
+    "/restricted": {"title": "Restricted", "viewPath": "Restricted"},
+    "/overview": {"title": "Overview", "viewPath": "Overview"},
+}, "sharedDocks": {}}
+write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
+write(os.path.join(ROOT, 'page-config', 'resource.json'),
+      {"scope": "G", "version": 1, "restricted": False, "overridable": True, "files": ["config.json"], "attributes": {}})
+print('views written')
