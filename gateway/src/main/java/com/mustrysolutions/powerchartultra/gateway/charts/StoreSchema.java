@@ -37,7 +37,22 @@ public final class StoreSchema {
         new Column("revision", DataType.Int8),
         new Column("deleted_at", DataType.Int8));
 
+    /**
+     * Which configuration a chart table belongs to: one row (slot 1). Two configurations
+     * that reach the same table (through two connection names, say) would otherwise share
+     * charts under different admin and save roles.
+     */
+    public static final List<Column> OWNER_COLUMNS = List.of(
+        new Column("owner_slot", DataType.Int8, true),
+        new Column("config_name", DataType.String),
+        new Column("claimed_at", DataType.Int8));
+
     private StoreSchema() {
+    }
+
+    /** Name of the owner table for a (validated) prefix. */
+    public static String ownerTable(String prefix) {
+        return TablePrefix.require(prefix) + "owner";
     }
 
     /** Name of the chart table for a (validated) prefix. */
