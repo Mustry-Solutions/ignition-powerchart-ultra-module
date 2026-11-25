@@ -1,0 +1,53 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * The Perspective session user a request comes from, as the gateway sees it. Never
+ * built from anything the browser sends.
+ *
+ * @param source the identity provider (user source) of the session, empty when anonymous
+ * @param userName the user name, empty when anonymous
+ * @param displayName a name to show other users
+ * @param roles the user's roles
+ * @param authenticated whether the session is signed in
+ */
+public record ChartUser(String source, String userName, String displayName, Set<String> roles,
+        boolean authenticated) {
+
+    public static final ChartUser ANONYMOUS = new ChartUser("", "", "", Set.of(), false);
+
+    public ChartUser {
+        source = source == null ? "" : source;
+        userName = userName == null ? "" : userName;
+        displayName = displayName == null || displayName.isBlank() ? userName : displayName;
+        roles = roles == null ? Set.of() : Set.copyOf(roles);
+        authenticated = authenticated && !userName.isEmpty();
+    }
+
+    public static ChartUser of(String source, String userName, List<String> roles) {
+        return new ChartUser(source, userName, userName, roles == null ? Set.of() : new TreeSet<>(roles), true);
+    }
+
+    /** Whether the user has the role, ignoring case as Ignition's role checks do. */
+    public boolean hasRole(String role) {
+        if (role == null || role.isBlank()) {
+            return false;
+        }
+        String wanted = role.trim().toLowerCase(Locale.ROOT);
+        return roles.stream().anyMatch(r -> r.toLowerCase(Locale.ROOT).equals(wanted));
+    }
+
+    public boolean hasAnyRole(List<String> wanted) {
+        return wanted.stream().anyMatch(this::hasRole);
+    }
+
+    /** Whether this user owns a chart stored with the given owner. */
+    public boolean owns(String ownerSource, String ownerUser) {
+        return authenticated && Objects.equals(source, ownerSource) && userName.equals(ownerUser);
+    }
+}

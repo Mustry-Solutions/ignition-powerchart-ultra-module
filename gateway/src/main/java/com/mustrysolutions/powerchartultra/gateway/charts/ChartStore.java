@@ -1,0 +1,197 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+import com.inductiveautomation.ignition.common.gson.JsonArray;
+import com.inductiveautomation.ignition.common.gson.JsonElement;
+import com.inductiveautomation.ignition.common.gson.JsonParser;
+
+/**
+ * Saved charts in one configuration's database, through plain JDBC with bound parameters.
+ * The only text in the SQL that does not come from this class is the table name, made of
+ * a {@link TablePrefix validated prefix}. Tables are created or extended on first use.
+ */
+public final class ChartStore {
+
+    /** Opens a JDBC connection to the configuration's database. */
+    @FunctionalInterface
+    public interface ConnectionSource {
+        Connection open() throws SQLException;
+    }
+
+    /** Creates a table or adds its missing columns (Ignition's DBTableSchema on a gateway). */
+    @FunctionalInterface
+    public interface SchemaInstaller {
+        void ensure(Connection c, String table, List<StoreSchema.Column> columns, boolean upperCase)
+            throws Exception;
+    }
+
+    private static final String SUMMARY_COLUMNS = "chart_id, owner_source, owner_user, owner_name, title, folder, "
+        + "visibility, share_roles, created_at, updated_at, updated_by, revision, deleted_at";
+
+    /** Rows from before a column existed hold NULL there: such a row is not deleted. */
+    private static final String NOT_DELETED = "(deleted_at = 0 OR deleted_at IS NULL)";
+
+    private final String table;
+    private final ConnectionSource connections;
+    private final SchemaInstaller installer;
+    private volatile boolean schemaReady;
+
+    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
+        this.table = StoreSchema.chartTable(tablePrefix);
+        this.connections = connections;
+        this.installer = installer;
+    }
+
+    public String table() {
+        return table;
+    }
+
+    /** Creates or extends the table now; also runs before the first query. */
+    public synchronized void ensureSchema() throws Exception {
+        try (Connection c = connections.open()) {
+            installer.ensure(c, table, StoreSchema.CHART_COLUMNS, c.getMetaData().storesUpperCaseIdentifiers());
+            schemaReady = true;
+        }
+    }
+
+    private Connection open() throws Exception {
+        if (!schemaReady) {
+            ensureSchema();
+        }
+        return connections.open();
+    }
+
+    public void insert(ChartRecord r) throws Exception {
+        String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
+            + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
+            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, r.id());
+            ps.setString(2, r.ownerSource());
+            ps.setString(3, r.ownerUser());
+            ps.setString(4, r.ownerName());
+            ps.setString(5, r.title());
+            ps.setString(6, r.folder());
+            ps.setString(7, r.visibility().key());
+            ps.setString(8, rolesJson(r.shareRoles()));
+            ps.setString(9, r.state());
+            ps.setLong(10, r.createdAt());
+            ps.setLong(11, r.updatedAt());
+            ps.setString(12, r.updatedBy());
+            ps.setLong(13, r.revision());
+            ps.setLong(14, r.deletedAt());
+            ps.executeUpdate();
+        }
+    }
+
+    /** The chart with its state, deleted or not. */
+    public Optional<ChartRecord> find(String id) throws Exception {
+        String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? Optional.of(read(rs, true)) : Optional.empty();
+            }
+        }
+    }
+
+    /** Every chart that is not deleted, without its state. Permissions filter the list. */
+    public List<ChartRecord> listLive() throws Exception {
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + NOT_DELETED;
+        List<ChartRecord> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql);
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                out.add(read(rs, false));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Writes the chart if its stored revision is still {@code expectedRevision}. Returns
+     * false when someone else changed or deleted it first.
+     */
+    public boolean update(ChartRecord r, long expectedRevision) throws Exception {
+        String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
+            + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
+            + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, r.title());
+            ps.setString(2, r.folder());
+            ps.setString(3, r.visibility().key());
+            ps.setString(4, rolesJson(r.shareRoles()));
+            ps.setString(5, r.state());
+            ps.setLong(6, r.updatedAt());
+            ps.setString(7, r.updatedBy());
+            ps.setLong(8, r.revision());
+            ps.setString(9, r.id());
+            ps.setLong(10, expectedRevision);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    /** Marks the chart deleted. Its row stays, so a link to it says "removed". */
+    public boolean markDeleted(String id, long now, String by) throws Exception {
+        String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
+            + "WHERE chart_id = ? AND " + NOT_DELETED;
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setLong(1, now);
+            ps.setLong(2, now);
+            ps.setString(3, by);
+            ps.setString(4, id);
+            return ps.executeUpdate() == 1;
+        }
+    }
+
+    private static ChartRecord read(ResultSet rs, boolean withState) throws SQLException {
+        return new ChartRecord(
+            rs.getString("chart_id"),
+            rs.getString("owner_source"),
+            rs.getString("owner_user"),
+            rs.getString("owner_name"),
+            rs.getString("title"),
+            rs.getString("folder"),
+            Visibility.parse(rs.getString("visibility")),
+            parseRoles(rs.getString("share_roles")),
+            withState ? rs.getString("chart_state") : null,
+            rs.getLong("created_at"),
+            rs.getLong("updated_at"),
+            rs.getString("updated_by"),
+            rs.getLong("revision"),
+            rs.getLong("deleted_at"));
+    }
+
+    static String rolesJson(List<String> roles) {
+        JsonArray a = new JsonArray();
+        roles.forEach(a::add);
+        return a.toString();
+    }
+
+    static List<String> parseRoles(String json) {
+        List<String> out = new ArrayList<>();
+        if (json == null || json.isBlank()) {
+            return out;
+        }
+        try {
+            JsonElement e = JsonParser.parseString(json);
+            if (e.isJsonArray()) {
+                for (JsonElement r : e.getAsJsonArray()) {
+                    if (r.isJsonPrimitive()) {
+                        out.add(r.getAsString());
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // A damaged roles column shares with nobody: the safe side.
+        }
+        return out;
+    }
+}

@@ -1,0 +1,200 @@
+package com.mustrysolutions.powerchartultra.gateway.tags;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.concurrent.TimeUnit;
+
+import com.inductiveautomation.ignition.common.browsing.BrowseFilter;
+import com.inductiveautomation.ignition.common.browsing.Results;
+import com.inductiveautomation.ignition.common.gson.JsonArray;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
+import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
+import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
+
+import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+
+/**
+ * The tag browser behind the side panel: folders and tags under the configuration's
+ * browse roots, through the session's tag manager. Search walks the same tree, bounded.
+ */
+public final class TagBrowser {
+
+    /** One row in the browser. */
+    public record Node(String path, String name, boolean folder, boolean hasChildren, TagInfo info) {
+        JsonObject toJson() {
+            JsonObject o = new JsonObject();
+            o.addProperty("path", path);
+            o.addProperty("name", name);
+            o.addProperty("folder", folder);
+            o.addProperty("hasChildren", hasChildren);
+            if (info != null) {
+                o.add("info", info.toJson());
+            }
+            return o;
+        }
+    }
+
+    public static final int MAX_CHILDREN = 2000;
+    public static final int SEARCH_MAX_NODES = 20_000;
+    public static final int SEARCH_MAX_RESULTS = 200;
+
+    private final TagManager tags;
+    private final Supplier<List<String>> providers;
+    private final PathRules rules;
+    private final TagInfoReader infos;
+
+    public TagBrowser(TagManager tags, Supplier<List<String>> providers, PathRules rules, TagInfoReader infos) {
+        this.tags = tags;
+        this.providers = providers;
+        this.rules = rules;
+        this.infos = infos;
+    }
+
+    /** The top of the browser: the browse roots, or every tag provider. */
+    public List<Node> roots() {
+        List<Node> out = new ArrayList<>();
+        if (rules.restrictsRoots()) {
+            for (TagRef r : rules.roots()) {
+                out.add(new Node(r.full(), r.parts().isEmpty() ? r.provider() : r.full(), true, true, null));
+            }
+        } else {
+            for (String p : providers.get()) {
+                if (!p.equalsIgnoreCase("System")) {
+                    out.add(new Node("[" + p + "]", p, true, true, null));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Children of a folder the rules allow browsing. */
+    public List<Node> children(String path) throws Exception {
+        TagRef folder = PathRules.parse(path).orElseThrow(() -> new IllegalArgumentException("Not a tag path: " + path));
+        if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
+            throw new SecurityException("This folder is outside the tags this chart may use.");
+        }
+        Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE)
+            .get(30, TimeUnit.SECONDS);
+        if (res.getResultQuality() != null && res.getResultQuality().isNotGood()) {
+            throw new IllegalStateException("Browse failed: " + res.getResultQuality());
+        }
+        List<Node> folders = new ArrayList<>();
+        List<NodeDescription> leaves = new ArrayList<>();
+        for (NodeDescription d : res.getResults()) {
+            if (folders.size() + leaves.size() >= MAX_CHILDREN) {
+                break;
+            }
+            TagObjectType type = d.getObjectType();
+            if (type == TagObjectType.Property || type == TagObjectType.UdtType) {
+                continue;
+            }
+            TagRef ref = child(folder, d.getName());
+            if (ref == null) {
+                continue;
+            }
+            boolean isFolder = type == TagObjectType.Folder || type == TagObjectType.UdtInstance
+                || type == TagObjectType.Provider || (type != TagObjectType.AtomicTag && d.hasChildren());
+            if (isFolder) {
+                if (rules.allowsBrowse(ref)) {
+                    folders.add(new Node(ref.full(), d.getName(), true, d.hasChildren(), null));
+                }
+            } else if (rules.allowsTag(ref)) {
+                leaves.add(d);
+            }
+        }
+        folders.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+        List<Node> out = new ArrayList<>(folders);
+        out.addAll(describe(folder, leaves));
+        return out;
+    }
+
+    private List<Node> describe(TagRef folder, List<NodeDescription> leaves) throws Exception {
+        List<TagRef> refs = new ArrayList<>();
+        for (NodeDescription d : leaves) {
+            refs.add(child(folder, d.getName()));
+        }
+        Map<String, TagInfo> info = infos.readAll(refs);
+        List<Node> out = new ArrayList<>();
+        for (TagRef r : refs) {
+            TagInfo i = info.get(r.full().toLowerCase(Locale.ROOT));
+            if (i != null && !rules.allowsHistorian(i.historyProvider()) && i.historyEnabled()) {
+                continue;
+            }
+            out.add(new Node(r.full(), r.name(), false, false, i));
+        }
+        out.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+        return out;
+    }
+
+    /**
+     * Tags whose name, path or friendly name contains every word of the query, under the
+     * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes.
+     */
+    public JsonObject search(String query) throws Exception {
+        String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
+        JsonObject out = new JsonObject();
+        JsonArray items = new JsonArray();
+        out.add("items", items);
+        if (words.length == 0 || words[0].isEmpty()) {
+            return out;
+        }
+        Deque<String> todo = new ArrayDeque<>();
+        roots().forEach(n -> todo.add(n.path()));
+        int visited = 0;
+        List<Node> hits = new ArrayList<>();
+        boolean complete = true;
+        while (!todo.isEmpty()) {
+            String folder = todo.poll();
+            List<Node> kids;
+            try {
+                kids = children(folder);
+            } catch (Exception e) {
+                continue;
+            }
+            for (Node n : kids) {
+                visited++;
+                if (n.folder()) {
+                    todo.add(n.path());
+                } else if (matches(n, words)) {
+                    hits.add(n);
+                }
+            }
+            if (visited >= SEARCH_MAX_NODES || hits.size() >= SEARCH_MAX_RESULTS) {
+                complete = todo.isEmpty();
+                break;
+            }
+        }
+        hits.stream().limit(SEARCH_MAX_RESULTS).forEach(n -> items.add(n.toJson()));
+        out.addProperty("complete", complete && hits.size() < SEARCH_MAX_RESULTS);
+        return out;
+    }
+
+    static boolean matches(Node n, String[] words) {
+        String hay = (n.path() + " " + (n.info() == null ? "" : n.info().friendlyName() + " " + n.info().description()))
+            .toLowerCase(Locale.ROOT);
+        for (String w : words) {
+            if (!hay.contains(w)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static TagRef child(TagRef folder, String name) {
+        return PathRules.parse(folder.full() + (folder.parts().isEmpty() ? "" : "/") + name).orElse(null);
+    }
+
+    public static JsonArray toJson(List<Node> nodes) {
+        JsonArray a = new JsonArray();
+        nodes.forEach(n -> a.add(n.toJson()));
+        return a;
+    }
+}

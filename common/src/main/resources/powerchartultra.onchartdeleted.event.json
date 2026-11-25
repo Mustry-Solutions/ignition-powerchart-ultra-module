@@ -1,0 +1,6 @@
+{
+    "type": "object",
+    "properties": {
+        "chartId": { "type": "string", "description": "Id of the deleted chart." }
+    }
+}

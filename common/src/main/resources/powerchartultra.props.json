@@ -1,0 +1,140 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "configuration": {
+            "type": "string",
+            "description": "Name of the PowerChart Ultra configuration (gateway: Platform > PowerChart Ultra) this chart uses: database for saved charts, roles, allowed tag providers and limits.",
+            "default": "default"
+        },
+        "chartId": {
+            "type": "string",
+            "description": "Id of a saved chart to open. Bind it to the page parameter of a page such as /trends/:chartId. Empty: a new chart, or the chart in the URL.",
+            "default": ""
+        },
+        "chartUrl": {
+            "type": "string",
+            "description": "Page URL of a saved chart in this project, with {chartId} where the id goes. The address bar follows it after Open and Save so the link can be shared. Empty: the address bar is left alone.",
+            "default": "/trends/{chartId}"
+        },
+        "newChartUrl": {
+            "type": "string",
+            "description": "Page URL of a new, unsaved chart in this project. Used after New chart and Delete.",
+            "default": "/trends"
+        },
+        "urlState": {
+            "type": "boolean",
+            "description": "Keep the full chart state in the URL (after #), so an unsaved chart can be shared as a link.",
+            "default": true
+        },
+        "timeZone": {
+            "type": "string",
+            "description": "IANA time zone of the time axis, x-trace and export, such as Europe/Brussels. Empty: the browser's time zone.",
+            "default": ""
+        },
+        "initial": {
+            "type": "object",
+            "description": "The chart shown when no saved chart and no URL state is given.",
+            "additionalProperties": false,
+            "properties": {
+                "pens": {
+                    "type": "array",
+                    "description": "Historian tag pens to start with.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "Tag path, such as [default]Line1/Flow." },
+                            "name": { "type": "string" },
+                            "color": { "type": "string" },
+                            "unit": { "type": "string" },
+                            "format": { "type": "string" }
+                        }
+                    },
+                    "default": []
+                },
+                "span": {
+                    "type": "string",
+                    "description": "Time span to show, such as 15m, 8h, 7d.",
+                    "default": "8h"
+                },
+                "live": {
+                    "type": "boolean",
+                    "description": "Follow the current time.",
+                    "default": true
+                },
+                "stacked": {
+                    "type": "boolean",
+                    "description": "Each unit in its own plot.",
+                    "default": false
+                }
+            },
+            "default": { "pens": [], "span": "8h", "live": true, "stacked": false }
+        },
+        "boundPens": {
+            "type": "array",
+            "description": "Pens whose data you bind yourself (script binding, named query, ...). See the README for the format.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Stable id of the pen; saved charts refer to it." },
+                    "name": { "type": "string" },
+                    "unit": { "type": "string" },
+                    "format": { "type": "string", "description": "Number format, such as #,##0.0" },
+                    "color": { "type": "string" },
+                    "discrete": { "type": "boolean", "description": "Draw as a step lane (booleans, states, text)." },
+                    "states": { "type": "object", "description": "Text per value of a discrete pen, such as {\"0\": \"Stopped\", \"1\": \"Running\"}." },
+                    "visible": { "type": "boolean", "description": "On the chart when it opens." },
+                    "data": { "description": "Rows of timestamp and value: a list of objects, a list of [t, value] pairs, or a dataset." }
+                }
+            },
+            "default": []
+        },
+        "annotations": {
+            "type": "array",
+            "description": "Bound annotations shown over the time axis: [{ time, endTime?, text, color? }].",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "time": { "description": "Epoch milliseconds, ISO text or a date." },
+                    "endTime": { "description": "End of a range annotation, optional." },
+                    "text": { "type": "string" },
+                    "color": { "type": "string" }
+                }
+            },
+            "default": []
+        },
+        "panel": {
+            "type": "object",
+            "description": "The side panel with the tag browser and pen list.",
+            "additionalProperties": false,
+            "properties": {
+                "open": { "type": "boolean", "default": true },
+                "width": { "type": "number", "default": 320 }
+            },
+            "default": { "open": true, "width": 320 }
+        },
+        "readOnly": {
+            "type": "boolean",
+            "description": "Hide the chart actions (save, share, ...) and the tag browser: a fixed trend for an overview screen.",
+            "default": false
+        },
+        "output": {
+            "type": "object",
+            "description": "Written by the component. Bind query parameters of bound pens to output.start and output.end.",
+            "additionalProperties": false,
+            "properties": {
+                "start": { "type": "number", "description": "Start of the visible range, epoch milliseconds." },
+                "end": { "type": "number", "description": "End of the visible range, epoch milliseconds." },
+                "live": { "type": "boolean" },
+                "chartId": { "type": "string", "description": "Id of the saved chart on screen, empty when unsaved." },
+                "title": { "type": "string" },
+                "changed": { "type": "boolean", "description": "The chart on screen differs from the saved one." }
+            },
+            "default": { "start": 0, "end": 0, "live": true, "chartId": "", "title": "", "changed": false }
+        },
+        "style": {
+            "$ref": "urn:ignition-schema:schemas/style-properties.schema.json",
+            "default": { "classes": "" }
+        }
+    }
+}

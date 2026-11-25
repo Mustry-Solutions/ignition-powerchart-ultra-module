@@ -1,0 +1,92 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import com.inductiveautomation.ignition.common.sqltags.model.types.DataType;
+
+/**
+ * A real in-memory database for the store tests, with a schema installer that does what
+ * DBTableSchema does on a gateway: create the table, or add the columns it lacks.
+ */
+final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInstaller {
+
+    private final String url;
+    private final Connection keepAlive;
+    private final boolean sqlite;
+
+    private TestDb(String url, boolean sqlite) throws SQLException {
+        this.url = url;
+        this.sqlite = sqlite;
+        this.keepAlive = DriverManager.getConnection(url);
+    }
+
+    static TestDb h2(String name) throws SQLException {
+        return new TestDb("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1", false);
+    }
+
+    static TestDb sqlite(String name) throws SQLException {
+        return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true);
+    }
+
+    @Override
+    public Connection open() throws SQLException {
+        return DriverManager.getConnection(url);
+    }
+
+    void exec(String sql) throws SQLException {
+        try (Statement st = keepAlive.createStatement()) {
+            st.execute(sql);
+        }
+    }
+
+    private String type(DataType t) {
+        if (t == DataType.Text) {
+            return sqlite ? "TEXT" : "CLOB";
+        }
+        if (t == DataType.Int8) {
+            return "BIGINT";
+        }
+        return "VARCHAR(255)";
+    }
+
+    @Override
+    public void ensure(Connection c, String table, List<StoreSchema.Column> columns, boolean upperCase)
+            throws Exception {
+        String name = StoreSchema.cased(table, upperCase);
+        Set<String> existing = new HashSet<>();
+        DatabaseMetaData meta = c.getMetaData();
+        try (ResultSet rs = meta.getColumns(null, null, name, null)) {
+            while (rs.next()) {
+                existing.add(rs.getString("COLUMN_NAME").toLowerCase(Locale.ROOT));
+            }
+        }
+        try (Statement st = c.createStatement()) {
+            if (existing.isEmpty()) {
+                StringBuilder ddl = new StringBuilder("CREATE TABLE " + name + " (");
+                for (int i = 0; i < columns.size(); i++) {
+                    StoreSchema.Column col = columns.get(i);
+                    ddl.append(i == 0 ? "" : ", ").append(col.name()).append(' ').append(type(col.type()));
+                    if (col.primaryKey()) {
+                        ddl.append(" NOT NULL PRIMARY KEY");
+                    }
+                }
+                st.execute(ddl.append(')').toString());
+            } else {
+                for (StoreSchema.Column col : columns) {
+                    if (!existing.contains(col.name())) {
+                        st.execute("ALTER TABLE " + name + " ADD COLUMN " + col.name() + " " + type(col.type()));
+                    }
+                }
+            }
+        }
+    }
+}
