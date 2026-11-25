@@ -316,7 +316,10 @@ public final class HistoryService {
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
         Series out = new Series(Series.Mode.AGGREGATED);
-        run(params, new WideWriter(out));
+        // The last slice starts about one slice width before the end (half a width of margin
+        // for the historian's rounding of slice times).
+        long width = Math.max(1, (end - start) / Math.max(1, buckets));
+        run(params, new WideWriter(out, end - width - width / 2));
         return out;
     }
 
@@ -486,9 +489,16 @@ public final class HistoryService {
     /** Wide rows: timestamp, avg, min, max, count, share of good samples. */
     private static final class WideWriter extends Writer {
         private final Series out;
+        /** Slices starting after this one reach the range's end (and maybe beyond now). */
+        private final long lastSliceFrom;
 
         WideWriter(Series out) {
+            this(out, Long.MAX_VALUE);
+        }
+
+        WideWriter(Series out, long lastSliceFrom) {
             this.out = out;
+            this.lastSliceFrom = lastSliceFrom;
         }
 
         @Override
@@ -521,7 +531,9 @@ public final class HistoryService {
                 double good = fraction(pg.doubleValue());
                 if (good <= 0.0005) {
                     avg = null;
-                } else if (good < 0.9995 && q == Series.GOOD) {
+                } else if (good < 0.9995 && q == Series.GOOD && t < lastSliceFrom) {
+                    // (Not for the last slice: the share is weighted by time over the whole
+                    // slice, and on a live chart part of it has not happened yet.)
                     q = Series.UNCERTAIN;
                 }
             }
