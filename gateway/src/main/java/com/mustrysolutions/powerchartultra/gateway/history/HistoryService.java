@@ -284,6 +284,9 @@ public final class HistoryService {
         // one whose samples were bad.
         // and the share of good samples tells a slice of bad data (a sensor fault) from a
         // good one: the Core historian averages bad samples into a mean it marks good.
+        // The share of good is weighted by time on the Core historian, so a slice with nothing
+        // stored while a bad value was held (a lost connection stores one bad sample, then
+        // nothing until it recovers) has a share of 0.
         List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count,
             AggregationMode.PctGood);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
@@ -460,12 +463,12 @@ public final class HistoryService {
         return qualities != null && vi < qualities.length ? qualities[vi] : null;
     }
 
-    /** Wide rows: timestamp, avg, min, max. */
     /** A share as a fraction: some historians give a percentage. NaN stays NaN. */
     static double fraction(double x) {
         return x > 1.0001 && x <= 100.0001 ? x / 100 : x;
     }
 
+    /** Wide rows: timestamp, avg, min, max, count, share of good samples. */
     private static final class WideWriter extends Writer {
         private final Series out;
 
@@ -481,6 +484,12 @@ public final class HistoryService {
             // (The Core historian counts bad samples too; its share of bad samples is no help
             // here, as it reports one for empty slices as well.)
             if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
+                // Nothing stored here. After the series has begun, a share of good of exactly 0
+                // means the value held through the slice was bad: the gap starts (once).
+                if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
+                        && row[5] instanceof Number pg && fraction(pg.doubleValue()) == 0.0) {
+                    out.add(time(row[0]), null, null, null, Series.BAD);
+                }
                 return;
             }
             long t = time(row[0]);

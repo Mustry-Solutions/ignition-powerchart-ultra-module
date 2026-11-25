@@ -18,7 +18,7 @@ import random
 LOG = system.util.getLogger("PowerChartDemo")
 ROOT = "[default]PowerChartDemo"
 DONE = "[default]_PowerChartDemoSetup"
-VERSION = 3
+VERSION = 4
 PASSWORD = "Trend-Demo-2026"
 USERS = [
 	("alice", "Alice", "Peeters", ["Operator"]),
@@ -143,15 +143,24 @@ def _backfill(end):
 		("Line1/Temperature", temperature, 0.08), ("Line2/Flow", lambda t: flow(t, 2), 0.4),
 		("Line2/Pressure", lambda t: pressure(t, 2), 0.01), ("Tank/Level", level, 0.2),
 	]
-	# A two-hour sensor fault on Line 2 three days ago shows as bad quality.
+	# A two-hour sensor fault on Line 2 three days ago shows as bad quality: the flow stores
+	# a bad sample every minute, the pressure one bad sample and then nothing (held).
 	fault = (end - 3 * 86400000, end - 3 * 86400000 + 2 * 3600000)
 	rnd = random.Random(42)
 	for path, fn, noise in analog:
 		values, qualities, stamps = [], [], []
 		t = start
+		held = False
 		while t < end:
 			faulty = path.startswith("Line2") and fault[0] <= t < fault[1]
-			values.append(fn(t) + rnd.gauss(0, noise))
+			value = fn(t) + rnd.gauss(0, noise)
+			if faulty and path == "Line2/Pressure":
+				# A lost connection: one bad sample, then nothing stored until it recovers.
+				if held:
+					t += step
+					continue
+				held = True
+			values.append(value)
 			qualities.append(bad if faulty else good)
 			stamps.append(system.date.fromMillis(t))
 			t += step
