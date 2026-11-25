@@ -58,8 +58,13 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
         const size = step.unit === 'ms' ? step.n : step.unit === 's' ? step.n * S : step.unit === 'min'
             ? step.n * M : step.n * H;
         // Align on the wall clock from local midnight, so 3 h ticks fall on 00, 03, 06 ...
-        let day = new Date(Date.UTC(w.year, w.month - 1, w.day));
-        let k = Math.ceil((w.hour * H + w.minute * M + w.second * S + w.ms) / size);
+        // How far clocks move inside the window (an hour, or 30 minutes in some zones);
+        // walking the wall clock from that far before the start reaches both occurrences
+        // of a repeated time even when the window starts inside the second one.
+        const shiftMs = Math.abs(offsetAt(start, tz) - offsetAt(end, tz)) || H;
+        const w0 = wallTime(start - shiftMs, tz);
+        let day = new Date(Date.UTC(w0.year, w0.month - 1, w0.day));
+        let k = Math.ceil((w0.hour * H + w0.minute * M + w0.second * S + w0.ms) / size);
         // Wall-clock times that happen twice (clocks going back) get a tick at both
         // instants, so the candidates are gathered and put in time order at the end.
         const found = new Set<number>();
@@ -72,7 +77,7 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
                     hour: Math.floor(off / H), minute: Math.floor((off % H) / M), second: Math.floor((off % M) / S),
                     ms: off % S
                 }, tz);
-                if (t - H > end || found.size >= max + 2) {
+                if (t - shiftMs > end || found.size >= max + 2) {
                     return done();
                 }
                 const b = wallTime(t, tz);
@@ -80,7 +85,7 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
                     const a = wallTime(x, tz);
                     return a.hour === b.hour && a.minute === b.minute && a.second === b.second && a.ms === b.ms;
                 };
-                const at = size <= H ? [t - H, t, t + H].filter((x) => x === t || same(x)) : [t];
+                const at = size <= H ? [t - shiftMs, t, t + shiftMs].filter((x) => x === t || same(x)) : [t];
                 for (const x of at) {
                     if (x >= start && x <= end) found.add(x);
                 }
@@ -162,7 +167,7 @@ export function labels(tickTimes: number[], step: Step, tz: string): string[] {
             // In the hour that happens twice, the offset tells the two apart.
             if (isAmbiguous(t, tz)) {
                 const off = Math.round(offsetAt(t, tz) / 60_000);
-                time += ` ${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}`;
+                time += ` ${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
             }
             label = i === 0 || dayKey !== lastDay ? `${time}\n${dateText}` : time;
         }

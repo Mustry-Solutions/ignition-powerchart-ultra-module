@@ -11,7 +11,7 @@ import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { Geometry, geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, PenData, PenResult, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, PenData, PenResult, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -184,7 +184,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         this.lastHash = encoded;
         // On a saved chart's page the state applies only once its access is checked again.
-        const chartId = this.state.saved?.id ?? this.props.props.chartId;
+        const chartId = this.state.saved?.id ?? this.routeId;
         if (chartId) {
             this.openChart(chartId, false, d.state);
             return;
@@ -195,6 +195,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     private lastHash: string | null = null;
+    /**
+     * The saved chart id of the address on screen. Perspective can keep the bound chartId
+     * of an earlier page after the component changed the address (New, Delete), so the
+     * component keeps its own.
+     */
+    private routeId: string | null = null;
     /** The default chart shown after a denied link: not written to the address. */
     private urlHold: ChartState | null = null;
 
@@ -213,6 +219,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
         const p = this.props.props;
+        if (prev.props.chartId !== p.chartId) this.routeId = p.chartId || null;
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
             if (p.chartId) this.openChart(p.chartId, false);
             else if (this.state.saved) this.newChart(false);
@@ -316,6 +323,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
         }
         const chartId = this.props.props.chartId;
+        this.routeId = chartId || null;
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             this.setState({ notice });
@@ -564,7 +572,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const keyChanged = key !== this.queryKey;
         const end = chart.live ? Date.now() : chart.end;
         const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
-        const compareKey = JSON.stringify([key, chart.compare]);
+        const compareKey = this.compareKeyOf(key, chart);
         // A read on its way that covers the range counts as loaded (as aggregated, not knowing yet).
         const covered = !needsQuery(this.state.loaded, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
@@ -603,6 +611,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const plan = planFor(width, pens.length);
         const liveBreaks = this.liveBreaks;
+        this.queryEnd = end;
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.setState((s) => ({ data, loading: s.loading + 1 }));
         try {
@@ -619,19 +628,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width, live: chart.live && liveBreaks === this.liveBreaks } };
             });
             this.queryCompare();
-            if (chart.alarms && this.state.config?.alarms) {
-                try {
-                    const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
-                        { paths: pens.map((p) => p.path), start, end });
-                    if (this.mounted && gen === this.chartGen && seq === this.querySeq) {
-                        this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
-                    }
-                } catch (e) {
-                    if (this.mounted && gen === this.chartGen) this.setState({ alarms: [], alarmError: errorText(e) });
-                }
-            } else if (this.state.alarms.length) {
-                this.setState({ alarms: [] });
-            }
+            this.refreshAlarms();
         } catch (e) {
             if (this.mounted && seq === this.querySeq) {
                 this.setState({ notice: { kind: 'error', text: `Could not load the data: ${errorText(e)}` } });
@@ -642,12 +639,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
+    /** What the comparison was read for: the pens, the offset, its calendar shift and zone. */
+    private compareKeyOf(key: string, chart: ChartState): string {
+        const shift = chart.compare ? compareShift(chart.start, chart.compare, this.tz) : 0;
+        return JSON.stringify([key, chart.compare, shift, this.tz]);
+    }
+
     /** Tag pens' history one period earlier, for the comparison. Its own read, so a live chart can extend it. */
     private async queryCompare(): Promise<void> {
         const chart = this.state.chart;
         const gen = this.chartGen;
         const pens = this.neededTagPens(chart);
-        this.compareKey = JSON.stringify([this.queryKey, chart.compare]);
+        this.compareKey = this.compareKeyOf(this.queryKey, chart);
         if (!chart.compare) {
             this.compareCover = null;
             if (Object.keys(this.state.compare).length) this.setState({ compare: {} });
@@ -655,8 +658,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const now = Date.now();
         const end = chart.live ? now : Math.min(chart.end, now);
-        // A live chart reads a little ahead, so the comparison need not be read every tick.
-        const ahead = chart.live ? (chart.end - chart.start) / 10 : 0;
+        // A live chart reads a little ahead, so the comparison need not be read every tick;
+        // never past the longest range the configuration allows.
+        const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
+            this.maxRange - (end - chart.start) - 60_000)) : 0;
         const shift = compareShift(chart.start, chart.compare, this.tz);
         const [a, b] = [chart.start - shift, end + ahead - shift];
         this.compareCover = { start: chart.start, end: end + ahead };
@@ -707,6 +712,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private pendingAgg = false;
+    /** The end of the range the current history read covers. */
+    private queryEnd = 0;
     private inFlight: { start: number; end: number; aggregated: boolean; width: number; live?: boolean } | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
@@ -740,14 +747,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
         const buffered = this.liveBuffer[key];
         delete this.liveBuffer[key];
+        const readEnd = this.queryEnd;
         this.setState((s) => {
             let result = r;
+            const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
             if (r.data && s.chart.live) {
-                const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
                 // Live values already on screen beyond what this read covered stay.
-                let d = withLiveTail(r.data, s.data[key]?.data);
+                let d = withLiveTail(r.data, s.data[key]?.data, readEnd);
                 for (const b of buffered ?? []) d = appendLive(d, b, keepFrom);
                 result = { data: d };
+            } else if (!r.data && buffered && s.chart.live) {
+                // History refused, live values allowed: show those with the error.
+                let d = emptyData();
+                for (const b of buffered) d = appendLive(d, b, keepFrom);
+                result = { ...r, data: d };
             }
             return { data: { ...s.data, [key]: result } };
         });
@@ -774,6 +787,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             for (const [key, d] of Object.entries(incoming)) {
                 const cur = data[key]?.data;
                 if (!cur) {
+                    if (data[key]?.error && this.received.has(key)) {
+                        // History was refused (its historian is not allowed here, say) but
+                        // the tag's live values are: draw those, the error stays shown.
+                        data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
+                        continue;
+                    }
                     // History not here yet: keep the values for when it comes.
                     (this.liveBuffer[key] ||= []).push(d);
                     continue;
@@ -804,6 +823,37 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return Math.max(this.liveGen + 1, Date.now() * 1000);
     }
 
+    private alarmSeq = 0;
+    private alarmsReadAt = 0;
+
+    /**
+     * The alarm periods of the visible range, read on their own: after each history read,
+     * and every 30 seconds while live, so a new or cleared alarm shows without a re-query.
+     */
+    private async refreshAlarms(): Promise<void> {
+        const chart = this.state.chart;
+        const gen = this.chartGen;
+        const seq = ++this.alarmSeq;
+        this.alarmsReadAt = Date.now();
+        if (!chart.alarms || !this.state.config?.alarms) {
+            if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
+            return;
+        }
+        const pens = this.neededTagPens(chart);
+        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        try {
+            const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
+                { paths: pens.map((p) => p.path), start: chart.start, end });
+            if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
+                this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
+            }
+        } catch (e) {
+            if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
+                this.setState({ alarms: [], alarmError: errorText(e) });
+            }
+        }
+    }
+
     private syncTicker() {
         const chart = this.state.chart;
         window.clearInterval(this.ticker);
@@ -814,6 +864,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (!this.mounted || !this.state.chart.live) return;
             const now = Date.now();
             this.setState((s) => ({ chart: tick(s.chart, now) }));
+            if (this.state.chart.alarms && now - this.alarmsReadAt > 30_000) this.refreshAlarms();
         }, every);
     }
 
@@ -852,6 +903,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private navigate(id: string | null, push: boolean) {
+        this.routeId = id;
         if (this.isDesigner()) return;
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
@@ -1220,7 +1272,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
             this.loadCharts();
         } catch (e) {
-            if (this.mounted) this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(e)}` } });
+            if (!this.mounted) return;
+            if (this.stillShowing(gen, saved.id)) this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(e)}` } });
+            else this.toast(`A chart was not saved: ${errorText(e)}`);
         }
     }
 
@@ -1261,7 +1315,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             this.loadCharts();
         } catch (e) {
-            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+            if (!this.mounted) return;
+            // The dialog shows the error only while it still belongs to the chart on screen.
+            if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+            else this.toast(`Not done: ${errorText(e)}`);
         }
     };
 
@@ -1285,7 +1342,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
             this.loadCharts();
         } catch (e) {
-            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+            if (!this.mounted) return;
+            // The dialog shows the error only while it still belongs to the chart on screen.
+            if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+            else this.toast(`Not done: ${errorText(e)}`);
         }
     };
 
