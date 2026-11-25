@@ -263,10 +263,11 @@ public final class HistoryService {
     }
 
     /**
-     * Mean, minimum and maximum per slice, as three columns of one wide query. The mean is
-     * the plain mean of the stored samples, as the fallback computes it, and nothing is
-     * interpolated: a slice without samples (a logging outage) stays a gap instead of
-     * getting a value drawn between its neighbours.
+     * Mean, minimum and maximum per slice, with the count and share of good samples, in one
+     * wide query. The mean is the plain mean of the stored samples, as the fallback computes
+     * it, and nothing is interpolated. A slice with nothing stored is left out, so the line
+     * runs between its neighbours as raw data draws (a value that did not change is not
+     * stored again); a slice of only bad samples is a gap, a partly bad one uncertain.
      */
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
         try {
@@ -281,10 +282,13 @@ public final class HistoryService {
         QualifiedPath p = qualified(tag);
         // The count tells an empty slice (nothing stored: the value did not change) from
         // one whose samples were bad.
-        List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count);
+        // and the share of good samples tells a slice of bad data (a sensor fault) from a
+        // good one: the Core historian averages bad samples into a mean it marks good.
+        List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count,
+            AggregationMode.PctGood);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(List.of(p, p, p, p))
-            .aliases(List.of("avg", "min", "max", "count"))
+            .paths(List.of(p, p, p, p, p))
+            .aliases(List.of("avg", "min", "max", "count", "pctgood"))
             .aggregationModes(modes)
             .aggregationMode(mean)
             .startDate(new Date(start))
@@ -480,6 +484,16 @@ public final class HistoryService {
                 ? n.doubleValue() : null;
             Double hi = row.length > 3 && row[3] instanceof Number n && column(qualities, 3) != Series.BAD
                 ? n.doubleValue() : null;
+            // The share of good samples (a fraction; some historians give a percentage):
+            // none good is a gap, some bad makes the slice uncertain.
+            if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
+                double good = pg.doubleValue() > 1.0001 ? pg.doubleValue() / 100 : pg.doubleValue();
+                if (good <= 0.0005) {
+                    avg = null;
+                } else if (good < 0.9995 && q == Series.GOOD) {
+                    q = Series.UNCERTAIN;
+                }
+            }
             if (avg == null) {
                 // Samples, but none good: a gap.
                 q = Series.BAD;
