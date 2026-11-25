@@ -29,6 +29,9 @@ public final class Buckets {
     private final double[] lo;
     private final double[] hi;
     private final long[] onlyTime;
+    /** Time and quality of each slice's last point: a slice that ends on a bad value breaks the line. */
+    private final long[] lastT;
+    private final int[] lastQ;
 
     /** Most changes of a discrete pen sent as they are; beyond, each slice keeps two. */
     static final int MAX_CHANGES = 20_000;
@@ -66,6 +69,8 @@ public final class Buckets {
         this.lo = new double[n];
         this.hi = new double[n];
         this.onlyTime = new long[n];
+        this.lastT = new long[n];
+        this.lastQ = new int[n];
         java.util.Arrays.fill(lo, Double.POSITIVE_INFINITY);
         java.util.Arrays.fill(hi, Double.NEGATIVE_INFINITY);
     }
@@ -102,6 +107,8 @@ public final class Buckets {
         if (count[b] + bad[b] == 0) {
             onlyTime[b] = t;
         }
+        lastT[b] = t;
+        lastQ[b] = quality == Series.BAD || Double.isNaN(d) ? Series.BAD : quality;
         if (quality == Series.BAD || Double.isNaN(d)) {
             bad[b]++;
             worst[b] = Series.BAD;
@@ -180,6 +187,11 @@ public final class Buckets {
             } else {
                 int q = bad[b] > 0 ? Series.UNCERTAIN : worst[b];
                 out.add(t, sum[b] / count[b], lo[b], hi[b], q);
+                if (lastQ[b] == Series.BAD) {
+                    // The value went bad in this slice and was held: the gap starts here and
+                    // runs to the next good value, even across slices with nothing stored.
+                    out.add(Math.max(t + 1, lastT[b]), null, null, null, Series.BAD);
+                }
             }
         }
         if (hasAfter) {

@@ -97,6 +97,35 @@ class DownsamplerTest {
     }
 
     @Test
+    void aBadValueStoredOnceAndHeldBreaksTheLineUntilTheNextGoodOne() {
+        // Good every 10 until 300, then one bad sample at 305 and nothing until 700.
+        Buckets b = new Buckets(0, 1000, 10, false);
+        for (long t = 0; t <= 300; t += 10) {
+            b.add(t, 5.0, Series.GOOD);
+        }
+        b.add(305, 0.0, Series.BAD);
+        for (long t = 700; t <= 1000; t += 10) {
+            b.add(t, 6.0, Series.GOOD);
+        }
+        Series out = b.result();
+        int badAt = -1;
+        for (int i = 0; i < out.size(); i++) {
+            if (out.quality(i) == Series.BAD) {
+                badAt = i;
+                break;
+            }
+        }
+        assertTrue(badAt > 0, "a bad point marks the start of the gap");
+        assertTrue(out.time(badAt) >= 305 && out.time(badAt) < 400);
+        // The next point is the first good one after recovery, so nothing is drawn between.
+        assertTrue(out.time(badAt + 1) >= 700);
+        assertEquals(Series.GOOD, out.quality(badAt + 1));
+        for (int i = 1; i < out.size(); i++) {
+            assertTrue(out.time(i) > out.time(i - 1));
+        }
+    }
+
+    @Test
     void aPulseInsideOneSliceIsKept() {
         Buckets b = new Buckets(100, 200, 1, true);
         b.add(50, "Off", Series.GOOD);
