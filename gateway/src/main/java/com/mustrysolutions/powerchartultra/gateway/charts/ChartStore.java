@@ -41,10 +41,12 @@ public final class ChartStore {
     private final String table;
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
+    private final String ownerTable;
     private volatile boolean schemaReady;
 
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
         this.table = StoreSchema.chartTable(tablePrefix);
+        this.ownerTable = StoreSchema.ownerTable(tablePrefix);
         this.connections = connections;
         this.installer = installer;
     }
@@ -56,7 +58,9 @@ public final class ChartStore {
     /** Creates or extends the table now; also runs before the first query. */
     public synchronized void ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
-            installer.ensure(c, table, StoreSchema.CHART_COLUMNS, c.getMetaData().storesUpperCaseIdentifiers());
+            boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+            installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
+            installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
             schemaReady = true;
         }
     }
@@ -66,6 +70,55 @@ public final class ChartStore {
             ensureSchema();
         }
         return connections.open();
+    }
+
+    /**
+     * Claims the chart table for a configuration. The table keeps the name of the
+     * configuration that stores in it; another configuration that still exists may not use
+     * it (CONFLICT). If the recorded one no longer exists (it was renamed or deleted), the
+     * claim passes to this one.
+     */
+    public void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
+        try (Connection c = open()) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String owner = null;
+                try (PreparedStatement ps = c.prepareStatement("SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
+                     ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        owner = rs.getString(1);
+                    }
+                }
+                if (owner != null && owner.equalsIgnoreCase(configName)) {
+                    return;
+                }
+                if (owner != null && otherExists.test(owner)) {
+                    throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
+                        + "configuration '" + owner + "', which reaches the same database. Give this configuration its "
+                        + "own table prefix.");
+                }
+                try {
+                    if (owner == null) {
+                        try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + ownerTable
+                                + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
+                            ps.setString(1, configName);
+                            ps.setLong(2, System.currentTimeMillis());
+                            ps.executeUpdate();
+                        }
+                    } else {
+                        try (PreparedStatement ps = c.prepareStatement("UPDATE " + ownerTable
+                                + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
+                            ps.setString(1, configName);
+                            ps.setLong(2, System.currentTimeMillis());
+                            ps.setString(3, owner);
+                            ps.executeUpdate();
+                        }
+                    }
+                } catch (java.sql.SQLException e) {
+                    // Another configuration claimed it at the same moment: read again.
+                    continue;
+                }
+            }
+        }
     }
 
     public void insert(ChartRecord r) throws Exception {

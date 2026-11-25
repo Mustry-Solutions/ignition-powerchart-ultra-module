@@ -205,4 +205,18 @@ class ChartServiceTest {
         assertEquals(1, r.revision());
         assertEquals("Kept", s.open(ALICE, "old1").chart().title());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartTableBelongsToOneConfiguration(TestDb db) throws Exception {
+        ChartStore a = new ChartStore("pcu_", db::open, db);
+        ChartStore b = new ChartStore("pcu_", db::open, db);
+        a.claim("plant", n -> n.equals("lab"));
+        a.claim("plant", n -> true); // its own claim again
+        // A second configuration reaching the same table while the first exists: refused.
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> b.claim("lab", n -> n.equals("plant"))).code());
+        // Once the first is gone (renamed or deleted), the table passes on.
+        b.claim("lab", n -> false);
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> a.claim("plant", n -> n.equals("lab"))).code());
+    }
 }

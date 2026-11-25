@@ -13,6 +13,7 @@ import com.inductiveautomation.ignition.gateway.config.NamedResourceHandler;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 
@@ -74,6 +75,13 @@ public final class Configurations {
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
+        java.util.Set<String> enabled = new java.util.HashSet<>();
+        for (DecodedResource<ChartConfiguration> r : resources) {
+            if (r.enabled()) {
+                enabled.add(r.name().toLowerCase(Locale.ROOT));
+            }
+        }
+        this.enabledNames = enabled;
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
                 continue;
@@ -122,6 +130,8 @@ public final class Configurations {
         return (c.databaseConnection() + "|" + c.tablePrefix()).toLowerCase(Locale.ROOT);
     }
 
+    private volatile java.util.Set<String> enabledNames = java.util.Set.of();
+
     private Active build(String name, ChartConfiguration c) {
         try {
             c.validate();
@@ -138,6 +148,11 @@ public final class Configurations {
         String problem = null;
         try {
             store.ensureSchema();
+            java.util.Set<String> others = enabledNames;
+            store.claim(name, n -> !n.equalsIgnoreCase(name) && others.contains(n.toLowerCase(Locale.ROOT)));
+        } catch (ChartException e) {
+            log.warnf("Configuration '%s': %s", name, e.getMessage());
+            return new Active(name, c, null, e.getMessage());
         } catch (Exception e) {
             // Visible on the gateway page and in the chart; retried on the next use.
             problem = "Database connection '" + db + "': " + e.getMessage();

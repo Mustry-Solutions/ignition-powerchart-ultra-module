@@ -658,12 +658,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             Series page = new Series(Series.Mode.RAW);
             long to = history.pageEnd(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
             boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
-            try {
-                recheckHistorian(cfg, tag);
-            } catch (Exception e) {
-                exports.remove(token);
-                throw e;
-            }
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
             int skipped = 0;
@@ -694,6 +688,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                     p.add(prior.t(), prior.v(), prior.q());
                     o.add("prior", p.toJson());
                 }
+            }
+            // After every read of this page (the earlier value too): the tag's historian
+            // must still be an allowed one.
+            try {
+                recheckHistorian(cfg, tag);
+            } catch (Exception e) {
+                exports.remove(token);
+                throw e;
             }
             if (complete) {
                 x.done[pen] = true;
