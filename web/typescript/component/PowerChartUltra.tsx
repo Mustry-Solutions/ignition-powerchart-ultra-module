@@ -607,6 +607,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const slack = chart.live ? (chart.end - chart.start) / 50 : 1;
             if (chart.compare && (compareKey !== this.compareKey || !cover || chart.start < cover.start - 1
                 || end > cover.end + slack)) this.queryCompare();
+            // Alarms likewise: read again when the range leaves what they were read for.
+            const ac = this.alarmCover;
+            if (chart.alarms && (!ac || chart.start < ac.start - 1 || end > ac.end + slack)) this.refreshAlarms();
             return;
         }
         window.clearTimeout(this.queryTimer);
@@ -787,8 +790,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
                 // Values that came in while the read ran follow the same rule: after an
                 // aggregated read, those before its end are inside its slices already.
-                const after = r.data.mode === 'agg' ? readEnd : -Infinity;
-                for (const b of buffered ?? []) d = appendLive(d, sliceData(b, after + 1, Infinity, false), keepFrom);
+                // The same rule as values already on screen (a bad one and what follows it
+                // stay; good ones inside an aggregated read's slices do not).
+                if (buffered?.length) {
+                    let buf = emptyData();
+                    for (const b of buffered) buf = appendLive(buf, b, -Infinity);
+                    d = appendLive(withLiveTail(d, buf, readEnd, liveFrom), emptyData(), keepFrom);
+                }
                 result = { data: d };
             } else if (!r.data && buffered && s.chart.live) {
                 // History refused, live values allowed: show those with the error.
@@ -861,6 +869,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private alarmSeq = 0;
+    /** The range the alarms on screen were read for. */
+    private alarmCover: { start: number; end: number } | null = null;
     private alarmsReadAt = 0;
 
     /**
@@ -873,11 +883,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const seq = ++this.alarmSeq;
         this.alarmsReadAt = Date.now();
         if (!chart.alarms || !this.state.config?.alarms) {
+            this.alarmCover = null;
             if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
             return;
         }
         const pens = this.neededTagPens(chart);
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        this.alarmCover = { start: chart.start, end };
         try {
             const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
                 { paths: pens.map((p) => p.path), start: chart.start, end });
@@ -1070,7 +1082,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
         fresh.forEach((b) => this.knownBound.add(b.id));
         if (this.state.saved || this.routeId || this.fromLink) return;
-        const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id));
+        const room = Math.max(0, (this.state.config?.maxPens ?? 20) - this.state.chart.pens.length);
+        // Within the pen limit; the rest stay in the side panel to add by hand.
+        const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id))
+            .slice(0, room);
         if (!add.length) return;
         this.setState((s) => {
             const pens = [...s.chart.pens];

@@ -280,3 +280,29 @@ test('a range that ends during a held fault ends on bad quality, at the fault', 
     expect(agg.q[agg.q.length - 1]).toBe(2);
     expect(agg.t[agg.t.length - 1]).toBe(fault);
 });
+
+test('alarms are read again when Back widens the range, without a history read', async ({ page }) => {
+    const ops: Array<{ op: string; at: number }> = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const m = /"op":"(history|alarms)"/.exec(String(f.payload));
+        if (m) ops.push({ op: m[1], at: Date.now() });
+    }));
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Tank/Level'])}`);
+    // A fixed range (going back to live reads the gap by design).
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+    await page.waitForTimeout(1000);
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.move(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(plot!.x + plot!.width * 0.6, plot!.y + plot!.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-alarms').click();
+    await expect(page.getByTestId('pcu-alarm-count')).toBeVisible();
+    await page.waitForTimeout(1500);
+    const from = Date.now();
+    await page.getByTestId('pcu-back').click();
+    await expect.poll(() => ops.filter((o) => o.at >= from && o.op === 'alarms').length).toBeGreaterThan(0);
+    expect(ops.filter((o) => o.at >= from && o.op === 'history').length).toBe(0);
+});
