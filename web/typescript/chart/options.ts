@@ -246,10 +246,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const { lo, span } = bandPoints(pen.data, start, end);
             const stack = `band:${pen.id}`;
             series.push({ id: `bandlo:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: lo,
-                stack, symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
+                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
                 step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
             series.push({ id: `band:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: span,
-                stack, symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
+                stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
         series.push({

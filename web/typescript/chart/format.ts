@@ -255,12 +255,56 @@ export function toInputValue(t: number, tz: string): string {
     return `${w.year}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`;
 }
 
+function offsetText(off: number): string {
+    const a = Math.abs(Math.round(off / 60000));
+    return `${off < 0 ? '-' : '+'}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+}
+
+/** Whether the wall-clock time of t happens twice in the zone (the hour clocks go back). */
+export function isAmbiguous(t: number, tz: string): boolean {
+    return wallTime(t + 3_600_000, tz).hour === wallTime(t, tz).hour
+        || wallTime(t - 3_600_000, tz).hour === wallTime(t, tz).hour;
+}
+
+/**
+ * The text of a range field: YYYY-MM-DD HH:mm:ss, with the zone's offset added when the
+ * time happens twice (the hour clocks go back), so both can be told apart and typed.
+ */
+export function formatInput(t: number, tz: string): string {
+    const base = formatDateTime(t, tz);
+    return isAmbiguous(t, tz) ? `${base} ${offsetText(offsetAt(t, tz))}` : base;
+}
+
+/**
+ * Parses a typed time in the zone. A time that does not exist (skipped when clocks go
+ * forward) is refused; a time that happens twice takes the given offset, else the first.
+ */
 export function fromInputValue(text: string, tz: string): number | null {
-    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text.trim());
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$/i
+        .exec(text.trim());
     if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31 || +m[4] > 23 || +m[5] > 59 || (m[6] && +m[6] > 59)) {
         return null;
     }
-    return fromWallTime({
-        year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5], second: m[6] ? +m[6] : 0, ms: 0
-    }, tz);
+    const w = { year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5], second: m[6] ? +m[6] : 0, ms: 0 };
+    const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+    if (/Z$/i.test(text.trim())) {
+        return asUtc;
+    }
+    if (m[7]) {
+        const off = (m[7] === '-' ? -1 : 1) * (+m[8] * 60 + +m[9]) * 60000;
+        const t = asUtc - off;
+        return offsetAt(t, tz) === off ? t : null;
+    }
+    const t = fromWallTime(w, tz);
+    const back = wallTime(t, tz);
+    if (back.year !== w.year || back.month !== w.month || back.day !== w.day || back.hour !== w.hour
+        || back.minute !== w.minute || back.second !== w.second) {
+        return null; // skipped by a clock change
+    }
+    // A time that happens twice means its first occurrence unless an offset was typed.
+    const earlier = wallTime(t - 3_600_000, tz);
+    if (earlier.day === w.day && earlier.hour === w.hour && earlier.minute === w.minute && earlier.second === w.second) {
+        return t - 3_600_000;
+    }
+    return t;
 }

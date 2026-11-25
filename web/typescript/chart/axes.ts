@@ -49,6 +49,9 @@ export function extent(d: PenData, start: number, end: number): [number, number]
     let lo = Infinity;
     let hi = -Infinity;
     for (let i = a; i < b; i++) {
+        if (d.q && d.q[i] === 2) {
+            continue; // bad values are gaps on screen, so they do not size the axis either
+        }
         const v = d.v[i];
         if (typeof v === 'number' && Number.isFinite(v)) {
             lo = Math.min(lo, v);

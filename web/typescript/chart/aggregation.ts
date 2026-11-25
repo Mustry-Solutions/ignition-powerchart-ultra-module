@@ -38,11 +38,14 @@ export interface Loaded {
  * on aggregated data far enough that slices get wider than about two pixels, or the chart
  * got much wider. A small pan inside the loaded data does not query.
  */
-export function needsQuery(loaded: Loaded | null, start: number, end: number, width: number): boolean {
+export function needsQuery(loaded: Loaded | null, start: number, end: number, width: number,
+    live = false): boolean {
     if (!loaded) {
         return true;
     }
-    if (start < loaded.start - 1 || end > loaded.end + 1) {
+    // A live chart's end is covered by the live values: only moving its start back, or
+    // zooming into aggregated data, needs the historian.
+    if (start < loaded.start - 1 || (!live && end > loaded.end + 1)) {
         return true;
     }
     if (loaded.aggregated) {

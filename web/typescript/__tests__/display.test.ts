@@ -1,9 +1,10 @@
-import { autoFormat, formatDateTime, formatIso, formatNumber, formatValue, fromInputValue, offsetAt, toInputValue, wallTime } from '../chart/format';
+import { autoFormat, formatDateTime, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt, toInputValue,
+    wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { layoutLabels, overlaps } from '../chart/traceLayout';
 import { distinctStates, segments, stateColor } from '../chart/discrete';
-import { compareOffsetMs, earlierRange, shiftForward } from '../chart/compare';
+import { earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
 
 const BXL = 'Europe/Brussels';
@@ -74,6 +75,13 @@ describe('time axis', () => {
         const t = ticks(start, start + 24 * 3600_000, { unit: 'h', n: 3, ms: 3 * 3600_000 }, BXL);
         const hours = t.map((x) => wallTime(x, BXL).hour);
         expect(hours).toEqual([15, 18, 21, 0, 3, 6, 9, 12]);
+    });
+
+    test('hourly ticks show the repeated hour when clocks go back', () => {
+        const start = Date.UTC(2026, 9, 24, 22); // 00:00 summer time
+        const t = ticks(start, start + 5 * 3600_000, { unit: 'h', n: 1, ms: 3600_000 }, BXL);
+        expect(t.map((x) => wallTime(x, BXL).hour)).toEqual([0, 1, 2, 2, 3, 4]);
+        expect(new Set(t).size).toBe(t.length);
     });
 
     test('day, week and month ticks at local midnights', () => {
@@ -181,11 +189,53 @@ describe('discrete lanes', () => {
 });
 
 describe('period comparison', () => {
-    test('offsets and shifting', () => {
-        expect(compareOffsetMs('week')).toBe(7 * 86_400_000);
-        expect(compareOffsetMs('year') % (7 * 86_400_000)).toBe(0);
+    test('UTC: whole days and weeks', () => {
         expect(earlierRange(1e12, 1e12 + 10, 'day')).toEqual([1e12 - 86_400_000, 1e12 + 10 - 86_400_000]);
-        expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, 'day').t).toEqual([86_400_000]);
+        expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, 'week').t).toEqual([7 * 86_400_000]);
+    });
+
+    test('a day earlier is the same wall-clock time across a clock change', () => {
+        // Sunday 29 March 2026 08:00 in Brussels, just after clocks went forward: the day
+        // before at 08:00 was 23 hours earlier, not 24.
+        const t = Date.UTC(2026, 2, 29, 6);
+        const before = shiftCalendar(t, 'day', -1, BXL);
+        expect(t - before).toBe(23 * 3600_000);
+        expect(wallTime(before, BXL)).toMatchObject({ day: 28, hour: 8, minute: 0 });
+        expect(shiftForward({ mode: 'raw', t: [before], v: [1] }, 'day', BXL).t).toEqual([t]);
+    });
+
+    test('a year earlier keeps the date; 29 February becomes 28 February', () => {
+        const t = Date.UTC(2028, 1, 29, 11);
+        expect(wallTime(shiftCalendar(t, 'year', -1, BXL), BXL)).toMatchObject({ year: 2027, month: 2, day: 28, hour: 12 });
+        const n = Date.UTC(2026, 10, 25, 9);
+        expect(wallTime(shiftCalendar(n, 'year', -1, BXL), BXL)).toMatchObject({ year: 2025, month: 11, day: 25, hour: 10 });
+    });
+});
+
+describe('typed times around clock changes', () => {
+    test('a skipped time is refused', () => {
+        expect(fromInputValue('2026-03-29 02:30', BXL)).toBeNull();
+        expect(fromInputValue('2026-03-29 03:30', BXL)).toBe(Date.UTC(2026, 2, 29, 1, 30));
+    });
+
+    test('a doubled time takes the typed offset, else the first; the field shows the offset', () => {
+        const first = Date.UTC(2026, 9, 25, 0, 30); // 02:30 +02:00
+        const second = Date.UTC(2026, 9, 25, 1, 30); // 02:30 +01:00
+        expect(fromInputValue('2026-10-25 02:30', BXL)).toBe(first);
+        expect(fromInputValue('2026-10-25 02:30 +01:00', BXL)).toBe(second);
+        expect(fromInputValue('2026-10-25 02:30 +05:00', BXL)).toBeNull();
+        expect(fromInputValue('2026-10-25T01:30:00Z', BXL)).toBe(second);
+        expect(isAmbiguous(second, BXL)).toBe(true);
+        expect(formatInput(second, BXL)).toBe('2026-10-25 02:30:00 +01:00');
+        expect(fromInputValue(formatInput(second, BXL), BXL)).toBe(second);
+        expect(formatInput(Date.UTC(2026, 10, 25, 9), BXL)).toBe('2026-11-25 10:00:00');
+    });
+});
+
+describe('axes and quality', () => {
+    test('bad-quality points do not size the axis', () => {
+        const d = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 9999, 3], q: [0, 2, 0] };
+        expect(extent(d, 0, 20)).toEqual([1, 3]);
     });
 });
 
@@ -211,6 +261,8 @@ describe('chart actions', () => {
         expect(chartActions(user, own, false, false).save).toBe(false);
         expect(chartActions(user, own, true, false)).toMatchObject({ save: true, share: true, remove: true, rename: true });
         expect(chartActions(user, own, true, true).save).toBe(false);
+        // Without the share role the owner can still open sharing, to make a chart private.
+        expect(chartActions(user, { ...own, canShare: false }, false, false).share).toBe(true);
     });
 
     test('failure messages never carry a title', () => {
