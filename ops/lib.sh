@@ -158,7 +158,7 @@ wait_for_commissioned() {
 
 # Wait until the gateway has written its module registry (data/modules.json
 # with the built-ins' cert fingerprints). On a fresh volume this happens while
-# the gateway parks in COMMISSIONING over the staged-but-unaccepted module —
+# the gateway parks in COMMISSIONING over the staged-but-unaccepted module : 
 # it's the point where accept_staged_module can safely merge.
 wait_for_modules_registry() {
   local tries="${1:-60}"
@@ -180,7 +180,7 @@ wait_for_modules_registry() {
 # gateway, with no browser wizard. Ignition 8.3 records third-party acceptance
 # in data/modules.json as {filename, onStartup, certFingerprint(sha1 of the
 # signing cert)}; the gateway treats that file as authoritative, so we merge our
-# entry into the gateway-written file (never replace it — it also carries every
+# entry into the gateway-written file (never replace it: it also carries every
 # built-in module). Requires python3 (same dependency as ops/schema-guard.sh).
 accept_staged_module() {
   local modl fingerprint tmp
@@ -192,7 +192,7 @@ accept_staged_module() {
 
   # The module ships an EULA (license.html inside the .modl); acceptance
   # persists as the CRC32 of that file (matches the platform's
-  # ModuleUtil.calculateLicenseCrc — trick ported back from the observability
+  # ModuleUtil.calculateLicenseCrc: trick ported back from the observability
   # module's ops). Without it every fresh boot parks in commissioning.
   license_crc="$(python3 -c "import zipfile,zlib,sys; print(zlib.crc32(zipfile.ZipFile(sys.argv[1]).read('license.html')))" "${modl}")"
   info "Pre-accepting the module certificate (fingerprint ${fingerprint}) + license (crc ${license_crc})..."
@@ -218,7 +218,7 @@ EOF
   rm -rf "${tmp}"
   # docker cp writes the file as root; the gateway must be able to rewrite its
   # own registry (it spams AccessDeniedException otherwise). Chown via a helper
-  # container against the same volume — the gateway itself is stopped here.
+  # container against the same volume: the gateway itself is stopped here.
   "${COMPOSE[@]}" run --rm -u root --entrypoint sh gateway \
       -c 'chown ignition:ignition /usr/local/bin/ignition/data/modules.json'
   "${COMPOSE[@]}" start gateway
