@@ -56,9 +56,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
 
 /**
  * The gateway side of one PowerChart Ultra on screen. The browser sends {@code request}
- * events ({@code {id, op, ...}}); each runs on the module's threads and is answered with a
- * {@code response} event ({@code {id, ok, data}} or {@code {id, ok: false, error}}). Live
- * values go out as {@code live} events.
+ * events ({@code {rid, op, ...}}); each runs on the module's threads and is answered with a
+ * {@code response} event ({@code {rid, ok, data}} or {@code {rid, ok: false, error}}).
+ * History goes out per pen as {@code series} events, live values as {@code live} events.
  *
  * <p>Nothing in a request is trusted: the user comes from the session, the configuration
  * from the component's own props on the gateway, and every tag path, range and chart
@@ -108,23 +108,38 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             return;
         }
         JsonObject req = message.getEvent();
-        String id = str(req, "id", "");
+        String id = str(req, "rid", "");
         String op = str(req, "op", "");
         if ("history".equals(op)) {
             latestHistory.accumulateAndGet(lng(req, "seq", 0), Math::max);
         }
-        try {
-            services.requests().submit(() -> run(id, op, req));
-        } catch (RejectedExecutionException e) {
-            replyError(id, "busy", "The gateway is busy. Try again in a moment.");
-        }
+        // Props live on the session's queue: read the configuration there, run the request
+        // on the module's threads.
+        session().queue().runOrSubmit(this::configurationName).whenComplete((name, error) -> {
+            if (error != null) {
+                Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+                    ? error.getCause() : error;
+                replyError(id, cause instanceof ChartException ce ? ce.key() : "error",
+                    cause.getMessage() == null ? "The chart's configuration prop could not be read." : cause.getMessage());
+                return;
+            }
+            try {
+                services.requests().submit(() -> run(id, op, req, name));
+            } catch (RejectedExecutionException e) {
+                replyError(id, "busy", "The gateway is busy. Try again in a moment.");
+            }
+        });
     }
 
-    private void run(String id, String op, JsonObject req) {
+    /** The configuration name of the request being run on this thread. */
+    private final ThreadLocal<String> requestConfiguration = new ThreadLocal<>();
+
+    private void run(String id, String op, JsonObject req, String configurationName) {
+        requestConfiguration.set(configurationName);
         try {
             JsonObject data = dispatch(op, req);
             JsonObject msg = new JsonObject();
-            msg.addProperty("id", id);
+            msg.addProperty("rid", id);
             msg.addProperty("ok", true);
             msg.add("data", data);
             fireEvent("response", msg);
@@ -137,7 +152,18 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         } catch (Exception e) {
             log.debugf("Request %s failed: %s", op, e.toString());
             replyError(id, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        } finally {
+            requestConfiguration.remove();
         }
+    }
+
+    /** The configuration this request runs under, read from the props on the session queue. */
+    private String currentConfiguration() throws ChartException {
+        String name = requestConfiguration.get();
+        if (name == null) {
+            throw new ChartException(Code.NOT_CONFIGURED, "No configuration for this request.");
+        }
+        return name;
     }
 
     private void replyError(String id, String code, String message) {
@@ -145,7 +171,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         err.addProperty("code", code);
         err.addProperty("message", message == null ? "" : message);
         JsonObject msg = new JsonObject();
-        msg.addProperty("id", id);
+        msg.addProperty("rid", id);
         msg.addProperty("ok", false);
         msg.add("error", err);
         fireEvent("response", msg);
@@ -186,22 +212,41 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             roles, true);
     }
 
-    /** The configuration named by the component's {@code configuration} prop, read on the gateway. */
-    private String configurationName() {
+    /**
+     * The configuration named by the component's {@code configuration} prop, read on the
+     * gateway. Unset means "default"; a value that cannot be read fails closed.
+     */
+    String configurationName() throws ChartException {
+        Optional<QualifiedValue> v;
         try {
-            Optional<QualifiedValue> v = component.getPropertyTreeOf(PropertyType.props).read("configuration");
-            Object o = v.map(QualifiedValue::getValue).orElse(null);
-            if (o instanceof JsonElement je && je.isJsonPrimitive()) {
-                return je.getAsString().trim();
-            }
-            return o == null ? "default" : o.toString().trim();
+            v = component.getPropertyTreeOf(PropertyType.props).read("configuration");
         } catch (RuntimeException e) {
-            return "default";
+            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop could not be read.", e);
         }
+        Object o = v.map(QualifiedValue::getValue).orElse(null);
+        if (!loggedConfig) {
+            loggedConfig = true;
+            log.debugf("configuration prop: %s (%s)", o, o == null ? "null" : o.getClass().getName());
+        }
+        String name;
+        if (o == null) {
+            name = "";
+        } else if (o instanceof JsonElement je) {
+            if (!je.isJsonPrimitive()) {
+                throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
+            }
+            name = je.getAsString();
+        } else {
+            name = o.toString();
+        }
+        name = name.trim();
+        return name.isEmpty() ? "default" : name;
     }
 
+    private volatile boolean loggedConfig;
+
     private Configurations.Active configuration() throws ChartException {
-        String name = configurationName();
+        String name = currentConfiguration();
         return services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
                 + "Platform > PowerChart Ultra, or set the component's configuration prop."));
@@ -225,7 +270,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         u.addProperty("source", user.source());
         u.add("roles", Json.array(new ArrayList<>(user.roles())));
         out.add("user", u);
-        String name = configurationName();
+        String name = currentConfiguration();
         Optional<Configurations.Active> found = services.configurations().find(name);
         JsonObject c = new JsonObject();
         c.addProperty("name", name);
@@ -507,7 +552,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         for (ChartRecord r : charts.list(user)) {
             items.add(summary(r, charts.access(user, r)));
         }
-        services.configurations().markHealthy(configurationName());
+        services.configurations().markHealthy(currentConfiguration());
         JsonObject out = new JsonObject();
         out.add("items", items);
         return out;

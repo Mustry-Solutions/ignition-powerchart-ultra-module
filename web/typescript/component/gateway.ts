@@ -1,6 +1,7 @@
 /**
  * The browser end of the component's gateway delegate: requests are "request" events
- * ({ id, op, ... }) answered by "response" events; live values arrive as "live" events.
+ * ({ rid, op, ... }) answered by "response" events with the same rid; history arrives per
+ * pen as "series" events and live values as "live" events.
  */
 import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@inductiveautomation/perspective-client';
 
@@ -34,7 +35,7 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             }, timeoutMs);
             this.pending.set(id, { resolve, reject, timer });
             try {
-                this.fireEvent('request', { ...payload, id, op } as JsObject);
+                this.fireEvent('request', { ...payload, rid: id, op } as JsObject);
             } catch (e) {
                 window.clearTimeout(timer);
                 this.pending.delete(id);
@@ -61,7 +62,7 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             return;
         }
         if (eventName === 'response') {
-            const id = String(eventObject.id);
+            const id = String(eventObject.rid);
             const p = this.pending.get(id);
             if (!p) {
                 return;
