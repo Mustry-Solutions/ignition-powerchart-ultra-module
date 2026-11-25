@@ -1,3 +1,4 @@
+import { encodeStateForTest } from './state';
 import { expect, fromText, openChart, openTab, test, toggleTag } from './helpers';
 
 test.describe('trend basics', () => {
@@ -150,4 +151,20 @@ test('a live chart appends values without querying history again', async ({ page
     const before = history.length;
     await page.waitForTimeout(10_000);
     expect(history.length - before).toBe(0);
+});
+
+test('many stacked pens on a phone scroll, with the time axis reachable', async ({ page }) => {
+    await page.setViewportSize({ width: 420, height: 700 });
+    const root = '[default]PowerChartDemo/';
+    const state = encodeStateForTest(['Line1/Flow', 'Line1/Pressure', 'Line1/Temperature', 'Line2/Flow', 'Line2/Pressure',
+        'Tank/Level', 'Line1/Mode', 'Line1/PumpRunning'].map((p) => root + p));
+    await openChart(page, `/trends#pcu=${state}`);
+    await page.getByTestId('pcu-stack').click();
+    const canvas = page.getByTestId('pcu-canvas');
+    await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(50);
+    // Scrolled to the end, the bottom of the chart (the time axis) is in view.
+    await canvas.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const box = await canvas.boundingBox();
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    expect(plot!.y + plot!.height).toBeLessThanOrEqual(box!.y + box!.height + 2);
 });
