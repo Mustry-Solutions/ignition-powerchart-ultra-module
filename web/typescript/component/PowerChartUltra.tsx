@@ -509,11 +509,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try {
             const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string }> }>('tagInfo', { paths });
             if (!this.mounted) return;
-            const tagInfo = { ...this.state.tagInfo };
-            for (const [path, i] of Object.entries(r.items)) {
-                tagInfo[path.toLowerCase()] = i.error ? { error: i.message ?? i.error } : i;
-            }
-            this.setState({ tagInfo });
+            // Merged into the latest state: replies to overlapping requests can land in one batch.
+            this.setState((s) => {
+                const tagInfo = { ...s.tagInfo };
+                for (const [path, i] of Object.entries(r.items)) {
+                    tagInfo[path.toLowerCase()] = i.error ? { error: i.message ?? i.error } : i;
+                }
+                return { tagInfo };
+            });
         } catch {
             // Pens still show with their path; history requests report their own errors.
         }
