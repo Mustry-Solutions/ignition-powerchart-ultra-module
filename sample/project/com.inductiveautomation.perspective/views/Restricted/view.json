@@ -144,7 +144,7 @@
                 "binding": {
                   "type": "expr",
                   "config": {
-                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName} + ' (' + stringFormat('%s', {session.props.auth.user.roles}) + ')', 'Not signed in')"
+                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}, 'Not signed in')"
                   }
                 }
               }
