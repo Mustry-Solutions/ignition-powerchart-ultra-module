@@ -2,9 +2,288 @@
 
 A free, open source trend component for Ignition 8.3 Perspective by
 [Mustry Solutions](https://mustrysolutions.com): raw historian data, one time
-model, readable axes, script-bound pens, and saved charts you can share by
-URL, privately or with roles.
+model, readable axes, script-bound pens, calculated pens, and saved charts you
+can share by URL, privately or with roles.
 
-Work in progress. See `AGENTS.md` for the agreed scope.
+Licensed under the Apache License 2.0. The module is free: no trial, no
+activation, no fee per gateway.
 
-Licensed under the Apache License 2.0.
+![PowerChart Ultra](docs/images/trends.png)
+
+## What it does
+
+- **Tag browser** with search, friendly names (the tag's tooltip), units and a
+  mark on tags already on the chart. It starts at the configured browse roots
+  and never shows tags outside them.
+- **Any historian.** Tag pens read through the 8.3 tag history API, so Core,
+  SQL Historian, TimescaleDB, Factry and other providers all work. Reads are
+  tall and raw: every stored value, not a resampled grid.
+- **Aggregation sized to the chart.** When a pen has more points in the range
+  than the chart can show, the gateway asks the historian for one slice per
+  pixel with its mean, minimum and maximum, drawn as a line with a min/max band.
+  Zoom in and the raw points come back.
+- **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
+  only. Drag an axis to move it, scroll on it to scale it, double-click it to go
+  back to automatic. **Stack** puts each unit in its own plot in one click.
+- **One time model**: span presets, a typed range on a 24-hour clock in the
+  chart's time zone, span lock, Go to now and Live. Live appends new values as
+  they arrive; it never re-queries the window, so values on screen do not move.
+- **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
+  months in the chart's time zone, with the date written where the day changes.
+- **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
+  to pan, scroll or pinch to zoom, with Back and Reset.
+- **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
+  pen shows its value in its own unit and number format; boxes never overlap
+  and stay at their timestamp while you pan. Hover shows the same readout.
+- **Boolean, string and state pens** as step lanes with the state's text.
+- **Data quality**: bad-quality periods are gaps with a red band, uncertain
+  values are marked in the readout, data point markers appear when points are
+  sparse (or always, or never).
+- **Saved charts** with folders: save, save a copy, rename, share or make
+  private, revert, delete with confirmation, and a "Changed" mark.
+- **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
+  chart can be shared too.
+- **Export** to CSV or Excel: every stored point of the pens on screen over the
+  visible range, one column per pen with its name and unit, real timestamps.
+  The Excel file has a Chart sheet saying what was exported.
+- **Calculated pens**: expressions over other pens (derivative, delta, offset,
+  scale, sum, ...).
+- **Period comparison**: the same pens a day, week or year earlier, dashed.
+- **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
+  notes placed on the chart and annotations you bind (batches, shifts, ...).
+- **Mobile**: the side panel becomes a drawer, controls wrap, touch pans and
+  pinches.
+- **Runtime restrictions**: browse roots, allowed historians, maximum pens,
+  range and export size come from the gateway configuration and are checked on
+  the gateway for every request. A typed or edited link cannot reach other tags.
+
+## Install
+
+1. Download `PowerChart-Ultra.modl` from the
+   [releases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases)
+   and install it under **Platform > System > Modules**. Ignition 8.3 and the
+   Perspective module are required.
+2. Open **Platform > PowerChart Ultra > Configurations** and create a
+   configuration named `default`. Pick the database connection for saved charts;
+   the tables are created on first use. Everything else has a sensible default.
+3. In the Designer, drop **PowerChart Ultra** (palette category *Mustry
+   Solutions*) on a view. To open saved charts by link, add a page
+   `/trends/:chartId` for that view and bind the component's `chartId` prop to
+   the view parameter `chartId` (also add a page `/trends` for new charts).
+
+The sample project (`sample/project`) has these pages ready, plus a read-only
+overview trend and a page on a restricted configuration. Copy its `Trends` view
+into your project to start.
+
+## Gateway configuration
+
+Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
+
+| Setting | Meaning |
+|---|---|
+| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
+| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. |
+| Admin role | Users with this role open, change and delete every chart. |
+| Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
+| Roles that may share | Empty: everyone who may save. |
+| Allowed historians | Pens read only from these historian providers. Empty: all. |
+| Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
+| Maximum pens, range (days), export points | Limits per chart. |
+| Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. |
+
+A change applies at once, without a gateway restart. **Test** checks the
+database and counts the saved charts. Configurations are ordinary 8.3 config
+resources (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
+so they can be kept in Git and deployed like any other resource.
+
+The component's `configuration` prop names the configuration it uses.
+
+### Tables
+
+`<prefix>chart` holds one row per saved chart: id, owner (user source and user
+name), title, folder, visibility (`private`, `everyone`, `roles`), the roles it
+is shared with, the chart state as JSON, created and updated times, the last
+editor, a revision and a deletion time. Deleted charts stay as tombstones so a
+link to one says "deleted". Columns are only ever added on upgrade (through
+Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
+
+## Saved charts and sharing
+
+- A chart belongs to the Perspective session user: user source plus user name.
+- Visibility is private, everyone (anonymous sessions included), or specific
+  roles. Owners edit, rename, share and delete their charts; the admin role
+  manages every chart.
+- Anyone who can open a chart can **Save a copy** of it as their own.
+- A link to a chart that cannot be opened says why (no access, deleted, does
+  not exist) and never shows its title.
+- Every check runs on the gateway. The browser only hides buttons that would be
+  refused.
+
+## Component props
+
+| Prop | Default | Meaning |
+|---|---|---|
+| `configuration` | `default` | Name of the gateway configuration. |
+| `chartId` | `""` | Saved chart to open. Bind to the page parameter of `/trends/:chartId`. |
+| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone. |
+| `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
+| `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
+| `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?}]`), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
+| `boundPens` | `[]` | Pens whose data you bind (see below). |
+| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
+| `panel` | open, 320 px | The side panel: `open`, `width`. |
+| `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. |
+| `output` | | Written by the component: `start`, `end` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.start` and `output.end`. |
+
+Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
+
+## Bound pens
+
+Bound pens trend data that is not in a historian: SQL tables, LIMS and lab
+results, calculations in scripts. Bind `props.boundPens` to a list of pens:
+
+```json
+[
+  {
+    "id": "lab-ph",
+    "name": "Lab pH",
+    "unit": "pH",
+    "format": "0.00",
+    "color": "#6250d6",
+    "visible": true,
+    "data": [
+      { "t": 1764064800000, "v": 7.21 },
+      { "t": "2026-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
+      { "t": 1764079200000, "v": 7.25, "min": 7.20, "max": 7.31 }
+    ]
+  },
+  {
+    "id": "line1-mode",
+    "name": "Line 1 mode",
+    "discrete": true,
+    "states": { "0": "Stopped", "1": "Running", "2": "Cleaning" },
+    "data": [[1764064800000, 1], [1764068400000, 2]]
+  }
+]
+```
+
+**Pen fields**
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Stable id. Saved charts and links refer to the pen by it. |
+| `name` | no | Shown in the legend, x-trace and export. Default: the id. |
+| `unit` | no | Engineering unit; pens with the same unit share an axis. |
+| `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
+| `color` | no | CSS colour. Default: the next palette colour. |
+| `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
+| `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. |
+| `states` | no | Text per value of a discrete pen. |
+| `data` | yes | The rows, as below. |
+
+**Rows.** `data` can be:
+
+- a list of objects. The time key is `t`, `ts`, `time`, `timestamp`,
+  `t_stamp` or `date`; the value key is `v`, `value`, `val` or `y` (any case);
+  `q` or `quality` is optional; `min` and `max` are optional and draw a band;
+- a list of `[time, value]` or `[time, value, quality]` pairs;
+- a dataset (a query binding's default return format).
+
+Times are epoch milliseconds, epoch seconds, ISO 8601 text or dates. Rows are
+sorted by time; rows without a readable time are skipped and counted in the
+side panel. Quality is an Ignition quality code (192 and `Good...` are good,
+`Uncertain...` is uncertain, anything else is bad) or `true`/`false`. Bad rows
+are gaps with a red band.
+
+**Following the visible range.** The component writes the visible range to
+`props.output.start` and `props.output.end`. Bind your query to them so a bound
+pen only reads what is on screen. A live chart updates `output` when it has
+moved a twentieth of its span, not every second.
+
+### Example: script transform
+
+A property binding on `this.props.output` with a script transform (from the
+sample project):
+
+```python
+def transform(self, value, quality, timestamp):
+    start = value.get("start") or system.date.toMillis(system.date.addDays(system.date.now(), -30))
+    end = value.get("end") or system.date.toMillis(system.date.now())
+    rows = system.db.runPrepQuery(
+        "SELECT sampled_at, value, approved FROM lab_samples "
+        "WHERE parameter = 'pH' AND sampled_at BETWEEN ? AND ? ORDER BY sampled_at",
+        [system.date.fromMillis(start), system.date.fromMillis(end)], "powerchart")
+    return [{
+        "id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00",
+        "data": [{"t": system.date.toMillis(r["sampled_at"]), "v": r["value"],
+                  "q": 192 if r["approved"] else "Uncertain"} for r in rows],
+    }]
+```
+
+### Example: named query
+
+Set the pen's fields in the view and bind only its data. With a named query
+`Lab/Samples` (parameters `start` and `end`, DateTime):
+
+```sql
+SELECT sampled_at AS t, value AS v FROM lab_samples
+WHERE parameter = 'pH' AND sampled_at BETWEEN :start AND :end
+ORDER BY sampled_at
+```
+
+1. Set `props.boundPens` to `[{"id": "lab-ph", "name": "Lab pH", "unit": "pH"}]`.
+2. Add a query binding on `props.boundPens[0].data`: the named query, return
+   format *JSON* (or *Dataset*), parameters `toDate({this.props.output.start})`
+   and `toDate({this.props.output.end})`.
+
+## Calculated pens
+
+**+ Calculated pen** in the side panel adds a pen computed from others. Pick a
+preset or write an expression. Pens are referred to in braces by their id
+(`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`).
+
+| Expression | Result |
+|---|---|
+| `derivative({p1})` | Change per second; `derivative({p1}, 3600)` per hour |
+| `delta({p1})` | Change since the previous point |
+| `offset({p1}, -2.5)`, `scale({p1}, 1000)` | Shifted or scaled |
+| `sum({p1}, {p2})`, `avg(...)`, `min(...)`, `max(...)` | Combined at every timestamp of any input, each holding its last value |
+| `({p1} - {p2}) / {p2} * 100` | Any arithmetic with `+ - * / ^`, `abs()` |
+
+Calculated pens are evaluated in the browser, on the data on screen and on the
+raw data of an export.
+
+## URL state
+
+The chart (pens, range or live span, view options, x-traces, notes) is encoded
+after `#pcu=` as `<version>.<base64url JSON>`. The version keeps old links
+opening after an upgrade; a link from a newer version says so instead of
+guessing. A live chart stores its span, so the link opens on the present.
+
+## Development
+
+Requirements: Docker, JDK 17, Node is downloaded by the build.
+
+```bash
+./gradlew build          # module (.modl), Java unit tests, Jest tests
+cd web && npm test       # Jest only
+ops/setup.sh             # fresh dev stack, fully unattended (gateway :9188, PostgreSQL :5437)
+ops/deploy.sh            # rebuild and reload into the running gateway
+ops/e2e.sh               # redeploy and run the Playwright suite
+ops/e2e.sh --fresh       # what CI runs: fresh stack, then the suite
+```
+
+`ops/setup.sh` signs the module with a local dev certificate, accepts it and
+the EULA without the wizard, seeds the dev config (file secret provider,
+PostgreSQL connection, Core historian, alarm journal, two configurations) and
+starts the sample project, which creates demo users, tags and 30 days of
+history. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
+Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
+
+Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> and
+the gateway page at <http://localhost:9188/app/powerchart-ultra>.
+
+## Licence
+
+Apache License 2.0. See `LICENSE` and `THIRD-PARTY-NOTICES.md`.
