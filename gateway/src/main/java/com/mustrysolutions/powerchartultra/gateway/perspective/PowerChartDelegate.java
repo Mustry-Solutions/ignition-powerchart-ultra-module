@@ -74,7 +74,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     static final int MAX_BUCKETS = 5_000;
 
     private final Services services;
-    private final AtomicLong latestHistory = new AtomicLong();
+    /** Newest history request per stream (the chart, its comparison): older ones are dropped. */
+    private final Map<String, AtomicLong> latestHistory = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private AtomicLong latest(JsonObject req) {
+        String stream = "compare".equals(str(req, "stream", "")) ? "compare" : "chart";
+        return latestHistory.computeIfAbsent(stream, k -> new AtomicLong());
+    }
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;
 
@@ -179,7 +185,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         String id = str(req, "rid", "");
         String op = str(req, "op", "");
         if ("history".equals(op)) {
-            latestHistory.accumulateAndGet(lng(req, "seq", 0), Math::max);
+            latest(req).accumulateAndGet(lng(req, "seq", 0), Math::max);
         }
         // The configuration name is read on the session's queue at startup; a request that
         // arrives before that waits for it on the same queue.
@@ -430,6 +436,23 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- history -----
 
+    /**
+     * Whether the tag's own data type is discrete (Boolean, text), so it is never
+     * averaged even when the browser does not know the type yet.
+     */
+    private boolean discreteType(TagRef tag) {
+        TagInfoReader r = infos;
+        if (r == null) {
+            return false;
+        }
+        try {
+            TagInfo info = r.read(tag);
+            return info != null && info.exists() && info.discrete();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private JsonObject history(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         long seq = lng(req, "seq", 0);
@@ -443,6 +466,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         int rawLimit = Math.max(100, Math.min(MAX_RAW_LIMIT, integer(req, "rawLimit", 5000)));
         int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
         HistoryService history = new HistoryService(session().getTagHistoryManager());
+        AtomicLong newest = latest(req);
 
         // Each pen goes to the browser as its own "series" event as soon as it is read, so
         // pens appear as they load and no single message carries the whole chart. A pen the
@@ -453,12 +477,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             String path = str(pen, "path", "");
             boolean discrete = bool(pen, "discrete", false);
             futures.put(key, CompletableFuture.supplyAsync(() -> {
-                if (seq > 0 && seq < latestHistory.get()) {
+                if (seq > 0 && seq < newest.get()) {
                     return error("stale", "A newer request replaced this one.");
                 }
                 try {
                     TagRef tag = checkedTag(cfg, path);
-                    return history.query(tag, start, end, rawLimit, buckets, discrete).toJson();
+                    return history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag)).toJson();
                 } catch (SecurityException e) {
                     return error("forbidden", e.getMessage());
                 } catch (Exception e) {
@@ -569,9 +593,24 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (x == null) {
             throw new IllegalArgumentException("This export is no longer running. Start it again.");
         }
+        if (System.currentTimeMillis() - x.createdAt > EXPORT_TTL_MS) {
+            exports.remove(token);
+            throw new IllegalArgumentException("This export is no longer running. Start it again.");
+        }
         int pen = integer(req, "pen", -1);
         if (pen < 0 || pen >= x.tags.size()) {
             throw new IllegalArgumentException("No such pen in this export.");
+        }
+        // The configuration may have changed since the export started: every page is
+        // checked against the one in force now (tags, range and point budget).
+        ChartConfiguration cfg;
+        try {
+            cfg = configuration().config();
+            checkRange(cfg, x.start, x.end);
+            checkedTag(cfg, x.tags.get(pen).full());
+        } catch (Exception e) {
+            exports.remove(token);
+            throw e;
         }
         HistoryService history = new HistoryService(session().getTagHistoryManager());
         TagRef tag = x.tags.get(pen);
@@ -601,9 +640,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 out.add(t, page.value(i), page.quality(i));
             }
             x.used += out.size();
-            if (x.used > x.budget) {
+            long budget = Math.min(x.budget, cfg.maxExportPoints());
+            if (x.used > budget) {
                 exports.remove(token);
-                throw new IllegalArgumentException("More than " + x.budget
+                throw new IllegalArgumentException("More than " + budget
                     + " points: choose a shorter range or fewer pens.");
             }
             o = out.toJson();
