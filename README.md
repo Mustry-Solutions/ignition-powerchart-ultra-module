@@ -210,9 +210,11 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 
 Times are epoch milliseconds, epoch seconds, ISO 8601 text or dates. Rows are
 sorted by time; rows without a readable time are skipped and counted in the
-side panel. Quality is an Ignition quality code (192 and `Good...` are good,
-`Uncertain...` is uncertain, anything else is bad) or `true`/`false`. Bad rows
-are gaps with a red band.
+side panel. Quality is an Ignition quality code, read as Ignition reads it: a
+full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as
+`qualityCode.getCode()` gives them) or a subcode (0 to 255 good, 256 to 511
+uncertain, 512 and up bad), a name (`Good...`, `Uncertain...`, anything else
+bad), or `true`/`false`. Bad rows are gaps with a red band.
 
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the

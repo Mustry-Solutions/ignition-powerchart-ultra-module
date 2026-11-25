@@ -94,17 +94,17 @@ export function parseQuality(x: unknown): number {
     if (typeof x === 'boolean') {
         return x ? GOOD : BAD;
     }
-    if (typeof x === 'number') {
-        // Ignition 8 quality codes: level in the top bits (0 good, 1 uncertain, 2 bad,
-        // 3 error); legacy 192 is good, other small codes are bad.
-        if (x === 192 || x === 0) {
-            return GOOD;
-        }
-        if (x > 255) {
-            const level = (x >>> 30) & 3;
+    if (typeof x === 'number' && Number.isFinite(x)) {
+        // As Ignition reads them: a full 32-bit code has its level in the top two bits
+        // (0 good, 1 uncertain, 2 bad, 3 error), e.g. Good 192, Uncertain 1073742080,
+        // Bad -2147483136; a small number is a subcode: 0 to 255 good (192 Good,
+        // 200 Good_Provisional), 256 to 511 uncertain, 512 to 767 bad, 768 and up error.
+        const code = Math.trunc(x);
+        if (code < 0 || code >= 0x40000000) {
+            const level = (code >>> 30) & 3;
             return level === 0 ? GOOD : level === 1 ? UNCERTAIN : BAD;
         }
-        return x >= 64 && x < 192 ? UNCERTAIN : BAD;
+        return code < 256 ? GOOD : code < 512 ? UNCERTAIN : BAD;
     }
     const s = String(x).toLowerCase();
     if (s.startsWith('good')) {

@@ -230,7 +230,14 @@ describe('bound pens', () => {
         expect(parseQuality('Bad_Stale')).toBe(2);
         expect(parseQuality('Uncertain')).toBe(1);
         expect(parseQuality(false)).toBe(2);
-        expect(parseQuality(8)).toBe(2);
+        // Numbers as Ignition reads them (QualityCode.getQualityFromUserCode and getLevel).
+        expect(parseQuality(200)).toBe(0); // Good_Provisional
+        expect(parseQuality(257)).toBe(1); // Uncertain_LastKnownValue subcode
+        expect(parseQuality(513)).toBe(2); // Bad_Unauthorized subcode
+        expect(parseQuality(769)).toBe(2); // an error
+        expect(parseQuality(1073742080)).toBe(1); // Uncertain
+        expect(parseQuality(-2147483136)).toBe(2); // Bad
+        expect(parseQuality(-1073741056)).toBe(2); // Error
     });
 
     test('rows as objects with any common key, sorted, bad rows skipped', () => {

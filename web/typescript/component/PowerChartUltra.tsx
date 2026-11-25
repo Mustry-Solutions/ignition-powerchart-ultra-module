@@ -453,8 +453,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult> {
         const result: Record<string, PenResult> = {};
         const calcs = pens.filter((p) => p.kind === 'calc');
-        const resolveId = (ref: string): PenState | undefined =>
-            pens.find((p) => p.id === ref) ?? pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase());
+        const resolveId = (ref: string): PenState | undefined => this.resolvePen(pens, ref);
         const refsOf = (id: string) => {
             const p = pens.find((x) => x.id === id);
             try {
@@ -563,7 +562,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.kind === 'calc' && p.expr) {
                 try {
                     for (const ref of references(parse(p.expr))) {
-                        const t = chart.pens.find((x) => x.id === ref || this.penName(x).toLowerCase() === ref.toLowerCase());
+                        const t = this.resolvePen(chart.pens, ref);
                         if (t) visit(t, depth + 1);
                     }
                 } catch {
@@ -772,7 +771,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (r.data && s.chart.live) {
                 // Live values already on screen beyond what this read covered stay.
                 let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
-                for (const b of buffered ?? []) d = appendLive(d, b, keepFrom);
+                // Values that came in while the read ran follow the same rule: after an
+                // aggregated read, those before its end are inside its slices already.
+                const after = r.data.mode === 'agg' ? readEnd : -Infinity;
+                for (const b of buffered ?? []) d = appendLive(d, sliceData(b, after + 1, Infinity, false), keepFrom);
                 result = { data: d };
             } else if (!r.data && buffered && s.chart.live) {
                 // History refused, live values allowed: show those with the error.
@@ -1417,6 +1419,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- export -----
 
+    /** The pen a calculation refers to: by id first, else by name (the one rule everywhere). */
+    private resolvePen(pens: PenState[], ref: string): PenState | undefined {
+        return pens.find((p) => p.id === ref) ?? pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase());
+    }
+
     /** Pens an export needs: the visible ones and everything visible calculated pens use. */
     private exportedPens(chart: ChartState): Set<string> {
         const out = new Set<string>();
@@ -1426,7 +1433,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.kind === 'calc' && p.expr) {
                 try {
                     for (const ref of references(parse(p.expr))) {
-                        const t = chart.pens.find((x) => x.id === ref || this.penName(x).toLowerCase() === ref.toLowerCase());
+                        const t = this.resolvePen(chart.pens, ref);
                         if (t) visit(t, depth + 1);
                     }
                 } catch {
@@ -1482,17 +1489,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             this.outputHold = false;
             this.scheduleOutput();
-            const data = this.penData();
+            // The rows of the pens as they were when the export started, by their references,
+            // even if the chart is edited while it runs.
+            const bound = this.boundPens();
+            const boundOf = (p: PenState): PenData | undefined => bound.find((b) => b.id === p.ref)?.data;
             const msg = await runExport({
                 kind,
                 tags,
                 pens: visible.map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p), source: this.penSource(p),
-                    kind: p.kind, data: p.kind === 'bound' ? data[p.id]?.data : undefined })),
+                    kind: p.kind, data: p.kind === 'bound' ? boundOf(p) : undefined })),
                 calculate: (raw) => {
                     const inputs: Record<string, PenResult> = {};
                     chart.pens.forEach((p) => {
                         if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
-                        else if (p.kind === 'bound' && data[p.id]) inputs[p.id] = data[p.id];
+                        else if (p.kind === 'bound' && boundOf(p)) inputs[p.id] = { data: boundOf(p) };
                     });
                     return this.evaluateCalcs(chart.pens, inputs);
                 },
