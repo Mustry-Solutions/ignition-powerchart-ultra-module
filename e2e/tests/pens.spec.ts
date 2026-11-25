@@ -31,6 +31,16 @@ test('bound pen from the database with its unit', async ({ page }) => {
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ point\(s\)/);
 });
 
+test('bound pen from a dataset', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'tags');
+    await page.locator('[data-testid=pcu-bound][data-id=lab-turbidity]').click();
+    await page.getByTestId('pcu-preset-7d').click();
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab turbidity' })).toContainText(/[1-9]\d* point\(s\)/);
+    await expect(page.getByTestId('pcu-legend')).toContainText(/Lab turbidity\s*\d+\.\d\d NTU/);
+});
+
 test('period comparison draws the same pens a week earlier', async ({ page }) => {
     await openChart(page);
     await page.getByTestId('pcu-view').click();
