@@ -223,4 +223,15 @@ class ChartServiceTest {
         ChartStore late = new ChartStore("pcu_", db::open, db, "plant", n -> n.equals("lab"));
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> late.listLive()).code());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void ownershipIsCheckedOnEveryOperation(TestDb db) throws Exception {
+        // "lab" uses the table first; then the owner row says "plant" (another database the
+        // connection now points at, say): lab's next operation is refused, not served.
+        ChartStore lab = new ChartStore("pcu_", db::open, db, "lab", n -> n.equals("plant"));
+        lab.listLive();
+        db.exec("UPDATE pcu_owner SET config_name = 'plant' WHERE owner_slot = 1");
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> lab.listLive()).code());
+    }
 }
