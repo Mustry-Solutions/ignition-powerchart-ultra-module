@@ -616,9 +616,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A live chart's moving end is left to the 30-second alarm timer; a range ending
             // in the future counts as reaching now.)
             const alarmEnd = Math.min(end, Date.now());
-            if (chart.alarms && !this.alarmsInFlight
-                && (!ac || chart.start < ac.start - 1 || (!chart.live && alarmEnd > ac.end + 1))) {
-                this.refreshAlarms();
+            const wanted = chart.alarms && (!ac || chart.start < ac.start - 1 || (!chart.live && alarmEnd > ac.end + 1));
+            // A live chart whose last read failed tries again on the alarm timer, not every tick.
+            const retryLater = chart.live && !ac && Date.now() - this.alarmsReadAt < 30_000;
+            if (wanted && !retryLater) {
+                // One read at a time: a range change during a read is read when it settles.
+                if (this.alarmsInFlight) this.alarmsAgain = true;
+                else this.refreshAlarms();
             }
             return;
         }
@@ -882,6 +886,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The range the alarms on screen were read for, once a complete answer came. */
     private alarmCover: { start: number; end: number } | null = null;
     private alarmsInFlight = false;
+    /** The range changed while an alarm read ran. */
+    private alarmsAgain = false;
     private alarmsReadAt = 0;
 
     /**
@@ -916,7 +922,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.setState({ alarms: [], alarmError: errorText(e) });
             }
         } finally {
-            if (seq === this.alarmSeq) this.alarmsInFlight = false;
+            if (seq === this.alarmSeq) {
+                this.alarmsInFlight = false;
+                if (this.alarmsAgain && this.mounted) {
+                    this.alarmsAgain = false;
+                    // The range moved while the read ran: read it if the answer does not cover it.
+                    const c = this.state.chart;
+                    const ac = this.alarmCover;
+                    const e = c.live ? Date.now() : Math.min(c.end, Date.now());
+                    if (c.alarms && (!ac || c.start < ac.start - 1 || e > ac.end + 1)) this.refreshAlarms();
+                }
+            }
         }
     }
 
@@ -942,7 +958,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const alarmsLive = chart.live && chart.alarms;
         if (alarmsLive && !this.alarmTicker) {
             this.alarmTicker = window.setInterval(() => {
-                if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms) return;
+                if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms || this.alarmsInFlight) return;
                 if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
             }, 30_000);
         } else if (!alarmsLive && this.alarmTicker) {
