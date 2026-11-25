@@ -41,8 +41,7 @@ public final class TagInfoReader {
 
     /** Reads the tag's info from the tag itself, not the cache: for authorization checks. */
     public TagInfo readFresh(TagRef tag) throws Exception {
-        cache.remove(tag.full().toLowerCase());
-        return read(tag);
+        return readAll(List.of(tag), true).get(tag.full().toLowerCase());
     }
 
     public TagInfo read(TagRef tag) throws Exception {
@@ -51,11 +50,16 @@ public final class TagInfoReader {
 
     /** Info per tag, keyed by the lower-case full path. */
     public Map<String, TagInfo> readAll(List<TagRef> refs) throws Exception {
+        return readAll(refs, false);
+    }
+
+    /** With {@code fresh}, every tag is read from the tag itself and the cache is not asked. */
+    public Map<String, TagInfo> readAll(List<TagRef> refs, boolean fresh) throws Exception {
         Map<String, TagInfo> out = new LinkedHashMap<>();
         List<TagRef> missing = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (TagRef r : refs) {
-            Cached c = cache.get(r.full().toLowerCase());
+            Cached c = fresh ? null : cache.get(r.full().toLowerCase());
             if (c != null && now - c.at < TTL_MS) {
                 out.put(r.full().toLowerCase(), c.info);
             } else {

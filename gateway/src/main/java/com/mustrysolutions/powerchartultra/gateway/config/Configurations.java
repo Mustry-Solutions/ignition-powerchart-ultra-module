@@ -81,17 +81,45 @@ public final class Configurations {
             String name = r.name();
             ChartConfiguration c = r.config();
             Active previous = active.get(name.toLowerCase(Locale.ROOT));
-            if (previous != null && previous.config().equals(c)) {
+            // Reused only when it works as configured (a configuration kept from saving, by a
+            // shared table say, is built again so it recovers once the cause is gone).
+            if (previous != null && previous.config().equals(c) && (previous.charts() != null || !c.savesCharts())) {
                 next.put(name.toLowerCase(Locale.ROOT), previous);
                 continue;
             }
             next.put(name.toLowerCase(Locale.ROOT), build(name, c));
+        }
+        // Two configurations on one chart table would share charts under different admin
+        // and save roles: neither stores charts until one of them changes. Nothing is moved.
+        Map<String, List<Active>> byTable = new java.util.HashMap<>();
+        for (Active a : next.values()) {
+            if (a.config().savesCharts()) {
+                byTable.computeIfAbsent(storageKey(a.config()), k -> new java.util.ArrayList<>()).add(a);
+            }
+        }
+        for (List<Active> same : byTable.values()) {
+            if (same.size() < 2) {
+                continue;
+            }
+            List<String> names = same.stream().map(Active::name).sorted().toList();
+            for (Active a : same) {
+                String problem = "Shares its chart table with configuration(s) " + names.stream()
+                    .filter(n -> !n.equals(a.name())).map(n -> "'" + n + "'").collect(java.util.stream.Collectors.joining(", "))
+                    + " (same database connection and table prefix). Saved charts are off until each uses its own table prefix.";
+                log.warnf("Configuration '%s': %s", a.name(), problem);
+                next.put(a.name().toLowerCase(Locale.ROOT), new Active(a.name(), a.config(), null, problem));
+            }
         }
         // Replace entries one by one, never leaving the map empty while charts read it.
         active.keySet().retainAll(next.keySet());
         active.putAll(next);
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
+    }
+
+    /** The chart table a configuration stores in: its database connection and table prefix. */
+    public static String storageKey(ChartConfiguration c) {
+        return (c.databaseConnection() + "|" + c.tablePrefix()).toLowerCase(Locale.ROOT);
     }
 
     private Active build(String name, ChartConfiguration c) {

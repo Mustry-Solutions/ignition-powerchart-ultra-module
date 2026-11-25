@@ -136,6 +136,20 @@ public final class ConfigRoutes {
             ? body.getAsJsonObject("config") : new JsonObject();
         ChartConfiguration config = fromJson(c).validate();
         String description = str(body, "description");
+        if (config.savesCharts()) {
+            // One chart table per configuration: another with the same database and prefix
+            // would see these charts under its own admin and save roles.
+            for (var r : configurations.resources()) {
+                if (r.name().equalsIgnoreCase(name) || (original != null && r.name().equalsIgnoreCase(original))) {
+                    continue;
+                }
+                if (r.config().savesCharts() && Configurations.storageKey(r.config()).equals(Configurations.storageKey(config))) {
+                    throw new IllegalArgumentException("Configuration '" + r.name() + "' already stores its charts in database '"
+                        + config.databaseConnection() + "' with table prefix '" + config.tablePrefix()
+                        + "'. Choose another table prefix.");
+                }
+            }
+        }
         boolean exists = configurations.handler().findResource(name).isPresent();
         if (original == null || original.isBlank()) {
             if (exists) {
