@@ -213,8 +213,10 @@ def labPens(output):
 	return [
 		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
 			"data": pens["pH"]},
+		# The same rows as a dataset, the shape a query binding returns by default.
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
-			"data": pens["Turbidity"]},
+			"data": system.dataset.toDataSet(["t_stamp", "value"],
+				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
 	]
 
 
