@@ -1,0 +1,276 @@
+/**
+ * The chart state: everything that makes a chart what it is, saved with a chart and
+ * encoded in the URL. Pure; no DOM.
+ */
+
+export type PenKind = 'tag' | 'bound' | 'calc';
+export type AxisSide = 'auto' | 'left' | 'right';
+export type LineMode = 'linear' | 'step';
+export type MarkerMode = 'auto' | 'on' | 'off';
+export type CompareOffset = 'day' | 'week' | 'year';
+
+export interface PenState {
+    /** Stable within the chart; calculated pens refer to other pens by it. */
+    id: string;
+    kind: PenKind;
+    /** Tag path of a tag pen, such as [default]Line1/Flow. */
+    path?: string;
+    /** Id of a bound pen in props.boundPens. */
+    ref?: string;
+    /** Expression of a calculated pen, such as derivative({p1}). */
+    expr?: string;
+    /** Overrides of what the tag or binding says. */
+    name?: string;
+    unit?: string;
+    format?: string;
+    color: string;
+    visible: boolean;
+    axis: AxisSide;
+    line: LineMode;
+    /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
+    discrete?: boolean;
+}
+
+export interface Note {
+    id: string;
+    t: number;
+    /** End of a range note. */
+    t2?: number;
+    text: string;
+    color?: string;
+}
+
+export interface AxisScale {
+    min: number;
+    max: number;
+}
+
+export interface ChartState {
+    v: 1;
+    pens: PenState[];
+    /** Visible range, epoch ms. When live, end follows now and only the span counts. */
+    start: number;
+    end: number;
+    live: boolean;
+    spanLock: boolean;
+    stacked: boolean;
+    compare: CompareOffset | null;
+    markers: MarkerMode;
+    band: boolean;
+    alarms: boolean;
+    /** Manual scale per axis key (after an axis drag); absent: auto-range. */
+    axes: Record<string, AxisScale>;
+    /** X-trace timestamps. */
+    traces: number[];
+    notes: Note[];
+}
+
+export const STATE_VERSION = 1;
+
+/**
+ * Pen colours: the eight validated categorical slots in fixed order. Pens beyond eight
+ * reuse a slot with a dashed line (see penDash), so colour is never the only cue.
+ */
+export const PALETTE = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948'];
+
+export const HOUR = 3_600_000;
+export const DAY = 24 * HOUR;
+
+export function defaultState(now: number, spanMs: number = 8 * HOUR): ChartState {
+    return {
+        v: 1,
+        pens: [],
+        start: now - spanMs,
+        end: now,
+        live: true,
+        spanLock: false,
+        stacked: false,
+        compare: null,
+        markers: 'auto',
+        band: true,
+        alarms: false,
+        axes: {},
+        traces: [],
+        notes: []
+    };
+}
+
+/** The first palette colour no visible pen uses yet, else the next in order. */
+export function nextColor(pens: PenState[]): string {
+    const used = new Set(pens.map((p) => p.color.toLowerCase()));
+    const free = PALETTE.find((c) => !used.has(c));
+    return free ?? PALETTE[pens.length % PALETTE.length];
+}
+
+/** Dash pattern for the n-th pen with a given colour: solid first, then dashed. */
+export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | 'dotted' {
+    const same = pens.filter((p) => p.color.toLowerCase() === pen.color.toLowerCase());
+    const i = same.indexOf(pen);
+    return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
+}
+
+export function newPenId(pens: PenState[]): string {
+    let n = pens.length + 1;
+    const ids = new Set(pens.map((p) => p.id));
+    while (ids.has(`p${n}`)) {
+        n++;
+    }
+    return `p${n}`;
+}
+
+export function span(state: ChartState): number {
+    return state.end - state.start;
+}
+
+function isObj(x: unknown): x is Record<string, unknown> {
+    return typeof x === 'object' && x !== null && !Array.isArray(x);
+}
+
+function num(x: unknown, dflt: number): number {
+    return typeof x === 'number' && Number.isFinite(x) ? x : dflt;
+}
+
+function str(x: unknown, max = 500): string | undefined {
+    return typeof x === 'string' && x.length <= max ? x : undefined;
+}
+
+const COLOR = /^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
+
+function color(x: unknown, dflt: string): string {
+    return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : dflt;
+}
+
+export const MAX_PENS_IN_STATE = 200;
+export const MAX_NOTES = 500;
+export const MAX_TRACES = 10;
+
+/**
+ * Accepts any parsed JSON (a saved chart, a URL, props) and returns a valid state:
+ * unknown fields dropped, missing ones defaulted, sizes bounded. Never throws.
+ */
+export function normalizeState(raw: unknown, now: number): ChartState {
+    const base = defaultState(now);
+    if (!isObj(raw)) {
+        return base;
+    }
+    const pens: PenState[] = [];
+    const seen = new Set<string>();
+    const rawPens = Array.isArray(raw.pens) ? raw.pens.slice(0, MAX_PENS_IN_STATE) : [];
+    for (const p of rawPens) {
+        if (!isObj(p)) {
+            continue;
+        }
+        const kind: PenKind = p.kind === 'bound' || p.kind === 'calc' ? p.kind : 'tag';
+        let id = str(p.id, 40) ?? '';
+        if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) {
+            id = newPenId(pens);
+        }
+        const pen: PenState = {
+            id,
+            kind,
+            color: color(p.color, nextColor(pens)),
+            visible: p.visible !== false,
+            axis: p.axis === 'left' || p.axis === 'right' ? p.axis : 'auto',
+            line: p.line === 'step' ? 'step' : 'linear'
+        };
+        if (kind === 'tag') {
+            pen.path = str(p.path, 1000);
+            if (!pen.path) {
+                continue;
+            }
+        } else if (kind === 'bound') {
+            pen.ref = str(p.ref, 200);
+            if (!pen.ref) {
+                continue;
+            }
+        } else {
+            pen.expr = str(p.expr, 2000);
+            if (!pen.expr) {
+                continue;
+            }
+        }
+        for (const k of ['name', 'unit', 'format'] as const) {
+            const v = str(p[k], 200);
+            if (v !== undefined && v !== '') {
+                pen[k] = v;
+            }
+        }
+        if (typeof p.discrete === 'boolean') {
+            pen.discrete = p.discrete;
+        }
+        seen.add(id);
+        pens.push(pen);
+    }
+    const end = num(raw.end, now);
+    let start = num(raw.start, end - 8 * HOUR);
+    if (start >= end) {
+        start = end - HOUR;
+    }
+    const axes: Record<string, AxisScale> = {};
+    if (isObj(raw.axes)) {
+        for (const [k, v] of Object.entries(raw.axes).slice(0, 50)) {
+            if (isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && v.max > v.min) {
+                axes[k] = { min: v.min, max: v.max };
+            }
+        }
+    }
+    const notes: Note[] = [];
+    if (Array.isArray(raw.notes)) {
+        for (const n of raw.notes.slice(0, MAX_NOTES)) {
+            if (isObj(n) && typeof n.t === 'number' && typeof n.text === 'string') {
+                const note: Note = { id: str(n.id, 40) ?? `n${notes.length + 1}`, t: n.t, text: n.text.slice(0, 1000) };
+                if (typeof n.t2 === 'number' && n.t2 > n.t) {
+                    note.t2 = n.t2;
+                }
+                if (typeof n.color === 'string') {
+                    note.color = color(n.color, '#52514e');
+                }
+                notes.push(note);
+            }
+        }
+    }
+    return {
+        v: 1,
+        pens,
+        start,
+        end,
+        live: raw.live === true,
+        spanLock: raw.spanLock === true,
+        stacked: raw.stacked === true,
+        compare: raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null,
+        markers: raw.markers === 'on' || raw.markers === 'off' ? raw.markers : 'auto',
+        band: raw.band !== false,
+        alarms: raw.alarms === true,
+        axes,
+        traces: Array.isArray(raw.traces)
+            ? raw.traces.filter((t): t is number => typeof t === 'number' && Number.isFinite(t)).slice(0, MAX_TRACES)
+            : [],
+        notes
+    };
+}
+
+/**
+ * The parts of a state that make it "changed" compared with the saved one. A live chart
+ * moves with the clock, so only its span counts, not its start and end.
+ */
+export function canonical(state: ChartState): string {
+    const { start, end, ...rest } = state;
+    const time = state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
+    return stableStringify({ ...rest, ...time });
+}
+
+/** JSON with object keys sorted and undefined values left out, so equal states compare equal. */
+export function stableStringify(x: unknown): string {
+    if (Array.isArray(x)) {
+        return '[' + x.map((e) => (e === undefined ? 'null' : stableStringify(e))).join(',') + ']';
+    }
+    if (isObj(x)) {
+        const keys = Object.keys(x).filter((k) => x[k] !== undefined).sort();
+        return '{' + keys.map((k) => JSON.stringify(k) + ':' + stableStringify(x[k])).join(',') + '}';
+    }
+    return JSON.stringify(x);
+}
+
+export function sameChart(a: ChartState, b: ChartState): boolean {
+    return canonical(a) === canonical(b);
+}

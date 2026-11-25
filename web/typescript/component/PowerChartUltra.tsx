@@ -1,0 +1,1387 @@
+import * as React from 'react';
+import {
+    AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
+} from '@inductiveautomation/perspective-client';
+import { chartActions, openFailure, UserInfo } from '../chart/actions';
+import { Loaded, needsQuery, planFor } from '../chart/aggregation';
+import { Axis, AxisLayout, dragAxis, layoutAxes, zoomAxis } from '../chart/axes';
+import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
+import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { COMPARE_LABEL, earlierRange, shiftForward } from '../chart/compare';
+import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
+import { Geometry, geometry, xOf, yOf } from '../chart/layout';
+import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
+import { appendLive, PenData, PenResult, readSeries, sampleAt, windowOf } from '../chart/series';
+import {
+    ChartState, CompareOffset, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
+    PenState, sameChart
+} from '../chart/state';
+import {
+    applySpan, emptyHistory, goToNow, pan, parseSpan, popHistory, presetsWithin, pushHistory, RangeHistory, restore,
+    setEnd, setLive, setRange, setStart, tick, zoom
+} from '../chart/timeModel';
+import { layoutLabels } from '../chart/traceLayout';
+import { decodeState, encodeState, HASH_KEY, parseHash, withStateInHash } from '../chart/urlState';
+import { ChartCanvas, TraceView } from './ChartCanvas';
+import { CalcDialog, CalcValues, ConfirmDialog, NoteDialog, SaveDialog, SaveMode, SaveValues } from './Dialogs';
+import { ExportTooLarge, runExport } from './exporter';
+import { GatewayError, PowerChartDelegate } from './gateway';
+import { PowerChartProps, readProps } from './props';
+import { BoundRow, ChartSummary, PenRow, SidePanel, Tab, TagNode, TagNodeInfo } from './SidePanel';
+import { Toolbar } from './Toolbar';
+
+// Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
+export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
+
+interface ConfigInfo {
+    name: string;
+    exists: boolean;
+    savesCharts: boolean;
+    problem?: string;
+    maxPens: number;
+    maxRangeMs: number;
+    maxExportPoints: number;
+    alarms: boolean;
+}
+
+interface Me extends UserInfo {
+    userName: string;
+    displayName: string;
+    roles: string[];
+}
+
+interface SavedChart {
+    id: string;
+    title: string;
+    folder: string;
+    visibility: 'private' | 'everyone' | 'roles';
+    roles: string[];
+    owner: string;
+    mine: boolean;
+    canEdit: boolean;
+    canShare: boolean;
+    revision: number;
+    state: ChartState;
+}
+
+type Dialog =
+    | { kind: 'save'; mode: SaveMode }
+    | { kind: 'delete' }
+    | { kind: 'calc'; editId: string | null }
+    | { kind: 'note'; t: number };
+
+interface Notice {
+    kind: 'error' | 'info';
+    text: string;
+}
+
+interface State {
+    phase: 'starting' | 'ready' | 'failed';
+    failure: string | null;
+    user: Me;
+    config: ConfigInfo | null;
+    chart: ChartState;
+    saved: SavedChart | null;
+    notice: Notice | null;
+    toast: string | null;
+    data: Record<string, PenResult>;
+    compare: Record<string, PenData>;
+    loading: number;
+    loaded: Loaded | null;
+    tagInfo: Record<string, TagNodeInfo | { error: string }>;
+    alarms: AlarmEvent[];
+    alarmError: string | null;
+    history: RangeHistory;
+    hoverT: number | null;
+    size: { w: number; h: number };
+    panelOpen: boolean;
+    tab: Tab;
+    panMode: boolean;
+    noteMode: boolean;
+    dialog: Dialog | null;
+    dialogBusy: boolean;
+    dialogError: string | null;
+    charts: ChartSummary[] | null;
+    chartsError: string | null;
+    exporting: string | null;
+}
+
+const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
+const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
+
+function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+}
+
+/** Base of this project's pages in the address bar, such as /data/perspective/client/demo. */
+function projectBase(): string | null {
+    const m = /^(.*\/data\/perspective\/client\/[^/]+)/.exec(window.location.pathname);
+    return m ? m[1] : null;
+}
+
+/**
+ * PowerChart Ultra. The chart state (pens, range, view options) is the component's own
+ * state; saved charts, the URL and props.output follow it. Data comes from the gateway
+ * delegate (tag pens), from props.boundPens, or is calculated here. The gateway checks
+ * every request; the UI only hides what would be refused.
+ */
+export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, State> {
+    private delegate: PowerChartDelegate | null = null;
+    private unsubscribe: Array<() => void> = [];
+    private querySeq = 0;
+    private queryTimer = 0;
+    private urlTimer = 0;
+    private outputTimer = 0;
+    private ticker = 0;
+    private liveKey = '';
+    private queryKey = '';
+    private mounted = false;
+    private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
+    private calcCache: { key: unknown[]; result: Record<string, PenResult> } = { key: [], result: {} };
+    private optionCache: { key: unknown[]; option: Record<string, unknown> | null; layout: AxisLayout | null;
+        geometry: Geometry | null } = { key: [], option: null, layout: null, geometry: null };
+    private dragAxisStart: Record<string, { min: number; max: number }> = {};
+    private panStart: ChartState | null = null;
+
+    constructor(props: ComponentProps<PowerChartProps>) {
+        super(props);
+        const now = Date.now();
+        this.state = {
+            phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
+            notice: null, toast: null, data: {}, compare: {}, loading: 0, loaded: null, tagInfo: {}, alarms: [],
+            alarmError: null, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
+            panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
+            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null
+        };
+    }
+
+    // ----- lifecycle -----
+
+    componentDidMount(): void {
+        this.mounted = true;
+        const d = this.props.store.delegate;
+        if (d instanceof PowerChartDelegate) {
+            this.delegate = d;
+            this.unsubscribe.push(d.onLive((s) => this.onLive(s)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
+        }
+        this.start();
+    }
+
+    componentWillUnmount(): void {
+        this.mounted = false;
+        this.unsubscribe.forEach((u) => u());
+        window.clearTimeout(this.queryTimer);
+        window.clearTimeout(this.urlTimer);
+        window.clearTimeout(this.outputTimer);
+        window.clearInterval(this.ticker);
+        if (this.liveKey) {
+            this.request('live', { pens: [] }).catch(() => undefined);
+        }
+    }
+
+    componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
+        const p = this.props.props;
+        if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
+            if (p.chartId) this.openChart(p.chartId, false);
+            else if (this.state.saved) this.newChart(false);
+        }
+        if (prev.props.configuration !== p.configuration && this.state.phase === 'ready') {
+            this.start();
+            return;
+        }
+        if (this.state.phase !== 'ready') return;
+        const chart = this.state.chart;
+        if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
+            this.scheduleQuery(false);
+            this.syncLive();
+            this.syncTicker();
+            this.scheduleUrl();
+            this.scheduleOutput();
+        }
+        if (prevState.saved !== this.state.saved) {
+            this.scheduleOutput();
+            this.scheduleUrl();
+        }
+    }
+
+    private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
+        if (!this.delegate) {
+            return Promise.reject(new GatewayError('offline', 'This chart is not connected to the gateway.'));
+        }
+        return this.delegate.request<T>(op, payload);
+    }
+
+    private get tz(): string {
+        const tz = this.props.props.timeZone;
+        return tz && validTimeZone(tz) ? tz : browserTimeZone();
+    }
+
+    private get maxRange(): number {
+        return this.state.config?.maxRangeMs ?? DEFAULT_MAX_RANGE;
+    }
+
+    private isDesigner(): boolean {
+        try {
+            return !!(this.props.store as unknown as { view: { page: { parent: { isDesigner: boolean } } } }).view.page.parent.isDesigner;
+        } catch {
+            return false;
+        }
+    }
+
+    /** The chart from props.initial: tag pens and span. */
+    private initialChart(now: number): ChartState {
+        const init = this.props.props.initial;
+        const spanMs = parseSpan(init.span);
+        const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
+        const pens: PenState[] = [];
+        for (const ip of init.pens) {
+            if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
+            pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
+                format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear' });
+        }
+        // Bound pens marked visible start on the chart.
+        for (const b of this.boundPens()) {
+            if (b.visible) {
+                pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
+                    axis: 'auto', line: b.discrete ? 'step' : 'linear' });
+            }
+        }
+        return { ...base, pens, live: init.live, stacked: init.stacked };
+    }
+
+    private async start(): Promise<void> {
+        try {
+            const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
+            if (!this.mounted) return;
+            const config = init.configuration;
+            const notice: Notice | null = !config.exists || config.problem
+                ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
+            this.setState({ user: init.user, config, notice });
+        } catch (e) {
+            if (!this.mounted) return;
+            this.setState({ phase: 'failed', failure: errorText(e) });
+            return;
+        }
+        const now = Date.now();
+        let chart = this.state.chart;
+        let notice = this.state.notice;
+        const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(HASH_KEY) : undefined;
+        let fromUrl: ChartState | null = null;
+        if (hash) {
+            const d = decodeState(hash, now);
+            if (d.ok) {
+                fromUrl = d.state;
+            } else {
+                notice = { kind: 'error', text: d.reason === 'newer'
+                    ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
+                    : 'The chart in this link could not be read.' };
+            }
+        }
+        const chartId = this.props.props.chartId;
+        this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
+        if (chartId) {
+            await this.openChart(chartId, false, fromUrl);
+        } else {
+            chart = fromUrl ?? chart;
+            this.refreshTagInfo(chart);
+            this.scheduleQuery(true);
+            this.syncLive();
+            this.syncTicker();
+            this.scheduleOutput();
+        }
+        if (this.state.config?.savesCharts) {
+            this.loadCharts();
+        }
+    }
+
+    // ----- bound and calculated pens -----
+
+    private boundPens(): BoundPenDef[] {
+        const raw = this.props.props.boundPens;
+        if (raw !== this.boundCache.raw) {
+            this.boundCache = { raw, pens: parseBoundPens(raw) };
+        }
+        return this.boundCache.pens;
+    }
+
+    private boundNotes(): Note[] {
+        const raw = this.props.props.annotations;
+        if (!Array.isArray(raw)) return [];
+        const out: Note[] = [];
+        raw.forEach((a, i) => {
+            if (!a || typeof a !== 'object') return;
+            const o = a as Record<string, unknown>;
+            const t = parseTime(o.time);
+            if (t === null) return;
+            const t2 = parseTime(o.endTime);
+            out.push({ id: `bound${i}`, t, t2: t2 !== null && t2 > t ? t2 : undefined, text: String(o.text ?? ''),
+                color: typeof o.color === 'string' ? o.color : undefined });
+        });
+        return out;
+    }
+
+    private penDataCache: { key: unknown[]; value: Record<string, PenResult> } = { key: [], value: {} };
+
+    /** Data per pen id: tag pens from the gateway, bound pens from props, calculated here. */
+    private penData(): Record<string, PenResult> {
+        const key = [this.state.chart.pens, this.state.data, this.boundPens()];
+        if (key.every((k, i) => k === this.penDataCache.key[i])) {
+            return this.penDataCache.value;
+        }
+        const value = this.computePenData();
+        this.penDataCache = { key, value };
+        return value;
+    }
+
+    private computePenData(): Record<string, PenResult> {
+        const chart = this.state.chart;
+        const bound = this.boundPens();
+        const out: Record<string, PenResult> = {};
+        for (const p of chart.pens) {
+            if (p.kind === 'tag') {
+                const r = this.state.data[p.id];
+                if (r) out[p.id] = r;
+            } else if (p.kind === 'bound') {
+                const b = bound.find((x) => x.id === p.ref);
+                out[p.id] = b ? { data: b.data } : { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } };
+            }
+        }
+        const calcs = chart.pens.filter((p) => p.kind === 'calc');
+        if (!calcs.length) return out;
+        const key = [chart.pens, this.state.data, bound];
+        if (key.every((k, i) => k === this.calcCache.key[i])) {
+            return { ...out, ...this.calcCache.result };
+        }
+        const result = this.evaluateCalcs(chart.pens, out);
+        this.calcCache = { key, result };
+        return { ...out, ...result };
+    }
+
+    private evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult> {
+        const result: Record<string, PenResult> = {};
+        const calcs = pens.filter((p) => p.kind === 'calc');
+        const resolveId = (ref: string): PenState | undefined =>
+            pens.find((p) => p.id === ref) ?? pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase());
+        const refsOf = (id: string) => {
+            const p = pens.find((x) => x.id === id);
+            try {
+                return p?.expr ? references(parse(p.expr)).map((r) => resolveId(r)?.id ?? r) : [];
+            } catch {
+                return [];
+            }
+        };
+        const { order, cyclic } = evaluationOrder(calcs.map((c) => c.id), refsOf);
+        cyclic.forEach((id) => { result[id] = { error: { code: 'invalid', message: 'This expression refers to itself.' } }; });
+        for (const id of order) {
+            const pen = pens.find((p) => p.id === id)!;
+            try {
+                const data = calculate(pen.expr ?? '', (ref) => {
+                    const target = resolveId(ref);
+                    if (!target) throw new CalcError(`No pen {${ref}} on this chart.`);
+                    const r = result[target.id] ?? inputs[target.id];
+                    if (!r || !r.data) throw new CalcError(r?.error ? `{${ref}}: ${r.error.message}` : `{${ref}} has no data yet.`);
+                    return r.data;
+                });
+                result[id] = { data };
+            } catch (e) {
+                result[id] = { error: { code: 'invalid', message: errorText(e) } };
+            }
+        }
+        return result;
+    }
+
+    // ----- pen descriptions -----
+
+    private info(p: PenState): TagNodeInfo | undefined {
+        if (p.kind !== 'tag' || !p.path) return undefined;
+        const i = this.state.tagInfo[p.path.toLowerCase()];
+        return i && !('error' in i) ? i : undefined;
+    }
+
+    private penName(p: PenState): string {
+        if (p.name) return p.name;
+        if (p.kind === 'tag') return this.info(p)?.friendlyName || (p.path ?? '').split('/').pop() || p.path || p.id;
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.name ?? p.ref ?? p.id;
+        return p.expr ?? p.id;
+    }
+
+    private penUnit(p: PenState): string {
+        if (p.unit !== undefined) return p.unit;
+        if (p.kind === 'tag') return this.info(p)?.unit ?? '';
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.unit ?? '';
+        return '';
+    }
+
+    private penFormat(p: PenState): string {
+        if (p.format) return p.format;
+        if (p.kind === 'tag') return this.info(p)?.format ?? '';
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.format ?? '';
+        return '';
+    }
+
+    private penDiscrete(p: PenState): boolean {
+        if (p.discrete !== undefined) return p.discrete;
+        if (p.kind === 'tag') return this.info(p)?.discrete ?? false;
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.discrete ?? false;
+        return false;
+    }
+
+    private penStates(p: PenState): Record<string, string> | undefined {
+        if (p.kind === 'bound') {
+            const s = this.boundPens().find((b) => b.id === p.ref)?.states;
+            return s && Object.keys(s).length ? s : undefined;
+        }
+        if (p.kind === 'tag' && this.info(p)?.dataType.startsWith('Boolean')) return { 0: 'False', 1: 'True' };
+        return undefined;
+    }
+
+    private penSource(p: PenState): string {
+        return p.kind === 'tag' ? p.path ?? '' : p.kind === 'bound' ? `Bound: ${p.ref}` : `Calculated: ${p.expr}`;
+    }
+
+    // ----- tag info, history, live -----
+
+    private async refreshTagInfo(chart: ChartState): Promise<void> {
+        const paths = chart.pens.filter((p) => p.kind === 'tag' && p.path && !this.state.tagInfo[p.path.toLowerCase()])
+            .map((p) => p.path!);
+        if (!paths.length) return;
+        try {
+            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string }> }>('tagInfo', { paths });
+            if (!this.mounted) return;
+            const tagInfo = { ...this.state.tagInfo };
+            for (const [path, i] of Object.entries(r.items)) {
+                tagInfo[path.toLowerCase()] = i.error ? { error: i.message ?? i.error } : i;
+            }
+            this.setState({ tagInfo });
+        } catch {
+            // Pens still show with their path; history requests report their own errors.
+        }
+    }
+
+    /** Tag pens whose data is needed: visible ones, and inputs of visible calculated pens. */
+    private neededTagPens(chart: ChartState): PenState[] {
+        const needed = new Set<string>();
+        const visit = (p: PenState, depth: number) => {
+            if (depth > 20 || needed.has(p.id)) return;
+            needed.add(p.id);
+            if (p.kind === 'calc' && p.expr) {
+                try {
+                    for (const ref of references(parse(p.expr))) {
+                        const t = chart.pens.find((x) => x.id === ref || this.penName(x).toLowerCase() === ref.toLowerCase());
+                        if (t) visit(t, depth + 1);
+                    }
+                } catch {
+                    // An invalid expression needs nothing.
+                }
+            }
+        };
+        chart.pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
+        return chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id));
+    }
+
+    private scheduleQuery(force: boolean) {
+        const chart = this.state.chart;
+        const pens = this.neededTagPens(chart);
+        const key = JSON.stringify([pens.map((p) => [p.id, p.path, this.penDiscrete(p)]), chart.compare, chart.alarms]);
+        const keyChanged = key !== this.queryKey;
+        const end = chart.live ? Date.now() : chart.end;
+        const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
+        if (!force && !keyChanged && !needsQuery(this.state.loaded, chart.start, end, width)) return;
+        window.clearTimeout(this.queryTimer);
+        this.queryTimer = window.setTimeout(() => this.query(key), force || keyChanged ? 0 : 200);
+    }
+
+    private async query(key: string): Promise<void> {
+        const chart = this.state.chart;
+        this.queryKey = key;
+        const pens = this.neededTagPens(chart);
+        const now = Date.now();
+        const start = chart.start;
+        const end = chart.live ? now : Math.min(chart.end, now);
+        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
+        const seq = ++this.querySeq;
+        const keep = new Set(pens.map((p) => p.id));
+        const data: Record<string, PenResult> = {};
+        Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
+        this.pendingAgg = false;
+        if (!pens.length) {
+            this.setState({ data, compare: {}, loaded: { start, end, aggregated: false, width }, alarms: [] });
+            return;
+        }
+        const plan = planFor(width, pens.length);
+        this.setState((s) => ({ data, loading: s.loading + 1 }));
+        const payload = (s: number, a: number, b: number) => ({
+            seq: s, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
+            pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
+        });
+        try {
+            await this.request('history', payload(seq, start, end));
+            if (!this.mounted || seq !== this.querySeq) return;
+            this.setState({ loaded: { start, end, aggregated: this.pendingAgg, width } });
+            if (chart.compare) {
+                const [a, b] = earlierRange(start, end, chart.compare);
+                this.compareSeq = ++this.querySeq;
+                this.compareFor = chart.compare;
+                this.compareBuffer = {};
+                await this.request('history', payload(this.compareSeq, a, b));
+                if (!this.mounted) return;
+                this.setState({ compare: this.compareBuffer });
+            } else if (Object.keys(this.state.compare).length) {
+                this.setState({ compare: {} });
+            }
+            if (chart.alarms && this.state.config?.alarms) {
+                try {
+                    const r = await this.request<{ events: AlarmEvent[] }>('alarms', { paths: pens.map((p) => p.path), start, end });
+                    if (this.mounted) this.setState({ alarms: r.events, alarmError: null });
+                } catch (e) {
+                    if (this.mounted) this.setState({ alarms: [], alarmError: errorText(e) });
+                }
+            } else if (this.state.alarms.length) {
+                this.setState({ alarms: [] });
+            }
+        } catch (e) {
+            if (this.mounted && seq === this.querySeq) {
+                this.setState({ notice: { kind: 'error', text: `Could not load the data: ${errorText(e)}` } });
+            }
+        } finally {
+            if (this.mounted) this.setState((s) => ({ loading: Math.max(0, s.loading - 1) }));
+        }
+    }
+
+    private pendingAgg = false;
+    private compareSeq = -1;
+    private compareFor: CompareOffset | null = null;
+    private compareBuffer: Record<string, PenData> = {};
+
+    private onSeries(seq: number, key: string, raw: unknown) {
+        if (!this.mounted) return;
+        if (seq === this.compareSeq && this.compareFor) {
+            const r = readSeries(raw);
+            if (r.data) this.compareBuffer[key] = shiftForward(r.data, this.compareFor);
+            return;
+        }
+        if (seq !== this.querySeq) return;
+        const r = readSeries(raw);
+        if (r.error?.code === 'stale') return;
+        if (r.data?.mode === 'agg') this.pendingAgg = true;
+        this.setState((s) => ({ data: { ...s.data, [key]: r } }));
+    }
+
+    private onLive(series: Record<string, unknown>) {
+        if (!this.mounted || !this.state.chart.live) return;
+        const data = { ...this.state.data };
+        let changed = false;
+        const keepFrom = this.state.chart.start - (this.state.chart.end - this.state.chart.start) * 0.05;
+        for (const [key, raw] of Object.entries(series)) {
+            const cur = data[key]?.data;
+            const r = readSeries(raw);
+            if (!cur || !r.data) continue;
+            data[key] = { data: appendLive(cur, r.data, keepFrom) };
+            changed = true;
+        }
+        if (changed) {
+            this.setState((s) => ({ data, loaded: s.loaded ? { ...s.loaded, end: Date.now() } : s.loaded }));
+        }
+    }
+
+    private syncLive() {
+        const chart = this.state.chart;
+        const pens = chart.live ? this.neededTagPens(chart) : [];
+        const key = JSON.stringify(pens.map((p) => [p.id, p.path]));
+        if (key === this.liveKey) return;
+        this.liveKey = pens.length ? key : '';
+        const interval = Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, this.state.size.w)));
+        this.request('live', { pens: pens.map((p) => ({ key: p.id, path: p.path })), interval }).catch(() => undefined);
+    }
+
+    private syncTicker() {
+        const chart = this.state.chart;
+        window.clearInterval(this.ticker);
+        this.ticker = 0;
+        if (!chart.live) return;
+        const every = Math.max(1000, Math.min(60_000, (chart.end - chart.start) / Math.max(200, this.state.size.w)));
+        this.ticker = window.setInterval(() => {
+            if (!this.mounted || !this.state.chart.live) return;
+            const now = Date.now();
+            this.setState((s) => ({
+                chart: tick(s.chart, now),
+                loaded: s.loaded ? { ...s.loaded, end: Math.max(s.loaded.end, now) } : s.loaded
+            }));
+        }, every);
+    }
+
+    // ----- URL and outputs -----
+
+    private chartPath(id: string | null): string | null {
+        const base = projectBase();
+        if (!base) return null;
+        const p = this.props.props;
+        const tpl = id ? p.chartUrl : p.newChartUrl;
+        if (!tpl) return null;
+        const path = id ? tpl.replace('{chartId}', encodeURIComponent(id)) : tpl;
+        return base + (path.startsWith('/') ? path : `/${path}`);
+    }
+
+    private scheduleUrl() {
+        if (this.isDesigner()) return;
+        window.clearTimeout(this.urlTimer);
+        this.urlTimer = window.setTimeout(() => {
+            if (!this.mounted) return;
+            const { chart, saved } = this.state;
+            const changed = !saved || !sameChart(chart, saved.state);
+            const hash = this.props.props.urlState
+                ? withStateInHash(window.location.hash, changed && (chart.pens.length || saved) ? encodeState(chart) : null)
+                : window.location.hash;
+            const path = window.location.pathname;
+            if (hash !== window.location.hash) {
+                window.history.replaceState(window.history.state, '', path + window.location.search + hash);
+            }
+        }, 400);
+    }
+
+    private navigate(id: string | null, push: boolean) {
+        if (this.isDesigner()) return;
+        const path = this.chartPath(id);
+        if (!path || path === window.location.pathname) return;
+        const url = path + window.location.search;
+        if (push) window.history.pushState(window.history.state, '', url);
+        else window.history.replaceState(window.history.state, '', url);
+    }
+
+    private lastOutput: { start: number; end: number; live: boolean; chartId: string; title: string; changed: boolean } | null = null;
+
+    private scheduleOutput() {
+        window.clearTimeout(this.outputTimer);
+        this.outputTimer = window.setTimeout(() => {
+            if (!this.mounted) return;
+            const { chart, saved } = this.state;
+            const out = {
+                start: chart.start,
+                end: chart.end,
+                live: chart.live,
+                chartId: saved?.id ?? '',
+                title: saved?.title ?? '',
+                changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0
+            };
+            const last = this.lastOutput;
+            // A live chart moves every tick: tell bindings only when it moved a twentieth of
+            // its span, so a query binding on output does not run every second.
+            if (last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
+                && out.changed === last.changed && out.end - out.start === last.end - last.start
+                && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
+                return;
+            }
+            this.lastOutput = out;
+            try {
+                this.props.store.props.write('output', out);
+            } catch {
+                // Read-only in some designer states.
+            }
+        }, 500);
+    }
+
+    // ----- chart state changes -----
+
+    private setChart(next: ChartState, opts: { history?: boolean } = {}) {
+        if (next === this.state.chart) return;
+        const cur = this.state.chart;
+        const rangeChanged = cur.start !== next.start || cur.end !== next.end || cur.live !== next.live;
+        this.setState((s) => ({
+            chart: next,
+            history: opts.history !== false && rangeChanged ? pushHistory(s.history, cur) : s.history
+        }));
+    }
+
+    private updatePens(fn: (pens: PenState[]) => PenState[]) {
+        const pens = fn(this.state.chart.pens);
+        const next = { ...this.state.chart, pens };
+        this.setChart(next, { history: false });
+        this.refreshTagInfo(next);
+    }
+
+    private toast(text: string) {
+        this.setState({ toast: text });
+        window.setTimeout(() => { if (this.mounted && this.state.toast === text) this.setState({ toast: null }); }, 3500);
+    }
+
+    private toggleTag = (node: TagNode) => {
+        const path = node.path;
+        const existing = this.state.chart.pens.find((p) => p.kind === 'tag' && p.path?.toLowerCase() === path.toLowerCase());
+        if (existing) {
+            this.updatePens((pens) => pens.filter((p) => p !== existing));
+            return;
+        }
+        const max = this.state.config?.maxPens ?? 20;
+        if (this.state.chart.pens.length >= max) {
+            this.toast(`A chart here has at most ${max} pens.`);
+            return;
+        }
+        if (node.info) {
+            this.setState((s) => ({ tagInfo: { ...s.tagInfo, [path.toLowerCase()]: node.info! } }));
+        }
+        this.updatePens((pens) => [...pens, {
+            id: newPenId(pens), kind: 'tag', path, color: nextColor(pens), visible: true, axis: 'auto',
+            line: node.info?.discrete ? 'step' : 'linear'
+        }]);
+    };
+
+    private toggleBound = (id: string) => {
+        const existing = this.state.chart.pens.find((p) => p.kind === 'bound' && p.ref === id);
+        if (existing) {
+            this.updatePens((pens) => pens.filter((p) => p !== existing));
+            return;
+        }
+        const def = this.boundPens().find((b) => b.id === id);
+        this.updatePens((pens) => [...pens, {
+            id: newPenId(pens), kind: 'bound', ref: id, color: def?.color || nextColor(pens), visible: true, axis: 'auto',
+            line: def?.discrete ? 'step' : 'linear'
+        }]);
+    };
+
+    private changePen = (id: string, patch: Partial<PenState>) => {
+        this.updatePens((pens) => pens.map((p) => (p.id === id ? { ...p, ...patch } : p)));
+    };
+
+    private movePen = (id: string, dir: -1 | 1) => {
+        this.updatePens((pens) => {
+            const i = pens.findIndex((p) => p.id === id);
+            const j = i + dir;
+            if (i < 0 || j < 0 || j >= pens.length) return pens;
+            const out = pens.slice();
+            [out[i], out[j]] = [out[j], out[i]];
+            return out;
+        });
+    };
+
+    private validateExpr = (expr: string): string | null => {
+        try {
+            const refs = references(parse(expr));
+            const pens = this.state.chart.pens;
+            for (const r of refs) {
+                if (!pens.some((p) => p.id === r || this.penName(p).toLowerCase() === r.toLowerCase())) {
+                    return `No pen {${r}} on this chart.`;
+                }
+            }
+            if (!refs.length) return 'The expression needs at least one pen.';
+            return null;
+        } catch (e) {
+            return errorText(e);
+        }
+    };
+
+    private submitCalc = (v: CalcValues) => {
+        const d = this.state.dialog;
+        if (!d || d.kind !== 'calc') return;
+        if (d.editId) {
+            this.changePen(d.editId, { expr: v.expr, name: v.name, unit: v.unit || undefined });
+        } else {
+            this.updatePens((pens) => [...pens, {
+                id: newPenId(pens).replace(/^p/, 'c'), kind: 'calc', expr: v.expr, name: v.name, unit: v.unit || undefined,
+                color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
+            }]);
+        }
+        this.setState({ dialog: null, tab: 'pens', panelOpen: true });
+    };
+
+    // ----- time model handlers -----
+
+    private now = () => Date.now();
+
+    private onPreset = (spanMs: number) => this.setChart(applySpan(this.state.chart, spanMs, this.now(), this.maxRange));
+    private onStart = (t: number) => this.setChart(setStart(this.state.chart, t, this.now(), this.maxRange));
+    private onEnd = (t: number) => this.setChart(setEnd(this.state.chart, t, this.now(), this.maxRange));
+    private onLiveToggle = (live: boolean) => this.setChart(setLive(this.state.chart, live, this.now()));
+    private onNow = () => this.setChart(goToNow(this.state.chart, this.now()));
+
+    private onBack = () => {
+        const p = popHistory(this.state.history);
+        if (!p) return;
+        this.setState({ chart: restore(this.state.chart, p.range, this.now()), history: p.history });
+    };
+
+    private onReset = () => {
+        const home = this.state.history.home ?? this.state.saved?.state ?? null;
+        const chart = this.state.chart;
+        const next = home ? restore(chart, home, this.now()) : goToNow(chart, this.now());
+        this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
+    };
+
+    private onBoxZoom = (a: number, b: number) => this.setChart(setRange(this.state.chart, a, b, this.now(), this.maxRange));
+
+    private onPan = (deltaMs: number, done: boolean) => {
+        if (!this.panStart) this.panStart = this.state.chart;
+        if (deltaMs !== 0) {
+            this.setState({ chart: pan(this.state.chart, deltaMs, this.now()) });
+        }
+        if (done) {
+            const before = this.panStart;
+            this.panStart = null;
+            if (before && (before.start !== this.state.chart.start || before.live !== this.state.chart.live)) {
+                this.setState((s) => ({ history: pushHistory(s.history, before) }));
+            }
+        }
+    };
+
+    private onWheelZoom = (factor: number, anchor: number) => {
+        const c = this.state.chart;
+        if (c.spanLock) {
+            this.onPan((factor - 1) * (c.end - c.start), true);
+            return;
+        }
+        this.setChart(zoom(c, factor, anchor, this.now(), this.maxRange));
+    };
+
+    private axisScale(key: string): { min: number; max: number } | null {
+        const a = this.optionCache.layout?.axes.find((x) => x.key === key);
+        return a ? { min: a.min, max: a.max } : null;
+    }
+
+    private onAxisDrag = (key: string, dy: number, height: number, done: boolean) => {
+        const cur = this.state.chart.axes[key] ?? this.axisScale(key);
+        if (!cur) return;
+        if (!this.dragAxisStart[key]) this.dragAxisStart[key] = cur;
+        if (dy) {
+            this.setState({ chart: { ...this.state.chart, axes: { ...this.state.chart.axes, [key]: dragAxis(cur, dy, height) } } });
+        }
+        if (done) delete this.dragAxisStart[key];
+    };
+
+    private onAxisZoom = (key: string, factor: number, at: number) => {
+        const cur = this.state.chart.axes[key] ?? this.axisScale(key);
+        if (!cur) return;
+        this.setState({ chart: { ...this.state.chart, axes: { ...this.state.chart.axes, [key]: zoomAxis(cur, factor, at) } } });
+    };
+
+    private onAxisReset = (key: string) => {
+        const axes = { ...this.state.chart.axes };
+        delete axes[key];
+        this.setState({ chart: { ...this.state.chart, axes } });
+    };
+
+    private onClickTime = (t: number, add: boolean) => {
+        if (this.state.noteMode) {
+            this.setState({ noteMode: false, dialog: { kind: 'note', t } });
+            return;
+        }
+        const c = this.state.chart;
+        const traces = add ? [...c.traces, t].slice(-10) : [t];
+        this.setState({ chart: { ...c, traces } });
+    };
+
+    private onRemoveTrace = (t: number) => {
+        this.setState({ chart: { ...this.state.chart, traces: this.state.chart.traces.filter((x) => x !== t) } });
+    };
+
+    // ----- saved charts -----
+
+    private async loadCharts() {
+        try {
+            const r = await this.request<{ items: ChartSummary[] }>('charts.list');
+            if (this.mounted) this.setState({ charts: r.items, chartsError: null });
+        } catch (e) {
+            if (this.mounted) this.setState({ charts: null, chartsError: errorText(e) });
+        }
+    }
+
+    private toSaved(c: any, now: number): SavedChart {
+        return {
+            id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
+            mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
+            state: this.liveAdjusted(normalizeState(c.state, now), now)
+        };
+    }
+
+    /** A saved live chart opens on the present with its span. */
+    private liveAdjusted(s: ChartState, now: number): ChartState {
+        return s.live ? goToNow(s, now) : s;
+    }
+
+    private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
+        const now = Date.now();
+        try {
+            const r = await this.request<{ status: string; chart?: any }>('charts.open', { id });
+            if (!this.mounted) return;
+            if (r.status !== 'ok' || !r.chart) {
+                this.setState({ notice: { kind: 'error', text: openFailure(r.status) }, saved: null });
+                this.afterChartChange(this.state.chart);
+                return;
+            }
+            const saved = this.toSaved(r.chart, now);
+            const chart = override ?? saved.state;
+            this.setState({ saved, chart, history: emptyHistory(saved.state), notice: null, data: {}, compare: {}, loaded: null,
+                alarms: [] });
+            this.navigate(saved.id, push);
+            this.afterChartChange(chart);
+        } catch (e) {
+            if (!this.mounted) return;
+            this.setState({ notice: { kind: 'error', text: errorText(e) } });
+            this.afterChartChange(this.state.chart);
+        }
+    }
+
+    private afterChartChange(chart: ChartState) {
+        this.queryKey = '';
+        this.refreshTagInfo(chart);
+        this.scheduleQuery(true);
+        this.syncLive();
+        this.syncTicker();
+        this.scheduleUrl();
+        this.scheduleOutput();
+    }
+
+    private newChart(push: boolean) {
+        const chart = this.initialChart(Date.now());
+        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null });
+        this.navigate(null, push);
+        this.afterChartChange(chart);
+    }
+
+    private existingFolders(): string[] {
+        const set = new Set<string>();
+        (this.state.charts ?? []).filter((c) => c.mine && c.folder).forEach((c) => set.add(c.folder));
+        return [...set].sort();
+    }
+
+    private onSave = () => {
+        const saved = this.state.saved;
+        if (saved && saved.canEdit) {
+            this.saveExisting();
+        } else {
+            this.setState({ dialog: { kind: 'save', mode: 'save' }, dialogError: null });
+        }
+    };
+
+    private async saveExisting() {
+        const saved = this.state.saved!;
+        const state = this.state.chart;
+        try {
+            const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch: { state } });
+            if (!this.mounted) return;
+            const next = this.toSaved(r.chart, Date.now());
+            this.setState({ saved: { ...next, state }, notice: null });
+            this.toast('Saved.');
+            this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
+            this.loadCharts();
+        } catch (e) {
+            if (this.mounted) this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(e)}` } });
+        }
+    }
+
+    private submitSave = async (v: SaveValues) => {
+        const d = this.state.dialog;
+        if (!d || d.kind !== 'save') return;
+        this.setState({ dialogBusy: true, dialogError: null });
+        const saved = this.state.saved;
+        try {
+            if (d.mode === 'save' || d.mode === 'copy') {
+                const state = this.state.chart;
+                const r = await this.request<{ chart: any }>('charts.create', {
+                    title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state
+                });
+                if (!this.mounted) return;
+                const next = { ...this.toSaved(r.chart, Date.now()), state };
+                this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
+                this.navigate(next.id, true);
+                this.toast(d.mode === 'copy' ? 'Saved as a copy.' : 'Saved.');
+                this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
+            } else if (saved) {
+                const patch: Record<string, unknown> = d.mode === 'rename'
+                    ? { title: v.title, folder: v.folder }
+                    : { visibility: v.visibility, roles: v.roles };
+                const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
+                if (!this.mounted) return;
+                const next = this.toSaved(r.chart, Date.now());
+                // Rename and share do not save the chart on screen: keep the saved state as it was.
+                this.setState({ saved: { ...next, state: saved.state }, dialog: null, dialogBusy: false });
+                this.toast(d.mode === 'rename' ? 'Renamed.' : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.');
+            }
+            this.loadCharts();
+        } catch (e) {
+            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+        }
+    };
+
+    private submitDelete = async () => {
+        const saved = this.state.saved;
+        if (!saved) return;
+        this.setState({ dialogBusy: true, dialogError: null });
+        try {
+            await this.request('charts.delete', { id: saved.id });
+            if (!this.mounted) return;
+            this.setState({ saved: null, dialog: null, dialogBusy: false });
+            this.navigate(null, false);
+            this.scheduleUrl();
+            this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
+            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
+            this.loadCharts();
+        } catch (e) {
+            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+        }
+    };
+
+    private onRevert = () => {
+        const saved = this.state.saved;
+        if (!saved) return;
+        const chart = this.liveAdjusted(saved.state, Date.now());
+        this.setState({ chart, saved: { ...saved, state: chart }, history: emptyHistory(chart) });
+    };
+
+    // ----- export -----
+
+    private onExport = async (kind: 'csv' | 'xlsx') => {
+        const chart = this.state.chart;
+        const now = Date.now();
+        const start = chart.start;
+        const end = chart.live ? now : Math.min(chart.end, now);
+        const visible = chart.pens.filter((p) => p.visible);
+        if (!visible.length) {
+            this.toast('Add pens before exporting.');
+            return;
+        }
+        const tags = this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path! }));
+        const data = this.penData();
+        this.setState({ exporting: 'Exporting…' });
+        try {
+            const msg = await runExport({
+                kind,
+                tags,
+                pens: visible.map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p), source: this.penSource(p),
+                    data: p.kind === 'bound' ? data[p.id]?.data : undefined })),
+                calculate: (raw) => {
+                    const inputs: Record<string, PenResult> = {};
+                    chart.pens.forEach((p) => {
+                        if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
+                        else if (p.kind === 'bound' && data[p.id]) inputs[p.id] = data[p.id];
+                    });
+                    const r = this.evaluateCalcs(chart.pens, inputs);
+                    const out: Record<string, PenData> = {};
+                    Object.entries(r).forEach(([k, v]) => { if (v.data) out[k] = v.data; });
+                    return out;
+                },
+                info: { title: this.state.saved?.title ?? '', start, end, timeZone: this.tz, exportedAt: now,
+                    exportedBy: this.state.user.displayName || this.state.user.userName },
+                maxPoints: this.state.config?.maxExportPoints ?? 2_000_000,
+                request: (op, payload) => this.request(op, payload),
+                progress: (text) => this.mounted && this.setState({ exporting: text })
+            });
+            if (this.mounted) {
+                this.setState({ exporting: null });
+                this.toast(`Exported ${msg}`);
+            }
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({ exporting: null, notice: { kind: 'error', text: e instanceof ExportTooLarge
+                    ? `Export too large. ${e.message}` : `Export failed: ${errorText(e)}` } });
+            }
+        }
+    };
+
+    // ----- rendering -----
+
+    private renderPens(data: Record<string, PenResult>): RenderPen[] {
+        const chart = this.state.chart;
+        return chart.pens.map((p) => ({
+            id: p.id,
+            name: this.penName(p),
+            unit: this.penUnit(p),
+            format: this.penFormat(p) || undefined,
+            color: p.color,
+            dash: penDash(chart.pens, p),
+            visible: p.visible,
+            discrete: this.penDiscrete(p),
+            line: p.line,
+            data: data[p.id]?.data,
+            compare: this.state.compare[p.id],
+            states: this.penStates(p)
+        }));
+    }
+
+    /** Option, axis layout and geometry, rebuilt only when what they show changed. */
+    private chartModel(pens: RenderPen[], data: Record<string, PenResult>) {
+        const chart = this.state.chart;
+        const notes = [...chart.notes, ...this.boundNotes()];
+        const key = [chart, data, this.state.compare, this.state.size.w, this.state.size.h, this.state.alarms,
+            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz];
+        if (key.every((k, i) => k === this.optionCache.key[i])) {
+            return this.optionCache;
+        }
+        const end = chart.end;
+        const layout = layoutAxes(pens.map((p) => ({
+            id: p.id, unit: p.unit, side: chart.pens.find((x) => x.id === p.id)!.axis, visible: p.visible, discrete: p.discrete,
+            data: p.data, extra: p.compare ? [p.compare] : undefined
+        })), chart.start, end, chart.stacked, chart.axes);
+        const laneLabel = layout.lanes.length ? 8 : 0;
+        const g = geometry(this.state.size.w, this.state.size.h, layout, laneLabel);
+        const option = buildOption({
+            pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now()), tz: this.tz,
+            markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms,
+            compareLabel: chart.compare ? COMPARE_LABEL[chart.compare] : undefined
+        });
+        this.optionCache = { key, option, layout, geometry: g };
+        return this.optionCache;
+    }
+
+    private traceView(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
+        const chart = this.state.chart;
+        const x = xOf(g, t, chart.start, chart.end);
+        const boxes: TraceView['boxes'] = [];
+        const byPlot = new Map<number, Array<{ id: string; y: number; height: number; text: string; color: string; muted?: boolean }>>();
+        const add = (plot: number, item: { id: string; y: number; height: number; text: string; color: string; muted?: boolean }) => {
+            if (!byPlot.has(plot)) byPlot.set(plot, []);
+            byPlot.get(plot)!.push(item);
+        };
+        for (const p of pens) {
+            if (!p.visible || !p.data) continue;
+            const linear = p.line === 'linear' && !p.discrete;
+            const s = sampleAt(p.data, t, linear);
+            const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
+                : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
+            const quality = s && s.q === 1 ? ' (uncertain)' : '';
+            if (p.discrete) {
+                const lane = layout.lanes.indexOf(p.id);
+                const r = g.lanes[lane];
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, text: `${p.name}: ${valueText}`, color: p.color });
+                continue;
+            }
+            const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
+            if (!axis) continue;
+            const r = g.plots[axis.plot];
+            const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
+            add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
+                text: `${p.name}: ${valueText}${quality}`, color: p.color, muted: s === null || s.v === null });
+            if (p.compare) {
+                const c = sampleAt(p.compare, t, linear);
+                if (c && typeof c.v === 'number') {
+                    add(axis.plot, { id: `${p.id}:cmp`, y: yOf(r, c.v, axis.min, axis.max), height: 20,
+                        text: `${p.name} (${COMPARE_LABEL[chart.compare!]}): ${formatValue(c.v, p.format, p.unit)}`, color: p.color, muted: true });
+                }
+            }
+        }
+        byPlot.forEach((items, plot) => {
+            const r = plot >= 1000 ? g.lanes[plot - 1000] : g.plots[plot];
+            const minY = plot >= 1000 ? r.top - 2 : r.top;
+            const maxY = plot >= 1000 ? r.top + r.height + 2 : r.top + r.height;
+            const laid = layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY);
+            laid.forEach((l) => {
+                const it = items.find((i) => i.id === l.id)!;
+                boxes.push({ id: l.id, top: l.top, y: l.y, text: it.text, color: it.color, muted: it.muted });
+            });
+        });
+        const span = chart.end - chart.start;
+        return { t, x, header: formatLong(t, this.tz, span < 120_000), pinned, boxes };
+    }
+
+    private legendValue(p: RenderPen): string {
+        if (!p.data || !p.data.t.length) return '';
+        const t = this.state.hoverT ?? this.state.chart.traces[0] ?? null;
+        if (t !== null) {
+            const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
+            return s && s.v !== null ? formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states) : '';
+        }
+        const [, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
+        const i = b - 1;
+        if (i < 0) return '';
+        const v = p.data.v[i];
+        return v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states);
+    }
+
+    render() {
+        const p = this.props.props;
+        const s = this.state;
+        const emit = this.props.emit({ classes: ['pcu'] });
+        if (s.phase === 'failed') {
+            return (
+                <div {...emit} data-testid="pcu-root">
+                    <div className="pcu-empty pcu-error" role="alert">PowerChart Ultra could not start: {s.failure}</div>
+                </div>
+            );
+        }
+        const chart = s.chart;
+        const data = this.penData();
+        const pens = this.renderPens(data);
+        const model = this.chartModel(pens, data);
+        const g = model.geometry;
+        const layout = model.layout;
+        const changed = s.saved ? !sameChart(chart, s.saved.state) : chart.pens.length > 0;
+        const actions = chartActions(s.user, s.saved ? { id: s.saved.id, canEdit: s.saved.canEdit, canShare: s.saved.canShare } : null,
+            changed, p.readOnly);
+        if (!s.config?.savesCharts) {
+            actions.save = false;
+            actions.saveCopy = false;
+            actions.saveHint = s.config?.problem ?? 'Saving is off: this configuration has no database connection.';
+        }
+        const traces = g && layout ? chart.traces.map((t) => this.traceView(t, true, pens, layout, g)) : [];
+        const hover = g && layout && s.hoverT !== null ? this.traceView(s.hoverT, false, pens, layout, g) : null;
+        const visible = pens.filter((x) => x.visible);
+        const anyData = visible.some((x) => x.data && windowOf(x.data.t, chart.start, chart.end)[1] > windowOf(x.data.t, chart.start, chart.end)[0]);
+        const waiting = visible.some((x) => !x.data && !data[x.id]?.error) && s.phase !== 'ready' ? true : s.loading > 0;
+        const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
+        const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
+        const penRows: PenRow[] = chart.pens.map((pen) => {
+            const r = data[pen.id];
+            const d = r?.data;
+            const info = pen.kind === 'tag' && pen.path ? s.tagInfo[pen.path.toLowerCase()] : undefined;
+            const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
+            return {
+                pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
+                discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg',
+                error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined)
+            };
+        });
+        const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.data.t.length, skipped: b.skipped }));
+        const title = s.saved?.title ?? 'Unsaved chart';
+        const narrow = s.size.w < 520 && s.panelOpen;
+        return (
+            <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'}
+                onKeyDown={(e) => { if (e.key === 'Escape' && s.noteMode) this.setState({ noteMode: false }); }}>
+                <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
+                    visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}
+                    start={chart.start} end={chart.end} live={chart.live} spanLock={chart.spanLock} stacked={chart.stacked}
+                    compare={chart.compare} markers={chart.markers} band={chart.band} alarms={chart.alarms}
+                    alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode} canBack={s.history.stack.length > 0}
+                    tz={this.tz} presets={presetsWithin(this.maxRange)} loading={s.loading > 0} panelOpen={s.panelOpen}
+                    exporting={!!s.exporting}
+                    onPreset={this.onPreset} onStart={this.onStart} onEnd={this.onEnd} onLive={this.onLiveToggle} onNow={this.onNow}
+                    onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
+                    onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
+                    onStacked={(on) => this.setState({ chart: { ...chart, stacked: on } })}
+                    onCompare={(c) => this.setState({ chart: { ...chart, compare: c } })}
+                    onMarkers={(m: MarkerMode) => this.setState({ chart: { ...chart, markers: m } })}
+                    onBand={(on) => this.setState({ chart: { ...chart, band: on } })}
+                    onAlarms={(on) => this.setState({ chart: { ...chart, alarms: on } })}
+                    onNoteMode={(on) => this.setState({ noteMode: on })}
+                    onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })}
+                    onNew={() => this.newChart(true)} onSave={this.onSave}
+                    onSaveCopy={() => this.setState({ dialog: { kind: 'save', mode: 'copy' }, dialogError: null })}
+                    onRename={() => this.setState({ dialog: { kind: 'save', mode: 'rename' }, dialogError: null })}
+                    onShare={() => this.setState({ dialog: { kind: 'save', mode: 'share' }, dialogError: null })}
+                    onRevert={this.onRevert} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} />
+                {s.notice && (
+                    <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
+                        <span>{s.notice.text}</span>
+                        <button type="button" className="pcu-icon" aria-label="Dismiss" onClick={() => this.setState({ notice: null })}>×</button>
+                    </div>
+                )}
+                {s.exporting && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
+                <div className={`pcu-main${narrow ? ' pcu-main--narrow' : ''}`}>
+                    {s.panelOpen && s.phase === 'ready' && (
+                        <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
+                            onPaths={onPaths} onBound={onBound} pens={penRows} bound={boundRows} notes={chart.notes} tz={this.tz}
+                            charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
+                                : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
+                            currentChartId={s.saved?.id ?? null}
+                            browse={(path) => this.request<{ items: TagNode[] }>(path ? 'browse' : 'browse', path ? { path } : {}).then((r) => r.items)}
+                            search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
+                            onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
+                            onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
+                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
+                            onEditCalc={(id) => this.setState({ dialog: { kind: 'calc', editId: id } })}
+                            onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
+                            onPenMove={this.movePen}
+                            onNoteRemove={(id) => this.setState({ chart: { ...chart, notes: chart.notes.filter((n) => n.id !== id) } })}
+                            onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
+                            onRefreshCharts={() => this.loadCharts()} onClose={() => this.setState({ panelOpen: false })} />
+                    )}
+                    <div className="pcu-plot-area">
+                        <div className="pcu-legend" data-testid="pcu-legend">
+                            {pens.map((pen) => {
+                                const r = data[pen.id];
+                                const v = pen.visible ? this.legendValue(pen) : '';
+                                return (
+                                    <button key={pen.id} type="button" className={`pcu-legend__item${pen.visible ? '' : ' pcu-legend__item--off'}`}
+                                        aria-pressed={pen.visible} data-testid="pcu-legend-item" data-id={pen.id}
+                                        title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}\nClick to ${pen.visible ? 'hide' : 'show'}`}
+                                        onClick={() => this.changePen(pen.id, { visible: !pen.visible })}>
+                                        <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={{ borderColor: pen.color, background: pen.discrete ? pen.color : undefined }} />
+                                        <span className="pcu-legend__name">{pen.name}</span>
+                                        {v && <span className="pcu-legend__value">{v}</span>}
+                                        {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
+                                        {r?.data?.truncated && <span className="pcu-legend__error" title="More data than the chart reads at once: zoom in for every point">…</span>}
+                                    </button>
+                                );
+                            })}
+                            {s.alarmError && chart.alarms && <span className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>}
+                        </div>
+                        <div className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}`}>
+                            <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
+                                traces={traces} hover={hover}
+                                onSize={(w, h) => { if (w !== s.size.w || h !== s.size.h) this.setState({ size: { w, h } }); }}
+                                onHover={(t) => this.setState({ hoverT: t })} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
+                                onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
+                                onAxisReset={this.onAxisReset} onBack={this.onBack} onRemoveTrace={this.onRemoveTrace} />
+                            {chart.pens.length === 0 && s.phase === 'ready' && (
+                                <div className="pcu-empty" data-testid="pcu-empty">
+                                    {p.readOnly ? 'No pens on this chart.' : 'Add tags from the side panel to start a trend.'}
+                                    {!p.readOnly && !s.panelOpen && (
+                                        <button type="button" className="pcu-btn" onClick={() => this.setState({ panelOpen: true, tab: 'tags' })}>Open the tag browser</button>
+                                    )}
+                                </div>
+                            )}
+                            {chart.pens.length > 0 && visible.length > 0 && !anyData && !waiting && s.phase === 'ready' && (
+                                <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
+                            )}
+                            {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
+                            {s.noteMode && <div className="pcu-hint">Click the chart where the note goes. Esc cancels.</div>}
+                        </div>
+                    </div>
+                </div>
+                {s.toast && <div className="pcu-toast" role="status" data-testid="pcu-toast">{s.toast}</div>}
+                {this.renderDialog()}
+            </div>
+        );
+    }
+
+    private renderDialog() {
+        const s = this.state;
+        const d = s.dialog;
+        if (!d) return null;
+        const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
+        if (d.kind === 'save') {
+            const saved = s.saved;
+            const initial: SaveValues = d.mode === 'copy'
+                ? { title: saved ? `Copy of ${saved.title}` : '', folder: saved?.mine ? saved.folder : '', visibility: 'private', roles: [] }
+                : saved && d.mode !== 'save'
+                    ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
+                    : { title: '', folder: '', visibility: 'private', roles: [] };
+            return <SaveDialog mode={d.mode} initial={initial} canShare={s.user.canShare} folders={this.existingFolders()}
+                roleSuggestions={s.user.roles} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
+        }
+        if (d.kind === 'delete') {
+            return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
+        }
+        if (d.kind === 'calc') {
+            const pens = s.chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p) }));
+            const edit = d.editId ? s.chart.pens.find((p) => p.id === d.editId) : undefined;
+            return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close}
+                initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
+        }
+        return <NoteDialog t={d.t} tz={this.tz} onClose={close} onSubmit={(text, color) => {
+            const c = this.state.chart;
+            const id = `n${Date.now().toString(36)}`;
+            this.setState({ dialog: null, chart: { ...c, notes: [...c.notes, { id, t: d.t, text, color }] } });
+        }} />;
+    }
+}
+
+export class PowerChartUltraMeta implements ComponentMeta {
+    getComponentType(): string {
+        return COMPONENT_TYPE;
+    }
+
+    getViewComponent(): PComponent {
+        return PowerChartUltra as unknown as PComponent;
+    }
+
+    getDefaultSize(): Size2d {
+        return { width: 900, height: 520 };
+    }
+
+    getPropsReducer(tree: PropertyTree): PowerChartProps {
+        return readProps(tree);
+    }
+
+    createDelegate(component: AbstractUIElementStore): PowerChartDelegate {
+        return new PowerChartDelegate(component);
+    }
+}

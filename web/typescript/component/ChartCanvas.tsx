@@ -1,0 +1,326 @@
+import * as React from 'react';
+import * as echarts from 'echarts/core';
+import { CustomChart, LineChart } from 'echarts/charts';
+import { AxisPointerComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+import { Geometry, hit, timeAt } from '../chart/layout';
+
+echarts.use([LineChart, CustomChart, GridComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
+    CanvasRenderer]);
+
+/** A vertical trace with one value box per pen. */
+export interface TraceView {
+    t: number;
+    x: number;
+    header: string;
+    pinned: boolean;
+    boxes: Array<{ id: string; top: number; y: number; text: string; color: string; muted?: boolean }>;
+}
+
+export interface CanvasHandlers {
+    onSize(width: number, height: number): void;
+    onHover(t: number | null): void;
+    onClickTime(t: number, add: boolean): void;
+    onBoxZoom(start: number, end: number): void;
+    onPan(deltaMs: number, done: boolean): void;
+    onWheelZoom(factor: number, anchor: number): void;
+    onAxisDrag(key: string, dyPx: number, heightPx: number, done: boolean): void;
+    onAxisZoom(key: string, factor: number, at: number): void;
+    onAxisReset(key: string): void;
+    onBack(): void;
+    onRemoveTrace(t: number): void;
+}
+
+interface Props extends CanvasHandlers {
+    option: Record<string, unknown> | null;
+    geometry: Geometry | null;
+    start: number;
+    end: number;
+    panMode: boolean;
+    traces: TraceView[];
+    hover: TraceView | null;
+}
+
+type Drag =
+    | { kind: 'box'; x0: number; x1: number; pointer: number }
+    | { kind: 'pan'; lastX: number; pointer: number }
+    | { kind: 'axis'; key: string; lastY: number; height: number; pointer: number }
+    | { kind: 'pinch'; dist: number; mid: number };
+
+interface State {
+    box: { x0: number; x1: number } | null;
+}
+
+const CLICK_PX = 5;
+const BOX_W = 160;
+
+/**
+ * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
+ * Shift-drag (or the pan tool, or one finger) to pan, wheel to zoom around the pointer,
+ * pinch to zoom, drag or wheel on a y axis to scale it, click to place an x-trace.
+ */
+export class ChartCanvas extends React.Component<Props, State> {
+    state: State = { box: null };
+    private host: HTMLDivElement | null = null;
+    private chart: echarts.ECharts | null = null;
+    private resize: ResizeObserver | null = null;
+    private drag: Drag | null = null;
+    private downAt = { x: 0, y: 0 };
+    private pointers = new Map<number, { x: number; y: number }>();
+    private hoverFrame = 0;
+
+    componentDidMount(): void {
+        if (!this.host) return;
+        this.chart = echarts.init(this.host, undefined, { renderer: 'canvas' });
+        this.resize = new ResizeObserver(() => this.measure());
+        this.resize.observe(this.host);
+        this.measure();
+        this.apply();
+    }
+
+    componentDidUpdate(prev: Props): void {
+        if (prev.option !== this.props.option) this.apply();
+    }
+
+    componentWillUnmount(): void {
+        this.resize?.disconnect();
+        this.chart?.dispose();
+        cancelAnimationFrame(this.hoverFrame);
+    }
+
+    private measure(): void {
+        if (!this.host) return;
+        const r = this.host.getBoundingClientRect();
+        this.chart?.resize({ width: r.width, height: r.height });
+        this.props.onSize(Math.round(r.width), Math.round(r.height));
+    }
+
+    private apply(): void {
+        if (this.chart && this.props.option) {
+            this.chart.setOption(this.props.option, { notMerge: true, lazyUpdate: true });
+        }
+    }
+
+    private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
+        const r = this.host!.getBoundingClientRect();
+        return { x: e.clientX - r.left, y: e.clientY - r.top };
+    }
+
+    private inPlots(x: number, y: number): boolean {
+        const g = this.props.geometry;
+        if (!g) return false;
+        return hit([...g.plots, ...g.lanes], x, y) >= 0;
+    }
+
+    private axisAt(x: number, y: number): { key: string; height: number; top: number } | null {
+        const g = this.props.geometry;
+        if (!g) return null;
+        const b = g.axes.find((a) => x >= a.rect.left && x <= a.rect.left + a.rect.width
+            && y >= a.rect.top && y <= a.rect.top + a.rect.height);
+        return b ? { key: b.axis.key, height: b.rect.height, top: b.rect.top } : null;
+    }
+
+    private inTimeAxis(x: number, y: number): boolean {
+        const g = this.props.geometry;
+        if (!g) return false;
+        const r = g.timeAxis;
+        return x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height;
+    }
+
+    private onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        const p = this.local(e);
+        this.pointers.set(e.pointerId, p);
+        (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        this.downAt = p;
+        if (this.pointers.size === 2) {
+            const [a, b] = [...this.pointers.values()];
+            this.drag = { kind: 'pinch', dist: Math.abs(a.x - b.x) || 1, mid: (a.x + b.x) / 2 };
+            this.setState({ box: null });
+            return;
+        }
+        const axis = this.axisAt(p.x, p.y);
+        if (axis) {
+            this.drag = { kind: 'axis', key: axis.key, lastY: p.y, height: axis.height, pointer: e.pointerId };
+            return;
+        }
+        if (this.inTimeAxis(p.x, p.y)) {
+            this.drag = { kind: 'pan', lastX: p.x, pointer: e.pointerId };
+            return;
+        }
+        if (!this.inPlots(p.x, p.y)) return;
+        const pan = e.shiftKey || this.props.panMode || e.pointerType === 'touch';
+        this.drag = pan ? { kind: 'pan', lastX: p.x, pointer: e.pointerId } : { kind: 'box', x0: p.x, x1: p.x, pointer: e.pointerId };
+    };
+
+    private msPerPx(): number {
+        const g = this.props.geometry;
+        return g ? (this.props.end - this.props.start) / g.plotWidth : 0;
+    }
+
+    private onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        const p = this.local(e);
+        if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+        const d = this.drag;
+        if (!d) {
+            this.hover(p.x, p.y);
+            return;
+        }
+        if (d.kind === 'pinch') {
+            const pts = [...this.pointers.values()];
+            if (pts.length < 2) return;
+            const dist = Math.abs(pts[0].x - pts[1].x) || 1;
+            const g = this.props.geometry;
+            if (g && Math.abs(dist - d.dist) > 4) {
+                this.props.onWheelZoom(d.dist / dist, (d.mid - g.plotLeft) / g.plotWidth);
+                d.dist = dist;
+            }
+        } else if (d.kind === 'box') {
+            const g = this.props.geometry!;
+            d.x1 = Math.max(g.plotLeft, Math.min(g.plotLeft + g.plotWidth, p.x));
+            if (Math.abs(d.x1 - d.x0) >= CLICK_PX) this.setState({ box: { x0: d.x0, x1: d.x1 } });
+        } else if (d.kind === 'pan') {
+            const dx = p.x - d.lastX;
+            if (Math.abs(p.x - this.downAt.x) >= CLICK_PX && dx !== 0) {
+                this.props.onPan(-dx * this.msPerPx(), false);
+                d.lastX = p.x;
+            }
+        } else if (d.kind === 'axis') {
+            const dy = p.y - d.lastY;
+            if (dy !== 0) {
+                this.props.onAxisDrag(d.key, dy, d.height, false);
+                d.lastY = p.y;
+            }
+        }
+    };
+
+    private onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        const p = this.local(e);
+        this.pointers.delete(e.pointerId);
+        const d = this.drag;
+        this.drag = null;
+        if (!d) return;
+        const moved = Math.abs(p.x - this.downAt.x) >= CLICK_PX || Math.abs(p.y - this.downAt.y) >= CLICK_PX;
+        const g = this.props.geometry;
+        if (d.kind === 'box') {
+            this.setState({ box: null });
+            if (moved && g && Math.abs(d.x1 - d.x0) >= CLICK_PX) {
+                const a = timeAt(g, Math.min(d.x0, d.x1), this.props.start, this.props.end);
+                const b = timeAt(g, Math.max(d.x0, d.x1), this.props.start, this.props.end);
+                this.props.onBoxZoom(a, b);
+            } else if (!moved && g) {
+                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey);
+            }
+        } else if (d.kind === 'pan') {
+            if (moved) this.props.onPan(0, true);
+            else if (g && this.inPlots(p.x, p.y)) {
+                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey);
+            }
+        } else if (d.kind === 'axis') {
+            this.props.onAxisDrag(d.key, 0, d.height, true);
+        } else if (d.kind === 'pinch') {
+            this.props.onPan(0, true);
+        }
+    };
+
+    private onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+        const p = this.local(e);
+        const g = this.props.geometry;
+        if (!g) return;
+        const delta = e.deltaY || e.deltaX;
+        if (!delta) return;
+        const axis = this.axisAt(p.x, p.y);
+        const factor = Math.pow(1.0015, Math.max(-400, Math.min(400, delta)));
+        if (axis) {
+            this.props.onAxisZoom(axis.key, factor, (p.y - axis.top) / axis.height);
+            return;
+        }
+        if (!this.inPlots(p.x, p.y) && !this.inTimeAxis(p.x, p.y)) return;
+        if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+            this.props.onPan(delta * this.msPerPx(), false);
+            this.props.onPan(0, true);
+            return;
+        }
+        this.props.onWheelZoom(factor, (p.x - g.plotLeft) / g.plotWidth);
+    };
+
+    private onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+        const p = this.local(e);
+        const axis = this.axisAt(p.x, p.y);
+        if (axis) this.props.onAxisReset(axis.key);
+        else if (this.inPlots(p.x, p.y)) this.props.onBack();
+    };
+
+    private hover(x: number, y: number): void {
+        cancelAnimationFrame(this.hoverFrame);
+        this.hoverFrame = requestAnimationFrame(() => {
+            const g = this.props.geometry;
+            if (g && this.inPlots(x, y)) this.props.onHover(timeAt(g, x, this.props.start, this.props.end));
+            else this.props.onHover(null);
+        });
+    }
+
+    private onLeave = () => {
+        cancelAnimationFrame(this.hoverFrame);
+        if (!this.drag) this.props.onHover(null);
+    };
+
+    private cursor(): string {
+        return this.props.panMode ? 'grab' : 'crosshair';
+    }
+
+    private renderTrace(tr: TraceView, key: string) {
+        const g = this.props.geometry;
+        if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
+        const right = tr.x + BOX_W + 12 > g.plotLeft + g.plotWidth;
+        const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
+        const bottom = g.timeAxis.top;
+        return (
+            <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
+                <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
+                <div className="pcu-trace__time" style={{ left: tr.x, top: bottom + 1 }}>
+                    {tr.header}
+                    {tr.pinned && (
+                        <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => { e.stopPropagation(); this.props.onRemoveTrace(tr.t); }}>×</button>
+                    )}
+                </div>
+                {tr.boxes.map((b) => (
+                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}`}
+                        style={{ top: b.top, left: right ? tr.x - BOX_W - 8 : tr.x + 8, width: BOX_W }}>
+                        <span className="pcu-trace__swatch" style={{ background: b.color }} />
+                        <span className="pcu-trace__text">{b.text}</span>
+                    </div>
+                ))}
+            </div>
+        );
+    }
+
+    render() {
+        const box = this.state.box;
+        const g = this.props.geometry;
+        return (
+            <div className="pcu-canvas">
+                <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} />
+                <div className="pcu-canvas__overlay" style={{ cursor: this.cursor() }}
+                    onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
+                    onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
+                    onPointerLeave={this.onLeave} onWheel={this.onWheel} onDoubleClick={this.onDoubleClick}
+                    data-testid="pcu-plot">
+                    {g && g.axes.map((a) => (
+                        <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
+                            title={`${a.axis.unit || 'Axis'}: drag to move, scroll to scale, double-click for auto`}
+                            style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }} />
+                    ))}
+                    {box && g && (
+                        <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
+                            top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />
+                    )}
+                    {this.props.traces.map((t) => this.renderTrace(t, `t${t.t}`))}
+                    {this.props.hover && this.renderTrace(this.props.hover, 'hover')}
+                </div>
+            </div>
+        );
+    }
+}

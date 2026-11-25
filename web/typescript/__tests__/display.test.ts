@@ -1,0 +1,221 @@
+import { autoFormat, formatDateTime, formatIso, formatNumber, formatValue, fromInputValue, offsetAt, toInputValue, wallTime } from '../chart/format';
+import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
+import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
+import { layoutLabels, overlaps } from '../chart/traceLayout';
+import { distinctStates, segments, stateColor } from '../chart/discrete';
+import { compareOffsetMs, earlierRange, shiftForward } from '../chart/compare';
+import { chartActions, openFailure } from '../chart/actions';
+
+const BXL = 'Europe/Brussels';
+
+describe('number formats', () => {
+    test('Ignition-style patterns', () => {
+        expect(formatNumber(1234.567, '#,##0.00')).toBe('1,234.57');
+        expect(formatNumber(1234.5, '#,##0.##')).toBe('1,234.5');
+        expect(formatNumber(1234, '#,##0.##')).toBe('1,234');
+        expect(formatNumber(0.5, '0.0%')).toBe('50.0%');
+        expect(formatNumber(0.25, '#.##')).toBe('.25');
+        expect(formatNumber(-3.14159, '0.000')).toBe('-3.142');
+        expect(formatNumber(-0.0001, '0.00')).toBe('0.00');
+        expect(formatNumber(12345, '0.00E0')).toBe('1.23E4');
+        expect(formatNumber(7, '0 bar')).toBe('7 bar');
+    });
+
+    test('auto format has no float noise', () => {
+        expect(autoFormat(0.1 + 0.2)).toBe('0.3');
+        expect(autoFormat(1234567.891)).toBe('1,234,567.9');
+        expect(autoFormat(12.3456)).toBe('12.346');
+        expect(autoFormat(0.000012)).toBe('1.200e-5');
+    });
+
+    test('values with units and state texts', () => {
+        expect(formatValue(3.2, '0.0', 'bar')).toBe('3.2 bar');
+        expect(formatValue(1, undefined, '', { 1: 'Running' })).toBe('Running');
+        expect(formatValue('Idle')).toBe('Idle');
+        expect(formatValue(null)).toBe('');
+    });
+});
+
+describe('time zones and 24-hour clock', () => {
+    const winter = Date.UTC(2026, 10, 25, 13, 5, 9, 42);
+    test('offsets and wall time in the chart zone', () => {
+        expect(offsetAt(winter, BXL)).toBe(3600_000);
+        expect(offsetAt(Date.UTC(2026, 6, 1), BXL)).toBe(7200_000);
+        expect(offsetAt(winter, 'UTC')).toBe(0);
+        expect(wallTime(winter, BXL)).toMatchObject({ hour: 14, minute: 5, second: 9, weekday: 3 });
+        expect(formatDateTime(winter, BXL)).toBe('2026-11-25 14:05:09');
+        expect(formatDateTime(winter, 'America/New_York')).toBe('2026-11-25 08:05:09');
+        expect(formatIso(winter, BXL)).toBe('2026-11-25T14:05:09.042+01:00');
+    });
+
+    test('datetime inputs round trip in the zone', () => {
+        const t = Date.UTC(2026, 2, 29, 3, 30);
+        expect(fromInputValue(toInputValue(t, BXL), BXL)).toBe(t);
+        expect(fromInputValue('nope', BXL)).toBeNull();
+    });
+});
+
+describe('time axis', () => {
+    test('picks a step that leaves room for labels', () => {
+        expect(chooseStep(8 * 3600_000, 1000)).toMatchObject({ unit: 'h', n: 1 });
+        expect(chooseStep(60_000, 1000)).toMatchObject({ unit: 's', n: 10 });
+        expect(chooseStep(365 * 86_400_000, 1000)).toMatchObject({ unit: 'mo', n: 2 });
+    });
+
+    test('hour ticks at whole local hours', () => {
+        const start = Date.UTC(2026, 10, 25, 10, 17);
+        const t = ticks(start, start + 3 * 3600_000, { unit: 'h', n: 1, ms: 3600_000 }, BXL);
+        expect(t.map((x) => wallTime(x, BXL).hour)).toEqual([12, 13, 14]);
+        expect(t.every((x) => wallTime(x, BXL).minute === 0)).toBe(true);
+    });
+
+    test('3-hour ticks stay on the wall clock across a DST change', () => {
+        const start = Date.UTC(2026, 2, 28, 12);
+        const t = ticks(start, start + 24 * 3600_000, { unit: 'h', n: 3, ms: 3 * 3600_000 }, BXL);
+        const hours = t.map((x) => wallTime(x, BXL).hour);
+        expect(hours).toEqual([15, 18, 21, 0, 3, 6, 9, 12]);
+    });
+
+    test('day, week and month ticks at local midnights', () => {
+        const start = Date.UTC(2026, 10, 1);
+        const days = ticks(start, start + 10 * 86_400_000, { unit: 'd', n: 1, ms: 86_400_000 }, BXL);
+        expect(days.every((x) => wallTime(x, BXL).hour === 0)).toBe(true);
+        const weeks = ticks(start, start + 30 * 86_400_000, { unit: 'w', n: 1, ms: 7 * 86_400_000 }, BXL);
+        expect(weeks.every((x) => wallTime(x, BXL).weekday === 1)).toBe(true);
+        const months = ticks(Date.UTC(2026, 0, 15), Date.UTC(2026, 11, 31), { unit: 'mo', n: 3, ms: 0 }, BXL);
+        expect(months.map((x) => wallTime(x, BXL).month)).toEqual([4, 7, 10]);
+    });
+
+    test('labels: 24-hour times, the date on the first tick and at day changes', () => {
+        const start = Date.UTC(2026, 10, 25, 20);
+        const step = { unit: 'h' as const, n: 2, ms: 7200_000 };
+        const l = labels(ticks(start, start + 8 * 3600_000, step, BXL), step, BXL);
+        expect(l[0]).toBe('22:00\nWed 25 Nov 2026');
+        expect(l[1]).toBe('00:00\nThu 26 Nov');
+        expect(l[2]).toBe('02:00');
+        expect(l.join(' ')).not.toMatch(/AM|PM/);
+    });
+
+    test('every step has a sane size', () => {
+        for (let i = 1; i < STEPS.length; i++) expect(STEPS[i].ms).toBeGreaterThan(STEPS[i - 1].ms);
+    });
+});
+
+describe('axes', () => {
+    const d = (v: number[]) => ({ mode: 'raw' as const, t: v.map((_, i) => i * 10), v });
+
+    test('one axis per unit, alternating sides, ranged on visible pens', () => {
+        const l = layoutAxes([
+            { id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data: d([1, 5]) },
+            { id: 'b', unit: '°C', side: 'auto', visible: true, discrete: false, data: d([20, 80]) },
+            { id: 'c', unit: 'bar', side: 'auto', visible: false, discrete: false, data: d([1000, 2000]) },
+            { id: 'e', unit: 'm³/h', side: 'auto', visible: true, discrete: false, data: d([3, 4]) },
+            { id: 'f', unit: '', side: 'auto', visible: true, discrete: true, data: d([0, 1]) }
+        ], 0, 100, false, {});
+        expect(l.axes.map((a) => [a.unit, a.side, a.slot])).toEqual([['bar', 'left', 0], ['°C', 'right', 0], ['m³/h', 'left', 1]]);
+        expect(l.axes[0].max).toBeLessThan(100);
+        expect(l.lanes).toEqual(['f']);
+        expect(l.plots).toBe(1);
+    });
+
+    test('stacked: one plot per unit; hidden units take none; manual scale wins', () => {
+        const l = layoutAxes([
+            { id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data: d([1, 5]) },
+            { id: 'b', unit: 'x', side: 'auto', visible: false, discrete: false, data: d([1, 5]) },
+            { id: 'c', unit: '°C', side: 'auto', visible: true, discrete: false, data: d([1, 5]) }
+        ], 0, 100, true, { '°C': { min: -10, max: 10 } });
+        expect(l.plots).toBe(2);
+        expect(l.axes.map((a) => a.plot)).toEqual([0, 1]);
+        expect(l.axes[1]).toMatchObject({ min: -10, max: 10, manual: true });
+    });
+
+    test('extent counts the point before the window and the band', () => {
+        expect(extent({ mode: 'agg', t: [0, 10, 20], v: [50, 2, 3], min: [50, 1, 2], max: [50, 9, 3] }, 5, 20)).toEqual([1, 50]);
+        expect(niceRange(5, 5)).toEqual([4.75, 5.25]);
+        const [lo, hi] = niceRange(2, 98);
+        expect(lo).toBe(0);
+        expect(hi).toBeGreaterThanOrEqual(98);
+    });
+
+    test('axis drag moves and wheel zooms around the pointer', () => {
+        expect(dragAxis({ min: 0, max: 100 }, 50, 100)).toEqual({ min: 50, max: 150 });
+        expect(zoomAxis({ min: 0, max: 100 }, 0.5, 0.5)).toEqual({ min: 25, max: 75 });
+    });
+});
+
+describe('x-trace labels', () => {
+    test('no two boxes overlap and all stay inside', () => {
+        const input = [100, 102, 104, 300, 301, 5].map((y, i) => ({ id: `p${i}`, y, height: 20 }));
+        const out = layoutLabels(input, 0, 400);
+        for (let i = 0; i < out.length; i++) {
+            expect(out[i].top).toBeGreaterThanOrEqual(0);
+            expect(out[i].top + 20).toBeLessThanOrEqual(400);
+            for (let j = i + 1; j < out.length; j++) {
+                expect(overlaps({ top: out[i].top, height: 20 }, { top: out[j].top, height: 20 })).toBe(false);
+            }
+        }
+        expect(out.find((o) => o.id === 'p5')!.top).toBe(0);
+    });
+
+    test('a lone label sits at its value', () => {
+        expect(layoutLabels([{ id: 'a', y: 200, height: 20 }], 0, 400)[0].top).toBe(190);
+    });
+});
+
+describe('discrete lanes', () => {
+    test('segments hold values and merge repeats', () => {
+        const d = { mode: 'raw' as const, t: [0, 10, 20, 30], v: [0, 1, 1, 0] };
+        expect(segments(d, 5, 40, 50, { 0: 'Off', 1: 'On' })).toEqual([
+            { start: 5, end: 10, value: 0, text: 'Off', bad: false },
+            { start: 10, end: 30, value: 1, text: 'On', bad: false },
+            { start: 30, end: 40, value: 0, text: 'Off', bad: false }
+        ]);
+        expect(segments({ mode: 'raw', t: [0], v: [null] }, 0, 10, 10)[0]).toMatchObject({ bad: true, text: 'Bad quality' });
+    });
+
+    test('state colours: off grey, on the pen colour, others the palette', () => {
+        expect(stateColor(0, '#123456', [], ['#a'])).toBe('#c8c7c1');
+        expect(stateColor(1, '#123456', [], ['#a'])).toBe('#123456');
+        expect(stateColor('Running', '#1', distinctStates({ mode: 'raw', t: [0, 1], v: ['Idle', 'Running'] }), ['#a', '#b'])).toBe('#b');
+    });
+});
+
+describe('period comparison', () => {
+    test('offsets and shifting', () => {
+        expect(compareOffsetMs('week')).toBe(7 * 86_400_000);
+        expect(compareOffsetMs('year') % (7 * 86_400_000)).toBe(0);
+        expect(earlierRange(1e12, 1e12 + 10, 'day')).toEqual([1e12 - 86_400_000, 1e12 + 10 - 86_400_000]);
+        expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, 'day').t).toEqual([86_400_000]);
+    });
+});
+
+describe('chart actions', () => {
+    const user = { authenticated: true, canSave: true, canShare: true, isAdmin: false };
+    const anon = { authenticated: false, canSave: false, canShare: false, isAdmin: false };
+
+    test('new chart: save when allowed, with a hint otherwise', () => {
+        expect(chartActions(user, null, true, false).save).toBe(true);
+        const a = chartActions(anon, null, true, false);
+        expect(a.save).toBe(false);
+        expect(a.saveHint).toMatch(/Sign in/);
+    });
+
+    test('someone else\'s shared chart: copy, not save, rename or delete', () => {
+        const a = chartActions(user, { id: 'x', canEdit: false, canShare: false }, true, false);
+        expect(a).toMatchObject({ save: false, saveCopy: true, rename: false, remove: false, share: false, revert: true });
+        expect(a.saveHint).toMatch(/Save a copy/);
+    });
+
+    test('own chart: save only when changed', () => {
+        const own = { id: 'x', canEdit: true, canShare: true };
+        expect(chartActions(user, own, false, false).save).toBe(false);
+        expect(chartActions(user, own, true, false)).toMatchObject({ save: true, share: true, remove: true, rename: true });
+        expect(chartActions(user, own, true, true).save).toBe(false);
+    });
+
+    test('failure messages never carry a title', () => {
+        expect(openFailure('noAccess')).toMatch(/do not have access/);
+        expect(openFailure('removed')).toMatch(/deleted/);
+        expect(openFailure('notFound')).toMatch(/no chart/);
+    });
+});
