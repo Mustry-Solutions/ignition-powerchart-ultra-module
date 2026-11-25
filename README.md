@@ -121,7 +121,9 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 - A chart belongs to the Perspective session user: user source plus user name.
 - Visibility is private, everyone (anonymous sessions included), or specific
   roles. Owners edit, rename, share and delete their charts; the admin role
-  manages every chart.
+  manages every chart. Roles match by name, whatever user source the session
+  signed in through, so give roles from different user sources different names
+  when they must not see each other's charts.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.

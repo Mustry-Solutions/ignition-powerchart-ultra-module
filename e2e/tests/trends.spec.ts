@@ -168,3 +168,22 @@ test('many stacked pens on a phone scroll, with the time axis reachable', async 
     const plot = await page.getByTestId('pcu-plot').boundingBox();
     expect(plot!.y + plot!.height).toBeLessThanOrEqual(box!.y + box!.height + 2);
 });
+
+test('going back to now from yesterday reads the hours in between', async ({ page }) => {
+    await openChart(page);
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+    const end = page.getByTestId('pcu-end');
+    const yesterday = new Date(Date.now() - 86_400_000);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    await end.fill(`${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())} 12:00:00`);
+    await end.press('Enter');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]{2,} point\(s\)/);
+    await page.getByTestId('pcu-now').click();
+    // Eight hours of one-minute history, not one value from yesterday drawn across the gap.
+    await expect.poll(async () => {
+        const text = await page.getByTestId('pcu-pen').first().textContent() ?? '';
+        return Number((/([\d,]+) point\(s\)/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
+    }, { timeout: 20_000 }).toBeGreaterThan(400);
+});

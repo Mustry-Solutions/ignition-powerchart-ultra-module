@@ -223,6 +223,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (this.state.phase !== 'ready') return;
         const chart = this.state.chart;
+        if (prevState.chart.live && !chart.live) {
+            // Live values stop: what is loaded no longer reaches the present.
+            this.liveBreaks++;
+            if (this.state.loaded?.live) this.setState({ loaded: { ...this.state.loaded, live: false } });
+            if (this.inFlight) this.inFlight = { ...this.inFlight, live: false };
+        }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
             this.scheduleQuery(false);
             this.syncLive();
@@ -596,8 +602,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const plan = planFor(width, pens.length);
-        this.queryEnd = end;
-        this.inFlight = { start, end, aggregated: true, width };
+        const liveBreaks = this.liveBreaks;
+        this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.setState((s) => ({ data, loading: s.loading + 1 }));
         try {
             await this.request('history', {
@@ -610,7 +616,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState((s) => {
                 const next = { ...s.data };
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
-                return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width } };
+                return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width, live: chart.live && liveBreaks === this.liveBreaks } };
             });
             this.queryCompare();
             if (chart.alarms && this.state.config?.alarms) {
@@ -663,6 +669,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const seq = this.nextCompareSeq();
         this.compareFor = shift;
         this.compareBuffer = {};
+        this.compareErrors = [];
         try {
             await this.request('history', {
                 stream: 'compare', seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
@@ -670,6 +677,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             });
             if (!this.mounted || seq !== this.compareSeq || gen !== this.chartGen) return;
             this.setState({ compare: this.compareBuffer });
+            const missing = pens.filter((p) => this.compareErrors.includes(p.id) || !(p.id in this.compareBuffer));
+            if (missing.length) {
+                this.toast(`No comparison for ${missing.map((p) => this.penName(p)).join(', ')}: its earlier data could not be read.`);
+            }
         } catch (e) {
             // The chart itself still shows; the comparison says why it is missing.
             if (this.mounted && seq === this.compareSeq && gen === this.chartGen) {
@@ -696,9 +707,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private pendingAgg = false;
-    /** The end of the range the current history read covers. */
-    private queryEnd = 0;
-    private inFlight: { start: number; end: number; aggregated: boolean; width: number } | null = null;
+    private inFlight: { start: number; end: number; aggregated: boolean; width: number; live?: boolean } | null = null;
+    /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
+    private liveBreaks = 0;
     private received = new Set<string>();
     private compareSeq = -1;
     private compareKey = '';
@@ -706,6 +717,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The shift the comparison in flight was read with. */
     private compareFor: number | null = null;
     private compareBuffer: Record<string, PenData> = {};
+    private compareErrors: string[] = [];
     /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
     private chartGen = 0;
     /** Live values that arrived before a pen's history, applied when it comes. */
@@ -717,6 +729,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (seq === this.compareSeq && this.compareFor !== null) {
             const r = readSeries(raw);
             if (r.data) this.compareBuffer[key] = shiftForward(r.data, this.compareFor);
+            else if (r.error && r.error.code !== 'stale') this.compareErrors.push(key);
             return;
         }
         if (seq !== this.querySeq) return;
@@ -727,13 +740,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
         const buffered = this.liveBuffer[key];
         delete this.liveBuffer[key];
-        const coveredUntil = this.queryEnd;
         this.setState((s) => {
             let result = r;
             if (r.data && s.chart.live) {
                 const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
                 // Live values already on screen beyond what this read covered stay.
-                let d = withLiveTail(r.data, s.data[key]?.data, coveredUntil);
+                let d = withLiveTail(r.data, s.data[key]?.data);
                 for (const b of buffered ?? []) d = appendLive(d, b, keepFrom);
                 result = { data: d };
             }
@@ -749,6 +761,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const r = readSeries(raw);
             if (r.data) incoming[key] = r.data;
         }
+        // A long live window folds new values into slices of about a pixel once a pen holds
+        // more than it can draw raw, so the points on screen stay bounded.
+        const chart = this.state.chart;
+        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
+        const pens = this.neededTagPens(chart);
+        const fold = { sliceMs: Math.max(1, (chart.end - chart.start) / Math.max(1, width)),
+            rawBudget: planFor(width, Math.max(1, pens.length)).rawLimit };
+        const discrete = new Set(pens.filter((p) => this.penDiscrete(p)).map((p) => p.id));
         this.setState((s) => {
             const data = { ...s.data };
             for (const [key, d] of Object.entries(incoming)) {
@@ -758,7 +778,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     (this.liveBuffer[key] ||= []).push(d);
                     continue;
                 }
-                data[key] = { data: appendLive(cur, d, keepFrom) };
+                data[key] = { data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
             }
             for (const key of refused) {
                 data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };

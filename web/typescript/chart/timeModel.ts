@@ -182,22 +182,28 @@ export function setRange<T extends Range & { spanLock: boolean }>(state: T, star
     return withRange(state, a, b, false);
 }
 
-/** Typed start: with span lock the end follows, else the span changes. */
+/**
+ * Typed start: with span lock the end follows, else the span changes. A start at or
+ * after the end moves the whole range, keeping its span.
+ */
 export function setStart<T extends Range & { spanLock: boolean }>(state: T, start: number, now: number,
     maxRange: number): T {
-    if (state.spanLock) {
+    if (state.spanLock || start >= state.end) {
         const s = state.end - state.start;
-        return { ...setRange({ ...state, spanLock: false }, start, start + s, now, maxRange), spanLock: true };
+        return { ...setRange({ ...state, spanLock: false }, start, start + s, now, maxRange), spanLock: state.spanLock };
     }
     return setRange(state, start, Math.max(start + MIN_SPAN, state.end), now, maxRange);
 }
 
-/** Typed end: with span lock the start follows, else the span changes. */
+/**
+ * Typed end: with span lock the start follows, else the span changes. An end at or
+ * before the start moves the whole range, keeping its span.
+ */
 export function setEnd<T extends Range & { spanLock: boolean }>(state: T, end: number, now: number,
     maxRange: number): T {
-    if (state.spanLock) {
+    if (state.spanLock || end <= state.start) {
         const s = state.end - state.start;
-        return { ...setRange({ ...state, spanLock: false }, end - s, end, now, maxRange), spanLock: true };
+        return { ...setRange({ ...state, spanLock: false }, end - s, end, now, maxRange), spanLock: state.spanLock };
     }
     return setRange(state, Math.min(state.start, end - MIN_SPAN), end, now, maxRange);
 }

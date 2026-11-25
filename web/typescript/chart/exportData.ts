@@ -109,7 +109,8 @@ function csvCell(x: string): string {
 function plain(v: number | string | null | undefined): string {
     if (v === undefined || v === null) return '';
     if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-    return safeText(v);
+    // A number's exact digits (large integers) are a number, not a formula.
+    return /^-?\d+(\.\d+)?$/.test(v) ? v : safeText(v);
 }
 
 /** CSV with a UTF-8 BOM (so Excel reads accents), ISO timestamps with the zone's offset. */

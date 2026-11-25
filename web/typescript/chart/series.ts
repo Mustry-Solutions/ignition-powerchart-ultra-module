@@ -25,6 +25,16 @@ export interface PenData {
     overrun?: boolean;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
+    /** The live slice still filling at the end of the series: its index and value count. */
+    open?: { slice: number; n: number; sum: number };
+}
+
+/** How a live pen folds its values once it has more than it should draw raw. */
+export interface LiveFold {
+    /** Width of one slice in milliseconds (about one pixel). */
+    sliceMs: number;
+    /** Most points a pen keeps raw before new values are folded into slices. */
+    rawBudget: number;
 }
 
 export interface PenResult {
@@ -81,13 +91,16 @@ function quality(d: PenData, i: number): number {
  * timestamp replaces nothing), then drops points before keepFrom except the last one
  * before it, which still draws the line into the chart.
  */
-export function appendLive(d: PenData, incoming: PenData, keepFrom: number): PenData {
+export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold?: LiveFold): PenData {
     let last = d.t.length ? d.t[d.t.length - 1] : -Infinity;
     const t = d.t.slice();
     const v = d.v.slice();
-    const min = d.min ? d.min.slice() : undefined;
-    const max = d.max ? d.max.slice() : undefined;
+    let min = d.min ? d.min.slice() : undefined;
+    let max = d.max ? d.max.slice() : undefined;
     let q = d.q ? d.q.slice() : undefined;
+    let mode = d.mode;
+    let open = d.open ? { ...d.open } : undefined;
+    const exact: Record<number, string> = d.exact ? { ...d.exact } : {};
     for (let i = 0; i < incoming.t.length; i++) {
         // Only newer values: the series stays in time order even if a batch is not.
         if (!(incoming.t[i] > last)) {
@@ -95,12 +108,38 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number): Pen
         }
         last = incoming.t[i];
         const qi = quality(incoming, i);
+        const value = incoming.v[i];
+        // Folding: a pen already aggregated, or past its raw budget, takes new numeric values
+        // into slices. Only the open slice at the end changes; closed ones stay as they are.
+        const folding = !!fold && fold.sliceMs > 0 && typeof value === 'number' && qi !== BAD
+            && (mode === 'agg' || t.length > fold.rawBudget);
+        if (folding) {
+            const slice = Math.floor(last / fold!.sliceMs);
+            if (!min || !max) {
+                min = v.map((x) => (typeof x === 'number' ? x : null));
+                max = min.slice();
+            }
+            mode = 'agg';
+            if (open && open.slice === slice && t.length) {
+                const k = t.length - 1;
+                open = { slice, n: open.n + 1, sum: open.sum + (value as number) };
+                v[k] = open.sum / open.n;
+                min[k] = Math.min(min[k] ?? (value as number), value as number);
+                max[k] = Math.max(max[k] ?? (value as number), value as number);
+                if (q && qi > q[k]) q[k] = qi;
+                continue;
+            }
+            open = { slice, n: 1, sum: value as number };
+        } else {
+            open = undefined;
+        }
         if (qi !== GOOD && !q) {
             q = new Array(t.length).fill(GOOD);
         }
-        t.push(incoming.t[i]);
-        const value = incoming.v[i];
+        t.push(last);
         v.push(value);
+        const text = incoming.exact?.[i];
+        if (text !== undefined) exact[t.length - 1] = text;
         if (min && max) {
             const n = typeof value === 'number' ? value : null;
             min.push(n);
@@ -115,7 +154,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number): Pen
     while (cut + 1 < t.length && t[cut + 1] < keepFrom) {
         cut++;
     }
-    const out: PenData = { mode: d.mode, t: t.slice(cut), v: v.slice(cut) };
+    const out: PenData = { mode, t: t.slice(cut), v: v.slice(cut) };
     if (min && max) {
         out.min = min.slice(cut);
         out.max = max.slice(cut);
@@ -123,6 +162,10 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number): Pen
     if (q) {
         out.q = q.slice(cut);
     }
+    if (open) out.open = open;
+    // Exact digits follow their points as the start is trimmed.
+    const kept = Object.entries(exact).filter(([k]) => +k >= cut);
+    if (kept.length) out.exact = Object.fromEntries(kept.map(([k, x]) => [+k - cut, x]));
     if (d.truncated) out.truncated = true;
     if (d.reduced) out.reduced = true;
     if (d.overrun || incoming.truncated) out.overrun = true;
@@ -130,12 +173,14 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number): Pen
 }
 
 /**
- * History that replaces a live pen's data keeps the live values newer than what the
- * history read covered, so a refresh never takes back values already on screen.
+ * History that replaces a live pen's data keeps the live values newer than the history's
+ * last point, so a refresh never takes back values already on screen, even when the
+ * historian has not stored the last seconds yet.
  */
-export function withLiveTail(history: PenData, current: PenData | undefined, coveredUntil: number): PenData {
+export function withLiveTail(history: PenData, current: PenData | undefined): PenData {
     if (!current) return history;
-    const from = current.t.findIndex((x) => x > coveredUntil);
+    const histLast = history.t.length ? history.t[history.t.length - 1] : -Infinity;
+    const from = current.t.findIndex((x) => x > histLast);
     if (from < 0) return history;
     const tail: PenData = { mode: 'raw', t: current.t.slice(from), v: current.v.slice(from),
         q: current.q ? current.q.slice(from) : undefined };
