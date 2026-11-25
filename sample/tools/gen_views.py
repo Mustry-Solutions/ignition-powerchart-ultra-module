@@ -26,13 +26,13 @@ def label(name, text=None, binding=None, style=None):
     return c
 
 
-def button(name, text, script, visible_expr):
+def button(name, text, action, visible_expr):
+    """A header button running a built-in client action (login, logout)."""
     return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
             "props": {"text": text, "style": {"fontSize": "13px"}},
             "position": {"shrink": 0, "basis": "90px"},
             "propConfig": {"position.display": {"binding": {"type": "expr", "config": {"expression": visible_expr}}}},
-            "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G",
-                                                            "config": {"script": "\t" + script}}}}}
+            "events": {"component": {"onActionPerformed": {"type": action, "scope": "C", "config": {}}}}}
 
 
 def link(name, text, url):
@@ -58,8 +58,8 @@ def header(title):
                  "props": {}},
                 label("user", binding={"type": "expr", "config": {"expression": user_expr}},
                       style={"fontSize": "12px", "color": "#52514e"}),
-                button("signIn", "Sign in", "system.perspective.login()", "!{session.props.auth.authenticated}"),
-                button("signOut", "Sign out", "system.perspective.logout()", "{session.props.auth.authenticated}"),
+                button("signIn", "Sign in", "login", "!{session.props.auth.authenticated}"),
+                button("signOut", "Sign out", "logout", "{session.props.auth.authenticated}"),
             ]}
 
 
@@ -135,4 +135,24 @@ pages = {"pages": {
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),
       {"scope": "G", "version": 1, "restricted": False, "overridable": True, "files": ["config.json"], "attributes": {}})
+general = {
+    "updateMode": "Instant",
+    "updateMessage": "This project has been changed. Please save your work, this session will automatically update in {timeLeft} seconds.",
+    "updateTimeout": 30,
+    "locale": "Browser",
+    # Null: sessions sign in through the project's identity provider (ignition/global-props: "default",
+    # the gateway's internal one with the demo users alice, bob and carol).
+    "idp": None,
+    "timezone": "Gateway Timezone",
+    "desktopPageTimeoutSeconds": 600,
+    "mobilePageTimeoutSeconds": 600,
+    "hideFromLaunchListings": False,
+    "thumbnailPath": "",
+    "sessionClosedMessage": "This Perspective session has been closed.",
+    "pageClosedMessage": "This Perspective page has been closed.",
+    "loggedOutMessage": "You are now signed out of your Perspective session."
+}
+write(os.path.join(ROOT, 'general-properties', 'data.bin'), general)
+write(os.path.join(ROOT, 'general-properties', 'resource.json'),
+      {"scope": "G", "version": 1, "restricted": False, "overridable": True, "files": ["data.bin"], "attributes": {}})
 print('views written')

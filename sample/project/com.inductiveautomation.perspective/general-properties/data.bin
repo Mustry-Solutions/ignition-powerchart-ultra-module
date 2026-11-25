@@ -1,0 +1,15 @@
+{
+  "updateMode": "Instant",
+  "updateMessage": "This project has been changed. Please save your work, this session will automatically update in {timeLeft} seconds.",
+  "updateTimeout": 30,
+  "locale": "Browser",
+  "idp": null,
+  "timezone": "Gateway Timezone",
+  "desktopPageTimeoutSeconds": 600,
+  "mobilePageTimeoutSeconds": 600,
+  "hideFromLaunchListings": false,
+  "thumbnailPath": "",
+  "sessionClosedMessage": "This Perspective session has been closed.",
+  "pageClosedMessage": "This Perspective page has been closed.",
+  "loggedOutMessage": "You are now signed out of your Perspective session."
+}

@@ -17,9 +17,9 @@ DONE = "[default]_PowerChartDemoSetup"
 VERSION = 3
 PASSWORD = "Trend-Demo-2026"
 USERS = [
-	("alice", "Alice", "Operator", ["Operator"]),
-	("bob", "Bob", "Engineer", ["Engineer"]),
-	("carol", "Carol", "Lead", ["Engineer", "Lead"]),
+	("alice", "Alice", "Peeters", ["Operator"]),
+	("bob", "Bob", "Janssens", ["Engineer"]),
+	("carol", "Carol", "Maes", ["Engineer", "Lead"]),
 ]
 DAYS = 30
 

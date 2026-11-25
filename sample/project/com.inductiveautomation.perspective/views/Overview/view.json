@@ -179,11 +179,9 @@
             "events": {
               "component": {
                 "onActionPerformed": {
-                  "type": "script",
-                  "scope": "G",
-                  "config": {
-                    "script": "\tsystem.perspective.login()"
-                  }
+                  "type": "login",
+                  "scope": "C",
+                  "config": {}
                 }
               }
             }
@@ -217,11 +215,9 @@
             "events": {
               "component": {
                 "onActionPerformed": {
-                  "type": "script",
-                  "scope": "G",
-                  "config": {
-                    "script": "\tsystem.perspective.logout()"
-                  }
+                  "type": "logout",
+                  "scope": "C",
+                  "config": {}
                 }
               }
             }
