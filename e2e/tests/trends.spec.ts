@@ -233,3 +233,17 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
     await expect.poll(() => bad.length).toBeGreaterThan(0);
 });
+
+test('a bad value stored once and held shows as bad in an aggregated month view', async ({ page }) => {
+    const bad: string[] = [];
+    page.on('websocket', (ws) => ws.on('framereceived', (f) => {
+        const s = String(f.payload).replace(/\s+/g, '');
+        if (s.includes('"mode":"agg"') && /"q":\[[^\]]*2/.test(s)) bad.push(s);
+    }));
+    // Line 2 pressure stored one bad sample when its fault began, then nothing for two hours.
+    await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Pressure'])}`);
+    await page.getByTestId('pcu-preset-30d').click();
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
+    await expect.poll(() => bad.length).toBeGreaterThan(0);
+});
