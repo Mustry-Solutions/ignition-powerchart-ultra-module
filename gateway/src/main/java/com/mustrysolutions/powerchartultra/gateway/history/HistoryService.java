@@ -32,9 +32,6 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  */
 public final class HistoryService {
 
-    /** Most raw points read for the bucketing fallback and for one export page. */
-    public static final int RAW_CAP = 2_000_000;
-
     private static final long TIMEOUT_S = 120;
 
     private final TagHistoryManager history;
@@ -56,38 +53,39 @@ public final class HistoryService {
 
     /**
      * One pen over [start, end]: raw when it has at most {@code rawLimit} points, else
-     * aggregated into {@code buckets} slices. Discrete pens are never averaged.
+     * aggregated into {@code buckets} slices. Discrete pens are never averaged. The last
+     * stored value before the start always leads, so a held value draws from the left edge.
      */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete)
             throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
         long count = countPoints(tag, start, end);
-        boolean complete = false;
-        Series raw = new Series(Series.Mode.RAW);
         if (count < 0 || count <= rawLimit) {
-            complete = readRaw(tag, start, end, rawLimit, raw);
-        }
-        if (complete) {
-            return withPrior(tag, start, raw);
+            Series raw = new Series(Series.Mode.RAW);
+            if (readRaw(tag, start, end, rawLimit, raw)) {
+                return withPrior(tag, start, raw);
+            }
         }
         if (!discrete) {
             try {
                 Series agg = readAggregated(tag, start, end, buckets);
                 if (agg.size() > 0) {
-                    return agg;
+                    return withPrior(tag, start, agg);
                 }
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
             }
         }
-        Series all = new Series(Series.Mode.RAW);
-        boolean whole = readRaw(tag, start, end, RAW_CAP, all);
-        Series out = Downsampler.downsample(withPrior(tag, start, all), start, end, Math.max(1, buckets));
-        if (!whole) {
-            out.markTruncated();
+        // Stream every stored point of the range into the slices; nothing is held in memory.
+        Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete);
+        Point prior = lastBefore(tag, start);
+        if (prior != null) {
+            slices.add(prior.t(), prior.v(), prior.q());
         }
-        return out;
+        BucketWriter w = new BucketWriter(slices);
+        run(rawParams(tag, start, end, false), w);
+        return slices.result();
     }
 
     /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
@@ -118,8 +116,12 @@ public final class HistoryService {
         }
     }
 
-    /** Windows searched, nearest first, for the value a pen held when the range starts. */
-    static final long[] PRIOR_WINDOWS = {3_600_000L, 86_400_000L, 7 * 86_400_000L, 31 * 86_400_000L, 366 * 86_400_000L};
+    /** A stored point. */
+    public record Point(long t, Object v, int q) {}
+
+    /** Windows searched for the value before a range, nearest first. */
+    static final long[] PRIOR_WINDOWS = {60_000L, 3_600_000L, 86_400_000L, 7 * 86_400_000L, 31 * 86_400_000L,
+        366 * 86_400_000L};
 
     /**
      * The series with the last stored value before {@code start} in front, when it has no
@@ -127,27 +129,63 @@ public final class HistoryService {
      * not change in the range still draws, and step lanes start at the left edge. Not every
      * historian returns this bounding value itself.
      */
-    Series withPrior(TagRef tag, long start, Series raw) throws Exception {
-        if (raw.size() > 0 && raw.time(0) <= start) {
-            return raw;
+    Series withPrior(TagRef tag, long start, Series data) throws Exception {
+        if (data.size() > 0 && data.time(0) <= start) {
+            return data;
         }
+        Point p = lastBefore(tag, start);
+        if (p == null) {
+            return data;
+        }
+        Series out = new Series(data.mode());
+        double d = Buckets.toDouble(p.v());
+        Double band = Double.isNaN(d) ? null : d;
+        out.add(p.t(), p.v(), band, band, p.q());
+        for (int i = 0; i < data.size(); i++) {
+            out.add(data.time(i), data.value(i), data.min(i), data.max(i), data.quality(i));
+        }
+        if (data.truncated()) {
+            out.markTruncated();
+        }
+        return out;
+    }
+
+    /** The last stored point before {@code before}, searching back at most a year; null when none. */
+    public Point lastBefore(TagRef tag, long before) throws Exception {
+        long searched = 0;
         for (long window : PRIOR_WINDOWS) {
-            Series before = new Series(Series.Mode.RAW);
-            readExport(tag, start - window, start - 1, 200_000, before);
-            if (before.size() > 0) {
-                int last = before.size() - 1;
-                Series out = new Series(Series.Mode.RAW);
-                out.add(before.time(last), before.value(last), before.quality(last));
-                for (int i = 0; i < raw.size(); i++) {
-                    out.add(raw.time(i), raw.value(i), raw.quality(i));
-                }
-                if (raw.truncated()) {
-                    out.markTruncated();
-                }
-                return out;
+            Point p = lastIn(tag, before - window, before - 1 - searched, 0);
+            if (p != null) {
+                return p;
             }
+            searched = window;
         }
-        return raw;
+        return null;
+    }
+
+    /** Points read per step of the search for the last point. */
+    static final int LAST_READ = 20_000;
+
+    /**
+     * The last point in [from, to]: a read that is cut off is split, the later half first,
+     * so the answer is exact however dense the data is.
+     */
+    Point lastIn(TagRef tag, long from, long to, int depth) throws Exception {
+        if (to < from) {
+            return null;
+        }
+        Series s = new Series(Series.Mode.RAW);
+        boolean complete = readExport(tag, from, to, LAST_READ, s);
+        if (complete || depth > 40 || to - from < 2) {
+            if (s.size() == 0) {
+                return null;
+            }
+            int i = s.size() - 1;
+            return new Point(s.time(i), s.value(i), s.quality(i));
+        }
+        long mid = from + (to - from) / 2;
+        Point later = lastIn(tag, mid + 1, to, depth + 1);
+        return later != null ? later : lastIn(tag, from, mid, depth + 1);
     }
 
     /**
@@ -155,18 +193,26 @@ public final class HistoryService {
      * (then {@code out} holds the first {@code limit}).
      */
     public boolean readRaw(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
+        TallWriter w = new TallWriter(out, limit);
+        run(rawParams(tag, start, end, true), w);
+        return !w.limited;
+    }
+
+    /** A tall raw query; with {@code bounding} the points just outside the range come too. */
+    static BasicTagHistoryQueryParams rawParams(TagRef tag, long start, long end, boolean bounding) {
+        Flags flags = bounding
+            ? Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION, TagHistoryQueryFlags.BOUNDING_VALUES_YES)
+            : Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION, TagHistoryQueryFlags.BOUNDING_VALUES_NO,
+                TagHistoryQueryFlags.NO_SEED_VALUES);
+        return BasicTagHistoryQueryParams.newBuilder()
             .paths(List.of(qualified(tag)))
             .startDate(new Date(start))
             .endDate(new Date(end))
             .returnSize(-1)
             .returnFormat(ReturnFormat.Tall)
             .aggregationMode(AggregationMode.LastValue)
-            .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION, TagHistoryQueryFlags.BOUNDING_VALUES_YES))
+            .queryFlags(flags)
             .build();
-        TallWriter w = new TallWriter(out, limit);
-        run(params, w);
-        return !w.limited;
     }
 
     /**
@@ -174,18 +220,8 @@ public final class HistoryService {
      * values. False when there were more than {@code limit}.
      */
     public boolean readExport(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(List.of(qualified(tag)))
-            .startDate(new Date(start))
-            .endDate(new Date(end))
-            .returnSize(-1)
-            .returnFormat(ReturnFormat.Tall)
-            .aggregationMode(AggregationMode.LastValue)
-            .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION, TagHistoryQueryFlags.BOUNDING_VALUES_NO,
-                TagHistoryQueryFlags.NO_SEED_VALUES))
-            .build();
         TallWriter w = new TallWriter(out, limit);
-        run(params, w);
+        run(rawParams(tag, start, end, false), w);
         return !w.limited;
     }
 
@@ -322,21 +358,48 @@ public final class HistoryService {
                 limited = true;
                 throw new LimitReached();
             }
-            QualityCode q = null;
-            Object qv = qi < row.length ? row[qi] : null;
-            if (qv instanceof QualityCode code) {
-                q = code;
-            } else if (qv instanceof Number n) {
-                q = QualityCode.getQualityFor(n.intValue());
-            } else if (qualities != null && vi < qualities.length) {
-                q = qualities[vi];
-            }
-            out.add(time(row[ti]), value(row[vi]), quality(q));
+            out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
         }
     }
 
     private static int column(QualityCode[] qualities, int i) {
         return qualities != null && qualities.length > i ? quality(qualities[i]) : Series.GOOD;
+    }
+
+    /** Tall rows streamed into slices, nothing kept. */
+    private static final class BucketWriter extends Writer {
+        private final Buckets slices;
+        private int vi = 1;
+        private int qi = 2;
+        private int ti = 3;
+
+        BucketWriter(Buckets slices) {
+            this.slices = slices;
+        }
+
+        @Override
+        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
+            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
+            vi = index("value", 1);
+            qi = index("quality", 2);
+            ti = index("timestamp", 3);
+        }
+
+        @Override
+        public void write(Object[] row, QualityCode[] qualities) {
+            slices.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        }
+    }
+
+    static QualityCode rowQuality(Object[] row, int qi, int vi, QualityCode[] qualities) {
+        Object qv = qi < row.length ? row[qi] : null;
+        if (qv instanceof QualityCode code) {
+            return code;
+        }
+        if (qv instanceof Number n) {
+            return QualityCode.getQualityFor(n.intValue());
+        }
+        return qualities != null && vi < qualities.length ? qualities[vi] : null;
     }
 
     /** Wide rows: timestamp, avg, min, max. */
