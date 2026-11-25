@@ -356,8 +356,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     overflow: hidden;
     &--muted { color: var(--pcu-ink-2); }
 }
+.pcu-trace__box { max-width: 260px; }
 .pcu-trace__swatch { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 2px; }
-.pcu-trace__text { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.pcu-trace__value { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pcu-trace__name { overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
+.pcu-trace__box--muted .pcu-trace__value { font-weight: 400; color: var(--pcu-ink-2); }
 
 .pcu-empty {
     position: absolute;

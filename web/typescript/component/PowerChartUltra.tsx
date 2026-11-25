@@ -164,11 +164,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.delegate = d;
             this.unsubscribe.push(d.onLive((s) => this.onLive(s)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
         }
+        window.addEventListener('hashchange', this.onHashChange);
         this.start();
     }
 
+    /** A link pasted into the same tab only changes the hash: apply its chart. */
+    private onHashChange = () => {
+        if (!this.mounted || this.state.phase !== 'ready' || !this.props.props.urlState || this.isDesigner()) return;
+        const encoded = parseHash(window.location.hash).get(HASH_KEY);
+        if (!encoded || encoded === this.lastHash) return;
+        const d = decodeState(encoded, Date.now());
+        if (!d.ok) {
+            this.setState({ notice: { kind: 'error', text: d.reason === 'newer'
+                ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
+                : 'The chart in this link could not be read.' } });
+            return;
+        }
+        this.lastHash = encoded;
+        this.setState({ chart: d.state, history: emptyHistory(d.state), data: {}, compare: {}, loaded: null, notice: null });
+        this.afterChartChange(d.state);
+    };
+
+    private lastHash: string | null = null;
+
     componentWillUnmount(): void {
         this.mounted = false;
+        window.removeEventListener('hashchange', this.onHashChange);
         this.unsubscribe.forEach((u) => u());
         window.clearTimeout(this.queryTimer);
         window.clearTimeout(this.urlTimer);
@@ -629,9 +650,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (!this.mounted) return;
             const { chart, saved } = this.state;
             const changed = !saved || !sameChart(chart, saved.state);
-            const hash = this.props.props.urlState
-                ? withStateInHash(window.location.hash, changed && (chart.pens.length || saved) ? encodeState(chart) : null)
-                : window.location.hash;
+            const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
+            const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded) : window.location.hash;
+            this.lastHash = encoded;
             const path = window.location.pathname;
             if (hash !== window.location.hash) {
                 window.history.replaceState(window.history.state, '', path + window.location.search + hash);
@@ -1125,8 +1146,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
-        const byPlot = new Map<number, Array<{ id: string; y: number; height: number; text: string; color: string; muted?: boolean }>>();
-        const add = (plot: number, item: { id: string; y: number; height: number; text: string; color: string; muted?: boolean }) => {
+        type Item = { id: string; y: number; height: number; name: string; value: string; color: string; muted?: boolean };
+        const byPlot = new Map<number, Item[]>();
+        const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
             byPlot.get(plot)!.push(item);
         };
@@ -1140,7 +1162,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, text: `${p.name}: ${valueText}`, color: p.color });
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText, color: p.color });
                 continue;
             }
             const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
@@ -1148,12 +1170,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const r = g.plots[axis.plot];
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                text: `${p.name}: ${valueText}${quality}`, color: p.color, muted: s === null || s.v === null });
+                name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null });
             if (p.compare) {
                 const c = sampleAt(p.compare, t, linear);
                 if (c && typeof c.v === 'number') {
                     add(axis.plot, { id: `${p.id}:cmp`, y: yOf(r, c.v, axis.min, axis.max), height: 20,
-                        text: `${p.name} (${COMPARE_LABEL[chart.compare!]}): ${formatValue(c.v, p.format, p.unit)}`, color: p.color, muted: true });
+                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: formatValue(c.v, p.format, p.unit), color: p.color,
+                        muted: true });
                 }
             }
         }
@@ -1164,7 +1187,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const laid = layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY);
             laid.forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
-                boxes.push({ id: l.id, top: l.top, y: l.y, text: it.text, color: it.color, muted: it.muted });
+                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted });
             });
         });
         const span = chart.end - chart.start;
@@ -1232,7 +1255,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const title = s.saved?.title ?? 'Unsaved chart';
         const narrow = s.size.w < 520 && s.panelOpen;
         return (
-            <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'}
+            <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 onKeyDown={(e) => { if (e.key === 'Escape' && s.noteMode) this.setState({ noteMode: false }); }}>
                 <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}

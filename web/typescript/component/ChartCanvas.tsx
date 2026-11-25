@@ -14,7 +14,7 @@ export interface TraceView {
     x: number;
     header: string;
     pinned: boolean;
-    boxes: Array<{ id: string; top: number; y: number; text: string; color: string; muted?: boolean }>;
+    boxes: Array<{ id: string; top: number; y: number; name: string; value: string; color: string; muted?: boolean }>;
 }
 
 export interface CanvasHandlers {
@@ -52,7 +52,7 @@ interface State {
 }
 
 const CLICK_PX = 5;
-const BOX_W = 160;
+const BOX_W = 240;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -279,7 +279,7 @@ export class ChartCanvas extends React.Component<Props, State> {
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
                 <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
                 <div className="pcu-trace__time" style={{ left: tr.x, top: bottom + 1 }}>
-                    {tr.header}
+                    <span className="pcu-trace__label">{tr.header}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
                             onPointerDown={(e) => e.stopPropagation()}
@@ -287,10 +287,12 @@ export class ChartCanvas extends React.Component<Props, State> {
                     )}
                 </div>
                 {tr.boxes.map((b) => (
-                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}`}
-                        style={{ top: b.top, left: right ? tr.x - BOX_W - 8 : tr.x + 8, width: BOX_W }}>
+                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`}
+                        style={right ? { top: b.top, right: g.width - tr.x + 8 } : { top: b.top, left: tr.x + 8 }}
+                        title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
-                        <span className="pcu-trace__text">{b.text}</span>
+                        <span className="pcu-trace__value">{b.value}</span>
+                        <span className="pcu-trace__name">{b.name}</span>
                     </div>
                 ))}
             </div>
