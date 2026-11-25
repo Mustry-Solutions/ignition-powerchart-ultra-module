@@ -60,10 +60,16 @@ public final class HistoryService {
      */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete)
             throws Exception {
+        // Ask for the number of stored points first, so a pen with too many is not read raw
+        // at all (stopping a raw read early makes the platform log an error).
+        long count = countPoints(tag, start, end);
+        boolean complete = false;
         Series raw = new Series(Series.Mode.RAW);
-        boolean complete = readRaw(tag, start, end, rawLimit, raw);
+        if (count < 0 || count <= rawLimit) {
+            complete = readRaw(tag, start, end, rawLimit, raw);
+        }
         if (complete) {
-            return raw;
+            return withPrior(tag, start, raw);
         }
         if (!discrete) {
             try {
@@ -77,11 +83,71 @@ public final class HistoryService {
         }
         Series all = new Series(Series.Mode.RAW);
         boolean whole = readRaw(tag, start, end, RAW_CAP, all);
-        Series out = Downsampler.downsample(all, start, end, Math.max(1, buckets));
+        Series out = Downsampler.downsample(withPrior(tag, start, all), start, end, Math.max(1, buckets));
         if (!whole) {
             out.markTruncated();
         }
         return out;
+    }
+
+    /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
+    public long countPoints(TagRef tag, long start, long end) {
+        try {
+            BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
+                .paths(List.of(qualified(tag)))
+                .aggregationMode(AggregationMode.Count)
+                .startDate(new Date(start))
+                .endDate(new Date(end))
+                .returnSize(1)
+                .returnFormat(ReturnFormat.Wide)
+                .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
+                .build();
+            Series out = new Series(Series.Mode.AGGREGATED);
+            run(params, new WideWriter(out));
+            long total = 0;
+            for (int i = 0; i < out.size(); i++) {
+                if (out.value(i) instanceof Number n) {
+                    total += n.longValue();
+                } else {
+                    return -1;
+                }
+            }
+            return out.size() == 0 ? -1 : total;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** Windows searched, nearest first, for the value a pen held when the range starts. */
+    static final long[] PRIOR_WINDOWS = {3_600_000L, 86_400_000L, 7 * 86_400_000L, 31 * 86_400_000L, 366 * 86_400_000L};
+
+    /**
+     * The series with the last stored value before {@code start} in front, when it has no
+     * point at or before the start: values are held until they change, so a pen that did
+     * not change in the range still draws, and step lanes start at the left edge. Not every
+     * historian returns this bounding value itself.
+     */
+    Series withPrior(TagRef tag, long start, Series raw) throws Exception {
+        if (raw.size() > 0 && raw.time(0) <= start) {
+            return raw;
+        }
+        for (long window : PRIOR_WINDOWS) {
+            Series before = new Series(Series.Mode.RAW);
+            readExport(tag, start - window, start - 1, 200_000, before);
+            if (before.size() > 0) {
+                int last = before.size() - 1;
+                Series out = new Series(Series.Mode.RAW);
+                out.add(before.time(last), before.value(last), before.quality(last));
+                for (int i = 0; i < raw.size(); i++) {
+                    out.add(raw.time(i), raw.value(i), raw.quality(i));
+                }
+                if (raw.truncated()) {
+                    out.markTruncated();
+                }
+                return out;
+            }
+        }
+        return raw;
     }
 
     /**
@@ -269,6 +335,10 @@ public final class HistoryService {
         }
     }
 
+    private static int column(QualityCode[] qualities, int i) {
+        return qualities != null && qualities.length > i ? quality(qualities[i]) : Series.GOOD;
+    }
+
     /** Wide rows: timestamp, avg, min, max. */
     private static final class WideWriter extends Writer {
         private final Series out;
@@ -280,12 +350,17 @@ public final class HistoryService {
         @Override
         public void write(Object[] row, QualityCode[] qualities) {
             long t = time(row[0]);
-            Object avg = value(row[1]);
-            Double lo = row.length > 2 && row[2] instanceof Number n ? n.doubleValue() : null;
-            Double hi = row.length > 3 && row[3] instanceof Number n ? n.doubleValue() : null;
-            int q = qualities != null && qualities.length > 1 ? quality(qualities[1]) : Series.GOOD;
+            int q = column(qualities, 1);
+            Object avg = q == Series.BAD ? null : value(row[1]);
+            // A slice with bad data has no trustworthy minimum or maximum either.
+            Double lo = row.length > 2 && row[2] instanceof Number n && column(qualities, 2) != Series.BAD
+                ? n.doubleValue() : null;
+            Double hi = row.length > 3 && row[3] instanceof Number n && column(qualities, 3) != Series.BAD
+                ? n.doubleValue() : null;
             if (avg == null) {
                 q = Series.BAD;
+                lo = null;
+                hi = null;
             }
             out.add(t, avg, lo, hi, q);
         }
