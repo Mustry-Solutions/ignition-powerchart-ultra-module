@@ -13,6 +13,16 @@ test.describe('trend basics', () => {
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
     });
 
+    test('a reload in the same tab loads the data again', async ({ page }) => {
+        await openChart(page);
+        for (let i = 0; i < 2; i++) {
+            await page.reload();
+            await openChart(page, page.url().replace(/^.*\/powerchart/, ''));
+            await openTab(page, 'pens');
+            await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]* point\(s\)/);
+        }
+    });
+
     test('tag browser: search, on-chart mark, add and remove', async ({ page }) => {
         await openChart(page);
         await page.getByTestId('pcu-search').fill('tank level');

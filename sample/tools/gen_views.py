@@ -42,8 +42,8 @@ def link(name, text, url):
 
 
 def header(title):
-    user_expr = ("if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}"
-                 " + ' (' + stringFormat('%s', {session.props.auth.user.roles}) + ')', 'Not signed in')")
+    user_expr = ("if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName},"
+                 " 'Not signed in')")
     return {"type": "ia.container.flex", "version": 0, "meta": {"name": "header"},
             "position": {"shrink": 0, "basis": "44px"},
             "props": {"direction": "row", "alignItems": "center",
