@@ -10,6 +10,7 @@ import com.inductiveautomation.ignition.common.alarming.AlarmFilter;
 import com.inductiveautomation.ignition.common.alarming.EventData;
 import com.inductiveautomation.ignition.common.alarming.query.AlarmQueryResult;
 import com.inductiveautomation.ignition.common.alarming.query.conditions.DateTimeCondition;
+import com.inductiveautomation.ignition.common.alarming.query.conditions.PathCondition;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.gateway.alarming.AlarmManager;
@@ -25,6 +26,9 @@ public final class AlarmOverlay {
 
     public static final int MAX_EVENTS = 2000;
 
+    /** Longest range the overlay reads: the journal is asked for the pens' alarms in it only. */
+    public static final long MAX_RANGE_MS = 31 * 86_400_000L;
+
     private final AlarmManager alarms;
 
     public AlarmOverlay(AlarmManager alarms) {
@@ -38,8 +42,17 @@ public final class AlarmOverlay {
         if (journal == null || journal.isBlank() || tags.isEmpty()) {
             return out;
         }
+        if (end - start > MAX_RANGE_MS) {
+            throw new IllegalArgumentException("Alarms are shown for ranges up to 31 days: zoom in to see them.");
+        }
         AlarmFilter filter = new AlarmFilter();
         filter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(start), new Date(end)));
+        // Only the pens' own alarms are read from the journal, not every event of the range.
+        PathCondition<QualifiedPath> sources = new PathCondition<>();
+        for (TagRef t : tags) {
+            sources.addPath(QualifiedPath.parseSafe("prov:" + t.provider() + ":/tag:" + t.path() + ":/alm:*"));
+        }
+        filter.and(AlarmFilter.SOURCE, sources);
         AlarmQueryResult result = alarms.queryJournal(journal, filter);
         int n = 0;
         for (AlarmEvent e : result) {
@@ -71,7 +84,7 @@ public final class AlarmOverlay {
         }
     }
 
-    /** The pen tag an alarm source belongs to: the tag itself or a member of a UDT on the chart. */
+    /** The pen tag an alarm source belongs to: the alarm's tag must be the pen's tag exactly. */
     static TagRef match(QualifiedPath source, List<TagRef> tags) {
         if (source == null) {
             return null;
