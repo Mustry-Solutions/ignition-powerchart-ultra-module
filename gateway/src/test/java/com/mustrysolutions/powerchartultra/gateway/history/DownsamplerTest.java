@@ -91,7 +91,45 @@ class DownsamplerTest {
             Object v = out.value(i);
             assertTrue(v.equals(0) || v.equals(1), "state " + v);
         }
-        assertTrue(out.size() <= 10);
+        // Every change is kept while there are not too many.
+        assertEquals(334, out.size());
+        assertTrue(!out.reduced());
+    }
+
+    @Test
+    void aPulseInsideOneSliceIsKept() {
+        Buckets b = new Buckets(100, 200, 1, true);
+        b.add(50, "Off", Series.GOOD);
+        b.add(120, "On", Series.GOOD);
+        b.add(130, "Off", Series.GOOD);
+        Series out = b.result();
+        assertEquals(3, out.size());
+        assertEquals("On", out.value(1));
+        assertEquals("Off", out.value(2));
+    }
+
+    @Test
+    void tooManyChangesAreReducedPerSliceAndSaySo() {
+        Buckets b = new Buckets(0, 1_000_000, 100, true);
+        for (int t = 0; t < 100_000; t++) {
+            b.add(t * 10L, t % 2 == 0, Series.GOOD);
+        }
+        Series out = b.result();
+        assertTrue(out.reduced());
+        assertTrue(out.size() <= 200);
+        // Each slice still shows that both states occurred.
+        assertEquals(true, out.value(0));
+        assertEquals(false, out.value(1));
+    }
+
+    @Test
+    void integersBeyondDoublePrecisionAlsoGoAsText() {
+        Series s = new Series(Series.Mode.RAW);
+        s.add(1, 9007199254740993L, Series.GOOD);
+        s.add(2, 5L, Series.GOOD);
+        var json = s.toJson();
+        assertEquals("9007199254740993", json.getAsJsonObject("exact").get("0").getAsString());
+        assertNull(json.getAsJsonObject("exact").get("1"));
     }
 
     @Test

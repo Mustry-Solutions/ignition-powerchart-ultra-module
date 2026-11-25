@@ -8,8 +8,9 @@ import java.util.Objects;
  *
  * <p>Numeric pens get each slice's mean, minimum and maximum; bad-quality points do not
  * count towards the values, and a slice with only bad points is a gap. Discrete pens
- * (booleans, states, text) are never averaged: a slice keeps its last value, and points
- * are written only where the value changes. Points outside [start, end] are bounding
+ * (booleans, states, text) are never averaged: every change is kept, up to
+ * {@link #MAX_CHANGES}; beyond that each slice keeps its first change and the value it
+ * ends on, and the series says it was reduced. Points outside [start, end] are bounding
  * values: the last one before the start and the first one after the end are kept as they
  * are.
  */
@@ -29,10 +30,18 @@ public final class Buckets {
     private final double[] hi;
     private final long[] onlyTime;
 
-    private final Series discreteOut = new Series(Series.Mode.RAW);
+    /** Most changes of a discrete pen sent as they are; beyond, each slice keeps two. */
+    static final int MAX_CHANGES = 20_000;
+
+    /** Every change, while there are at most MAX_CHANGES. */
+    private Series changes = new Series(Series.Mode.RAW);
+    /** Per slice: the first change and the value it ends on. */
+    private final Series perSlice = new Series(Series.Mode.RAW);
     private Object lastValue = new Object();
     private int lastQuality = -1;
     private int lastBucket = Integer.MIN_VALUE;
+    private int inBucket;
+    private boolean collapsed;
 
     private boolean hasBefore;
     private long beforeT;
@@ -112,11 +121,22 @@ public final class Buckets {
         if (!changed) {
             return;
         }
-        if (b == lastBucket && discreteOut.size() > 0) {
-            discreteOut.replaceLast(t, v, q);
-        } else {
-            discreteOut.add(t, v, q);
+        if (changes != null) {
+            changes.add(t, v, q);
+            if (changes.size() > MAX_CHANGES) {
+                changes = null; // too many to send: the per-slice reduction is used
+            }
         }
+        if (b != lastBucket) {
+            inBucket = 0;
+        }
+        if (inBucket < 2) {
+            perSlice.add(t, v, q);
+        } else {
+            perSlice.replaceLast(t, v, q);
+            collapsed = true;
+        }
+        inBucket++;
         lastValue = v;
         lastQuality = q;
         lastBucket = b;
@@ -125,15 +145,19 @@ public final class Buckets {
     public Series result() {
         if (discrete || sawText) {
             Series out = new Series(Series.Mode.RAW);
+            Series kept = changes != null ? changes : perSlice;
+            if (changes == null && collapsed) {
+                out.markReduced();
+            }
             if (hasBefore) {
                 out.add(beforeT, beforeV, beforeQ);
             }
-            for (int i = 0; i < discreteOut.size(); i++) {
-                if (i == 0 && hasBefore && Objects.equals(discreteOut.value(0), beforeV)
-                        && discreteOut.quality(0) == beforeQ) {
+            for (int i = 0; i < kept.size(); i++) {
+                if (i == 0 && hasBefore && Objects.equals(kept.value(0), beforeV)
+                        && kept.quality(0) == beforeQ) {
                     continue;
                 }
-                out.add(discreteOut.time(i), discreteOut.value(i), discreteOut.quality(i));
+                out.add(kept.time(i), kept.value(i), kept.quality(i));
             }
             if (hasAfter) {
                 out.add(afterT, afterV, afterQ);
