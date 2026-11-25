@@ -120,6 +120,15 @@ jobs:
             && echo "signature present (certificates.p7b + signatures.properties)" \
             || (echo "::error::.modl is not signed (missing certificates.p7b / signatures.properties)"; exit 1)
 
+      # The sample project as a ZIP that the gateway's project import takes as it is.
+      - name: Package the sample project
+        id: sample
+        run: |
+          f="$PWD/build/PowerChart-Ultra-Sample-Project-${{ steps.ver.outputs.version }}.zip"
+          (cd sample/project && zip -qr -X "$f" .)
+          unzip -l "$f" | grep -q 'project.json' || (echo "::error::sample ZIP has no project.json"; exit 1)
+          echo "path=$f" >> "$GITHUB_OUTPUT"
+
       # Dry run (workflow_dispatch): keep the signed .modl as an artifact instead
       # of publishing: the way to confirm the signing secrets work.
       - name: Upload signed .modl (dry run)
@@ -127,7 +136,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: signed-modl-${{ steps.ver.outputs.version }}
-          path: ${{ steps.modl.outputs.path }}
+          path: |
+            ${{ steps.modl.outputs.path }}
+            ${{ steps.sample.outputs.path }}
           if-no-files-found: error
 
       - name: Extract release notes
@@ -145,5 +156,6 @@ jobs:
             --title "v${{ steps.ver.outputs.version }}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             --draft \
-            "${{ steps.modl.outputs.path }}"
+            "${{ steps.modl.outputs.path }}" \
+            "${{ steps.sample.outputs.path }}"
           gh release edit "$GITHUB_REF_NAME" --draft=false

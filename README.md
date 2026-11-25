@@ -31,7 +31,9 @@ activation, no fee per gateway.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
   months in the chart's time zone, with the date written where the day changes.
 - **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
-  to pan, scroll or pinch to zoom, with Back and Reset.
+  to pan, scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
+  down to scale it around the point you grabbed, Shift-drag it to move it, and
+  double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
   pen shows its value in its own unit and number format; boxes never overlap
   and stay at their timestamp while you pan. Hover shows the same readout.
@@ -72,8 +74,12 @@ activation, no fee per gateway.
    the view parameter `chartId` (also add a page `/trends` for new charts).
 
 The sample project (`sample/project`) has these pages ready, plus a read-only
-overview trend and a page on a restricted configuration. Copy its `Trends` view
-into your project to start.
+overview trend and a page on a restricted configuration. Each release has it as
+`PowerChart-Ultra-Sample-Project-x.y.z.zip`, ready for the gateway's project
+import. Copy its `Trends` view into your project to start. Its demo script
+creates demo tags, users and history only on a gateway started with the
+environment variable `PCU_DEMO=1`, as the dev stack is; on any other gateway it
+does nothing, so no demo user with a known password appears.
 
 ## Gateway configuration
 

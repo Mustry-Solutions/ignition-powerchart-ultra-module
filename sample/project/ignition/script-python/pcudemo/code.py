@@ -3,6 +3,10 @@ Demo data for the PowerChart Ultra sample project. setup() runs from a gateway t
 and is idempotent: it creates demo users and roles, demo tags with history on the
 Core historian, and backfills 30 days of history, then logs "PowerChart demo ready".
 
+It does all that only on a gateway started with the environment variable
+PCU_DEMO=1 (the dev stack in this repository): the demo users have a published
+password, so a gateway that merely imports the sample project gets none of them.
+
 labPens() and batchNotes() feed the bound-pen and annotation examples from the
 PostgreSQL tables in ops/db/init.sql (database connection "powerchart").
 """
@@ -169,6 +173,8 @@ def _backfill(end):
 
 
 def setup():
+	if java.lang.System.getenv("PCU_DEMO") != "1":
+		return
 	try:
 		done = system.tag.readBlocking([DONE])[0]
 		if done.quality.isGood() and done.value == VERSION:
