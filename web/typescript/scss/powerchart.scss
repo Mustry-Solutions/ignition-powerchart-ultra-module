@@ -51,7 +51,7 @@
     align-items: center;
     gap: 4px;
     height: 28px;
-    padding: 0 9px;
+    padding: 0 7px;
     border: 1px solid var(--pcu-line);
     border-radius: 6px;
     background: #fff;
@@ -105,7 +105,7 @@
     input:disabled { color: var(--pcu-ink-2); background: var(--pcu-surface-2); }
 }
 .pcu-field__label { color: var(--pcu-ink-2); font-size: 12px; }
-.pcu-span { color: var(--pcu-ink-2); font-size: 12px; min-width: 52px; }
+.pcu-span { color: var(--pcu-ink-2); font-size: 12px; white-space: nowrap; }
 .pcu-loading { color: var(--pcu-ink-2); font-size: 12px; }
 
 .pcu-menu { position: relative; }
@@ -440,5 +440,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-field input { width: 150px; }
 }
 
+.pcu-field input { width: 150px; font-size: 12px; }
 .pcu-field input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
 .pcu-field input { font-variant-numeric: tabular-nums; }

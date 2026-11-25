@@ -520,7 +520,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const start = chart.start;
         const end = chart.live ? now : Math.min(chart.end, now);
         const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
-        const seq = ++this.querySeq;
+        const seq = this.nextSeq();
         const keep = new Set(pens.map((p) => p.id));
         const data: Record<string, PenResult> = {};
         Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
@@ -541,7 +541,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ loaded: { start, end, aggregated: this.pendingAgg, width } });
             if (chart.compare) {
                 const [a, b] = earlierRange(start, end, chart.compare);
-                this.compareSeq = ++this.querySeq;
+                this.compareSeq = this.nextSeq();
                 this.compareFor = chart.compare;
                 this.compareBuffer = {};
                 await this.request('history', payload(this.compareSeq, a, b));
@@ -567,6 +567,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         } finally {
             if (this.mounted) this.setState((s) => ({ loading: Math.max(0, s.loading - 1) }));
         }
+    }
+
+    /**
+     * History request numbers, increasing across page loads: Perspective keeps a page (and
+     * the component's gateway delegate, which drops requests older than the newest it saw)
+     * when the tab reloads, so a count from 1 would be taken as stale.
+     */
+    private nextSeq(): number {
+        this.querySeq = Math.max(this.querySeq + 1, Date.now() * 1000);
+        return this.querySeq;
     }
 
     private pendingAgg = false;
@@ -879,7 +889,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: { ...this.state.chart, axes } });
     };
 
-    private onClickTime = (t: number, add: boolean) => {
+    private onClickTime = (at: number, add: boolean) => {
+        const t = Math.round(at);
         if (this.state.noteMode) {
             this.setState({ noteMode: false, dialog: { kind: 'note', t } });
             return;

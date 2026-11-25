@@ -130,57 +130,6 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         </div>
                     )}
                     <div className="pcu-spacer" />
-                    {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status">Loading…</span>}
-                    <div className="pcu-menu">
-                        {this.button('Export', () => this.toggle('export'), { disabled: p.exporting, testId: 'pcu-export',
-                            title: 'Download every stored point in the range' })}
-                        {this.state.menu === 'export' && (
-                            <div className="pcu-menu__list" role="menu">
-                                <button type="button" role="menuitem" data-testid="pcu-export-csv"
-                                    onClick={() => { this.setState({ menu: null }); p.onExport('csv'); }}>CSV (.csv)</button>
-                                <button type="button" role="menuitem" data-testid="pcu-export-xlsx"
-                                    onClick={() => { this.setState({ menu: null }); p.onExport('xlsx'); }}>Excel (.xlsx)</button>
-                            </div>
-                        )}
-                    </div>
-                </div>
-                <div className="pcu-toolbar__row pcu-toolbar__row--time">
-                    <div className="pcu-group" role="group" aria-label="Span">
-                        {p.presets.map((pr) => this.button(pr.label, () => p.onPreset(pr.span), {
-                            active: Math.abs(span - pr.span) < 1000, title: `Show ${formatSpan(pr.span)}`, testId: `pcu-preset-${pr.label}`
-                        }))}
-                    </div>
-                    <label className="pcu-field">
-                        <span className="pcu-field__label">From</span>
-                        <input type="text" className={this.invalid(this.state.startText) ? 'pcu-invalid' : ''} value={startValue}
-                            data-testid="pcu-start" size={19} spellCheck={false} placeholder="YYYY-MM-DD HH:mm:ss"
-                            title={`Start, ${p.tz}, 24-hour clock`}
-                            onChange={(e) => this.setState({ startText: e.target.value })}
-                            onBlur={() => this.commit('start')}
-                            onKeyDown={(e) => { if (e.key === 'Enter') this.commit('start'); }} />
-                    </label>
-                    <label className="pcu-field">
-                        <span className="pcu-field__label">To</span>
-                        <input type="text" className={this.invalid(this.state.endText) ? 'pcu-invalid' : ''} value={endValue}
-                            data-testid="pcu-end" disabled={p.live} size={19} spellCheck={false} placeholder="YYYY-MM-DD HH:mm:ss"
-                            title={p.live ? 'Following now: stop Live to set the end' : `End, ${p.tz}, 24-hour clock`}
-                            onChange={(e) => this.setState({ endText: e.target.value })}
-                            onBlur={() => this.commit('end')}
-                            onKeyDown={(e) => { if (e.key === 'Enter') this.commit('end'); }} />
-                    </label>
-                    <span className="pcu-span" title="Visible span">{formatSpan(span)}</span>
-                    {this.button(p.spanLock ? '🔒 Span' : '🔓 Span', () => p.onSpanLock(!p.spanLock), { active: p.spanLock,
-                        title: p.spanLock ? 'Span locked: moving keeps the span' : 'Lock the span', testId: 'pcu-spanlock' })}
-                    {this.button('Go to now', p.onNow, { title: 'Jump to the present and follow it', testId: 'pcu-now' })}
-                    {this.button(p.live ? '● Live' : '○ Live', () => p.onLive(!p.live), { active: p.live,
-                        title: p.live ? 'Following now: click to stop' : 'Follow the current time', testId: 'pcu-live' })}
-                    <div className="pcu-group" role="group" aria-label="Zoom">
-                        {this.button('Back', p.onBack, { disabled: !p.canBack, title: 'Previous zoom (double-click the plot)', testId: 'pcu-back' })}
-                        {this.button('Reset', p.onReset, { title: 'Back to the first range', testId: 'pcu-reset' })}
-                        {this.button(p.panMode ? '✋ Pan' : '⬚ Zoom', () => p.onPanMode(!p.panMode), { active: p.panMode,
-                            title: p.panMode ? 'Drag pans the time (Shift-drag box zooms)' : 'Drag box zooms (Shift-drag pans)', testId: 'pcu-panmode' })}
-                    </div>
-                    <div className="pcu-spacer" />
                     {this.button('Stack', () => p.onStacked(!p.stacked), { active: p.stacked, title: 'Each unit in its own plot', testId: 'pcu-stack' })}
                     {!p.readOnly && this.button('Note', () => p.onNoteMode(!p.noteMode), { active: p.noteMode,
                         title: p.noteMode ? 'Click the chart where the note goes' : 'Add a note to the chart', testId: 'pcu-note' })}
@@ -215,6 +164,56 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                                 </button>
                             </div>
                         )}
+                    </div>
+                    {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status">Loading…</span>}
+                    <div className="pcu-menu">
+                        {this.button('Export', () => this.toggle('export'), { disabled: p.exporting, testId: 'pcu-export',
+                            title: 'Download every stored point in the range' })}
+                        {this.state.menu === 'export' && (
+                            <div className="pcu-menu__list" role="menu">
+                                <button type="button" role="menuitem" data-testid="pcu-export-csv"
+                                    onClick={() => { this.setState({ menu: null }); p.onExport('csv'); }}>CSV (.csv)</button>
+                                <button type="button" role="menuitem" data-testid="pcu-export-xlsx"
+                                    onClick={() => { this.setState({ menu: null }); p.onExport('xlsx'); }}>Excel (.xlsx)</button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+                <div className="pcu-toolbar__row pcu-toolbar__row--time">
+                    <div className="pcu-group" role="group" aria-label="Span">
+                        {p.presets.map((pr) => this.button(pr.label, () => p.onPreset(pr.span), {
+                            active: Math.abs(span - pr.span) < 1000, title: `Show ${formatSpan(pr.span)}`, testId: `pcu-preset-${pr.label}`
+                        }))}
+                    </div>
+                    <label className="pcu-field">
+                        <span className="pcu-field__label">From</span>
+                        <input type="text" className={this.invalid(this.state.startText) ? 'pcu-invalid' : ''} value={startValue}
+                            data-testid="pcu-start" size={17} spellCheck={false} placeholder="YYYY-MM-DD HH:mm:ss"
+                            title={`Start, ${p.tz}, 24-hour clock`}
+                            onChange={(e) => this.setState({ startText: e.target.value })}
+                            onBlur={() => this.commit('start')}
+                            onKeyDown={(e) => { if (e.key === 'Enter') this.commit('start'); }} />
+                    </label>
+                    <label className="pcu-field">
+                        <span className="pcu-field__label">To</span>
+                        <input type="text" className={this.invalid(this.state.endText) ? 'pcu-invalid' : ''} value={endValue}
+                            data-testid="pcu-end" disabled={p.live} size={17} spellCheck={false} placeholder="YYYY-MM-DD HH:mm:ss"
+                            title={p.live ? 'Following now: stop Live to set the end' : `End, ${p.tz}, 24-hour clock`}
+                            onChange={(e) => this.setState({ endText: e.target.value })}
+                            onBlur={() => this.commit('end')}
+                            onKeyDown={(e) => { if (e.key === 'Enter') this.commit('end'); }} />
+                    </label>
+                    <span className="pcu-span" title="Visible span">{formatSpan(span)}</span>
+                    {this.button(p.spanLock ? '🔒 Span' : '🔓 Span', () => p.onSpanLock(!p.spanLock), { active: p.spanLock,
+                        title: p.spanLock ? 'Span locked: moving keeps the span' : 'Lock the span', testId: 'pcu-spanlock' })}
+                    {this.button('Go to now', p.onNow, { title: 'Jump to the present and follow it', testId: 'pcu-now' })}
+                    {this.button(p.live ? '● Live' : '○ Live', () => p.onLive(!p.live), { active: p.live,
+                        title: p.live ? 'Following now: click to stop' : 'Follow the current time', testId: 'pcu-live' })}
+                    <div className="pcu-group" role="group" aria-label="Zoom">
+                        {this.button('Back', p.onBack, { disabled: !p.canBack, title: 'Previous zoom (double-click the plot)', testId: 'pcu-back' })}
+                        {this.button('Reset', p.onReset, { title: 'Back to the first range', testId: 'pcu-reset' })}
+                        {this.button(p.panMode ? '✋ Pan' : '⬚ Zoom', () => p.onPanMode(!p.panMode), { active: p.panMode,
+                            title: p.panMode ? 'Drag pans the time (Shift-drag box zooms)' : 'Drag box zooms (Shift-drag pans)', testId: 'pcu-panmode' })}
                     </div>
                 </div>
             </div>
