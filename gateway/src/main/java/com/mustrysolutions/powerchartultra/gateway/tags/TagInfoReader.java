@@ -39,6 +39,12 @@ public final class TagInfoReader {
         cache.clear();
     }
 
+    /** Reads the tag's info from the tag itself, not the cache: for authorization checks. */
+    public TagInfo readFresh(TagRef tag) throws Exception {
+        cache.remove(tag.full().toLowerCase());
+        return read(tag);
+    }
+
     public TagInfo read(TagRef tag) throws Exception {
         return readAll(List.of(tag)).get(tag.full().toLowerCase());
     }
