@@ -183,10 +183,9 @@ public final class HistoryService {
         if (to < from) {
             return null;
         }
+        // A count of 0 is not taken as empty: some historians count only good samples, and
+        // a window of bad samples alone is exactly the value that must come before a range.
         long count = countPoints(tag, from, to);
-        if (count == 0) {
-            return null;
-        }
         if (count > LAST_READ && depth <= 40 && to - from >= 2) {
             // Too many to read whole: split before reading, so no read is ever stopped.
             long mid = from + (to - from) / 2;

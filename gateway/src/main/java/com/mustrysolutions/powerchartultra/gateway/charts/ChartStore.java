@@ -87,7 +87,25 @@ public final class ChartStore {
         if (!schemaReady) {
             ensureSchema();
         }
-        return connections.open();
+        Connection c = connections.open();
+        if (owner != null) {
+            // On the connection this operation uses: an Ignition connection can be pointed
+            // at another database, where the table may belong to someone else.
+            try {
+                claim(c, owner, otherExists);
+            } catch (Exception e) {
+                try {
+                    c.close();
+                } catch (SQLException ignored) {
+                    // Closing after a failure.
+                }
+                if (e instanceof SQLException) {
+                    schemaReady = false; // tables missing there: created and claimed next time
+                }
+                throw e;
+            }
+        }
+        return c;
     }
 
     /**
@@ -148,6 +166,7 @@ public final class ChartStore {
             }
             return;
         }
+        throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
     }
 
     public void insert(ChartRecord r) throws Exception {
