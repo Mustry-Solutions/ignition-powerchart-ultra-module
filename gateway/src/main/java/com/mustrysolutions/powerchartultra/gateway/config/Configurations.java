@@ -113,7 +113,7 @@ public final class Configurations {
             for (Active a : same) {
                 String problem = "Shares its chart table with configuration(s) " + names.stream()
                     .filter(n -> !n.equals(a.name())).map(n -> "'" + n + "'").collect(java.util.stream.Collectors.joining(", "))
-                    + " (same database connection and table prefix). Saved charts are off until each uses its own table prefix.";
+                    + " (same database connection and table prefix). Saving, opening and links to saved charts are off until each uses its own table prefix.";
                 log.warnf("Configuration '%s': %s", a.name(), problem);
                 next.put(a.name().toLowerCase(Locale.ROOT), new Active(a.name(), a.config(), null, problem));
             }

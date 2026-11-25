@@ -279,10 +279,12 @@ public final class HistoryService {
 
     private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean) throws Exception {
         QualifiedPath p = qualified(tag);
-        List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum);
+        // The count tells an empty slice (nothing stored: the value did not change) from
+        // one whose samples were bad.
+        List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(List.of(p, p, p))
-            .aliases(List.of("avg", "min", "max"))
+            .paths(List.of(p, p, p, p))
+            .aliases(List.of("avg", "min", "max", "count"))
             .aggregationModes(modes)
             .aggregationMode(mean)
             .startDate(new Date(start))
@@ -464,6 +466,12 @@ public final class HistoryService {
 
         @Override
         public void write(Object[] row, QualityCode[] qualities) {
+            // A slice with nothing stored is left out (the line runs from the slice before
+            // to the one after, as raw data draws). The count decides, not the values: the
+            // Core historian returns arbitrary numbers marked good for an empty slice.
+            if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
+                return;
+            }
             long t = time(row[0]);
             int q = column(qualities, 1);
             Object avg = q == Series.BAD ? null : value(row[1]);
@@ -473,6 +481,7 @@ public final class HistoryService {
             Double hi = row.length > 3 && row[3] instanceof Number n && column(qualities, 3) != Series.BAD
                 ? n.doubleValue() : null;
             if (avg == null) {
+                // Samples, but none good: a gap.
                 q = Series.BAD;
                 lo = null;
                 hi = null;
