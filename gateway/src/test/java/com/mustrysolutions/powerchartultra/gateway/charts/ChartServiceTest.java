@@ -156,6 +156,13 @@ class ChartServiceTest {
             () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "[1,2]")).code());
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
             () -> s.create(ALICE, "x", "", Visibility.ROLES, List.of(" "), "{}")).code());
+        // The cap is in UTF-8 bytes, so a state of multi-byte text cannot overflow a column.
+        String wide = "{\"n\":\"" + "\u00e9".repeat(ChartService.MAX_STATE / 2) + "\"}";
+        assertEquals(Code.INVALID, assertThrows(ChartException.class,
+            () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), wide)).code());
+        String fits = "{\"n\":\"" + "x".repeat(ChartService.MAX_STATE - 20) + "\"}";
+        assertEquals(fits, s.open(ALICE, s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), fits).id())
+            .chart().state());
     }
 
     @ParameterizedTest

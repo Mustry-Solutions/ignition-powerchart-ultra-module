@@ -735,6 +735,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         try {
             state = JsonParser.parseString(r.state());
         } catch (RuntimeException e) {
+            state = null;
+        }
+        if (state == null || !state.isJsonObject()) {
+            // Said out loud: the chart opens empty rather than as a silent blank.
+            o.addProperty("damaged", true);
             state = new JsonObject();
         }
         o.add("state", state);
