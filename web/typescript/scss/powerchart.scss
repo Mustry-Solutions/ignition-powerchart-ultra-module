@@ -315,7 +315,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 
 .pcu-canvas-wrap { position: relative; flex: 1 1 auto; min-height: 160px; &--note .pcu-canvas__overlay { cursor: copy !important; } }
-.pcu-canvas { position: absolute; inset: 0; }
+.pcu-canvas { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; }
+.pcu-canvas__inner { position: relative; min-height: 100%; }
 .pcu-canvas__chart { position: absolute; inset: 0; }
 .pcu-canvas__overlay { position: absolute; inset: 0; touch-action: none; user-select: none; overflow: hidden; }
 .pcu-axis-handle { position: absolute; cursor: ns-resize; &:hover { background: rgba(42, 120, 214, 0.06); } }

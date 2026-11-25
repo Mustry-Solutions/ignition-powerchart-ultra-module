@@ -7,13 +7,13 @@ import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, layoutAxes, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
-import { COMPARE_LABEL, earlierRange, shiftForward } from '../chart/compare';
+import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { Geometry, geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, PenData, PenResult, readSeries, sampleAt, windowOf } from '../chart/series';
+import { appendLive, PenData, PenResult, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
 import {
-    ChartState, CompareOffset, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
+    ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
 } from '../chart/state';
 import {
@@ -182,7 +182,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         this.lastHash = encoded;
         // On a saved chart's page the state applies only once its access is checked again.
-        const chartId = this.props.props.chartId;
+        const chartId = this.state.saved?.id ?? this.props.props.chartId;
         if (chartId) {
             this.openChart(chartId, false, d.state);
             return;
@@ -193,6 +193,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     };
 
     private lastHash: string | null = null;
+    /** The default chart shown after a denied link: not written to the address. */
+    private urlHold: ChartState | null = null;
 
     componentWillUnmount(): void {
         this.mounted = false;
@@ -306,10 +308,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
         }
         const chartId = this.props.props.chartId;
-        this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
         if (chartId) {
+            // A saved chart's page shows nothing of the link's state until access is confirmed.
+            this.setState({ notice });
             await this.openChart(chartId, false, fromUrl);
+            if (this.mounted) this.setState({ phase: 'ready' });
         } else {
+            this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
             chart = fromUrl ?? chart;
             this.refreshTagInfo(chart);
             this.scheduleQuery(true);
@@ -393,7 +398,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private compareData(): Record<string, PenData> {
         const chart = this.state.chart;
-        const key = [chart.pens, chart.compare, this.state.compare, this.boundPens(), this.tz];
+        const shift = chart.compare ? compareShift(chart.start, chart.compare, this.tz) : 0;
+        const key = [chart.pens, chart.compare, this.state.compare, this.boundPens(), this.tz, shift];
         if (key.every((k, i) => k === this.compareCache.key[i])) {
             return this.compareCache.value;
         }
@@ -406,7 +412,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     inputs[p.id] = { data: this.state.compare[p.id] };
                 } else if (p.kind === 'bound') {
                     const b = bound.find((x) => x.id === p.ref);
-                    if (b) inputs[p.id] = { data: shiftForward(b.data, chart.compare, this.tz) };
+                    if (b) inputs[p.id] = { data: shiftForward(b.data, shift) };
                 }
             }
             const calcs = chart.pens.some((p) => p.kind === 'calc') ? this.evaluateCalcs(chart.pens, inputs) : {};
@@ -588,6 +594,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const plan = planFor(width, pens.length);
+        this.queryEnd = end;
         this.inFlight = { start, end, aggregated: true, width };
         this.setState((s) => ({ data, loading: s.loading + 1 }));
         try {
@@ -639,7 +646,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const end = chart.live ? now : Math.min(chart.end, now);
         // A live chart reads a little ahead, so the comparison need not be read every tick.
         const ahead = chart.live ? (chart.end - chart.start) / 10 : 0;
-        const [a, b] = earlierRange(chart.start, end + ahead, chart.compare, this.tz);
+        const shift = compareShift(chart.start, chart.compare, this.tz);
+        const [a, b] = [chart.start - shift, end + ahead - shift];
         this.compareCover = { start: chart.start, end: end + ahead };
         if (!pens.length) {
             this.setState({ compare: {} });
@@ -648,17 +656,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
         const plan = planFor(width, pens.length);
         const seq = this.nextCompareSeq();
-        this.compareFor = chart.compare;
+        this.compareFor = shift;
         this.compareBuffer = {};
         try {
             await this.request('history', {
-                seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
+                stream: 'compare', seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
             });
             if (!this.mounted || seq !== this.compareSeq || gen !== this.chartGen) return;
             this.setState({ compare: this.compareBuffer });
-        } catch {
-            // The comparison is extra: the chart itself still shows.
+        } catch (e) {
+            // The chart itself still shows; the comparison says why it is missing.
+            if (this.mounted && seq === this.compareSeq && gen === this.chartGen) {
+                this.setState({ compare: {} });
+                this.toast(`The comparison could not be loaded: ${errorText(e)}`);
+            }
         }
     }
 
@@ -679,12 +691,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private pendingAgg = false;
+    /** The end of the range the current history read covers. */
+    private queryEnd = 0;
     private inFlight: { start: number; end: number; aggregated: boolean; width: number } | null = null;
     private received = new Set<string>();
     private compareSeq = -1;
     private compareKey = '';
     private compareCover: { start: number; end: number } | null = null;
-    private compareFor: CompareOffset | null = null;
+    /** The shift the comparison in flight was read with. */
+    private compareFor: number | null = null;
     private compareBuffer: Record<string, PenData> = {};
     /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
     private chartGen = 0;
@@ -694,23 +709,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onSeries(seq: number, key: string, raw: unknown) {
         if (!this.mounted) return;
-        if (seq === this.compareSeq && this.compareFor) {
+        if (seq === this.compareSeq && this.compareFor !== null) {
             const r = readSeries(raw);
-            if (r.data) this.compareBuffer[key] = shiftForward(r.data, this.compareFor, this.tz);
+            if (r.data) this.compareBuffer[key] = shiftForward(r.data, this.compareFor);
             return;
         }
         if (seq !== this.querySeq) return;
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
         this.received.add(key);
-        if (r.data?.mode === 'agg') this.pendingAgg = true;
+        // A reduced discrete lane is re-read when zoomed in, like aggregated data.
+        if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
         const buffered = this.liveBuffer[key];
         delete this.liveBuffer[key];
+        const coveredUntil = this.queryEnd;
         this.setState((s) => {
             let result = r;
-            if (r.data && buffered && s.chart.live) {
-                let d = r.data;
-                for (const b of buffered) d = appendLive(d, b, s.chart.start - (s.chart.end - s.chart.start) * 0.05);
+            if (r.data && s.chart.live) {
+                const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
+                // Live values already on screen beyond what this read covered stay.
+                let d = withLiveTail(r.data, s.data[key]?.data, coveredUntil);
+                for (const b of buffered ?? []) d = appendLive(d, b, keepFrom);
                 result = { data: d };
             }
             return { data: { ...s.data, [key]: result } };
@@ -791,6 +810,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.urlTimer = window.setTimeout(() => {
             if (!this.mounted) return;
             const { chart, saved } = this.state;
+            // After a denied link the address stays clean until the user changes the chart.
+            if (this.urlHold) {
+                if (!saved && sameChart(chart, this.urlHold)) return;
+                this.urlHold = null;
+            }
             const changed = !saved || !sameChart(chart, saved.state);
             const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
             const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded) : window.location.hash;
@@ -1073,6 +1097,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // carried in the link next to its id.
                 const chart = this.initialChart(now);
                 this.lastHash = null;
+                this.urlHold = chart;
                 this.clearHash();
                 this.setState({ notice: { kind: 'error', text: openFailure(r.status) }, saved: null, chart,
                     history: emptyHistory(chart), data: {}, compare: {}, loaded: null, alarms: [] });
@@ -1090,6 +1115,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         } catch (e) {
             if (!this.mounted || gen !== this.chartGen) return;
             const chart = this.initialChart(now);
+            this.urlHold = chart;
             this.clearHash();
             this.setState({ notice: { kind: 'error', text: errorText(e) }, saved: null, chart, history: emptyHistory(chart),
                 data: {}, compare: {}, loaded: null, alarms: [] });
@@ -1098,6 +1124,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private afterChartChange(chart: ChartState, url = true) {
+        // Series still streaming for the chart that was on screen are dropped from here on.
+        this.nextSeq();
+        this.nextCompareSeq();
+        this.inFlight = null;
         this.queryKey = '';
         this.compareKey = '';
         this.liveBuffer = {};
@@ -1132,6 +1162,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return [...set].sort();
     }
 
+    /** Whether the chart a request was made for is still the one on screen. */
+    private stillShowing(gen: number, id: string | null): boolean {
+        return gen === this.chartGen && (this.state.saved?.id ?? null) === id;
+    }
+
     private onSave = () => {
         const saved = this.state.saved;
         if (saved && saved.canEdit) {
@@ -1144,9 +1179,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private async saveExisting() {
         const saved = this.state.saved!;
         const state = this.state.chart;
+        const gen = this.chartGen;
         try {
             const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch: { state } });
             if (!this.mounted) return;
+            if (!this.stillShowing(gen, saved.id)) {
+                // Another chart is on screen now: the reply belongs to the one that was saved.
+                this.toast('Saved.');
+                this.loadCharts();
+                return;
+            }
             const next = this.toSaved(r.chart, Date.now());
             this.setState({ saved: { ...next, state }, notice: null });
             this.toast('Saved.');
@@ -1162,13 +1204,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!d || d.kind !== 'save') return;
         this.setState({ dialogBusy: true, dialogError: null });
         const saved = this.state.saved;
+        const gen = this.chartGen;
+        const stale = () => {
+            if (this.stillShowing(gen, saved?.id ?? null)) return false;
+            this.setState({ dialog: null, dialogBusy: false });
+            this.loadCharts();
+            return true;
+        };
         try {
             if (d.mode === 'save' || d.mode === 'copy') {
                 const state = this.state.chart;
                 const r = await this.request<{ chart: any }>('charts.create', {
                     title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state
                 });
-                if (!this.mounted) return;
+                if (!this.mounted || stale()) return;
                 const next = { ...this.toSaved(r.chart, Date.now()), state };
                 this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
                 this.navigate(next.id, true);
@@ -1179,7 +1228,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     ? { title: v.title, folder: v.folder }
                     : { visibility: v.visibility, roles: v.roles };
                 const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
-                if (!this.mounted) return;
+                if (!this.mounted || stale()) return;
                 const next = this.toSaved(r.chart, Date.now());
                 // Rename and share do not save the chart on screen: keep the saved state as it was.
                 this.setState({ saved: { ...next, state: saved.state }, dialog: null, dialogBusy: false });
@@ -1195,9 +1244,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const saved = this.state.saved;
         if (!saved) return;
         this.setState({ dialogBusy: true, dialogError: null });
+        const gen = this.chartGen;
         try {
             await this.request('charts.delete', { id: saved.id });
             if (!this.mounted) return;
+            if (!this.stillShowing(gen, saved.id)) {
+                this.setState({ dialog: null, dialogBusy: false });
+                this.loadCharts();
+                return;
+            }
             this.setState({ saved: null, dialog: null, dialogBusy: false });
             this.navigate(null, false);
             this.scheduleUrl();
@@ -1413,7 +1468,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
             return {
                 pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
-                discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg',
+                discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg', reduced: !!d?.reduced, overrun: !!d?.overrun,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined)
             };
         });
