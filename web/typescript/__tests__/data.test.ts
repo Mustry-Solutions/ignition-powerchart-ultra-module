@@ -1,6 +1,6 @@
 import { needsQuery, planFor } from '../chart/aggregation';
 import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
-import { parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
     test('buckets follow the plot width within limits', () => {
@@ -57,6 +57,27 @@ describe('aggregation sizing', () => {
         d = appendLive(d, { mode: 'raw', t: [10_005], v: [3] }, 0, fold);
         expect(d.v[k]).toBe(before);
         expect(d.min!.every((x, i) => x === null || x <= (d.v[i] as number))).toBe(true);
+    });
+
+    test('a folded slice counts each sample once, keeps the worst quality and its band on refresh', () => {
+        const fold = { sliceMs: 1000, rawBudget: 0 };
+        const agg: PenData = { mode: 'agg', t: [0], v: [5], min: [5], max: [5] };
+        let d = appendLive(agg, { mode: 'raw', t: [2100, 2200], v: [10, 90] }, 0, fold);
+        d = appendLive(d, { mode: 'raw', t: [2200, 2300], v: [90, 30] }, 0, fold);
+        expect(d.t).toEqual([0, 2300]);
+        expect(d.v[1]).toBeCloseTo(130 / 3, 6);
+        expect([d.min![1], d.max![1]]).toEqual([10, 90]);
+        // A late sample inside the open slice folds into it; the slice stays the last point.
+        d = appendLive(d, { mode: 'raw', t: [2050], v: [50], q: [1] }, 0, fold);
+        expect(d.t).toEqual([0, 2300]);
+        expect(d.v[1]).toBeCloseTo(180 / 4, 6);
+        expect(d.q![1]).toBe(1);
+        d = appendLive(d, { mode: 'raw', t: [2400], v: [70] }, 0, fold);
+        expect(d.v[1]).toBeCloseTo(250 / 5, 6);
+        // A history refresh keeps the slice's band.
+        const r = withLiveTail({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] }, d, 1000);
+        expect(r.t).toEqual([0, 2400]);
+        expect([r.min![1], r.max![1]]).toEqual([10, 90]);
     });
 
     test('exact digits follow their live points', () => {
@@ -149,6 +170,16 @@ describe('series', () => {
         expect(badPeriods({ mode: 'raw', t: [0, 5], v: [1, null] }, 100)).toEqual([[5, 100]]);
         expect(windowOf(d.t, 10, 20)).toEqual([1, 3]);
         expect(windowOf(d.t, 11, 19)).toEqual([2, 2]);
+    });
+});
+
+describe('bound pens that follow the range', () => {
+    test('a binding that says what it covers is checked against the range', () => {
+        const [p] = parseBoundPens([{ id: 'x', start: 1_000_000_000_000, end: 1_000_000_100_000, data: [] }]);
+        expect(boundCovers(p, 1_000_000_000_000, 1_000_000_100_000)).toBe(true);
+        expect(boundCovers(p, 1_000_000_000_000 - 3_600_000, 1_000_000_100_000)).toBe(false);
+        const [q] = parseBoundPens([{ id: 'y', data: [] }]);
+        expect(boundCovers(q, 0, 1e13)).toBe(true);
     });
 });
 

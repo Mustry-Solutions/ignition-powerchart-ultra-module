@@ -137,14 +137,24 @@ export function decodeState(text: string, now: number): DecodeResult {
 }
 
 /** Reads "#a=1&pcu=..." into a map. */
+function safeDecode(x: string): string {
+    try {
+        return decodeURIComponent(x);
+    } catch {
+        return x;
+    }
+}
+
 export function parseHash(hash: string): Map<string, string> {
     const out = new Map<string, string>();
     const h = hash.startsWith('#') ? hash.slice(1) : hash;
     for (const part of h.split('&')) {
         if (!part) continue;
         const i = part.indexOf('=');
-        const k = decodeURIComponent(i < 0 ? part : part.slice(0, i));
-        const v = i < 0 ? '' : decodeURIComponent(part.slice(i + 1));
+        // A damaged escape keeps its raw text: the state then fails to decode and the
+        // chart says the link could not be read, instead of throwing.
+        const k = safeDecode(i < 0 ? part : part.slice(0, i));
+        const v = i < 0 ? '' : safeDecode(part.slice(i + 1));
         out.set(k, v);
     }
     return out;

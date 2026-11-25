@@ -5,13 +5,13 @@ import {
 import { chartActions, openFailure, UserInfo } from '../chart/actions';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, layoutAxes, zoomAxis } from '../chart/axes';
-import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
+import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { Geometry, geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, emptyData, PenData, PenResult, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, PenData, PenResult, readSeries, sampleAt, sliceData, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -212,6 +212,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearTimeout(this.urlTimer);
         window.clearTimeout(this.outputTimer);
         window.clearInterval(this.ticker);
+        window.clearInterval(this.alarmTicker);
         if (this.liveKey) {
             this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
         }
@@ -415,7 +416,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private compareData(): Record<string, PenData> {
         const chart = this.state.chart;
         const shift = chart.compare ? compareShift(chart.start, chart.compare, this.tz) : 0;
-        const key = [chart.pens, chart.compare, this.state.compare, this.boundPens(), this.tz, shift];
+        const key = [chart.pens, chart.compare, this.state.compare, this.boundPens(), this.tz, shift, chart.start, chart.end];
         if (key.every((k, i) => k === this.compareCache.key[i])) {
             return this.compareCache.value;
         }
@@ -427,8 +428,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (p.kind === 'tag' && this.state.compare[p.id]) {
                     inputs[p.id] = { data: this.state.compare[p.id] };
                 } else if (p.kind === 'bound') {
+                    // Only the binding's rows of the earlier period: never today's rows moved
+                    // into view. A binding that says it does not cover that period has none.
                     const b = bound.find((x) => x.id === p.ref);
-                    if (b) inputs[p.id] = { data: shiftForward(b.data, shift) };
+                    const a = chart.start - shift;
+                    const e = chart.end - shift;
+                    if (b && boundCovers(b, a, e)) {
+                        const earlier = sliceData(b.data, a, e);
+                        if (earlier.t.length) inputs[p.id] = { data: shiftForward(earlier, shift) };
+                    }
                 }
             }
             const calcs = chart.pens.some((p) => p.kind === 'calc') ? this.evaluateCalcs(chart.pens, inputs) : {};
@@ -659,10 +667,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         const end = chart.live ? now : Math.min(chart.end, now);
         // A live chart reads a little ahead, so the comparison need not be read every tick;
-        // never past the longest range the configuration allows.
-        const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
-            this.maxRange - (end - chart.start) - 60_000)) : 0;
+        // never past the longest range the configuration allows, and never past now in
+        // the earlier period (history that does not exist yet would count as read).
         const shift = compareShift(chart.start, chart.compare, this.tz);
+        const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
+            this.maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
         const [a, b] = [chart.start - shift, end + ahead - shift];
         this.compareCover = { start: chart.start, end: end + ahead };
         if (!pens.length) {
@@ -797,7 +806,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     (this.liveBuffer[key] ||= []).push(d);
                     continue;
                 }
-                data[key] = { data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
+                // A history error (refused, say) stays shown while live values draw.
+                data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
             }
             for (const key of refused) {
                 data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
@@ -809,12 +819,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private syncLive() {
         const chart = this.state.chart;
         const pens = chart.live ? this.neededTagPens(chart) : [];
-        const key = JSON.stringify([this.chartGen, pens.map((p) => [p.id, p.path])]);
+        const interval = Math.round(Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, this.state.size.w))));
+        const key = JSON.stringify([this.chartGen, pens.map((p) => [p.id, p.path]), interval]);
         if (key === this.liveKey) return;
         this.liveKey = key;
         this.liveBuffer = {};
         this.liveGen = this.nextLiveGen();
-        const interval = Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, this.state.size.w)));
         this.request('live', { gen: this.liveGen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .catch(() => undefined);
     }
@@ -857,16 +867,25 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private syncTicker() {
         const chart = this.state.chart;
         window.clearInterval(this.ticker);
+        window.clearInterval(this.alarmTicker);
         this.ticker = 0;
+        this.alarmTicker = 0;
         if (!chart.live) return;
         const every = Math.max(1000, Math.min(60_000, (chart.end - chart.start) / Math.max(200, this.state.size.w)));
         this.ticker = window.setInterval(() => {
             if (!this.mounted || !this.state.chart.live) return;
             const now = Date.now();
             this.setState((s) => ({ chart: tick(s.chart, now) }));
-            if (this.state.chart.alarms && now - this.alarmsReadAt > 30_000) this.refreshAlarms();
         }, every);
+        // Alarms on their own clock: the chart ticker may run only once a minute.
+        window.clearInterval(this.alarmTicker);
+        this.alarmTicker = window.setInterval(() => {
+            if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms) return;
+            if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
+        }, 30_000);
     }
+
+    private alarmTicker = 0;
 
     // ----- URL and outputs -----
 
@@ -912,7 +931,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         else window.history.replaceState(window.history.state, '', url);
     }
 
-    private lastOutput: { start: number; end: number; live: boolean; chartId: string; title: string; changed: boolean } | null = null;
+    private lastOutput: { start: number; end: number; dataStart: number; live: boolean; chartId: string; title: string; changed: boolean } | null = null;
 
     private scheduleOutput() {
         window.clearTimeout(this.outputTimer);
@@ -922,6 +941,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const out = {
                 start: chart.start,
                 end: chart.end,
+                // A comparison needs the binding's rows of the earlier period too.
+                dataStart: chart.compare ? chart.start - compareShift(chart.start, chart.compare, this.tz) : chart.start,
                 live: chart.live,
                 chartId: saved?.id ?? '',
                 title: saved?.title ?? '',
@@ -932,6 +953,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // its span, so a query binding on output does not run every second.
             if (last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
                 && out.changed === last.changed && out.end - out.start === last.end - last.start
+                && out.start - out.dataStart === last.start - last.dataStart
                 && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
                 return;
             }
@@ -1369,9 +1391,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const tags = this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path! }));
-        const data = this.penData();
         this.setState({ exporting: 'Exporting…' });
         try {
+            // A bound pen that follows the range may not have its rows for this range yet:
+            // wait a little for the binding, then refuse rather than export old rows.
+            const behind = () => chart.pens.filter((p) => p.kind === 'bound')
+                .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
+                .filter((x) => x.def && !boundCovers(x.def, start, end));
+            for (let waited = 0; behind().length && waited < 10_000; waited += 250) {
+                if (waited === 0) this.setState({ exporting: 'Waiting for bound pen data…' });
+                await new Promise((r) => window.setTimeout(r, 250));
+                if (!this.mounted) return;
+            }
+            const late = behind();
+            if (late.length) {
+                throw new Error(`${late.map((x) => this.penName(x.p)).join(', ')}: the binding has not delivered rows `
+                    + 'for this range yet. Try again in a moment.');
+            }
+            const data = this.penData();
             const msg = await runExport({
                 kind,
                 tags,

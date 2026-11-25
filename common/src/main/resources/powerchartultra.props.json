@@ -120,17 +120,18 @@
         },
         "output": {
             "type": "object",
-            "description": "Written by the component. Bind query parameters of bound pens to output.start and output.end.",
+            "description": "Written by the component. Bind query parameters of bound pens to output.dataStart and output.end.",
             "additionalProperties": false,
             "properties": {
                 "start": { "type": "number", "description": "Start of the visible range, epoch milliseconds." },
                 "end": { "type": "number", "description": "End of the visible range, epoch milliseconds." },
+                "dataStart": { "type": "number", "description": "Earliest time the chart needs data for, epoch milliseconds: the start, or earlier when a period comparison is on. Bind the start of a bound pen's query to this." },
                 "live": { "type": "boolean" },
                 "chartId": { "type": "string", "description": "Id of the saved chart on screen, empty when unsaved." },
                 "title": { "type": "string" },
                 "changed": { "type": "boolean", "description": "The chart on screen differs from the saved one." }
             },
-            "default": { "start": 0, "end": 0, "live": true, "chartId": "", "title": "", "changed": false }
+            "default": { "start": 0, "end": 0, "dataStart": 0, "live": true, "chartId": "", "title": "", "changed": false }
         },
         "style": {
             "$ref": "urn:ignition-schema:schemas/style-properties.schema.json",

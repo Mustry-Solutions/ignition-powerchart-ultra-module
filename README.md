@@ -191,6 +191,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true` and no `states`, text values stay text, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen. |
+| `start`, `end` | no | The range the rows cover, for a pen that follows the visible range. |
 | `data` | yes | The rows, as below. |
 
 **Rows.** `data` can be:
@@ -208,9 +209,17 @@ side panel. Quality is an Ignition quality code (192 and `Good...` are good,
 are gaps with a red band.
 
 **Following the visible range.** The component writes the visible range to
-`props.output.start` and `props.output.end`. Bind your query to them so a bound
-pen only reads what is on screen. A live chart updates `output` when it has
-moved a twentieth of its span, not every second.
+`props.output.start` and `props.output.end`, and `props.output.dataStart`: the
+earliest time it needs, which reaches one period back while a period
+comparison is on. Bind your query to `dataStart` and `end` so a bound pen reads
+what is on screen and what the comparison shows. A live chart updates `output`
+when it has moved a twentieth of its span, not every second.
+
+Give a pen that follows the range `start` and `end` fields (epoch
+milliseconds or dates): the range its rows cover. The chart then knows when a
+binding has not caught up: an export waits a few seconds for it and otherwise
+says so instead of writing old rows, and a comparison only uses rows of the
+earlier period. A pen without them is taken as complete.
 
 ### Example: script transform
 
@@ -219,7 +228,7 @@ sample project):
 
 ```python
 def transform(self, value, quality, timestamp):
-    start = value.get("start") or system.date.toMillis(system.date.addDays(system.date.now(), -30))
+    start = value.get("dataStart") or system.date.toMillis(system.date.addDays(system.date.now(), -30))
     end = value.get("end") or system.date.toMillis(system.date.now())
     rows = system.db.runPrepQuery(
         "SELECT sampled_at, value, approved FROM lab_samples "
@@ -227,6 +236,7 @@ def transform(self, value, quality, timestamp):
         [system.date.fromMillis(start), system.date.fromMillis(end)], "powerchart")
     return [{
         "id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00",
+        "start": start, "end": end,
         "data": [{"t": system.date.toMillis(r["sampled_at"]), "v": r["value"],
                   "q": 192 if r["approved"] else "Uncertain"} for r in rows],
     }]
@@ -245,8 +255,12 @@ ORDER BY sampled_at
 
 1. Set `props.boundPens` to `[{"id": "lab-ph", "name": "Lab pH", "unit": "pH"}]`.
 2. Add a query binding on `props.boundPens[0].data`: the named query, return
-   format *JSON* (or *Dataset*), parameters `toDate({this.props.output.start})`
+   format *JSON* (or *Dataset*), parameters `toDate({this.props.output.dataStart})`
    and `toDate({this.props.output.end})`.
+
+A query binding on `data` alone cannot say which range its rows cover, so leave
+`start` and `end` out there; use the script transform above (which returns
+both with the rows) when exports and comparisons must know.
 
 ## Calculated pens
 

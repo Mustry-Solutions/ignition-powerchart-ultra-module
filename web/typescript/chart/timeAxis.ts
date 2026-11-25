@@ -3,7 +3,7 @@
  * of the month) in the chart's time zone, with readable 24-hour labels: the date is
  * written on the first tick and wherever the day changes. Pure.
  */
-import { DAYS, fromWallTime, isAmbiguous, MONTHS, offsetAt, wallTime } from './format';
+import { DAYS, fromWallTime, isAmbiguous, MONTHS, offsetAt, wallInstants, wallTime } from './format';
 
 const S = 1000;
 const M = 60 * S;
@@ -58,34 +58,30 @@ export function ticks(start: number, end: number, step: Step, tz: string, max = 
         const size = step.unit === 'ms' ? step.n : step.unit === 's' ? step.n * S : step.unit === 'min'
             ? step.n * M : step.n * H;
         // Align on the wall clock from local midnight, so 3 h ticks fall on 00, 03, 06 ...
-        // How far clocks move inside the window (an hour, or 30 minutes in some zones);
-        // walking the wall clock from that far before the start reaches both occurrences
-        // of a repeated time even when the window starts inside the second one.
-        const shiftMs = Math.abs(offsetAt(start, tz) - offsetAt(end, tz)) || H;
-        const w0 = wallTime(start - shiftMs, tz);
+        // Near a clock change, every wall time gives each instant it happens at (two in a
+        // fold of any size), and the walk starts early enough that a window starting inside
+        // a repeated hour still gets every tick.
+        // Only near a clock change: then the walk starts that change's size earlier.
+        const change = Math.abs(offsetAt(start - 3 * H, tz) - offsetAt(end + 3 * H, tz));
+        const LEAD = change;
+        const w0 = wallTime(start - LEAD, tz);
         let day = new Date(Date.UTC(w0.year, w0.month - 1, w0.day));
         let k = Math.ceil((w0.hour * H + w0.minute * M + w0.second * S + w0.ms) / size);
-        // Wall-clock times that happen twice (clocks going back) get a tick at both
-        // instants, so the candidates are gathered and put in time order at the end.
         const found = new Set<number>();
         const done = () => [...found].sort((a, b) => a - b).slice(0, max);
         for (let days = 0; days < 400; days++) {
             for (; k * size < D; k++) {
                 const off = k * size;
-                const t = fromWallTime({
+                const wall = {
                     year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate(),
                     hour: Math.floor(off / H), minute: Math.floor((off % H) / M), second: Math.floor((off % M) / S),
                     ms: off % S
-                }, tz);
-                if (t - shiftMs > end || found.size >= max + 2) {
+                };
+                const at = change && size <= H ? wallInstants(wall, tz) : [fromWallTime(wall, tz)];
+                const first = at.length ? at[0] : fromWallTime(wall, tz);
+                if (first - LEAD > end || found.size >= max + 2) {
                     return done();
                 }
-                const b = wallTime(t, tz);
-                const same = (x: number) => {
-                    const a = wallTime(x, tz);
-                    return a.hour === b.hour && a.minute === b.minute && a.second === b.second && a.ms === b.ms;
-                };
-                const at = size <= H ? [t - shiftMs, t, t + shiftMs].filter((x) => x === t || same(x)) : [t];
                 for (const x of at) {
                     if (x >= start && x <= end) found.add(x);
                 }
