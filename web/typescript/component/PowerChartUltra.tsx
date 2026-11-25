@@ -243,9 +243,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.syncTicker();
         }
         if (prevState.chart.live && !chart.live) {
-            // Live values stop: what is loaded no longer reaches the present.
+            // Live values stop: what is on screen stays as it is (it reached the frozen end
+            // through live values, which a history read could not yet have), and going live
+            // again reads the gap.
             this.liveBreaks++;
-            if (this.state.loaded?.live) this.setState({ loaded: { ...this.state.loaded, live: false } });
+            const l = this.state.loaded;
+            if (l) {
+                const frozen = { ...l, live: false, end: Math.max(l.end, Math.min(chart.end, Date.now())) };
+                // Seen by the query check below at once, before the state update lands.
+                this.loadedNow = frozen;
+                this.setState({ loaded: frozen });
+            }
             if (this.inFlight) this.inFlight = { ...this.inFlight, live: false };
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
@@ -602,7 +610,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
         const compareKey = this.compareKeyOf(key, chart);
         // A read on its way that covers the range counts as loaded (as aggregated, not knowing yet).
-        const covered = !needsQuery(this.state.loaded, chart.start, end, width, chart.live)
+        const loadedNow = this.loadedNow ?? this.state.loaded;
+        this.loadedNow = null;
+        const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
             // History is there (or on its way); the comparison may still need its own read.
@@ -617,9 +627,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // in the future counts as reaching now.)
             // Judged against the range last tried, whatever its outcome: a failed or cut-off
             // answer is not asked again for the same range (a live chart retries on its timer).
-            const tried = this.alarmTried;
-            const alarmEnd = Math.min(end, Date.now());
-            const wanted = chart.alarms && (!tried || chart.start < tried.start - 1 || (!chart.live && alarmEnd > tried.end + 1));
+            const wanted = chart.alarms && this.alarmsWanted(chart, end);
             if (wanted) {
                 // One read at a time: a range change during a read is read when it settles.
                 if (this.alarmsInFlight) this.alarmsAgain = true;
@@ -649,6 +657,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.received = new Set();
         if (!pens.length) {
             this.inFlight = null;
+            this.refreshAlarms(); // no pens: clears the overlay and drops replies on their way
             this.setState({ data, loaded: { start, end, aggregated: false, width }, alarms: [] });
             this.queryCompare();
             return;
@@ -885,8 +894,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private alarmSeq = 0;
     private alarmsInFlight = false;
-    /** The range of the last alarm read, whatever its outcome. */
-    private alarmTried: { start: number; end: number } | null = null;
+    /** The range of the last alarm read, whatever its outcome, and whether it was complete. */
+    private alarmTried: { start: number; end: number; complete: boolean } | null = null;
+
+    /**
+     * Whether the visible range needs an alarm read: it leaves the range last tried, or (on a
+     * fixed range) that read was not complete (it failed or was cut off) and the range
+     * changed, for example zoomed in as the error asks. A live chart's moving end and its
+     * retries are left to the alarm timer.
+     */
+    private alarmsWanted(chart: ChartState, end: number): boolean {
+        const tried = this.alarmTried;
+        const e = Math.min(end, Date.now());
+        if (!tried) return true;
+        if (chart.start < tried.start - 1) return true;
+        if (chart.live) return false;
+        if (e > tried.end + 1) return true;
+        return !tried.complete && (chart.start > tried.start + 1 || e < tried.end - 1);
+    }
     /** The range changed while an alarm read ran. */
     private alarmsAgain = false;
     private alarmsReadAt = 0;
@@ -900,21 +925,25 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const gen = this.chartGen;
         const seq = ++this.alarmSeq;
         this.alarmsReadAt = Date.now();
-        if (!chart.alarms || !this.state.config?.alarms) {
+        if (!chart.alarms || !this.state.config?.alarms || !this.neededTagPens(chart).length) {
+            // (Also with no tag pens: a reply still on its way is dropped by the new sequence.)
             this.alarmTried = null;
+            this.alarmsInFlight = false;
+            this.alarmsAgain = false;
             if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
             return;
         }
         const pens = this.neededTagPens(chart);
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
         // A failed or cut-off answer is not asked again for the same range.
-        this.alarmTried = { start: chart.start, end };
+        this.alarmTried = { start: chart.start, end, complete: false };
         this.alarmsInFlight = true;
         try {
             const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
                 { paths: pens.map((p) => p.path), start: chart.start, end });
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
                 this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
+                if (r.truncated !== true && this.alarmTried) this.alarmTried = { ...this.alarmTried, complete: true };
             }
         } catch (e) {
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
@@ -927,9 +956,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     this.alarmsAgain = false;
                     // The range moved while the read ran: read it if the answer does not cover it.
                     const c = this.state.chart;
-                    const tr = this.alarmTried;
-                    const e = c.live ? Date.now() : Math.min(c.end, Date.now());
-                    if (c.alarms && (!tr || c.start < tr.start - 1 || (!c.live && e > tr.end + 1))) this.refreshAlarms();
+                    if (c.alarms && this.alarmsWanted(c, c.live ? Date.now() : c.end)) this.refreshAlarms();
                 }
             }
         }
@@ -968,6 +995,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private tickerEvery = 0;
     private alarmTicker = 0;
+    /** A loaded range set in this update, before the state update lands. */
+    private loadedNow: Loaded | null = null;
 
     // ----- URL and outputs -----
 
