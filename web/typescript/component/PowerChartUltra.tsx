@@ -1020,6 +1020,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.setTimeout(() => { if (this.mounted && this.state.toast === text) this.setState({ toast: null }); }, 3500);
     }
 
+    /** Whether the chart has as many pens as the configuration allows (and says so). */
+    private atPenLimit(): boolean {
+        const max = this.state.config?.maxPens ?? 20;
+        if (this.state.chart.pens.length < max) return false;
+        this.toast(`A chart here has at most ${max} pens.`);
+        return true;
+    }
+
     private toggleTag = (node: TagNode) => {
         const path = node.path;
         const existing = this.state.chart.pens.find((p) => p.kind === 'tag' && p.path?.toLowerCase() === path.toLowerCase());
@@ -1027,11 +1035,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.updatePens((pens) => pens.filter((p) => p !== existing));
             return;
         }
-        const max = this.state.config?.maxPens ?? 20;
-        if (this.state.chart.pens.length >= max) {
-            this.toast(`A chart here has at most ${max} pens.`);
-            return;
-        }
+        if (this.atPenLimit()) return;
         if (node.info) {
             this.setState((s) => ({ tagInfo: { ...s.tagInfo, [path.toLowerCase()]: node.info! } }));
         }
@@ -1047,6 +1051,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.updatePens((pens) => pens.filter((p) => p !== existing));
             return;
         }
+        if (this.atPenLimit()) return;
         const def = this.boundPens().find((b) => b.id === id);
         this.updatePens((pens) => [...pens, {
             id: newPenId(pens), kind: 'bound', ref: id, color: def?.color || nextColor(pens), visible: true, axis: 'auto',
@@ -1091,6 +1096,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (d.editId) {
             this.changePen(d.editId, { expr: v.expr, name: v.name, unit: v.unit || undefined });
         } else {
+            if (this.atPenLimit()) return;
             this.updatePens((pens) => [...pens, {
                 id: newPenId(pens, 'c'), kind: 'calc', expr: v.expr, name: v.name, unit: v.unit || undefined,
                 color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
@@ -1462,6 +1468,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (waited === 0) this.setState({ exporting: 'Waiting for bound pen data…' });
                 await new Promise((r) => window.setTimeout(r, 250));
                 if (!this.mounted) return;
+            }
+            const missing = chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id)
+                && !this.boundPens().some((b) => b.id === p.ref));
+            if (missing.length) {
+                throw new Error(`${missing.map((p) => `${this.penName(p)} (no bound pen '${p.ref}' in props.boundPens)`).join(', ')}: `
+                    + 'nothing to export for it.');
             }
             const late = behind();
             if (late.length) {
