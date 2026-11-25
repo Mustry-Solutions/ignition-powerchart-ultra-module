@@ -1,0 +1,366 @@
+/**
+ * The ECharts option for a chart: grids from the geometry, one y axis per unit, lanes for
+ * discrete pens, min/max bands, comparison lines, bad-quality bands, notes and alarms.
+ * Built from plain data so it can be checked without a browser.
+ */
+import { AxisLayout } from './axes';
+import { segments, stateColor, distinctStates } from './discrete';
+import { Geometry } from './layout';
+import { badPeriods, PenData, windowOf } from './series';
+import { MarkerMode, Note, PALETTE } from './state';
+import { chooseStep, labels, ticks } from './timeAxis';
+
+export interface RenderPen {
+    id: string;
+    name: string;
+    unit: string;
+    format?: string;
+    color: string;
+    dash: 'solid' | 'dashed' | 'dotted';
+    visible: boolean;
+    discrete: boolean;
+    line: 'linear' | 'step';
+    data?: PenData;
+    compare?: PenData;
+    states?: Record<string, string>;
+}
+
+export interface AlarmEvent {
+    path: string;
+    name: string;
+    label: string;
+    priority: string;
+    priorityLevel: number;
+    active: number;
+    ack?: number;
+    clear?: number;
+}
+
+export interface RenderInput {
+    pens: RenderPen[];
+    layout: AxisLayout;
+    geometry: Geometry;
+    start: number;
+    end: number;
+    /** Where the last value of a pen is held to: now for a live chart, else the end. */
+    until: number;
+    tz: string;
+    markers: MarkerMode;
+    band: boolean;
+    notes: Note[];
+    alarms: AlarmEvent[];
+    compareLabel?: string;
+}
+
+export const INK = { primary: '#0b0b0b', secondary: '#52514e', muted: '#8a8984', grid: '#e6e5e0', surface: '#fcfcfb' };
+
+/** Alarm colours from the status palette, by Ignition priority (0 diagnostic .. 4 critical). */
+export function alarmColor(level: number): string {
+    return level >= 4 ? '#d03b3b' : level === 3 ? '#ec835a' : level === 2 ? '#fab219' : '#8a8984';
+}
+
+function alpha(hex: string, a: number): string {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex);
+    if (!m) {
+        return hex;
+    }
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/** Line points of a pen in the window (plus one each side), the last value held to `until`. */
+export function linePoints(d: PenData, start: number, end: number, until: number): Array<[number, number | null]> {
+    let [a, b] = windowOf(d.t, start, end);
+    if (a > 0) a--;
+    if (b < d.t.length) b++;
+    const out: Array<[number, number | null]> = [];
+    for (let i = a; i < b; i++) {
+        const v = d.v[i];
+        const bad = d.q ? d.q[i] === 2 : false;
+        out.push([d.t[i], typeof v === 'number' && !bad ? v : null]);
+    }
+    const last = out[out.length - 1];
+    if (last && last[0] < until && b >= d.t.length && last[1] !== null) {
+        out.push([Math.min(until, end), last[1]]);
+    }
+    return out;
+}
+
+function bandPoints(d: PenData, start: number, end: number): { lo: Array<[number, number | null]>; span: Array<[number, number | null]> } {
+    let [a, b] = windowOf(d.t, start, end);
+    if (a > 0) a--;
+    if (b < d.t.length) b++;
+    const lo: Array<[number, number | null]> = [];
+    const span: Array<[number, number | null]> = [];
+    for (let i = a; i < b; i++) {
+        const mn = d.min?.[i];
+        const mx = d.max?.[i];
+        if (typeof mn === 'number' && typeof mx === 'number') {
+            lo.push([d.t[i], mn]);
+            span.push([d.t[i], mx - mn]);
+        } else {
+            lo.push([d.t[i], null]);
+            span.push([d.t[i], null]);
+        }
+    }
+    return { lo, span };
+}
+
+/** Decimals that tell ticks apart over a range shown with about five ticks. */
+export function axisDecimals(range: number): number {
+    if (!(range > 0)) return 0;
+    const step = range / 5;
+    return Math.max(0, Math.min(8, Math.ceil(-Math.log10(step)) + 1));
+}
+
+export function formatAxis(v: number, decimals: number): string {
+    const s = v.toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+    const [i, f] = s.split('.');
+    const neg = i.startsWith('-');
+    const body = (neg ? i.slice(1) : i).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    const out = (neg ? '-' : '') + body + (f ? '.' + f : '');
+    return out === '-0' ? '0' : out;
+}
+
+function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boolean {
+    if (mode === 'on') return true;
+    if (mode === 'off') return false;
+    return points > 0 && points <= plotWidth / 10;
+}
+
+export function buildOption(input: RenderInput): Record<string, unknown> {
+    const { geometry: g, layout, start, end, tz } = input;
+    const step = chooseStep(end - start, g.plotWidth);
+    const tickTimes = ticks(start, end, step, tz);
+    const tickLabels = labels(tickTimes, step, tz);
+    const labelOf = new Map(tickTimes.map((t, i) => [t, tickLabels[i]]));
+
+    const rects = [...g.plots, ...g.lanes];
+    const grids = rects.map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height, containLabel: false }));
+    const last = rects.length - 1;
+    const xAxis = rects.map((_, i) => ({
+        type: 'value',
+        gridIndex: i,
+        min: start,
+        max: end,
+        axisLine: { show: i === last, lineStyle: { color: INK.muted } },
+        axisTick: { show: i === last, customValues: tickTimes, lineStyle: { color: INK.muted } },
+        axisLabel: {
+            show: i === last,
+            customValues: tickTimes,
+            formatter: (v: number) => labelOf.get(v) ?? '',
+            color: INK.secondary,
+            fontSize: 11,
+            lineHeight: 14,
+            hideOverlap: true
+        },
+        splitLine: { show: true, lineStyle: { color: INK.grid, width: 1 } },
+        axisPointer: { show: true, label: { show: false } }
+    }));
+
+    const yAxis: Record<string, unknown>[] = [];
+    const axisIndex = new Map<string, number>();
+    layout.axes.forEach((a) => {
+        axisIndex.set(a.key, yAxis.length);
+        const decimals = axisDecimals(a.max - a.min);
+        yAxis.push({
+            type: 'value',
+            gridIndex: a.plot,
+            position: a.side,
+            offset: a.slot * 58,
+            min: a.min,
+            max: a.max,
+            scale: true,
+            name: a.unit,
+            nameLocation: 'end',
+            nameGap: 8,
+            nameTextStyle: { color: INK.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left' },
+            axisLine: { show: true, lineStyle: { color: a.manual ? INK.primary : INK.muted, width: a.manual ? 2 : 1 } },
+            axisTick: { show: true, lineStyle: { color: INK.muted } },
+            axisLabel: { color: INK.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
+                showMinLabel: false, showMaxLabel: false },
+            splitLine: { show: a.slot === 0 && a.side === 'left', lineStyle: { color: INK.grid } },
+            axisPointer: { show: false }
+        });
+    });
+    // Lanes: a hidden 0..1 axis each.
+    const laneAxis: number[] = [];
+    layout.lanes.forEach((_, i) => {
+        laneAxis.push(yAxis.length);
+        yAxis.push({ type: 'value', gridIndex: g.plots.length + i, min: 0, max: 1, show: false });
+    });
+
+    const series: Record<string, unknown>[] = [];
+    for (const pen of input.pens) {
+        if (!pen.visible || !pen.data) continue;
+        if (pen.discrete) {
+            const lane = layout.lanes.indexOf(pen.id);
+            if (lane < 0) continue;
+            const order = distinctStates(pen.data);
+            const segs = segments(pen.data, start, end, input.until, pen.states, pen.format);
+            series.push({
+                id: `lane:${pen.id}`,
+                name: pen.name,
+                type: 'custom',
+                xAxisIndex: g.plots.length + lane,
+                yAxisIndex: laneAxis[lane],
+                silent: true,
+                animation: false,
+                clip: true,
+                encode: { x: [0, 1], y: 2 },
+                data: segs.map((s) => [s.start, s.end, 0.5, s.text, s.bad ? '#d03b3b' : stateColor(s.value, pen.color,
+                    order, PALETTE), s.bad ? 1 : 0]),
+                renderItem: (_params: unknown, api: any) => {
+                    const x0 = api.coord([api.value(0), 0])[0];
+                    const x1 = api.coord([api.value(1), 0])[0];
+                    const r = g.lanes[lane];
+                    const w = Math.max(1, x1 - x0);
+                    const fill = api.value(4) as string;
+                    const text = String(api.value(3));
+                    const bad = api.value(5) === 1;
+                    const children: any[] = [{
+                        type: 'rect',
+                        shape: { x: x0, y: r.top + 2, width: w, height: r.height - 4, r: 2 },
+                        style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
+                            lineWidth: bad ? 1 : 1, lineDash: bad ? [3, 2] : undefined }
+                    }];
+                    if (w > text.length * 6.5 + 8) {
+                        children.push({
+                            type: 'text',
+                            style: { text, x: x0 + 4, y: r.top + r.height / 2, verticalAlign: 'middle',
+                                fill: fill === '#c8c7c1' || bad ? INK.primary : '#ffffff', fontSize: 11 }
+                        });
+                    }
+                    return { type: 'group', children };
+                }
+            });
+            continue;
+        }
+        const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
+        if (!axis) continue;
+        const yi = axisIndex.get(axis.key)!;
+        const points = linePoints(pen.data, start, end, input.until);
+        const bad = badPeriods(pen.data, input.until).filter(([a, b]) => b >= start && a <= end);
+        const symbols = showSymbols(input.markers, points.length, g.plotWidth);
+        if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {
+            const { lo, span } = bandPoints(pen.data, start, end);
+            const stack = `band:${pen.id}`;
+            series.push({ id: `bandlo:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: lo,
+                stack, symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
+                step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
+            series.push({ id: `band:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: span,
+                stack, symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
+                silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
+        }
+        series.push({
+            id: `pen:${pen.id}`,
+            name: pen.name,
+            type: 'line',
+            xAxisIndex: axis.plot,
+            yAxisIndex: yi,
+            data: points,
+            showSymbol: symbols,
+            symbol: 'circle',
+            symbolSize: 6,
+            step: pen.line === 'step' ? 'end' : false,
+            connectNulls: false,
+            sampling: undefined,
+            animation: false,
+            silent: true,
+            emphasis: { disabled: true },
+            lineStyle: { color: pen.color, width: 2, type: pen.dash },
+            itemStyle: { color: pen.color, borderColor: INK.surface, borderWidth: 1 },
+            z: 3,
+            markArea: bad.length ? {
+                silent: true,
+                itemStyle: { color: 'rgba(208,59,59,0.10)', borderColor: 'rgba(208,59,59,0.5)', borderWidth: 0 },
+                label: { show: false },
+                data: bad.map(([a, b]) => [{ xAxis: Math.max(a, start) }, { xAxis: Math.min(b, end) }])
+            } : undefined
+        });
+        if (pen.compare) {
+            series.push({
+                id: `cmp:${pen.id}`,
+                name: `${pen.name} (${input.compareLabel ?? 'earlier'})`,
+                type: 'line',
+                xAxisIndex: axis.plot,
+                yAxisIndex: yi,
+                data: linePoints(pen.compare, start, end, end),
+                showSymbol: false,
+                step: pen.line === 'step' ? 'end' : false,
+                connectNulls: false,
+                animation: false,
+                silent: true,
+                lineStyle: { color: pen.color, width: 1.5, type: [6, 4], opacity: 0.6 },
+                z: 2
+            });
+        }
+    }
+
+    // Notes and alarms on an empty series per plot and lane, so every plot shows them.
+    const inRange = (a: number, b: number) => b >= start && a <= end;
+    rects.forEach((_, i) => {
+        const top = i === 0;
+        const markLines: any[] = [];
+        const markAreas: any[] = [];
+        const pxPerMs = g.plotWidth / Math.max(1, end - start);
+        // A label only where there is room for it, so dense notes never overlap.
+        let lastLabelX = -Infinity;
+        const roomFor = (t: number, text: string, width: number): boolean => {
+            const x = (Math.max(t, start) - start) * pxPerMs;
+            const needed = Math.min(160, text.length * 6.5 + 8);
+            if (width < needed || x < lastLabelX) return false;
+            lastLabelX = x + needed;
+            return true;
+        };
+        const notes = input.notes.slice().sort((a, b) => a.t - b.t);
+        for (const n of notes) {
+            const color = n.color ?? INK.secondary;
+            if (n.t2 !== undefined && inRange(n.t, n.t2)) {
+                const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
+                markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: { color: alpha(color, 0.1) },
+                    label: { show: top && roomFor(n.t, n.text, w), formatter: n.text, position: 'insideTop',
+                        color: INK.primary, fontSize: 11, distance: -16, overflow: 'truncate', width: Math.max(10, w - 6) } },
+                { xAxis: Math.min(n.t2, end) }]);
+            } else if (n.t >= start && n.t <= end) {
+                markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
+                    label: { show: top && roomFor(n.t, n.text, 160), formatter: n.text, position: 'end', color: INK.primary,
+                        fontSize: 11 } });
+            }
+        }
+        for (const a of input.alarms) {
+            const until = a.clear ?? input.until;
+            if (!inRange(a.active, until)) continue;
+            const c = alarmColor(a.priorityLevel);
+            markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, 0.13) },
+                label: { show: top, formatter: a.label, position: 'insideTopLeft', color: INK.primary, fontSize: 10 } },
+            { xAxis: Math.min(until, end) }]);
+        }
+        if (!markLines.length && !markAreas.length) return;
+        const yi = i < g.plots.length
+            ? (layout.axes.findIndex((a) => a.plot === i) >= 0 ? axisIndex.get(layout.axes.find((a) => a.plot === i)!.key)! : 0)
+            : laneAxis[i - g.plots.length];
+        series.push({
+            id: `overlay:${i}`,
+            type: 'line',
+            xAxisIndex: i,
+            yAxisIndex: yi,
+            data: [],
+            silent: true,
+            animation: false,
+            markLine: markLines.length ? { symbol: 'none', silent: true, animation: false, data: markLines } : undefined,
+            markArea: markAreas.length ? { silent: true, animation: false, data: markAreas } : undefined
+        });
+    });
+
+    return {
+        animation: false,
+        backgroundColor: 'transparent',
+        textStyle: { fontFamily: 'inherit' },
+        grid: grids,
+        xAxis,
+        yAxis,
+        series,
+        axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: INK.secondary, type: 'dashed' } }
+    };
+}

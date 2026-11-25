@@ -1,0 +1,93 @@
+/**
+ * The browser end of the component's gateway delegate: requests are "request" events
+ * ({ id, op, ... }) answered by "response" events; live values arrive as "live" events.
+ */
+import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@inductiveautomation/perspective-client';
+
+export class GatewayError extends Error {
+    constructor(public code: string, message: string) {
+        super(message);
+    }
+}
+
+type Pending = { resolve: (data: any) => void; reject: (e: GatewayError) => void; timer: number };
+
+export type LiveListener = (series: Record<string, unknown>) => void;
+export type SeriesListener = (seq: number, key: string, series: unknown) => void;
+
+export class PowerChartDelegate extends ComponentStoreDelegate {
+    private seq = 0;
+    private pending = new Map<string, Pending>();
+    private liveListeners = new Set<LiveListener>();
+    private seriesListeners = new Set<SeriesListener>();
+
+    constructor(component: AbstractUIElementStore) {
+        super(component);
+    }
+
+    request<T = any>(op: string, payload: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
+        const id = `r${++this.seq}`;
+        return new Promise<T>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+                this.pending.delete(id);
+                reject(new GatewayError('timeout', 'The gateway did not answer in time.'));
+            }, timeoutMs);
+            this.pending.set(id, { resolve, reject, timer });
+            try {
+                this.fireEvent('request', { ...payload, id, op } as JsObject);
+            } catch (e) {
+                window.clearTimeout(timer);
+                this.pending.delete(id);
+                reject(new GatewayError('offline', 'Not connected to the gateway.'));
+            }
+        });
+    }
+
+    onLive(listener: LiveListener): () => void {
+        this.liveListeners.add(listener);
+        return () => this.liveListeners.delete(listener);
+    }
+
+    onSeries(listener: SeriesListener): () => void {
+        this.seriesListeners.add(listener);
+        return () => this.seriesListeners.delete(listener);
+    }
+
+    handleEvent(eventName: string, eventObject: JsObject): void {
+        if (eventName === 'series') {
+            const seq = Number(eventObject.seq);
+            const key = String(eventObject.key);
+            this.seriesListeners.forEach((l) => l(seq, key, eventObject.series));
+            return;
+        }
+        if (eventName === 'response') {
+            const id = String(eventObject.id);
+            const p = this.pending.get(id);
+            if (!p) {
+                return;
+            }
+            this.pending.delete(id);
+            window.clearTimeout(p.timer);
+            if (eventObject.ok) {
+                p.resolve(eventObject.data);
+            } else {
+                const err = (eventObject.error ?? {}) as { code?: string; message?: string };
+                p.reject(new GatewayError(err.code ?? 'error', err.message || 'The request failed.'));
+            }
+        } else if (eventName === 'live') {
+            const series = (eventObject.series ?? {}) as Record<string, unknown>;
+            this.liveListeners.forEach((l) => l(series));
+        }
+    }
+
+    /** Rejects everything in flight, when the component goes away. */
+    dispose(): void {
+        this.pending.forEach((p) => {
+            window.clearTimeout(p.timer);
+            p.reject(new GatewayError('closed', 'The chart was closed.'));
+        });
+        this.pending.clear();
+        this.liveListeners.clear();
+        this.seriesListeners.clear();
+    }
+}

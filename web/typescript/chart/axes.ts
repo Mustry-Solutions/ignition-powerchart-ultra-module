@@ -1,0 +1,149 @@
+/**
+ * Y axes: one per unit, alternating left and right, each auto-ranged on the visible pens
+ * of its unit over the visible range, unless dragged to a manual scale. Stacked charts
+ * put each unit in its own plot. Discrete pens get lanes instead of an axis. Pure.
+ */
+import { AxisScale } from './state';
+import { PenData, windowOf } from './series';
+
+export interface AxisPen {
+    id: string;
+    unit: string;
+    side: 'auto' | 'left' | 'right';
+    visible: boolean;
+    discrete: boolean;
+    data?: PenData;
+    /** Comparison data drawn on the same axis. */
+    extra?: PenData[];
+}
+
+export interface Axis {
+    /** Key for manual scales in the chart state: the unit, or "" for pens without one. */
+    key: string;
+    unit: string;
+    side: 'left' | 'right';
+    /** Position among axes on the same side and plot (0 nearest the plot). */
+    slot: number;
+    /** Plot (grid) index; always 0 when not stacked. */
+    plot: number;
+    penIds: string[];
+    min: number;
+    max: number;
+    manual: boolean;
+}
+
+export interface AxisLayout {
+    axes: Axis[];
+    /** Number of plots for analog pens. */
+    plots: number;
+    /** Discrete pen ids, one lane each, in pen order. */
+    lanes: string[];
+}
+
+/** Min and max of a pen's numeric values in [start, end], band included. */
+export function extent(d: PenData, start: number, end: number): [number, number] | null {
+    let [a, b] = windowOf(d.t, start, end);
+    // The point before the window draws the line into it, so it counts too.
+    if (a > 0) a--;
+    if (b < d.t.length) b++;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = a; i < b; i++) {
+        const v = d.v[i];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+            lo = Math.min(lo, v);
+            hi = Math.max(hi, v);
+        }
+        const mn = d.min?.[i];
+        const mx = d.max?.[i];
+        if (typeof mn === 'number') lo = Math.min(lo, mn);
+        if (typeof mx === 'number') hi = Math.max(hi, mx);
+    }
+    return lo <= hi ? [lo, hi] : null;
+}
+
+/** Rounded limits with some room, so lines do not touch the plot edges. */
+export function niceRange(lo: number, hi: number): [number, number] {
+    if (lo === hi) {
+        const d = lo === 0 ? 1 : Math.abs(lo) * 0.05;
+        return [lo - d, hi + d];
+    }
+    const pad = (hi - lo) * 0.06;
+    let a = lo - pad;
+    let b = hi + pad;
+    // Keep a zero baseline when the data is all positive and close to it.
+    if (lo >= 0 && a < 0) a = 0;
+    if (hi <= 0 && b > 0) b = 0;
+    const span = b - a;
+    const mag = Math.pow(10, Math.floor(Math.log10(span)) - 1);
+    return [Math.floor(a / mag) * mag, Math.ceil(b / mag) * mag];
+}
+
+export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked: boolean,
+    manual: Record<string, AxisScale>): AxisLayout {
+    const lanes = pens.filter((p) => p.discrete && p.visible).map((p) => p.id);
+    const units: string[] = [];
+    const byUnit = new Map<string, AxisPen[]>();
+    for (const p of pens) {
+        if (p.discrete) continue;
+        const key = p.unit.trim();
+        if (!byUnit.has(key)) {
+            byUnit.set(key, []);
+            units.push(key);
+        }
+        byUnit.get(key)!.push(p);
+    }
+    const axes: Axis[] = [];
+    const slots = new Map<string, number>();
+    let plotsUsed = 0;
+    units.forEach((key, i) => {
+        const group = byUnit.get(key)!;
+        const visible = group.filter((p) => p.visible);
+        if (visible.length === 0) {
+            return; // A unit with only hidden pens takes no axis and no plot.
+        }
+        const plot = stacked ? plotsUsed : 0;
+        plotsUsed++;
+        const pinned = group.find((p) => p.side !== 'auto')?.side as 'left' | 'right' | undefined;
+        const side = pinned ?? (stacked ? 'left' : (axes.length % 2 === 0 ? 'left' : 'right'));
+        const slotKey = `${plot}:${side}`;
+        const slot = slots.get(slotKey) ?? 0;
+        slots.set(slotKey, slot + 1);
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const p of visible) {
+            for (const d of [p.data, ...(p.extra ?? [])]) {
+                const e = d ? extent(d, start, end) : null;
+                if (e) {
+                    lo = Math.min(lo, e[0]);
+                    hi = Math.max(hi, e[1]);
+                }
+            }
+        }
+        const m = manual[key];
+        let range: [number, number] = lo <= hi ? niceRange(lo, hi) : [0, 1];
+        if (m) {
+            range = [m.min, m.max];
+        }
+        void i;
+        axes.push({ key, unit: key, side, slot, plot, penIds: group.map((p) => p.id), min: range[0], max: range[1],
+            manual: !!m });
+    });
+    return { axes, plots: stacked ? Math.max(1, plotsUsed) : 1, lanes };
+}
+
+/**
+ * Dragging an axis: dy pixels (down positive) over an axis of heightPx moves its range;
+ * zooming scales it around the pointer (at 0 top .. 1 bottom).
+ */
+export function dragAxis(scale: AxisScale, dyPx: number, heightPx: number): AxisScale {
+    const per = (scale.max - scale.min) / Math.max(1, heightPx);
+    const d = dyPx * per;
+    return { min: scale.min + d, max: scale.max + d };
+}
+
+export function zoomAxis(scale: AxisScale, factor: number, at: number): AxisScale {
+    const f = Math.max(0.01, Math.min(100, factor));
+    const pivot = scale.max - (scale.max - scale.min) * Math.max(0, Math.min(1, at));
+    return { min: pivot - (pivot - scale.min) * f, max: pivot + (scale.max - pivot) * f };
+}

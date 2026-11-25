@@ -67,11 +67,11 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
 public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** Most points a pen sends raw, whatever the browser asks. */
-    static final int MAX_RAW_LIMIT = 50_000;
+    static final int MAX_RAW_LIMIT = 30_000;
     /** Most slices of an aggregated pen. */
     static final int MAX_BUCKETS = 5_000;
     /** Most points in one export page. */
-    static final int MAX_EXPORT_PAGE = 200_000;
+    static final int MAX_EXPORT_PAGE = 50_000;
 
     private final Services services;
     private final AtomicLong latestHistory = new AtomicLong();
@@ -363,38 +363,48 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
         HistoryService history = new HistoryService(session().getTagHistoryManager());
 
-        Map<String, CompletableFuture<JsonObject>> futures = new LinkedHashMap<>();
+        // Each pen goes to the browser as its own "series" event as soon as it is read, so
+        // pens appear as they load and no single message carries the whole chart.
+        List<CompletableFuture<Void>> futures = new ArrayList<>();
         for (JsonObject pen : pens) {
             String key = str(pen, "key", "");
             String path = str(pen, "path", "");
             boolean discrete = bool(pen, "discrete", false);
-            futures.put(key, CompletableFuture.supplyAsync(() -> {
+            futures.add(CompletableFuture.supplyAsync(() -> {
                 if (seq > 0 && seq < latestHistory.get()) {
                     return error("stale", "A newer request replaced this one.");
                 }
                 try {
                     TagRef tag = checkedTag(cfg, path);
-                    Series s = history.query(tag, start, end, rawLimit, buckets, discrete);
-                    return s.toJson();
+                    return history.query(tag, start, end, rawLimit, buckets, discrete).toJson();
                 } catch (SecurityException e) {
                     return error("forbidden", e.getMessage());
                 } catch (Exception e) {
                     return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 }
-            }, services.queries()));
+            }, services.queries()).thenAccept(series -> sendSeries(seq, key, series)));
         }
-        JsonObject series = new JsonObject();
-        for (Map.Entry<String, CompletableFuture<JsonObject>> e : futures.entrySet()) {
+        int failed = 0;
+        for (CompletableFuture<Void> f : futures) {
             try {
-                series.add(e.getKey(), e.getValue().get(150, TimeUnit.SECONDS));
+                f.get(150, TimeUnit.SECONDS);
             } catch (Exception ex) {
-                series.add(e.getKey(), error("error", "The historian did not answer in time."));
+                failed++;
             }
         }
         JsonObject out = new JsonObject();
         out.addProperty("seq", seq);
-        out.add("series", series);
+        out.addProperty("pens", pens.size());
+        out.addProperty("timedOut", failed);
         return out;
+    }
+
+    private void sendSeries(long seq, String key, JsonObject series) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("seq", seq);
+        msg.addProperty("key", key);
+        msg.add("series", series);
+        fireEvent("series", msg);
     }
 
     /**
@@ -408,7 +418,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         long end = lng(req, "end", 0);
         checkRange(cfg, start, end);
         int skip = Math.max(0, integer(req, "skip", 0));
-        int limit = Math.max(1000, Math.min(MAX_EXPORT_PAGE, integer(req, "limit", 100_000)));
+        int limit = Math.max(1000, Math.min(MAX_EXPORT_PAGE, integer(req, "limit", 20_000)));
         HistoryService history = new HistoryService(session().getTagHistoryManager());
         Series page = new Series(Series.Mode.RAW);
         boolean complete = history.readExport(tag, start, end, limit + skip, page);

@@ -1,0 +1,292 @@
+/**
+ * CSV and xlsx exports with pen names and real timestamps: every stored point in the
+ * range, one row per timestamp, one column per pen (empty where a pen has no point at
+ * that time). xlsx adds a "Chart" sheet saying what was exported. Pure.
+ */
+import { formatIso, offsetAt } from './format';
+import { BAD, PenData, UNCERTAIN } from './series';
+import { zip, ZipEntry } from './zip';
+
+export interface ExportPen {
+    name: string;
+    unit: string;
+    source: string;
+    data: PenData;
+}
+
+export interface ExportInfo {
+    title: string;
+    start: number;
+    end: number;
+    timeZone: string;
+    exportedAt: number;
+    exportedBy: string;
+}
+
+export interface Table {
+    header: string[];
+    /** Per pen: whether a quality column follows its value column. */
+    quality: boolean[];
+    times: number[];
+    /** values[pen][row]: undefined where the pen has no point at that time. */
+    values: Array<Array<number | string | null | undefined>>;
+    qualities: Array<Array<number | undefined>>;
+}
+
+export function columnName(p: ExportPen): string {
+    return p.unit ? `${p.name} (${p.unit})` : p.name;
+}
+
+/** Points of every pen on the union of their timestamps, within [start, end]. */
+export function buildTable(pens: ExportPen[], start: number, end: number): Table {
+    const idx = pens.map(() => 0);
+    const times: number[] = [];
+    const values: Table['values'] = pens.map(() => []);
+    const qualities: Table['qualities'] = pens.map(() => []);
+    const quality = pens.map((p) => !!p.data.q && p.data.q.some((q) => q !== 0));
+    // Skip points before the start.
+    pens.forEach((p, k) => {
+        while (idx[k] < p.data.t.length && p.data.t[idx[k]] < start) idx[k]++;
+    });
+    for (;;) {
+        let next = Infinity;
+        pens.forEach((p, k) => {
+            if (idx[k] < p.data.t.length && p.data.t[idx[k]] < next) next = p.data.t[idx[k]];
+        });
+        if (next === Infinity || next > end) {
+            break;
+        }
+        times.push(next);
+        pens.forEach((p, k) => {
+            if (idx[k] < p.data.t.length && p.data.t[idx[k]] === next) {
+                values[k].push(p.data.v[idx[k]]);
+                qualities[k].push(p.data.q ? p.data.q[idx[k]] : 0);
+                idx[k]++;
+                // Several points at one timestamp: the last one wins in a wide table.
+                while (idx[k] < p.data.t.length && p.data.t[idx[k]] === next) {
+                    values[k][values[k].length - 1] = p.data.v[idx[k]];
+                    qualities[k][qualities[k].length - 1] = p.data.q ? p.data.q[idx[k]] : 0;
+                    idx[k]++;
+                }
+            } else {
+                values[k].push(undefined);
+                qualities[k].push(undefined);
+            }
+        });
+    }
+    const header = ['Timestamp'];
+    pens.forEach((p, k) => {
+        header.push(columnName(p));
+        if (quality[k]) header.push(`${p.name} quality`);
+    });
+    return { header, quality, times, values, qualities };
+}
+
+export function qualityText(q: number | undefined): string {
+    if (q === undefined) return '';
+    return q === BAD ? 'Bad' : q === UNCERTAIN ? 'Uncertain' : 'Good';
+}
+
+function csvCell(x: string): string {
+    return /[",\r\n;]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
+}
+
+function plain(v: number | string | null | undefined): string {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
+    return v;
+}
+
+/** CSV with a UTF-8 BOM (so Excel reads accents), ISO timestamps with the zone's offset. */
+export function toCsv(table: Table, tz: string): string {
+    const lines: string[] = [];
+    const header = table.header.slice();
+    header[0] = `Timestamp (${tz})`;
+    lines.push(header.map(csvCell).join(','));
+    for (let r = 0; r < table.times.length; r++) {
+        const row = [formatIso(table.times[r], tz)];
+        table.values.forEach((col, k) => {
+            row.push(csvCell(plain(col[r])));
+            if (table.quality[k]) row.push(qualityText(table.qualities[k][r]));
+        });
+        lines.push(row.join(','));
+    }
+    return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+// ----- xlsx -----
+
+/** Excel's serial date for t as wall-clock time in the zone. */
+export function excelDate(t: number, tz: string): number {
+    return (t + offsetAt(t, tz)) / 86_400_000 + 25569;
+}
+
+function xml(s: string): string {
+    return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
+        // Characters XML 1.0 does not allow.
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+}
+
+function colName(i: number): string {
+    let s = '';
+    let n = i + 1;
+    while (n > 0) {
+        const m = (n - 1) % 26;
+        s = String.fromCharCode(65 + m) + s;
+        n = Math.floor((n - 1) / 26);
+    }
+    return s;
+}
+
+function cell(ref: string, v: number | string | null | undefined, style?: number): string {
+    if (v === undefined || v === null || v === '') return '';
+    const s = style ? ` s="${style}"` : '';
+    if (typeof v === 'number') {
+        return Number.isFinite(v) ? `<c r="${ref}"${s}><v>${v}</v></c>` : '';
+    }
+    return `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${xml(v)}</t></is></c>`;
+}
+
+export const MAX_XLSX_ROWS = 1_048_575;
+
+const enc = new TextEncoder();
+
+function sheetXml(rows: Iterable<string>, widths: number[]): Uint8Array[] {
+    const chunks: Uint8Array[] = [];
+    let buf = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+        + 'state="frozen"/></sheetView></sheetViews><cols>'
+        + widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')
+        + '</cols><sheetData>';
+    for (const r of rows) {
+        buf += r;
+        if (buf.length > 1 << 20) {
+            chunks.push(enc.encode(buf));
+            buf = '';
+        }
+    }
+    buf += '</sheetData></worksheet>';
+    chunks.push(enc.encode(buf));
+    return chunks;
+}
+
+function* dataRows(table: Table, tz: string, from: number, to: number): Generator<string> {
+    const header = table.header.slice();
+    header[0] = `Timestamp (${tz})`;
+    yield `<row r="1">${header.map((h, i) => cell(`${colName(i)}1`, h, 2)).join('')}</row>`;
+    for (let r = from; r < to; r++) {
+        const rowNo = r - from + 2;
+        let s = `<row r="${rowNo}">` + cell(`A${rowNo}`, excelDate(table.times[r], tz), 1);
+        let c = 1;
+        table.values.forEach((col, k) => {
+            s += cell(`${colName(c++)}${rowNo}`, col[r]);
+            if (table.quality[k]) s += cell(`${colName(c++)}${rowNo}`, qualityText(table.qualities[k][r]));
+        });
+        yield s + '</row>';
+    }
+}
+
+function* infoRows(info: ExportInfo, pens: ExportPen[]): Generator<string> {
+    const rows: Array<Array<string | number>> = [
+        ['Chart', info.title || 'Unsaved chart'],
+        ['From', formatIso(info.start, info.timeZone)],
+        ['To', formatIso(info.end, info.timeZone)],
+        ['Time zone', info.timeZone],
+        ['Exported', formatIso(info.exportedAt, info.timeZone)],
+        ['Exported by', info.exportedBy || 'Anonymous'],
+        ['Data', 'Every stored point in the range (raw, not aggregated)'],
+        [],
+        ['Pen', 'Unit', 'Source', 'Points']
+    ];
+    pens.forEach((p) => {
+        let n = 0;
+        for (const t of p.data.t) if (t >= info.start && t <= info.end) n++;
+        rows.push([p.name, p.unit, p.source, n]);
+    });
+    let r = 0;
+    for (const row of rows) {
+        r++;
+        yield `<row r="${r}">${row.map((v, i) => cell(`${colName(i)}${r}`, v, r === 9 || i === 0 ? 2 : undefined))
+            .join('')}</row>`;
+    }
+}
+
+const CONTENT_TYPES = (sheets: number) => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    + '<Default Extension="xml" ContentType="application/xml"/>'
+    + '<Override PartName="/xl/workbook.xml" '
+    + 'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+    + '<Override PartName="/xl/styles.xml" '
+    + 'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+    + Array.from({ length: sheets }, (_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" `
+        + 'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')
+    + '</Types>';
+
+const ROOT_RELS = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+    + 'Target="xl/workbook.xml"/></Relationships>';
+
+const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm:ss.000"/></numFmts>'
+    + '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+    + '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+    + '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '</fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+    + '</styleSheet>';
+
+/** The xlsx parts: sheet "Chart" first, then "Data" (more sheets past Excel's row limit). */
+export function xlsxEntries(table: Table, pens: ExportPen[], info: ExportInfo): ZipEntry[] {
+    const tz = info.timeZone;
+    const widths = [24, ...table.header.slice(1).map((h) => Math.min(60, Math.max(12, h.length + 2)))];
+    const sheets: Array<{ name: string; data: Uint8Array[] }> = [
+        { name: 'Chart', data: sheetXml(infoRows(info, pens), [18, 40, 40, 12]) }
+    ];
+    const total = table.times.length;
+    for (let from = 0, n = 1; from < total || n === 1; from += MAX_XLSX_ROWS, n++) {
+        const to = Math.min(total, from + MAX_XLSX_ROWS);
+        sheets.push({ name: n === 1 ? 'Data' : `Data ${n}`, data: sheetXml(dataRows(table, tz, from, to), widths) });
+        if (to >= total) break;
+    }
+    const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        + 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+        + sheets.map((s, i) => `<sheet name="${xml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')
+        + '</sheets></workbook>';
+    const wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + sheets.map((_, i) => `<Relationship Id="rId${i + 1}" `
+            + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+            + `Target="worksheets/sheet${i + 1}.xml"/>`).join('')
+        + `<Relationship Id="rId${sheets.length + 1}" `
+        + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        + '</Relationships>';
+    return [
+        { name: '[Content_Types].xml', data: [enc.encode(CONTENT_TYPES(sheets.length))] },
+        { name: '_rels/.rels', data: [enc.encode(ROOT_RELS)] },
+        { name: 'xl/workbook.xml', data: [enc.encode(workbook)] },
+        { name: 'xl/_rels/workbook.xml.rels', data: [enc.encode(wbRels)] },
+        { name: 'xl/styles.xml', data: [enc.encode(STYLES)] },
+        ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.data }))
+    ];
+}
+
+/** An uncompressed xlsx file as chunks. The component deflates entries when it can. */
+export function toXlsx(table: Table, pens: ExportPen[], info: ExportInfo): Uint8Array[] {
+    return zip(xlsxEntries(table, pens, info));
+}
+
+/** "Line 1 flows 2026-11-25 1400.xlsx": the title (or "trend") and the range start. */
+export function fileName(title: string, start: number, tz: string, ext: 'csv' | 'xlsx'): string {
+    const base = (title || 'trend').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'trend';
+    const iso = formatIso(start, tz);
+    return `${base} ${iso.slice(0, 10)} ${iso.slice(11, 13)}${iso.slice(14, 16)}.${ext}`;
+}

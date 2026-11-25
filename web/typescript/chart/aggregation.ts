@@ -1,0 +1,59 @@
+/**
+ * How much data to ask for, sized to the chart width: raw as stored while a pen has few
+ * enough points to draw, else one slice per pixel with its minimum and maximum. Pure.
+ */
+
+export interface QueryPlan {
+    /** Most raw points per pen before the gateway aggregates instead. */
+    rawLimit: number;
+    /** Slices of an aggregated pen. */
+    buckets: number;
+}
+
+export const MIN_BUCKETS = 100;
+export const MAX_BUCKETS = 4000;
+export const MIN_RAW = 2000;
+export const MAX_RAW = 30_000;
+
+/** Width of the plot in CSS pixels and number of pens on screen. */
+export function planFor(plotWidth: number, pens: number): QueryPlan {
+    const w = Math.max(100, Math.round(Number.isFinite(plotWidth) ? plotWidth : 800));
+    const buckets = Math.max(MIN_BUCKETS, Math.min(MAX_BUCKETS, w));
+    // Raw points: about 8 per pixel for one pen, fewer per pen as pens add up, so the
+    // whole chart stays a few hundred thousand points at most.
+    const perPen = Math.round((w * 8) / Math.max(1, Math.sqrt(Math.max(1, pens))));
+    return { buckets, rawLimit: Math.max(MIN_RAW, Math.min(MAX_RAW, perPen)) };
+}
+
+export interface Loaded {
+    start: number;
+    end: number;
+    /** True when at least one pen came back aggregated. */
+    aggregated: boolean;
+    width: number;
+}
+
+/**
+ * Whether the visible range needs a new query: it leaves what is loaded, or it zoomed in
+ * on aggregated data far enough that slices get wider than about two pixels, or the chart
+ * got much wider. A small pan inside the loaded data does not query.
+ */
+export function needsQuery(loaded: Loaded | null, start: number, end: number, width: number): boolean {
+    if (!loaded) {
+        return true;
+    }
+    if (start < loaded.start - 1 || end > loaded.end + 1) {
+        return true;
+    }
+    if (loaded.aggregated) {
+        const loadedSpan = loaded.end - loaded.start;
+        const visibleSpan = end - start;
+        if (visibleSpan > 0 && loadedSpan / visibleSpan > 1.8) {
+            return true;
+        }
+        if (width > loaded.width * 1.5) {
+            return true;
+        }
+    }
+    return false;
+}

@@ -1,0 +1,136 @@
+import { needsQuery, planFor } from '../chart/aggregation';
+import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf } from '../chart/series';
+import { parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+
+describe('aggregation sizing', () => {
+    test('buckets follow the plot width within limits', () => {
+        expect(planFor(800, 1).buckets).toBe(800);
+        expect(planFor(20, 1).buckets).toBe(100);
+        expect(planFor(10_000, 1).buckets).toBe(4000);
+        expect(planFor(NaN, 1).buckets).toBe(800);
+    });
+
+    test('raw limit shrinks as pens add up but never below the floor', () => {
+        const one = planFor(1000, 1).rawLimit;
+        const many = planFor(1000, 16).rawLimit;
+        expect(one).toBe(8000);
+        expect(many).toBe(2000);
+        expect(planFor(100_000, 1).rawLimit).toBe(30_000);
+    });
+
+    test('query only when needed', () => {
+        const loaded = { start: 0, end: 1000, aggregated: false, width: 800 };
+        expect(needsQuery(null, 0, 10, 800)).toBe(true);
+        expect(needsQuery(loaded, 100, 900, 800)).toBe(false);
+        expect(needsQuery(loaded, -100, 900, 800)).toBe(true);
+        expect(needsQuery({ ...loaded, aggregated: true }, 100, 900, 800)).toBe(false);
+        expect(needsQuery({ ...loaded, aggregated: true }, 100, 400, 800)).toBe(true);
+        expect(needsQuery({ ...loaded, aggregated: true }, 0, 1000, 1600)).toBe(true);
+    });
+});
+
+describe('series', () => {
+    const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 2, null, 4], q: [0, 0, 2, 0] };
+
+    test('reads gateway series and errors', () => {
+        expect(readSeries({ error: 'forbidden', message: 'No' }).error).toEqual({ code: 'forbidden', message: 'No' });
+        expect(readSeries({ t: [1], v: [] }).error).toBeDefined();
+        expect(readSeries({ mode: 'agg', t: [1], v: [2], min: [1], max: [3] }).data?.min).toEqual([1]);
+    });
+
+    test('live appends only newer values and never touches older ones', () => {
+        const before = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 2, 3] };
+        const out = appendLive(before, { mode: 'raw', t: [10, 20, 25, 30], v: [99, 99, 4, 5], q: [0, 0, 0, 2] }, 0);
+        expect(out.t).toEqual([0, 10, 20, 25, 30]);
+        expect(out.v).toEqual([1, 2, 3, 4, 5]);
+        expect(out.q).toEqual([0, 0, 0, 0, 2]);
+        expect(before.t).toEqual([0, 10, 20]);
+    });
+
+    test('live drops what scrolled out but keeps one point before the window', () => {
+        const out = appendLive({ mode: 'raw', t: [0, 10, 20], v: [1, 2, 3] }, { mode: 'raw', t: [30], v: [4] }, 15);
+        expect(out.t).toEqual([10, 20, 30]);
+    });
+
+    test('live appends to an aggregated pen keep the band columns aligned', () => {
+        const out = appendLive({ mode: 'agg', t: [0], v: [1], min: [0], max: [2] }, { mode: 'raw', t: [5], v: [3] }, 0);
+        expect(out.min).toEqual([0, 3]);
+        expect(out.max).toEqual([2, 3]);
+    });
+
+    test('sample for the x-trace: hold for steps, interpolate for lines, null in gaps', () => {
+        expect(sampleAt(d, 5, false)).toMatchObject({ v: 1, interpolated: false });
+        expect(sampleAt(d, 5, true)).toMatchObject({ v: 1.5, interpolated: true });
+        expect(sampleAt(d, 25, true)).toMatchObject({ v: null, q: 2 });
+        expect(sampleAt(d, -1, true)).toBeNull();
+        expect(sampleAt(d, 99, true)).toMatchObject({ v: 4 });
+    });
+
+    test('bad periods and windows', () => {
+        expect(badPeriods(d, 100)).toEqual([[20, 30]]);
+        expect(badPeriods({ mode: 'raw', t: [0, 5], v: [1, null] }, 100)).toEqual([[5, 100]]);
+        expect(windowOf(d.t, 10, 20)).toEqual([1, 3]);
+        expect(windowOf(d.t, 11, 19)).toEqual([2, 2]);
+    });
+});
+
+describe('bound pens', () => {
+    test('times: epoch ms, epoch seconds, ISO, dates', () => {
+        expect(parseTime(1732521600000)).toBe(1732521600000);
+        expect(parseTime(1732521600)).toBe(1732521600000);
+        expect(parseTime('2026-11-25T10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
+        expect(parseTime(new Date(5e12))).toBe(5e12);
+        expect(parseTime('nonsense')).toBeNull();
+    });
+
+    test('qualities: codes, names, booleans', () => {
+        expect(parseQuality(192)).toBe(0);
+        expect(parseQuality(undefined)).toBe(0);
+        expect(parseQuality('Good_Unspecified')).toBe(0);
+        expect(parseQuality('Bad_Stale')).toBe(2);
+        expect(parseQuality('Uncertain')).toBe(1);
+        expect(parseQuality(false)).toBe(2);
+        expect(parseQuality(8)).toBe(2);
+    });
+
+    test('rows as objects with any common key, sorted, bad rows skipped', () => {
+        const { data, skipped } = parseRows([
+            { t_stamp: '2026-11-25T10:00:00Z', value: '7.25', quality: 192 },
+            { timestamp: Date.UTC(2026, 10, 25, 9), Value: 7 },
+            { foo: 1 }
+        ]);
+        expect(skipped).toBe(1);
+        expect(data.t).toEqual([Date.UTC(2026, 10, 25, 9), Date.UTC(2026, 10, 25, 10)]);
+        expect(data.v).toEqual([7, 7.25]);
+        expect(data.q).toBeUndefined();
+    });
+
+    test('pairs, bands and quality', () => {
+        expect(parseRows([[2000, 1], [1000, 2, 'Bad']]).data).toEqual({ mode: 'raw', t: [1000000, 2000000], v: [2, 1], q: [2, 0] });
+        const band = parseRows([{ t: 1e12, v: 5, min: 4, max: 6 }, { t: 2e12, v: 7 }]).data;
+        expect(band.mode).toBe('agg');
+        expect(band.min).toEqual([4, 7]);
+    });
+
+    test('datasets in both orientations', () => {
+        const rows = parseRows({ columns: ['t_stamp', 'ph'], rows: [[1e12, 7], [2e12, 8]] }).data;
+        expect(rows.v).toEqual([7, 8]);
+        const cols = parseRows({ $columns: [{ name: 'time' }, { name: 'value' }, { name: 'quality' }], data: [[1e12, 2e12], [1, 2], [192, 0]] }).data;
+        expect(cols.t).toEqual([1e12, 2e12]);
+        expect(cols.v).toEqual([1, 2]);
+    });
+
+    test('pen definitions with defaults, unique ids, discrete detection', () => {
+        const pens = parseBoundPens([
+            { id: 'lab', name: 'Lab pH', unit: 'pH', data: [] },
+            { id: 'lab', data: [{ t: 1e12, v: 'Running' }] },
+            { name: 'Mode', states: { 0: 'Off', 1: 'On' }, data: [] },
+            'nope'
+        ]);
+        expect(pens.map((p) => p.id)).toEqual(['lab', 'lab_2', 'Mode']);
+        expect(pens[0]).toMatchObject({ name: 'Lab pH', unit: 'pH', discrete: false, visible: true });
+        expect(pens[1].discrete).toBe(true);
+        expect(pens[2]).toMatchObject({ discrete: true, states: { 0: 'Off', 1: 'On' } });
+        expect(parseBoundPens(null)).toEqual([]);
+    });
+});

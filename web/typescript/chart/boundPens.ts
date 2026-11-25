@@ -1,0 +1,260 @@
+/**
+ * Bound pens: data an integrator binds into props.boundPens (a script binding, a named
+ * query, ...). The documented format (README) is read leniently here. Pure.
+ *
+ * data can be:
+ *  - a list of objects: [{ "t": 1732521600000, "v": 7.2, "q": 192, "min": 7.0, "max": 7.4 }, ...]
+ *    timestamp key: t, ts, time, timestamp, t_stamp, date (epoch ms, ISO text or a date);
+ *    value key: v, value, val, y; quality key (optional): q, quality (Ignition code, 192 good,
+ *    or "Good"/"Bad"/true/false); min and max (optional) draw a band.
+ *  - a list of [t, value] or [t, value, quality] pairs;
+ *  - a dataset as Perspective sends it ({ columns, rows } or { $columns, data }): the first
+ *    date or number column is the time, the first other column the value.
+ */
+import { BAD, GOOD, PenData, UNCERTAIN, Value } from './series';
+
+export interface BoundPenDef {
+    id: string;
+    name: string;
+    unit: string;
+    format: string;
+    color?: string;
+    discrete: boolean;
+    states: Record<string, string>;
+    visible: boolean;
+    data: PenData;
+    /** Rows that could not be read. */
+    skipped: number;
+}
+
+const T_KEYS = ['t', 'ts', 'time', 'timestamp', 't_stamp', 'tstamp', 'date', 'datetime'];
+const V_KEYS = ['v', 'value', 'val', 'y'];
+const Q_KEYS = ['q', 'quality'];
+
+export function parseTime(x: unknown): number | null {
+    if (typeof x === 'number' && Number.isFinite(x)) {
+        // Seconds since epoch are taken as such when clearly not milliseconds.
+        return x < 1e11 ? Math.round(x * 1000) : Math.round(x);
+    }
+    if (x instanceof Date) {
+        const n = x.getTime();
+        return Number.isFinite(n) ? n : null;
+    }
+    if (typeof x === 'string' && x.trim()) {
+        const s = x.trim();
+        if (/^\d+(\.\d+)?$/.test(s)) {
+            return parseTime(parseFloat(s));
+        }
+        const n = Date.parse(s);
+        return Number.isFinite(n) ? n : null;
+    }
+    if (typeof x === 'object' && x !== null) {
+        const o = x as Record<string, unknown>;
+        // A qualified value as Perspective may send it: { value, quality, timestamp }.
+        if ('value' in o) {
+            return parseTime(o.value);
+        }
+    }
+    return null;
+}
+
+export function parseValue(x: unknown): Value {
+    if (x === null || x === undefined) {
+        return null;
+    }
+    if (typeof x === 'number') {
+        return Number.isFinite(x) ? x : null;
+    }
+    if (typeof x === 'boolean') {
+        return x ? 1 : 0;
+    }
+    if (typeof x === 'string') {
+        const s = x.trim();
+        if (s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
+            return parseFloat(s);
+        }
+        return x;
+    }
+    if (typeof x === 'object' && 'value' in (x as Record<string, unknown>)) {
+        return parseValue((x as Record<string, unknown>).value);
+    }
+    return String(x);
+}
+
+export function parseQuality(x: unknown): number {
+    if (x === undefined || x === null || x === '') {
+        return GOOD;
+    }
+    if (typeof x === 'boolean') {
+        return x ? GOOD : BAD;
+    }
+    if (typeof x === 'number') {
+        // Ignition 8 quality codes: level in the top bits (0 good, 1 uncertain, 2 bad,
+        // 3 error); legacy 192 is good, other small codes are bad.
+        if (x === 192 || x === 0) {
+            return GOOD;
+        }
+        if (x > 255) {
+            const level = (x >>> 30) & 3;
+            return level === 0 ? GOOD : level === 1 ? UNCERTAIN : BAD;
+        }
+        return x >= 64 && x < 192 ? UNCERTAIN : BAD;
+    }
+    const s = String(x).toLowerCase();
+    if (s.startsWith('good')) {
+        return GOOD;
+    }
+    if (s.startsWith('uncertain')) {
+        return UNCERTAIN;
+    }
+    return BAD;
+}
+
+function pick(o: Record<string, unknown>, keys: string[]): unknown {
+    for (const k of keys) {
+        if (k in o) {
+            return o[k];
+        }
+    }
+    const lower = new Map(Object.keys(o).map((k) => [k.toLowerCase(), k]));
+    for (const k of keys) {
+        const real = lower.get(k);
+        if (real !== undefined) {
+            return o[real];
+        }
+    }
+    return undefined;
+}
+
+interface Row {
+    t: unknown;
+    v: unknown;
+    q?: unknown;
+    min?: unknown;
+    max?: unknown;
+}
+
+/** Rows of a dataset in the shapes Perspective uses for dataset props. */
+function datasetRows(o: Record<string, unknown>): Row[] | null {
+    const cols = (o.columns ?? o.$columns) as unknown;
+    const rows = (o.rows ?? o.data) as unknown;
+    if (!Array.isArray(cols) || !Array.isArray(rows)) {
+        return null;
+    }
+    const names = cols.map((c) => String(typeof c === 'object' && c !== null ? (c as Record<string, unknown>).name : c)
+        .toLowerCase());
+    const find = (keys: string[]) => names.findIndex((n) => keys.includes(n));
+    let ti = find(T_KEYS);
+    let vi = find(V_KEYS);
+    if (ti < 0) ti = 0;
+    if (vi < 0) vi = ti === 0 ? 1 : 0;
+    const qi = find(Q_KEYS);
+    const mini = names.indexOf('min');
+    const maxi = names.indexOf('max');
+    // Row-major [[...], ...], or column-major [[col0...], [col1...]] when that is the only fit.
+    const first = rows[0];
+    const rowMajor = !(rows.length === names.length && Array.isArray(first) && first.length !== names.length);
+    const get = (r: number, c: number): unknown => {
+        if (c < 0) return undefined;
+        return rowMajor ? (rows[r] as unknown[])[c] : (rows[c] as unknown[])[r];
+    };
+    const count = rowMajor ? rows.length : (Array.isArray(rows[0]) ? (rows[0] as unknown[]).length : 0);
+    const out: Row[] = [];
+    for (let r = 0; r < count; r++) {
+        out.push({ t: get(r, ti), v: get(r, vi), q: get(r, qi), min: get(r, mini), max: get(r, maxi) });
+    }
+    return out;
+}
+
+function toRows(data: unknown): Row[] {
+    if (Array.isArray(data)) {
+        return data.map((r) => {
+            if (Array.isArray(r)) {
+                return { t: r[0], v: r[1], q: r[2] };
+            }
+            if (typeof r === 'object' && r !== null) {
+                const o = r as Record<string, unknown>;
+                return { t: pick(o, T_KEYS), v: pick(o, V_KEYS), q: pick(o, Q_KEYS), min: o.min, max: o.max };
+            }
+            return { t: undefined, v: undefined };
+        });
+    }
+    if (typeof data === 'object' && data !== null) {
+        return datasetRows(data as Record<string, unknown>) ?? [];
+    }
+    return [];
+}
+
+/** Rows to pen data, sorted by time; rows without a readable time are skipped. */
+export function parseRows(data: unknown): { data: PenData; skipped: number } {
+    const rows = toRows(data);
+    const parsed: Array<{ t: number; v: Value; q: number; min: number | null; max: number | null }> = [];
+    let skipped = 0;
+    let band = false;
+    for (const r of rows) {
+        const t = parseTime(r.t);
+        if (t === null) {
+            skipped++;
+            continue;
+        }
+        const min = typeof r.min === 'number' ? r.min : null;
+        const max = typeof r.max === 'number' ? r.max : null;
+        band = band || min !== null || max !== null;
+        parsed.push({ t, v: parseValue(r.v), q: parseQuality(r.q), min, max });
+    }
+    parsed.sort((a, b) => a.t - b.t);
+    const d: PenData = { mode: band ? 'agg' : 'raw', t: parsed.map((p) => p.t), v: parsed.map((p) => p.v) };
+    if (band) {
+        d.min = parsed.map((p) => p.min ?? (typeof p.v === 'number' ? p.v : null));
+        d.max = parsed.map((p) => p.max ?? (typeof p.v === 'number' ? p.v : null));
+    }
+    if (parsed.some((p) => p.q !== GOOD)) {
+        d.q = parsed.map((p) => p.q);
+    }
+    return { data: d, skipped };
+}
+
+function s(x: unknown): string {
+    return typeof x === 'string' ? x : x === undefined || x === null ? '' : String(x);
+}
+
+/** props.boundPens to pen definitions; entries without an id get one from their position. */
+export function parseBoundPens(raw: unknown): BoundPenDef[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const out: BoundPenDef[] = [];
+    const ids = new Set<string>();
+    raw.forEach((item, i) => {
+        if (typeof item !== 'object' || item === null) {
+            return;
+        }
+        const o = item as Record<string, unknown>;
+        let id = s(o.id).trim() || s(o.name).trim() || `bound${i + 1}`;
+        while (ids.has(id)) {
+            id = `${id}_${i + 1}`;
+        }
+        ids.add(id);
+        const states: Record<string, string> = {};
+        if (typeof o.states === 'object' && o.states !== null) {
+            for (const [k, v] of Object.entries(o.states as Record<string, unknown>)) {
+                states[k] = s(v);
+            }
+        }
+        const { data, skipped } = parseRows(o.data);
+        const textValues = data.v.some((v) => typeof v === 'string');
+        out.push({
+            id,
+            name: s(o.name) || id,
+            unit: s(o.unit),
+            format: s(o.format),
+            color: typeof o.color === 'string' && o.color ? o.color : undefined,
+            discrete: o.discrete === true || Object.keys(states).length > 0 || textValues,
+            states,
+            visible: o.visible !== false,
+            data,
+            skipped
+        });
+    });
+    return out;
+}

@@ -1,0 +1,164 @@
+/**
+ * The chart state in the URL, after "#pcu=", so an unsaved chart can be shared as a
+ * link. Format: "<version>.<base64url of JSON>". A live chart stores its span, not its
+ * edges, so the link opens on the present. Pure.
+ */
+import { ChartState, defaultState, normalizeState, STATE_VERSION } from './state';
+
+export const HASH_KEY = 'pcu';
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+export function base64urlEncode(bytes: Uint8Array): string {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 3) {
+        const a = bytes[i];
+        const b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+        const c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+        const n = (a << 16) | (b << 8) | c;
+        out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+        if (i + 1 < bytes.length) {
+            out += B64[(n >> 6) & 63];
+        }
+        if (i + 2 < bytes.length) {
+            out += B64[n & 63];
+        }
+    }
+    return out;
+}
+
+export function base64urlDecode(text: string): Uint8Array {
+    const clean = text.replace(/=+$/, '');
+    const out: number[] = [];
+    let bits = 0;
+    let acc = 0;
+    for (const ch of clean) {
+        const v = B64.indexOf(ch === '+' ? '-' : ch === '/' ? '_' : ch);
+        if (v < 0) {
+            throw new Error('not base64url');
+        }
+        acc = (acc << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push((acc >> bits) & 255);
+        }
+    }
+    return new Uint8Array(out);
+}
+
+function utf8(text: string): Uint8Array {
+    return new TextEncoder().encode(text);
+}
+
+function fromUtf8(bytes: Uint8Array): string {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+/** The state with defaults left out, so links stay short. */
+export function compact(state: ChartState): Record<string, unknown> {
+    const d = defaultState(0);
+    const out: Record<string, unknown> = {
+        pens: state.pens.map((p) => {
+            const o: Record<string, unknown> = { id: p.id, kind: p.kind, color: p.color };
+            if (p.path !== undefined) o.path = p.path;
+            if (p.ref !== undefined) o.ref = p.ref;
+            if (p.expr !== undefined) o.expr = p.expr;
+            if (p.name !== undefined) o.name = p.name;
+            if (p.unit !== undefined) o.unit = p.unit;
+            if (p.format !== undefined) o.format = p.format;
+            if (!p.visible) o.visible = false;
+            if (p.axis !== 'auto') o.axis = p.axis;
+            if (p.line !== 'linear') o.line = p.line;
+            if (p.discrete !== undefined) o.discrete = p.discrete;
+            return o;
+        })
+    };
+    if (state.live) {
+        out.live = true;
+        out.span = state.end - state.start;
+    } else {
+        out.start = state.start;
+        out.end = state.end;
+    }
+    for (const k of ['spanLock', 'stacked', 'compare', 'markers', 'band', 'alarms'] as const) {
+        if (state[k] !== d[k]) {
+            out[k] = state[k];
+        }
+    }
+    if (Object.keys(state.axes).length) out.axes = state.axes;
+    if (state.traces.length) out.traces = state.traces;
+    if (state.notes.length) out.notes = state.notes;
+    return out;
+}
+
+export function encodeState(state: ChartState): string {
+    return `${STATE_VERSION}.${base64urlEncode(utf8(JSON.stringify(compact(state))))}`;
+}
+
+export type DecodeResult = { ok: true; state: ChartState } | { ok: false; reason: 'invalid' | 'newer' };
+
+/**
+ * Upgrades of older link formats, by version. A version is never reused: a link made
+ * today keeps opening after an upgrade.
+ */
+const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
+    1: (raw) => raw
+};
+
+export function decodeState(text: string, now: number): DecodeResult {
+    const m = /^(\d+)\.([A-Za-z0-9_-]*)$/.exec(text.trim());
+    if (!m) {
+        return { ok: false, reason: 'invalid' };
+    }
+    const version = parseInt(m[1], 10);
+    if (version > STATE_VERSION) {
+        return { ok: false, reason: 'newer' };
+    }
+    const migrate = MIGRATIONS[version];
+    if (!migrate) {
+        return { ok: false, reason: 'invalid' };
+    }
+    let raw: unknown;
+    try {
+        raw = JSON.parse(fromUtf8(base64urlDecode(m[2])));
+    } catch {
+        return { ok: false, reason: 'invalid' };
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return { ok: false, reason: 'invalid' };
+    }
+    const r = migrate(raw as Record<string, unknown>);
+    if (r.live === true && typeof r.span === 'number' && r.span > 0) {
+        r.end = now;
+        r.start = now - r.span;
+    }
+    return { ok: true, state: normalizeState(r, now) };
+}
+
+/** Reads "#a=1&pcu=..." into a map. */
+export function parseHash(hash: string): Map<string, string> {
+    const out = new Map<string, string>();
+    const h = hash.startsWith('#') ? hash.slice(1) : hash;
+    for (const part of h.split('&')) {
+        if (!part) continue;
+        const i = part.indexOf('=');
+        const k = decodeURIComponent(i < 0 ? part : part.slice(0, i));
+        const v = i < 0 ? '' : decodeURIComponent(part.slice(i + 1));
+        out.set(k, v);
+    }
+    return out;
+}
+
+/** The hash with this chart's entry set (or removed when state is null), others kept. */
+export function withStateInHash(hash: string, encoded: string | null): string {
+    const map = parseHash(hash);
+    if (encoded === null) {
+        map.delete(HASH_KEY);
+    } else {
+        map.set(HASH_KEY, encoded);
+    }
+    const parts: string[] = [];
+    map.forEach((v, k) => parts.push(`${encodeURIComponent(k)}=${k === HASH_KEY ? v : encodeURIComponent(v)}`));
+    return parts.length ? `#${parts.join('&')}` : '';
+}

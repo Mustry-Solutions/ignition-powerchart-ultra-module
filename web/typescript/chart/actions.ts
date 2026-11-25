@@ -1,0 +1,63 @@
+/**
+ * Which chart actions the toolbar offers. The gateway checks every action again; this
+ * only keeps the menu honest. Pure.
+ */
+
+export interface UserInfo {
+    authenticated: boolean;
+    canSave: boolean;
+    canShare: boolean;
+    isAdmin: boolean;
+}
+
+export interface OpenChart {
+    id: string;
+    canEdit: boolean;
+    canShare: boolean;
+}
+
+export interface Actions {
+    save: boolean;
+    saveCopy: boolean;
+    rename: boolean;
+    share: boolean;
+    revert: boolean;
+    remove: boolean;
+    /** Why Save is not offered, shown as a hint. */
+    saveHint: string;
+}
+
+export function chartActions(user: UserInfo, chart: OpenChart | null, changed: boolean, readOnly: boolean): Actions {
+    if (readOnly) {
+        return { save: false, saveCopy: false, rename: false, share: false, revert: false, remove: false, saveHint: '' };
+    }
+    const saveHint = !user.authenticated ? 'Sign in to save charts.'
+        : !user.canSave ? 'You may not save charts here.' : '';
+    if (!chart) {
+        return { save: user.canSave, saveCopy: false, rename: false, share: false, revert: false, remove: false,
+            saveHint };
+    }
+    return {
+        save: chart.canEdit && changed,
+        saveCopy: user.canSave,
+        rename: chart.canEdit,
+        share: chart.canEdit && chart.canShare,
+        revert: changed,
+        remove: chart.canEdit,
+        saveHint: chart.canEdit ? '' : saveHint || 'Only the owner can change this chart. Save a copy to keep your changes.'
+    };
+}
+
+/** Message for a chart that could not be opened. Never contains the chart's title. */
+export function openFailure(status: string): string {
+    switch (status) {
+        case 'noAccess':
+            return 'You do not have access to this chart. Ask its owner to share it with you.';
+        case 'removed':
+            return 'This chart was deleted.';
+        case 'notFound':
+            return 'There is no chart at this link.';
+        default:
+            return 'This chart could not be opened.';
+    }
+}

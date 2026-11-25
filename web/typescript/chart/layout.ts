@@ -1,0 +1,103 @@
+/**
+ * Pixel geometry of the chart: one rectangle per analog plot and per discrete lane, and
+ * where each y axis sits. ECharts draws into these rectangles and the overlays (x-trace,
+ * axis drag, box zoom) use the same numbers, so pointer positions map to times and values
+ * without asking the chart. Pure.
+ */
+import { Axis, AxisLayout } from './axes';
+
+export interface Rect {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+}
+
+export interface AxisBox {
+    axis: Axis;
+    /** The strip the axis labels occupy, for dragging it. */
+    rect: Rect;
+}
+
+export interface Geometry {
+    width: number;
+    height: number;
+    /** Left and right edges of every plot and lane. */
+    plotLeft: number;
+    plotWidth: number;
+    plots: Rect[];
+    lanes: Rect[];
+    axes: AxisBox[];
+    /** The strip below the last plot or lane with the time labels. */
+    timeAxis: Rect;
+}
+
+export const AXIS_WIDTH = 58;
+export const LANE_HEIGHT = 24;
+export const LANE_GAP = 4;
+export const PLOT_GAP = 14;
+export const TOP = 26;
+export const BOTTOM = 40;
+export const SIDE_PAD = 10;
+
+export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0): Geometry {
+    const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
+    const rightCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'right').map((a) => a.slot + 1));
+    const left = SIDE_PAD + Math.max(leftCount * AXIS_WIDTH, laneLabelWidth, layout.axes.length ? 0 : 8);
+    const right = SIDE_PAD + rightCount * AXIS_WIDTH;
+    const plotWidth = Math.max(40, width - left - right);
+    const lanesHeight = layout.lanes.length * (LANE_HEIGHT + LANE_GAP);
+    const analog = layout.axes.length > 0 ? layout.plots : 0;
+    const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
+        - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
+    const plotHeight = analog ? Math.max(40, Math.floor(avail / analog)) : 0;
+    const plots: Rect[] = [];
+    let y = TOP;
+    for (let i = 0; i < analog; i++) {
+        plots.push({ left, top: y, width: plotWidth, height: plotHeight });
+        y += plotHeight + PLOT_GAP;
+    }
+    if (analog) {
+        y -= PLOT_GAP;
+        y += layout.lanes.length ? PLOT_GAP / 2 : 0;
+    }
+    const lanes: Rect[] = [];
+    for (let i = 0; i < layout.lanes.length; i++) {
+        lanes.push({ left, top: y + LANE_GAP / 2, width: plotWidth, height: LANE_HEIGHT });
+        y += LANE_HEIGHT + LANE_GAP;
+    }
+    const axes: AxisBox[] = layout.axes.map((axis) => {
+        const plot = plots[axis.plot] ?? plots[0];
+        const x = axis.side === 'left'
+            ? left - (axis.slot + 1) * AXIS_WIDTH
+            : left + plotWidth + axis.slot * AXIS_WIDTH;
+        return { axis, rect: { left: x, top: plot.top, width: AXIS_WIDTH, height: plot.height } };
+    });
+    return {
+        width,
+        height,
+        plotLeft: left,
+        plotWidth,
+        plots,
+        lanes,
+        axes,
+        timeAxis: { left, top: y, width: plotWidth, height: Math.max(0, height - y) }
+    };
+}
+
+export function timeAt(g: Geometry, x: number, start: number, end: number): number {
+    return start + ((x - g.plotLeft) / g.plotWidth) * (end - start);
+}
+
+export function xOf(g: Geometry, t: number, start: number, end: number): number {
+    return g.plotLeft + ((t - start) / (end - start)) * g.plotWidth;
+}
+
+export function yOf(rect: Rect, v: number, min: number, max: number): number {
+    return rect.top + rect.height - ((v - min) / (max - min)) * rect.height;
+}
+
+/** Index of the plot or lane under y, for knowing where a pointer is. */
+export function hit(rects: Rect[], x: number, y: number): number {
+    return rects.findIndex((r) => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height);
+}

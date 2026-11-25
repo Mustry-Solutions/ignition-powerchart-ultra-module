@@ -1,0 +1,71 @@
+import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { PenData } from '../chart/series';
+
+const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
+const b: PenData = { mode: 'raw', t: [500, 2500], v: [1, 2] };
+const pens: Record<string, PenData> = { p1: a, p2: b, Flow: a };
+const resolve = (n: string) => {
+    const d = pens[n];
+    if (!d) throw new CalcError(`No pen ${n}`);
+    return d;
+};
+
+describe('calculated pens', () => {
+    test('parse precedence and references', () => {
+        expect(references(parse('{p1} + 2 * {p2} ^ 2'))).toEqual(['p1', 'p2']);
+        expect(calculate('{p1} + 2 * 3 ^ 2', resolve).v).toEqual([18, 28, 48, 78]);
+        expect(calculate('-{p1} - -1', resolve).v).toEqual([1, -9, -29, -59]);
+        expect(calculate('({p1} + 10) / 2', resolve).v).toEqual([5, 10, 20, 35]);
+    });
+
+    test('derivative per second and per hour, delta', () => {
+        expect(calculate('derivative({p1})', resolve)).toMatchObject({ t: [1000, 2000, 3000], v: [10, 20, 30] });
+        expect(calculate('derivative({p1}, 3600)', resolve).v).toEqual([36000, 72000, 108000]);
+        expect(calculate('delta({p1})', resolve).v).toEqual([10, 20, 30]);
+    });
+
+    test('offset, scale, abs, min, max, avg', () => {
+        expect(calculate('offset({p1}, -5)', resolve).v).toEqual([-5, 5, 25, 55]);
+        expect(calculate('scale({p1}, 0.1)', resolve).v.map((x) => Math.round((x as number) * 10) / 10)).toEqual([0, 1, 3, 6]);
+        expect(calculate('abs({p1} - 20)', resolve).v).toEqual([20, 10, 10, 40]);
+    });
+
+    test('sum aligns on every timestamp of both pens, each holding its value', () => {
+        const s = calculate('sum({p1}, {p2})', resolve);
+        expect(s.t).toEqual([500, 1000, 2000, 2500, 3000]);
+        expect(s.v).toEqual([1, 11, 31, 32, 62]);
+        expect(calculate('max({p1}, {p2})', resolve).v).toEqual([1, 10, 30, 30, 60]);
+        expect(calculate('avg({p1}, {p2})', resolve).v).toEqual([0.5, 5.5, 15.5, 16, 31]);
+    });
+
+    test('references by pen name', () => {
+        expect(calculate('{Flow} * 2', resolve).v).toEqual([0, 20, 60, 120]);
+    });
+
+    test('gaps and division by zero become bad points, not numbers', () => {
+        const gap: PenData = { mode: 'raw', t: [0, 1000], v: [1, null] };
+        const r = calculate('{g} / {p1}', (n) => (n === 'g' ? gap : a));
+        expect(r.v[0]).toBeNull();
+        expect(r.q).toBeDefined();
+        expect(calculate('{p1} / 0', resolve).v.every((x) => x === null)).toBe(true);
+    });
+
+    test('errors say what is wrong', () => {
+        expect(() => parse('')).toThrow(CalcError);
+        expect(() => parse('{p1} +')).toThrow(/ends too early/);
+        expect(() => parse('foo({p1})')).toThrow(/Unknown function/);
+        expect(() => parse('delta({p1}, 2)')).toThrow(/takes 1/);
+        expect(() => parse('{p1')).toThrow(/closing/);
+        expect(() => calculate('1 + 2', resolve)).toThrow(/at least one pen/);
+        expect(() => calculate('{nope}', resolve)).toThrow(/No pen/);
+        expect(() => calculate('scale({p1}, {p2})', resolve)).toThrow(/must be a number/);
+        expect(() => parse('{p1} $ 2')).toThrow(/Unexpected/);
+    });
+
+    test('evaluation order puts inputs first and finds cycles', () => {
+        const refs: Record<string, string[]> = { c1: ['c2'], c2: ['p1'], c3: ['c4'], c4: ['c3'] };
+        const r = evaluationOrder(['c1', 'c2', 'c3', 'c4'], (id) => refs[id] ?? []);
+        expect(r.order).toEqual(['c2', 'c1']);
+        expect(r.cyclic.sort()).toEqual(['c3', 'c4']);
+    });
+});

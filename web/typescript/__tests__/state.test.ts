@@ -1,0 +1,56 @@
+import { canonical, defaultState, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
+
+const NOW = Date.UTC(2026, 10, 25, 12);
+
+describe('chart state', () => {
+    test('normalize fills defaults and drops junk', () => {
+        const s = normalizeState({ pens: [{ kind: 'tag', path: '[default]A' }, { kind: 'tag' }, 'x', null], evil: 1 }, NOW);
+        expect(s.pens).toHaveLength(1);
+        expect(s.pens[0]).toMatchObject({ id: 'p1', kind: 'tag', path: '[default]A', visible: true, axis: 'auto' });
+        expect((s as unknown as Record<string, unknown>).evil).toBeUndefined();
+        expect(s.end - s.start).toBe(8 * 3600_000);
+    });
+
+    test('normalize never throws on garbage', () => {
+        for (const raw of [null, 1, 'x', [], { pens: 'x' }, { start: 'a', end: {} }, { axes: { a: { min: 2, max: 1 } } }]) {
+            expect(() => normalizeState(raw, NOW)).not.toThrow();
+        }
+        expect(normalizeState({ axes: { a: { min: 2, max: 1 } } }, NOW).axes).toEqual({});
+    });
+
+    test('duplicate and unsafe pen ids are replaced', () => {
+        const s = normalizeState({ pens: [{ id: 'a', path: '[x]1' }, { id: 'a', path: '[x]2' }, { id: 'b c', path: '[x]3' }] }, NOW);
+        expect(new Set(s.pens.map((p) => p.id)).size).toBe(3);
+        expect(s.pens[0].id).toBe('a');
+    });
+
+    test('bad colours fall back to the palette', () => {
+        const s = normalizeState({ pens: [{ path: '[x]1', color: 'url(javascript:alert(1))' }] }, NOW);
+        expect(PALETTE).toContain(s.pens[0].color);
+    });
+
+    test('changed mark ignores the clock of a live chart', () => {
+        const a = { ...defaultState(NOW), live: true };
+        const b = { ...a, start: a.start + 5000, end: a.end + 5000 };
+        expect(sameChart(a, b)).toBe(true);
+        expect(sameChart(a, { ...b, start: b.start - 60_000 })).toBe(false);
+        const fixed = { ...a, live: false };
+        expect(sameChart(fixed, { ...fixed, end: fixed.end + 1 })).toBe(false);
+    });
+
+    test('changed mark does not depend on key order', () => {
+        const a = normalizeState({ pens: [{ id: 'p1', path: '[x]1', name: 'A' }] }, NOW);
+        const pen = { name: 'A', ...a.pens[0] };
+        expect(canonical({ ...a, pens: [pen] })).toBe(canonical(a));
+    });
+
+    test('colours follow the palette order, then dash', () => {
+        const pens = PALETTE.map((c, i) => ({ ...normalizeState({ pens: [{ path: `[x]${i}` }] }, NOW).pens[0], color: c, id: `p${i}` }));
+        expect(nextColor([])).toBe(PALETTE[0]);
+        expect(nextColor(pens.slice(0, 2))).toBe(PALETTE[2]);
+        const ninth = { ...pens[0], id: 'p9' };
+        expect(penDash([...pens, ninth], ninth)).toBe('dashed');
+        expect(penDash([...pens, ninth], pens[0])).toBe('solid');
+        expect(newPenId(pens)).toBe('p9');
+    });
+});
