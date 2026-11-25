@@ -461,6 +461,11 @@ public final class HistoryService {
     }
 
     /** Wide rows: timestamp, avg, min, max. */
+    /** A share as a fraction: some historians give a percentage. NaN stays NaN. */
+    static double fraction(double x) {
+        return x > 1.0001 && x <= 100.0001 ? x / 100 : x;
+    }
+
     private static final class WideWriter extends Writer {
         private final Series out;
 
@@ -473,6 +478,8 @@ public final class HistoryService {
             // A slice with nothing stored is left out (the line runs from the slice before
             // to the one after, as raw data draws). The count decides, not the values: the
             // Core historian returns arbitrary numbers marked good for an empty slice.
+            // (The Core historian counts bad samples too; its share of bad samples is no help
+            // here, as it reports one for empty slices as well.)
             if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
                 return;
             }
@@ -487,7 +494,7 @@ public final class HistoryService {
             // The share of good samples (a fraction; some historians give a percentage):
             // none good is a gap, some bad makes the slice uncertain.
             if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
-                double good = pg.doubleValue() > 1.0001 ? pg.doubleValue() / 100 : pg.doubleValue();
+                double good = fraction(pg.doubleValue());
                 if (good <= 0.0005) {
                     avg = null;
                 } else if (good < 0.9995 && q == Series.GOOD) {

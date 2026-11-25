@@ -75,13 +75,13 @@ public final class Configurations {
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
-        java.util.Set<String> enabled = new java.util.HashSet<>();
+        // Every configuration that exists, enabled or not: one disabled for maintenance
+        // keeps its chart table; a renamed or deleted one hands it on.
+        java.util.Set<String> existing = new java.util.HashSet<>();
         for (DecodedResource<ChartConfiguration> r : resources) {
-            if (r.enabled()) {
-                enabled.add(r.name().toLowerCase(Locale.ROOT));
-            }
+            existing.add(r.name().toLowerCase(Locale.ROOT));
         }
-        this.enabledNames = enabled;
+        this.enabledNames = existing;
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
                 continue;
@@ -130,6 +130,7 @@ public final class Configurations {
         return (c.databaseConnection() + "|" + c.tablePrefix()).toLowerCase(Locale.ROOT);
     }
 
+    /** Names of every configuration resource (enabled or not), for chart table ownership. */
     private volatile java.util.Set<String> enabledNames = java.util.Set.of();
 
     private Active build(String name, ChartConfiguration c) {
