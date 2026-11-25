@@ -1,7 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,7 +44,8 @@ public final class LiveFeed {
     private final ScheduledExecutorService scheduler;
     private final Consumer<JsonObject> send;
     private final Predicate<TagRef> guard;
-    private final Map<String, Subscription> subs = new HashMap<>();
+    private final java.util.function.IntSupplier maxPens;
+    private final Map<String, Subscription> subs = new LinkedHashMap<>();
     private final Map<String, Series> pending = new LinkedHashMap<>();
     private final List<String> refused = new ArrayList<>();
     private ScheduledFuture<?> flusher;
@@ -56,11 +56,12 @@ public final class LiveFeed {
     private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
 
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
-            Predicate<TagRef> guard) {
+            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens) {
         this.tags = tags;
         this.scheduler = scheduler;
         this.send = send;
         this.guard = guard;
+        this.maxPens = maxPens;
     }
 
     /**
@@ -144,11 +145,19 @@ public final class LiveFeed {
             if (stopped) {
                 return;
             }
-            // The configuration may have changed since the subscription: ask again.
+            // The configuration may have changed since the subscription: ask again, also
+            // for its pen limit (the pens beyond it, in the order they came, stop).
+            int limit;
+            try {
+                limit = maxPens.getAsInt();
+            } catch (RuntimeException e) {
+                limit = 0;
+            }
+            int seen = 0;
             for (Subscription s : new ArrayList<>(subs.values())) {
                 boolean allowed;
                 try {
-                    allowed = guard.test(s.tag());
+                    allowed = ++seen <= limit && guard.test(s.tag());
                 } catch (RuntimeException e) {
                     allowed = false;
                 }

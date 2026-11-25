@@ -102,7 +102,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     protected void onStartup() {
         TagManager tags = session().getTagManager();
         infos = new TagInfoReader(tags);
-        live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg), this::liveAllowed);
+        live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg), this::liveAllowed,
+            this::liveMaxPens);
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             configName = nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null));
@@ -161,6 +162,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     private volatile Configurations.Active lastActive;
+
+    /** The configuration's pen limit now, for live subscriptions made under an older one. */
+    private int liveMaxPens() {
+        return services.configurations().find(configName).map(a -> a.config().maxPens()).orElse(0);
+    }
 
     private Session session() {
         return component.getSession();
@@ -412,7 +418,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         TagRef tag = rules.allowedTag(path)
             .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
         if (!rules.historians().isEmpty()) {
-            TagInfo i = infos.read(tag);
+            // Read from the tag now, not the cache: the history read that follows resolves
+            // the tag's historian afresh, so the check must see what it will use.
+            TagInfo i = infos.readFresh(tag);
             if (i == null || !rules.allowsHistorian(i.historyProvider())) {
                 throw new SecurityException("This tag's historian is not allowed here: " + path);
             }
@@ -606,6 +614,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         try {
             cfg = configuration().config();
             checkRange(cfg, x.start, x.end);
+            if (x.tags.size() > cfg.maxPens()) {
+                throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+            }
             checkedTag(cfg, x.tags.get(pen).full());
         } catch (Exception e) {
             exports.remove(token);
