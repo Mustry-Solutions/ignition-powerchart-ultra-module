@@ -214,7 +214,9 @@ side panel. Quality is an Ignition quality code, read as Ignition reads it: a
 full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as
 `qualityCode.getCode()` gives them) or a subcode (0 to 255 good, 256 to 511
 uncertain, 512 and up bad), a name (`Good...`, `Uncertain...`, anything else
-bad), or `true`/`false`. Bad rows are gaps with a red band.
+bad), or `true`/`false`. Bad rows are gaps with a red band. Ignition 7 data
+integrity numbers (where only 192 was good) read differently: map them to
+`true`/`false` or a name in the query.
 
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the

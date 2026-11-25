@@ -480,7 +480,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
         }
         long start = lng(req, "start", 0);
-        long end = lng(req, "end", 0);
+        // Never past the gateway's own now: a browser clock that runs ahead would otherwise
+        // read empty slices beyond the last stored value.
+        long end = Math.min(lng(req, "end", 0), Math.max(start + 1, System.currentTimeMillis()));
         checkRange(cfg, start, end);
         int rawLimit = Math.max(100, Math.min(MAX_RAW_LIMIT, integer(req, "rawLimit", 5000)));
         int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
