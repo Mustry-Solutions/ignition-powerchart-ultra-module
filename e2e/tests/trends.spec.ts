@@ -135,3 +135,19 @@ test.describe('trend basics', () => {
         await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
     });
 });
+
+test('a live chart appends values without querying history again', async ({ page }) => {
+    const history: number[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        if (String(f.payload).includes('"op":"history"')) history.push(Date.now());
+    }));
+    await openChart(page, '/restricted');
+    await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'true');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\)/);
+    // Once loaded, ticks and live values must not bring a new history read.
+    await page.waitForTimeout(2000);
+    const before = history.length;
+    await page.waitForTimeout(10_000);
+    expect(history.length - before).toBe(0);
+});

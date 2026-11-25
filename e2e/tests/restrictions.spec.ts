@@ -28,3 +28,33 @@ test('the pen limit and range limit come from the configuration', async ({ page 
     await expect(page.getByTestId('pcu-preset-7d')).toBeVisible();
     await expect(page.getByTestId('pcu-preset-30d')).toHaveCount(0);
 });
+
+test('a configuration written from the browser is ignored', async ({ page }) => {
+    await openChart(page, '/restricted');
+    // What a tampered client could send: a write of the component's configuration prop.
+    const wrote = await page.evaluate(() => {
+        const client = (window as any).__client;
+        const view = [...client.page.views.values()][0];
+        const kids = (x: any): any[] => (x?.childComponents ? [...x.childComponents] : []);
+        const find = (x: any): any => {
+            if (!x) return null;
+            if (String(x.def?.type ?? '').includes('powerchartultra')) return x;
+            for (const k of kids(x)) {
+                const f = find(k);
+                if (f) return f;
+            }
+            return null;
+        };
+        const chart = find(view.root);
+        if (!chart) return false;
+        chart.props.write('configuration', 'default');
+        return chart.props.read('configuration') === 'default';
+    });
+    expect(wrote).toBe(true);
+    await page.waitForTimeout(1500);
+    // The gateway still applies the restricted configuration: Tank is outside its root.
+    await page.getByTestId('pcu-search').fill('level');
+    await expect(page.getByText('No tags match')).toBeVisible();
+    await page.getByTestId('pcu-search').fill('');
+    await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line2"]')).toHaveCount(0);
+});
