@@ -1,0 +1,7 @@
+{
+  "title": "PowerChart Ultra",
+  "description": "Sample project for PowerChart Ultra: /trends and /trends/:chartId pages with the component, demo tags with history, and a bound-pen example from a database table.",
+  "enabled": true,
+  "inheritable": false,
+  "parent": ""
+}

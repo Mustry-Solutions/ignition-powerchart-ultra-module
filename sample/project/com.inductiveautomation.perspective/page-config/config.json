@@ -1,0 +1,25 @@
+{
+  "pages": {
+    "/": {
+      "title": "Trends",
+      "viewPath": "Trends"
+    },
+    "/trends": {
+      "title": "Trends",
+      "viewPath": "Trends"
+    },
+    "/trends/:chartId": {
+      "title": "Trend",
+      "viewPath": "Trends"
+    },
+    "/restricted": {
+      "title": "Restricted",
+      "viewPath": "Restricted"
+    },
+    "/overview": {
+      "title": "Overview",
+      "viewPath": "Overview"
+    }
+  },
+  "sharedDocks": {}
+}

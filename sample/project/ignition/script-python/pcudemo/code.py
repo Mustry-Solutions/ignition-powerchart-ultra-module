@@ -1,0 +1,229 @@
+"""
+Demo data for the PowerChart Ultra sample project. setup() runs from a gateway timer
+and is idempotent: it creates demo users and roles, demo tags with history on the
+Core historian, and backfills 30 days of history, then logs "PowerChart demo ready".
+
+labPens() and batchNotes() feed the bound-pen and annotation examples from the
+PostgreSQL tables in ops/db/init.sql (database connection "powerchart").
+"""
+import math
+import java.lang
+from com.inductiveautomation.ignition.common.model.values import QualityCode
+import random
+
+LOG = system.util.getLogger("PowerChartDemo")
+ROOT = "[default]PowerChartDemo"
+DONE = "[default]_PowerChartDemoSetup"
+VERSION = 3
+PASSWORD = "Trend-Demo-2026"
+USERS = [
+	("alice", "Alice", "Operator", ["Operator"]),
+	("bob", "Bob", "Engineer", ["Engineer"]),
+	("carol", "Carol", "Lead", ["Engineer", "Lead"]),
+]
+DAYS = 30
+
+
+def _wave(t, period_h, phase=0.0):
+	return math.sin(2 * math.pi * (t / 3600000.0 / period_h) + phase)
+
+
+def flow(t, line):
+	base = 120.0 if line == 1 else 85.0
+	return base + 18 * _wave(t, 24, line) + 6 * _wave(t, 3.1, 0.5 * line) + 2.5 * _wave(t, 0.41, line * 1.7)
+
+
+def pressure(t, line):
+	return 3.2 + 0.0055 * flow(t, line) + 0.15 * _wave(t, 1.3, line)
+
+
+def temperature(t):
+	return 62 + 4 * _wave(t, 24, 2.2) + 1.2 * _wave(t, 5.5)
+
+
+def level(t):
+	return 62 + 26 * _wave(t, 7.3, 0.8) + 3 * _wave(t, 0.9)
+
+
+def mode(t):
+	h = int(t / 3600000) % 24
+	if h in (6, 18):
+		return "Cleaning"
+	if h in (2, 3):
+		return "Manual"
+	return "Auto"
+
+
+def running(t):
+	return mode(t) != "Cleaning"
+
+
+def _expr_flow(line):
+	base = 120.0 if line == 1 else 85.0
+	return ("%s + 18*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/24) + %d)"
+		" + 6*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/3.1) + %s)"
+		" + 2.5*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.41) + %s)") % (base, line, 0.5 * line, line * 1.7)
+
+
+def _tags():
+	common = {"historyEnabled": True, "historyProvider": "Core", "historicalDeadbandStyle": "Discrete",
+		"historicalDeadband": 0.0}
+	tags = []
+	for line in (1, 2):
+		folder = []
+		f = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+			expression=_expr_flow(line), engUnit=u"m\u00b3/h", formatString="#,##0.0",
+			tooltip="Line %d outlet flow" % line, documentation="Flow meter FT-%d01 on the line outlet" % line)
+		p = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+			expression="3.2 + 0.0055*{[.]Flow} + 0.15*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/1.3) + %d)" % line,
+			engUnit="bar", formatString="0.00", tooltip="Line %d discharge pressure" % line)
+		folder.extend([f, p])
+		if line == 1:
+			folder.append(dict(common, name="Temperature", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+				expression="62 + 4*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/24) + 2.2)"
+				" + 1.2*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/5.5))",
+				engUnit=u"\u00b0C", formatString="0.0", tooltip="Line 1 product temperature"))
+			folder.append(dict(common, name="Mode", tagType="AtomicTag", valueSource="expr", dataType="String",
+				expression="if(getHour24(now(5000)) = 6 || getHour24(now(5000)) = 18, 'Cleaning',"
+				" if(getHour24(now(5000)) = 2 || getHour24(now(5000)) = 3, 'Manual', 'Auto'))",
+				tooltip="Line 1 operating mode"))
+			folder.append(dict(common, name="PumpRunning", tagType="AtomicTag", valueSource="expr", dataType="Boolean",
+				expression="{[.]Mode} != 'Cleaning'", tooltip="Line 1 pump P-101 running"))
+		tags.append({"name": "Line%d" % line, "tagType": "Folder", "tags": folder})
+	tank = dict(common, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)"
+		" + 3*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.9))",
+		engUnit="%", formatString="0.0", tooltip="Buffer tank level",
+		alarms=[{"name": "High level", "mode": "AboveValue", "setpointA": 82.0, "priority": "High",
+			"label": "Tank level high"}])
+	tags.append({"name": "Tank", "tagType": "Folder", "tags": [tank]})
+	return tags
+
+
+def _users():
+	for role in ("Operator", "Engineer", "Lead"):
+		try:
+			system.user.addRole("default", role)
+		except:
+			pass
+	for name, first, last, roles in USERS:
+		if system.user.getUser("default", name) is not None:
+			continue
+		user = system.user.getNewUser("default", name)
+		user.set("password", PASSWORD)
+		user.set("firstname", first)
+		user.set("lastname", last)
+		user.addRoles(roles)
+		resp = system.user.addUser("default", user)
+		LOG.info("Demo user %s: %s" % (name, resp))
+
+
+def _store(path, values, stamps, qualities):
+	"""Stores points through the 8.3 historian API, in batches."""
+	for i in range(0, len(values), 5000):
+		n = len(values[i:i + 5000])
+		result = system.historian.storeDataPoints([ROOT + "/" + path] * n, values[i:i + 5000], stamps[i:i + 5000],
+			qualities[i:i + 5000])
+		if not result.isGood():
+			raise Exception("storing %s failed: %s" % (path, result))
+
+
+def _backfill(end):
+	start = end - DAYS * 86400000
+	step = 60000
+	good = QualityCode.Good.getCode()
+	bad = QualityCode.Bad_Failure.getCode()
+	# Path, value at t, measurement noise.
+	analog = [
+		("Line1/Flow", lambda t: flow(t, 1), 0.4), ("Line1/Pressure", lambda t: pressure(t, 1), 0.01),
+		("Line1/Temperature", temperature, 0.08), ("Line2/Flow", lambda t: flow(t, 2), 0.4),
+		("Line2/Pressure", lambda t: pressure(t, 2), 0.01), ("Tank/Level", level, 0.2),
+	]
+	# A two-hour sensor fault on Line 2 three days ago shows as bad quality.
+	fault = (end - 3 * 86400000, end - 3 * 86400000 + 2 * 3600000)
+	rnd = random.Random(42)
+	for path, fn, noise in analog:
+		values, qualities, stamps = [], [], []
+		t = start
+		while t < end:
+			faulty = path.startswith("Line2") and fault[0] <= t < fault[1]
+			values.append(fn(t) + rnd.gauss(0, noise))
+			qualities.append(bad if faulty else good)
+			stamps.append(system.date.fromMillis(t))
+			t += step
+		_store(path, values, stamps, qualities)
+	# Discrete tags: one point per change.
+	for path, fn in (("Line1/Mode", mode), ("Line1/PumpRunning", running)):
+		values, qualities, stamps = [], [], []
+		last = None
+		t = start
+		while t < end:
+			v = fn(t)
+			if v != last:
+				values.append(v)
+				qualities.append(good)
+				stamps.append(system.date.fromMillis(t))
+				last = v
+			t += step
+		_store(path, values, stamps, qualities)
+
+
+def setup():
+	try:
+		done = system.tag.readBlocking([DONE])[0]
+		if done.quality.isGood() and done.value == VERSION:
+			return
+		_users()
+		system.tag.configure("[default]", [{"name": "PowerChartDemo", "tagType": "Folder", "tags": _tags()},
+			{"name": "_PowerChartDemoSetup", "tagType": "AtomicTag", "valueSource": "memory", "dataType": "Int4",
+			"value": 0}], "o")
+		now = system.date.toMillis(system.date.now())
+		_backfill(now - 60000)
+		system.tag.writeBlocking([DONE], [VERSION])
+		LOG.info("PowerChart demo ready")
+	except Exception, e:
+		LOG.warn("Demo setup failed, retrying: %s" % e)
+	except java.lang.Throwable, t:
+		LOG.warn("Demo setup failed, retrying: %s" % t)
+
+
+def _range(output):
+	now = system.date.toMillis(system.date.now())
+	start = output.get("start") if output else 0
+	end = output.get("end") if output else 0
+	if not start or not end or end <= start:
+		return now - 30 * 86400000, now
+	pad = (end - start) / 10
+	return start - pad, end + pad
+
+
+def labPens(output):
+	"""Bound pens from the lab_samples table: one pen per parameter, rows of t, v and q."""
+	start, end = _range(output)
+	rows = system.db.runPrepQuery(
+		"SELECT sampled_at, parameter, value, approved FROM lab_samples "
+		"WHERE sampled_at BETWEEN ? AND ? ORDER BY sampled_at",
+		[system.date.fromMillis(long(start)), system.date.fromMillis(long(end))], "powerchart")
+	pens = {"pH": [], "Turbidity": []}
+	for r in rows:
+		pens.setdefault(r["parameter"], []).append({
+			"t": system.date.toMillis(r["sampled_at"]),
+			"v": r["value"],
+			"q": 192 if r["approved"] else "Uncertain"})
+	return [
+		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
+			"data": pens["pH"]},
+		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
+			"data": pens["Turbidity"]},
+	]
+
+
+def batchNotes(output):
+	"""Bound annotations from the batches table."""
+	start, end = _range(output)
+	rows = system.db.runPrepQuery(
+		"SELECT batch_id, started_at, ended_at FROM batches WHERE ended_at >= ? AND started_at <= ? ORDER BY started_at",
+		[system.date.fromMillis(long(start)), system.date.fromMillis(long(end))], "powerchart")
+	return [{"time": system.date.toMillis(r["started_at"]),
+		"endTime": system.date.toMillis(r["ended_at"]) if r["ended_at"] else None,
+		"text": "Batch " + r["batch_id"], "color": "#1baf7a"} for r in rows]
