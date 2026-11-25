@@ -319,12 +319,12 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: { color: alpha(color, 0.1) },
-                    label: { show: top && roomFor(n.t, n.text, w), formatter: n.text, position: 'insideTop',
+                    label: { show: top && roomFor(n.t, n.text, w), formatter: () => n.text, position: 'insideTop',
                         color: INK.primary, fontSize: 11, distance: -16, overflow: 'truncate', width: Math.max(10, w - 6) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
                 markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
-                    label: { show: top && roomFor(n.t, n.text, 160), formatter: n.text, position: 'end', color: INK.primary,
+                    label: { show: top && roomFor(n.t, n.text, 160), formatter: () => n.text, position: 'end', color: INK.primary,
                         fontSize: 11 } });
             }
         }
@@ -333,7 +333,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (!inRange(a.active, until)) continue;
             const c = alarmColor(a.priorityLevel);
             markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, 0.13) },
-                label: { show: top, formatter: a.label, position: 'insideTopLeft', color: INK.primary, fontSize: 10 } },
+                label: { show: top, formatter: () => a.label, position: 'insideTopLeft', color: INK.primary, fontSize: 10 } },
             { xAxis: Math.min(until, end) }]);
         }
         if (!markLines.length && !markAreas.length) return;

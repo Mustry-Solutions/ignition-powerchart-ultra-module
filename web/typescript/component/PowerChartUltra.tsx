@@ -1078,7 +1078,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             const saved = this.toSaved(r.chart, now);
             const chart = override ?? saved.state;
-            this.setState({ saved, chart, history: emptyHistory(saved.state), notice: null, data: {}, compare: {}, loaded: null,
+            const notice: Notice | null = r.chart.damaged
+                ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
+            this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, loaded: null,
                 alarms: [] });
             this.navigate(saved.id, push);
             this.afterChartChange(chart);
