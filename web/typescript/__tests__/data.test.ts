@@ -80,6 +80,22 @@ describe('aggregation sizing', () => {
         expect([r.min![1], r.max![1]]).toEqual([10, 90]);
     });
 
+    test('a raw refresh never counts a folded sample twice and keeps the series aggregated', () => {
+        const fold = { sliceMs: 1000, rawBudget: 0 };
+        let d = appendLive({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] },
+            { mode: 'raw', t: [2100, 2200], v: [10, 90] }, 0, fold);
+        expect(d.v[1]).toBe(50);
+        // History now has the 10 at 2100 but not yet the 90.
+        const r = withLiveTail({ mode: 'raw', t: [0, 2100], v: [5, 10] }, d, 2150);
+        expect(r.t).toEqual([0, 2100, 2200]);
+        expect(r.v).toEqual([5, 10, 90]);
+        expect(r.mode).toBe('agg');
+        expect([r.min![2], r.max![2]]).toEqual([90, 90]);
+        // The rebuilt slice keeps taking values.
+        const next = appendLive(r, { mode: 'raw', t: [2300], v: [30] }, 0, fold);
+        expect(next.v[2]).toBe(60);
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);

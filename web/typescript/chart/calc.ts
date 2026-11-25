@@ -217,24 +217,30 @@ export function references(node: Node): string[] {
     }
 }
 
-/** A numeric series, or a constant. */
-type Val = { kind: 'const'; v: number } | { kind: 'series'; t: number[]; v: Array<number | null> };
+/** A numeric series (with the worst quality behind each value), or a constant. */
+type Val = { kind: 'const'; v: number } | { kind: 'series'; t: number[]; v: Array<number | null>; q?: number[] };
+
+/** The worse of two qualities (good 0, uncertain 1, bad 2). */
+const worse = (a: number, b: number) => Math.max(a, b);
 
 export const MAX_POINTS = 500_000;
 
 function numeric(d: PenData): Val {
     const v: Array<number | null> = d.v.map((x, i) => (typeof x === 'number' && (!d.q || d.q[i] !== BAD) ? x : null));
-    return { kind: 'series', t: d.t, v };
+    return d.q ? { kind: 'series', t: d.t, v, q: d.q } : { kind: 'series', t: d.t, v };
 }
 
 /** Both series at every timestamp of either, each holding its last value. */
-function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array<number | null> } | null {
+function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array<number | null>; q?: number[] } | null {
     if (a.kind === 'const' || b.kind === 'const') {
         return null;
     }
     const t: number[] = [];
     const av: Array<number | null> = [];
     const bv: Array<number | null> = [];
+    const qs: number[] = [];
+    let qa = 0;
+    let qb = 0;
     let i = 0;
     let j = 0;
     let lastA: number | null = null;
@@ -246,10 +252,12 @@ function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array
         const tb = j < b.t.length ? b.t[j] : Infinity;
         const now = Math.min(ta, tb);
         while (i < a.t.length && a.t[i] === now) {
+            qa = a.q ? a.q[i] : 0;
             lastA = a.v[i++];
             hasA = true;
         }
         while (j < b.t.length && b.t[j] === now) {
+            qb = b.q ? b.q[j] : 0;
             lastB = b.v[j++];
             hasB = true;
         }
@@ -257,12 +265,13 @@ function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array
             t.push(now);
             av.push(lastA);
             bv.push(lastB);
+            qs.push(worse(qa, qb));
         }
         if (t.length > MAX_POINTS) {
             throw new CalcError('Too many points to calculate. Choose a shorter range.');
         }
     }
-    return { t, a: av, b: bv };
+    return { t, a: av, b: bv, q: a.q || b.q ? qs : undefined };
 }
 
 function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
@@ -275,13 +284,13 @@ function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
         return { kind: 'const', v: f(a.v, b.v) };
     }
     if (a.kind === 'const' && b.kind === 'series') {
-        return { kind: 'series', t: b.t, v: b.v.map((y) => safe(a.v, y)) };
+        return { kind: 'series', t: b.t, v: b.v.map((y) => safe(a.v, y)), q: b.q };
     }
     if (a.kind === 'series' && b.kind === 'const') {
-        return { kind: 'series', t: a.t, v: a.v.map((x) => safe(x, b.v)) };
+        return { kind: 'series', t: a.t, v: a.v.map((x) => safe(x, b.v)), q: a.q };
     }
     const al = align(a, b)!;
-    return { kind: 'series', t: al.t, v: al.a.map((x, i) => safe(x, al.b[i])) };
+    return { kind: 'series', t: al.t, v: al.a.map((x, i) => safe(x, al.b[i])), q: al.q };
 }
 
 const OPS: Record<string, (x: number, y: number) => number> = {
@@ -321,18 +330,21 @@ function evaluate(node: Node, resolve: (name: string) => PenData): Val {
                     const per = node.fn === 'derivative' ? (args[1] ? constArg(args[1], node.fn) : 1) : 0;
                     const t: number[] = [];
                     const v: Array<number | null> = [];
+                    const q: number[] = [];
                     for (let i = 1; i < x.t.length; i++) {
                         const a = x.v[i - 1];
                         const b = x.v[i];
                         const dt = (x.t[i] - x.t[i - 1]) / 1000;
                         t.push(x.t[i]);
+                        // A change between two samples is as good as the worse of them.
+                        q.push(x.q ? worse(x.q[i - 1], x.q[i]) : 0);
                         if (a === null || b === null || (node.fn === 'derivative' && dt <= 0)) {
                             v.push(null);
                         } else {
                             v.push(node.fn === 'delta' ? b - a : ((b - a) / dt) * per);
                         }
                     }
-                    return { kind: 'series', t, v };
+                    return { kind: 'series', t, v, q: x.q ? q : undefined };
                 }
                 case 'offset':
                     return combine(x, { kind: 'const', v: constArg(args[1], 'offset') }, OPS['+']);
@@ -368,8 +380,10 @@ export function calculate(src: string | Node, resolve: (name: string) => PenData
     }
     const v: Value[] = r.v;
     const out: PenData = { mode: 'raw', t: r.t, v };
-    if (r.v.some((x) => x === null)) {
-        out.q = r.v.map((x) => (x === null ? BAD : GOOD));
+    // A missing value is bad; else the worst quality of what it was calculated from.
+    const q = r.v.map((x, i) => (x === null ? BAD : r.q ? r.q[i] : GOOD));
+    if (q.some((x) => x !== GOOD)) {
+        out.q = q;
     }
     return out;
 }

@@ -68,4 +68,15 @@ describe('calculated pens', () => {
         expect(r.order).toEqual(['c2', 'c1']);
         expect(r.cyclic.sort()).toEqual(['c3', 'c4']);
     });
+
+    test('a result is as good as the worst sample it comes from', () => {
+        const a = { mode: 'raw' as const, t: [0, 1000, 2000], v: [1, 2, 4], q: [0, 1, 0] };
+        const b = { mode: 'raw' as const, t: [0, 1000, 2000], v: [10, 10, 10] };
+        const d = calculate('delta({a})', (n) => (n === 'a' ? a : b));
+        expect(d.v).toEqual([1, 2]);
+        expect(d.q).toEqual([1, 1]);
+        const s = calculate('{a} + {b}', (n) => (n === 'a' ? a : b));
+        expect(s.q).toEqual([0, 1, 0]);
+        expect(calculate('scale({b}, 2)', () => b).q).toBeUndefined();
+    });
 });
