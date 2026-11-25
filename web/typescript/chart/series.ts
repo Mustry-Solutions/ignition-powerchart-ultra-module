@@ -281,18 +281,20 @@ export function mergePoints(base: PenData, add: PenData): PenData {
 export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity,
     liveFrom = -Infinity): PenData {
     if (!current) return history;
-    let last = -Infinity;
+    let stored = -Infinity;
     for (let i = history.t.length - 1; i >= 0; i--) {
-        if (history.t[i] <= readEnd) { last = history.t[i]; break; }
+        if (history.t[i] <= readEnd) { stored = history.t[i]; break; }
     }
-    // Only what came in live after the previous read: what that read brought, the new one
-    // replaces (at its own resolution).
-    last = Math.max(last, liveFrom);
-    // An aggregated read's slices sit at their start but hold every sample up to the read's
-    // end: good live samples before it are in them already. A bad or uncertain one is kept
-    // (the historian may not have stored it yet, and a held fault must not vanish).
+    // Good values: only what came in live after the previous read (what that read brought,
+    // the new one replaces at its own resolution), and after an aggregated read only what
+    // came after its end (its slices hold the rest).
+    const last = Math.max(stored, liveFrom);
     const goodFrom = history.mode === 'agg' && Number.isFinite(readEnd) ? Math.max(last, readEnd) : last;
-    const from = current.t.findIndex((x, i) => x > goodFrom || (x > last && current.q !== undefined && current.q[i] !== GOOD));
+    // A bad or uncertain one is kept whenever the history's own points do not reach it: the
+    // historian may not have stored it yet, and a fault must not vanish (an earlier read's
+    // end proves nothing about it).
+    const isNotGood = (i: number) => current.q !== undefined && current.q[i] !== GOOD;
+    const from = current.t.findIndex((x, i) => x > goodFrom || (x > stored && isNotGood(i)));
     if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
     const tail: PenData = {
         mode: current.mode, t: [], v: [], q: current.q ? [] : undefined,
@@ -303,8 +305,7 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     // recovery must not be dropped, or the fault would seem to last until the next change.
     let keepAll = false;
     for (let i = from; i < current.t.length; i++) {
-        const notGood = !!current.q && current.q[i] !== GOOD;
-        if (notGood) keepAll = true;
+        if (isNotGood(i) && current.t[i] > stored) keepAll = true;
         if (!keepAll && current.t[i] <= goodFrom) continue;
         let v = current.v[i];
         let lo = current.min?.[i] ?? null;
@@ -320,7 +321,7 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
             lo = Math.min(...vals);
             hi = Math.max(...vals);
             qi = Math.max(...keep.map(([, , q]) => q));
-        } else if (current.foldMs && current.mode === 'agg' && current.min && current.max
+        } else if (!keepAll && current.foldMs && current.mode === 'agg' && current.min && current.max
             && current.min[i] !== current.max[i] && Math.floor(current.t[i] / current.foldMs) * current.foldMs <= last) {
             // A closed slice that began before the history's last point holds samples the
             // history has too: its mean would count them twice, so it is left out.

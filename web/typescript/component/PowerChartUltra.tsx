@@ -286,7 +286,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** The chart from props.initial: tag pens and span. */
-    private initialChart(now: number): ChartState {
+    private initialChart(now: number, maxPens = this.state?.config?.maxPens ?? 20): ChartState {
         const init = this.props.props.initial;
         const spanMs = parseSpan(init.span);
         const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
@@ -296,11 +296,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
                 format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear' });
         }
-        // Bound pens marked visible start on the chart (and ones whose binding answers later
-        // join it then, see componentDidUpdate).
+        // Bound pens marked visible start on the chart, within the pen limit (and ones whose
+        // binding answers later join it then, see componentDidUpdate).
+        const max = maxPens;
         for (const b of this.boundPens()) {
             this.knownBound.add(b.id);
-            if (b.visible) {
+            if (b.visible && pens.length < max) {
                 pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
@@ -309,10 +310,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private async start(): Promise<void> {
+        let maxPens = 20;
         try {
             const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!this.mounted) return;
             const config = init.configuration;
+            maxPens = config.maxPens ?? 20;
             const notice: Notice | null = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
             this.setState({ user: init.user, config, notice });
@@ -322,7 +325,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const now = Date.now();
-        let chart = this.state.chart;
+        // The page's own chart again, now that the pen limit is known.
+        let chart = this.initialChart(now, maxPens);
         let notice = this.state.notice;
         const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(HASH_KEY) : undefined;
         let fromUrl: ChartState | null = null;
@@ -609,7 +613,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 || end > cover.end + slack)) this.queryCompare();
             // Alarms likewise: read again when the range leaves what they were read for.
             const ac = this.alarmCover;
-            if (chart.alarms && (!ac || chart.start < ac.start - 1 || end > ac.end + slack)) this.refreshAlarms();
+            if (chart.alarms && !this.alarmsInFlight && (!ac || chart.start < ac.start - 1 || end > ac.end + slack)) {
+                this.refreshAlarms();
+            }
             return;
         }
         window.clearTimeout(this.queryTimer);
@@ -869,8 +875,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private alarmSeq = 0;
-    /** The range the alarms on screen were read for. */
+    /** The range the alarms on screen were read for, once a complete answer came. */
     private alarmCover: { start: number; end: number } | null = null;
+    private alarmsInFlight = false;
     private alarmsReadAt = 0;
 
     /**
@@ -882,6 +889,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const gen = this.chartGen;
         const seq = ++this.alarmSeq;
         this.alarmsReadAt = Date.now();
+        this.alarmsInFlight = true;
         if (!chart.alarms || !this.state.config?.alarms) {
             this.alarmCover = null;
             if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
@@ -889,17 +897,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const pens = this.neededTagPens(chart);
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        this.alarmCover = { start: chart.start, end };
+        // Covered only once a complete answer is in: a failed or cut-off read is tried
+        // again when the range changes.
+        this.alarmCover = null;
         try {
             const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
                 { paths: pens.map((p) => p.path), start: chart.start, end });
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
                 this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
+                if (r.truncated !== true) this.alarmCover = { start: chart.start, end };
             }
         } catch (e) {
             if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
                 this.setState({ alarms: [], alarmError: errorText(e) });
             }
+        } finally {
+            if (seq === this.alarmSeq) this.alarmsInFlight = false;
         }
     }
 
@@ -1079,6 +1092,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * Pens seen before are left as the user has them.
      */
     private addLateBoundPens() {
+        // Before start-up the page's chart is built again once the configuration (and its
+        // pen limit) is known.
+        if (this.state.phase !== 'ready') return;
         const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
         fresh.forEach((b) => this.knownBound.add(b.id));
         if (this.state.saved || this.routeId || this.fromLink) return;

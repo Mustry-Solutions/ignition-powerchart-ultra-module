@@ -115,6 +115,22 @@ describe('aggregation sizing', () => {
         expect(r2.q!.slice(1)).toEqual([2, 0]);
     });
 
+    test('a live fault and its recovery survive refreshes, also a second one and folded recoveries', () => {
+        const fold = { sliceMs: 10, rawBudget: 0 };
+        let cur = appendLive({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] },
+            { mode: 'raw', t: [990, 995, 997, 1005], v: [0, 7, 8, 9], q: [2, 0, 0, 0] }, 0, fold);
+        const agg: PenData = { mode: 'agg', t: [0, 980], v: [5, 6], min: [5, 6], max: [5, 6] };
+        // The historian has a slice from 980 (good) but not the live fault.
+        const r1 = withLiveTail(agg, cur, 1000, 0);
+        const badAt = r1.t.findIndex((_, i) => r1.q?.[i] === 2);
+        expect(badAt).toBeGreaterThan(0);
+        expect(r1.t.slice(badAt + 1).length).toBeGreaterThan(0);
+        // A second refresh whose previous read ended after the fault keeps it too.
+        const r2 = withLiveTail(agg, r1, 1000, 1002);
+        expect(r2.q?.some((q) => q === 2)).toBe(true);
+        expect(r2.t[r2.t.length - 1]).toBe(cur.t[cur.t.length - 1]);
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);
