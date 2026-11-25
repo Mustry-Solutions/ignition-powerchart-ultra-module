@@ -58,6 +58,9 @@ test('alarm overlay and notes', async ({ page }) => {
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-alarms').click();
     await expect(page.getByTestId('pcu-legend')).not.toContainText('Alarms:');
+    // The demo tank runs above its 82 % high-level alarm: the journal has its periods.
+    await page.getByTestId('pcu-preset-1d').click();
+    await expect(page.getByTestId('pcu-alarm-count')).toContainText(/\d+ alarm period/);
     await page.getByTestId('pcu-note').click();
     const plot = await page.getByTestId('pcu-plot').boundingBox();
     await page.mouse.click(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);

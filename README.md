@@ -92,7 +92,7 @@ Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
-| Allowed historians | Pens read only from these historian providers. Empty: all. |
+| Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
 | Maximum pens, range (days), export points | Limits per chart. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. |
@@ -102,7 +102,10 @@ database and counts the saved charts. Configurations are ordinary 8.3 config
 resources (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
 so they can be kept in Git and deployed like any other resource.
 
-The component's `configuration` prop names the configuration it uses.
+The component's `configuration` prop names the configuration it uses. The gateway
+ignores writes to it from the browser, but it trusts bindings: bind it only to
+values the browser cannot set (not to a URL or page parameter, nor to a session
+property a client script writes), or a user could pick a looser configuration.
 
 ### Tables
 
@@ -139,7 +142,7 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
-| `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. |
+| `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `output` | | Written by the component: `start`, `end` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.start` and `output.end`. |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
