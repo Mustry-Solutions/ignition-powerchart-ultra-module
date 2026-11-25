@@ -1,0 +1,14 @@
+{
+  "profile": {
+    "type": "file"
+  },
+  "settings": {
+    "files": {
+      "db-password": {
+        "description": "Dev database password (ops/db/db-password)",
+        "filePath": "/run/secrets/db-password",
+        "fileType": "CLEARTEXT"
+      }
+    }
+  }
+}

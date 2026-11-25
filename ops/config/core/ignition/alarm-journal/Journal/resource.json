@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "description": "",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "cf3cfb2e-9d89-4efa-b7b6-bb6053d1872d",
+    "enabled": true
+  }
+}

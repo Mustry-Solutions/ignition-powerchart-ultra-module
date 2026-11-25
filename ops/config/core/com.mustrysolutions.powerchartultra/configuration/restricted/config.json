@@ -1,0 +1,13 @@
+{
+  "databaseConnection": "powerchart",
+  "tablePrefix": "pcr_",
+  "adminRole": "Administrator",
+  "saveRoles": ["Engineer"],
+  "shareRoles": ["Lead"],
+  "historianProviders": ["Core"],
+  "browseRoots": ["[default]PowerChartDemo/Line1"],
+  "maxPens": 3,
+  "maxRangeDays": 7,
+  "alarmJournal": "",
+  "maxExportPoints": 100000
+}

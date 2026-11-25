@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "7c1f3a52-1e0b-4d8a-9c41-2b7e5d9f0a11",
+    "enabled": true,
+    "description": "Reads dev secrets from files mounted at /run/secrets (docker-compose.yml)."
+  }
+}
