@@ -73,6 +73,7 @@ public final class HistoryService {
             try {
                 Series agg = readAggregated(tag, start, end, buckets);
                 if (agg.size() > 0) {
+                    endOnBad(tag, start, end, agg);
                     return withPrior(tag, start, agg);
                 }
             } catch (Exception e) {
@@ -95,6 +96,21 @@ public final class HistoryService {
      * milliseconds (about 24.8 days), so a longer range is counted in several slices.
      */
     static final long COUNT_SLICE_MS = 20 * 86_400_000L;
+
+    /**
+     * A range that ends while a bad value is held: its last slice is only partly bad, so
+     * nothing later would start the gap. The last stored value before the end decides.
+     */
+    void endOnBad(TagRef tag, long start, long end, Series agg) throws Exception {
+        int k = agg.size() - 1;
+        if (agg.quality(k) == Series.BAD) {
+            return;
+        }
+        Point last = lastBefore(tag, end + 1);
+        if (last != null && last.q() == Series.BAD && last.t() >= start) {
+            agg.add(Math.max(last.t(), agg.time(k) + 1), null, null, null, Series.BAD);
+        }
+    }
 
     /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
     public long countPoints(TagRef tag, long start, long end) {
