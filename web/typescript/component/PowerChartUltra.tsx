@@ -624,6 +624,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const plan = planFor(width, pens.length);
         const liveBreaks = this.liveBreaks;
+        // Live values arrive after a read's end: the previous read's end separates them.
+        this.prevQueryEnd = gen === this.chartGen && this.state.loaded ? this.state.loaded.end : -Infinity;
         this.queryEnd = end;
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.setState((s) => ({ data, loading: s.loading + 1 }));
@@ -728,6 +730,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private pendingAgg = false;
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
+    private prevQueryEnd = -Infinity;
     private inFlight: { start: number; end: number; aggregated: boolean; width: number; live?: boolean } | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
@@ -762,12 +765,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const buffered = this.liveBuffer[key];
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
+        const liveFrom = this.prevQueryEnd;
         this.setState((s) => {
             let result = r;
             const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
             if (r.data && s.chart.live) {
                 // Live values already on screen beyond what this read covered stay.
-                let d = withLiveTail(r.data, s.data[key]?.data, readEnd);
+                let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
                 for (const b of buffered ?? []) d = appendLive(d, b, keepFrom);
                 result = { data: d };
             } else if (!r.data && buffered && s.chart.live) {
@@ -1423,7 +1427,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try {
             // A bound pen that follows the range may not have its rows for this range yet:
             // wait a little for the binding, then refuse rather than export old rows.
-            const behind = () => chart.pens.filter((p) => p.kind === 'bound')
+            const behind = () => chart.pens.filter((p) => p.kind === 'bound' && (p.visible || chart.pens.some((c) => c.kind === 'calc' && c.visible)))
                 .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
                 .filter((x) => x.def && !boundCovers(x.def, start, end));
             for (let waited = 0; behind().length && waited < 10_000; waited += 250) {
