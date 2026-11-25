@@ -19,8 +19,9 @@ must pass. Releases are driven by a git tag `vX.Y.Z`.
      prerelease suffix would make a module the gateway rejects;
    - builds and **signs** the `.modl` (which carries `license.html`, the
      install-time EULA) and checks the signature is there;
-   - creates a draft GitHub Release named after the tag with the signed `.modl`
-     and the changelog section as notes, then publishes it.
+   - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`;
+   - creates a draft GitHub Release named after the tag with the signed `.modl`,
+     the sample project ZIP and the changelog section as notes, then publishes it.
 
 The tag should point at a commit on `main` that passed CI; the release build
 signs the artifact rather than running the e2e gateway again.

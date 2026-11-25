@@ -56,6 +56,9 @@ services:
       # "standard" includes Perspective and the historian (trial mode without a licence).
       IGNITION_EDITION: "standard"
       TZ: "${GATEWAY_TZ:-Europe/Brussels}"
+      # Lets the sample project create its demo users, tags and history (never set
+      # this on a real gateway: the demo users have a published password).
+      PCU_DEMO: "1"
     volumes:
       - gateway-data:/usr/local/bin/ignition/data
       # ops/deploy.sh stages the freshly built, dev-signed .modl here.
