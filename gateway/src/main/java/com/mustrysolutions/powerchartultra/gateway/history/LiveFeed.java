@@ -9,7 +9,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
+import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
@@ -25,35 +27,54 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * Live values for one chart: subscribes to the pens' realtime tags through the session's
  * tag manager and sends each new value to the browser in batches. The browser appends
  * them to what it has; nothing is queried again, so values on screen never shift.
+ *
+ * <p>Every change of the subscribed set carries a generation from the browser; an older
+ * one arriving late is ignored, and every batch says which generation it belongs to.
+ * Values from a subscription that was replaced are dropped. Before each batch the guard
+ * (the configuration's current rules) is asked again for every tag, so narrowing a
+ * configuration stops live values at once.
  */
 public final class LiveFeed {
 
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Live");
 
-    /** Most values buffered per pen between two sends: a burst beyond it keeps the latest. */
+    /** Most values buffered per pen between two sends: a burst beyond it keeps the earliest. */
     static final int MAX_BUFFER = 5000;
 
     private final TagManager tags;
     private final ScheduledExecutorService scheduler;
     private final Consumer<JsonObject> send;
+    private final Predicate<TagRef> guard;
     private final Map<String, Subscription> subs = new HashMap<>();
     private final Map<String, Series> pending = new LinkedHashMap<>();
+    private final List<String> refused = new ArrayList<>();
     private ScheduledFuture<?> flusher;
+    private long generation = Long.MIN_VALUE;
+    private boolean stopped;
 
-    private record Subscription(String key, TagPath path, TagChangeListener listener) {}
+    private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
 
-    public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send) {
+    public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
+            Predicate<TagRef> guard) {
         this.tags = tags;
         this.scheduler = scheduler;
         this.send = send;
+        this.guard = guard;
     }
 
-    /** Subscribes exactly these pens (key to tag); anything else is unsubscribed. */
-    public synchronized void set(Map<String, TagRef> pens, long intervalMs) {
+    /**
+     * Subscribes exactly these pens (key to tag); anything else is unsubscribed. Returns
+     * false when a newer generation was applied already, or the feed has stopped.
+     */
+    public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen) {
+        if (stopped || gen < generation) {
+            return false;
+        }
+        generation = gen;
         List<Subscription> remove = new ArrayList<>();
         for (Subscription s : subs.values()) {
             TagRef want = pens.get(s.key());
-            if (want == null || !want.full().equalsIgnoreCase(s.path().toStringFull())) {
+            if (want == null || !want.full().equalsIgnoreCase(s.tag().full())) {
                 remove.add(s);
             }
         }
@@ -62,6 +83,9 @@ public final class LiveFeed {
             pending.remove(s.key());
             unsubscribe(s);
         }
+        // A new generation starts clean: nothing buffered for the previous set goes out.
+        pending.clear();
+        refused.clear();
         List<TagPath> paths = new ArrayList<>();
         List<TagChangeListener> listeners = new ArrayList<>();
         for (Map.Entry<String, TagRef> e : pens.entrySet()) {
@@ -70,9 +94,10 @@ public final class LiveFeed {
             }
             try {
                 TagPath path = TagPathParser.parse(e.getValue().full());
-                String key = e.getKey();
-                TagChangeListener l = event -> offer(key, event.getValue());
-                subs.put(key, new Subscription(key, path, l));
+                Subscription[] holder = new Subscription[1];
+                TagChangeListener l = event -> offer(holder[0], event.getValue());
+                holder[0] = new Subscription(e.getKey(), e.getValue(), path, l);
+                subs.put(e.getKey(), holder[0]);
                 paths.add(path);
                 listeners.add(l);
             } catch (Exception ex) {
@@ -91,13 +116,14 @@ public final class LiveFeed {
             long every = Math.max(200, Math.min(5000, intervalMs));
             flusher = scheduler.scheduleWithFixedDelay(this::flush, every, every, TimeUnit.MILLISECONDS);
         }
+        return true;
     }
 
-    private synchronized void offer(String key, QualifiedValue qv) {
-        if (qv == null || !subs.containsKey(key)) {
-            return;
+    private synchronized void offer(Subscription sub, QualifiedValue qv) {
+        if (qv == null || sub == null || stopped || subs.get(sub.key()) != sub) {
+            return; // a value from a subscription that was replaced or stopped
         }
-        Series s = pending.computeIfAbsent(key, k -> new Series(Series.Mode.RAW));
+        Series s = pending.computeIfAbsent(sub.key(), k -> new Series(Series.Mode.RAW));
         if (s.size() >= MAX_BUFFER) {
             s.markTruncated();
             return;
@@ -108,17 +134,47 @@ public final class LiveFeed {
 
     void flush() {
         JsonObject series = new JsonObject();
+        JsonArray stoppedKeys = new JsonArray();
+        long gen;
         synchronized (this) {
-            if (pending.isEmpty()) {
+            if (stopped) {
+                return;
+            }
+            // The configuration may have changed since the subscription: ask again.
+            for (Subscription s : new ArrayList<>(subs.values())) {
+                boolean allowed;
+                try {
+                    allowed = guard.test(s.tag());
+                } catch (RuntimeException e) {
+                    allowed = false;
+                }
+                if (!allowed) {
+                    subs.remove(s.key());
+                    pending.remove(s.key());
+                    unsubscribe(s);
+                    refused.add(s.key());
+                }
+            }
+            if (pending.isEmpty() && refused.isEmpty()) {
                 return;
             }
             for (Map.Entry<String, Series> e : pending.entrySet()) {
                 series.add(e.getKey(), e.getValue().toJson());
             }
+            refused.forEach(stoppedKeys::add);
             pending.clear();
+            refused.clear();
+            gen = generation;
+            if (subs.isEmpty()) {
+                stopFlusher();
+            }
         }
         JsonObject msg = new JsonObject();
+        msg.addProperty("gen", gen);
         msg.add("series", series);
+        if (stoppedKeys.size() > 0) {
+            msg.add("refused", stoppedKeys);
+        }
         try {
             send.accept(msg);
         } catch (RuntimeException e) {
@@ -127,6 +183,7 @@ public final class LiveFeed {
     }
 
     public synchronized void stop() {
+        stopped = true;
         for (Subscription s : subs.values()) {
             unsubscribe(s);
         }

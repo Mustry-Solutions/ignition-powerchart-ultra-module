@@ -29,11 +29,13 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.perspective.common.api.PropertyType;
+import com.inductiveautomation.perspective.common.property.Origin;
 import com.inductiveautomation.perspective.gateway.api.Component;
 import com.inductiveautomation.perspective.gateway.api.ComponentModelDelegate;
 import com.inductiveautomation.perspective.gateway.api.Session;
 import com.inductiveautomation.perspective.gateway.api.WebAuthStatus;
 import com.inductiveautomation.perspective.gateway.messages.EventFiredMsg;
+import com.inductiveautomation.perspective.gateway.property.PropertyTree;
 
 import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
@@ -70,8 +72,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     static final int MAX_RAW_LIMIT = 30_000;
     /** Most slices of an aggregated pen. */
     static final int MAX_BUCKETS = 5_000;
-    /** Most points in one export page. */
-    static final int MAX_EXPORT_PAGE = 50_000;
 
     private final Services services;
     private final AtomicLong latestHistory = new AtomicLong();
@@ -83,11 +83,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         this.services = services;
     }
 
+    /**
+     * The configuration name, from the component's {@code configuration} prop: read when the
+     * component starts and then followed for changes made on the gateway (bindings,
+     * scripts), never for changes written by the browser. A public prop can be written from
+     * the browser, and the configuration decides what the chart may do.
+     */
+    private volatile String configName;
+    private PropertyTree.Subscription configSubscription;
+
     @Override
     protected void onStartup() {
         TagManager tags = session().getTagManager();
         infos = new TagInfoReader(tags);
-        live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg));
+        live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg), this::liveAllowed);
+        session().queue().runOrSubmit(() -> {
+            PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
+            configName = nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null));
+            configSubscription = props.subscribe("configuration", Origin.allBut(Origin.Browser),
+                ev -> configName = nameOf(ev.json));
+        });
     }
 
     @Override
@@ -96,7 +111,60 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (l != null) {
             l.stop();
         }
+        PropertyTree.Subscription sub = configSubscription;
+        if (sub != null) {
+            sub.unsubscribe();
+        }
+        exports.clear();
     }
+
+    /** A configuration name from a prop value; anything but text names nothing usable. */
+    static String nameOf(Object o) {
+        String name;
+        if (o == null) {
+            name = "";
+        } else if (o instanceof JsonElement je) {
+            if (je.isJsonNull()) {
+                name = "";
+            } else if (!je.isJsonPrimitive()) {
+                return "\u0000invalid";
+            } else {
+                name = je.getAsString();
+            }
+        } else {
+            name = o.toString();
+        }
+        name = name.trim();
+        return name.isEmpty() ? "default" : name;
+    }
+
+    /** Whether live values of this tag may still go out under the current configuration. */
+    private boolean liveAllowed(TagRef tag) {
+        Optional<Configurations.Active> a = services.configurations().find(configName);
+        if (a.isEmpty()) {
+            return false;
+        }
+        Configurations.Active act = a.get();
+        if (act != lastActive) {
+            lastActive = act;
+            infos.clear();
+        }
+        PathRules rules = act.config().pathRules();
+        if (!rules.allowsTag(tag)) {
+            return false;
+        }
+        if (rules.historians().isEmpty()) {
+            return true;
+        }
+        try {
+            TagInfo i = infos.read(tag);
+            return i != null && rules.allowsHistorian(i.historyProvider());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private volatile Configurations.Active lastActive;
 
     private Session session() {
         return component.getSession();
@@ -113,14 +181,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if ("history".equals(op)) {
             latestHistory.accumulateAndGet(lng(req, "seq", 0), Math::max);
         }
-        // Props live on the session's queue: read the configuration there, run the request
-        // on the module's threads.
-        session().queue().runOrSubmit(this::configurationName).whenComplete((name, error) -> {
-            if (error != null) {
-                Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
-                    ? error.getCause() : error;
-                replyError(id, cause instanceof ChartException ce ? ce.key() : "error",
-                    cause.getMessage() == null ? "The chart's configuration prop could not be read." : cause.getMessage());
+        // The configuration name is read on the session's queue at startup; a request that
+        // arrives before that waits for it on the same queue.
+        session().queue().runOrSubmit(() -> configName).whenComplete((name, error) -> {
+            if (error != null || name == null) {
+                replyError(id, "notConfigured", "The chart has not started yet. Try again in a moment.");
                 return;
             }
             try {
@@ -184,7 +249,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "search" -> search(req);
             case "tagInfo" -> tagInfo(req);
             case "history" -> history(req);
-            case "export" -> exportPage(req);
+            case "export.start" -> exportStart(req);
+            case "export.page" -> exportPage(req);
             case "live" -> live(req);
             case "alarms" -> alarms(req);
             case "charts.list" -> listCharts();
@@ -212,41 +278,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             roles, true);
     }
 
-    /**
-     * The configuration named by the component's {@code configuration} prop, read on the
-     * gateway. Unset means "default"; a value that cannot be read fails closed.
-     */
-    String configurationName() throws ChartException {
-        Optional<QualifiedValue> v;
-        try {
-            v = component.getPropertyTreeOf(PropertyType.props).read("configuration");
-        } catch (RuntimeException e) {
-            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop could not be read.", e);
-        }
-        Object o = v.map(QualifiedValue::getValue).orElse(null);
-        if (!loggedConfig) {
-            loggedConfig = true;
-            log.debugf("configuration prop: %s (%s)", o, o == null ? "null" : o.getClass().getName());
-        }
-        String name;
-        if (o == null) {
-            name = "";
-        } else if (o instanceof JsonElement je) {
-            if (!je.isJsonPrimitive()) {
-                throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
-            }
-            name = je.getAsString();
-        } else {
-            name = o.toString();
-        }
-        name = name.trim();
-        return name.isEmpty() ? "default" : name;
-    }
-
-    private volatile boolean loggedConfig;
-
     private Configurations.Active configuration() throws ChartException {
         String name = currentConfiguration();
+        if (name.startsWith("\u0000")) {
+            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
+        }
         return services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
                 + "Platform > PowerChart Ultra, or set the component's configuration prop."));
@@ -409,13 +445,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         HistoryService history = new HistoryService(session().getTagHistoryManager());
 
         // Each pen goes to the browser as its own "series" event as soon as it is read, so
-        // pens appear as they load and no single message carries the whole chart.
-        List<CompletableFuture<Void>> futures = new ArrayList<>();
+        // pens appear as they load and no single message carries the whole chart. A pen the
+        // historian does not answer for in time gets an error series, never silence.
+        Map<String, CompletableFuture<Void>> futures = new LinkedHashMap<>();
         for (JsonObject pen : pens) {
             String key = str(pen, "key", "");
             String path = str(pen, "path", "");
             boolean discrete = bool(pen, "discrete", false);
-            futures.add(CompletableFuture.supplyAsync(() -> {
+            futures.put(key, CompletableFuture.supplyAsync(() -> {
                 if (seq > 0 && seq < latestHistory.get()) {
                     return error("stale", "A newer request replaced this one.");
                 }
@@ -429,20 +466,25 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
             }, services.queries()).thenAccept(series -> sendSeries(seq, key, series)));
         }
-        int failed = 0;
-        for (CompletableFuture<Void> f : futures) {
+        long deadline = System.currentTimeMillis() + HISTORY_TIMEOUT_MS;
+        int timedOut = 0;
+        for (Map.Entry<String, CompletableFuture<Void>> e : futures.entrySet()) {
             try {
-                f.get(150, TimeUnit.SECONDS);
+                e.getValue().get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
             } catch (Exception ex) {
-                failed++;
+                timedOut++;
+                e.getValue().cancel(true);
+                sendSeries(seq, e.getKey(), error("timeout", "The historian did not answer in time."));
             }
         }
         JsonObject out = new JsonObject();
         out.addProperty("seq", seq);
         out.addProperty("pens", pens.size());
-        out.addProperty("timedOut", failed);
+        out.addProperty("timedOut", timedOut);
         return out;
     }
+
+    static final long HISTORY_TIMEOUT_MS = 120_000;
 
     private void sendSeries(long seq, String key, JsonObject series) {
         JsonObject msg = new JsonObject();
@@ -452,51 +494,155 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         fireEvent("series", msg);
     }
 
+    // ----- export -----
+
     /**
-     * One page of raw points for an export, in time order without bounding values.
-     * {@code skip} points stored exactly at {@code start} were in the previous page.
+     * An export in progress: the pens and range are checked once when it starts, the
+     * gateway keeps each pen's cursor, and every page counts against the configuration's
+     * export budget. The browser only asks for the next page.
      */
-    private JsonObject exportPage(JsonObject req) throws Exception {
+    private static final class ExportSession {
+        final long start;
+        final long end;
+        final List<TagRef> tags;
+        final long budget;
+        final long createdAt = System.currentTimeMillis();
+        long used;
+        final long[] cursor;
+        final int[] skip;
+        final boolean[] done;
+        final boolean[] started;
+
+        ExportSession(long start, long end, List<TagRef> tags, long budget) {
+            this.start = start;
+            this.end = end;
+            this.tags = tags;
+            this.budget = budget;
+            this.cursor = new long[tags.size()];
+            this.skip = new int[tags.size()];
+            this.done = new boolean[tags.size()];
+            this.started = new boolean[tags.size()];
+            java.util.Arrays.fill(cursor, start);
+        }
+    }
+
+    static final long EXPORT_TTL_MS = 30 * 60_000L;
+    private final Map<String, ExportSession> exports = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private JsonObject exportStart(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
-        TagRef tag = checkedTag(cfg, str(req, "path", ""));
+        List<String> paths = strings(req, "paths");
+        if (paths.isEmpty()) {
+            throw new IllegalArgumentException("Nothing to export.");
+        }
+        if (paths.size() > cfg.maxPens()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        }
         long start = lng(req, "start", 0);
         long end = lng(req, "end", 0);
         checkRange(cfg, start, end);
-        int skip = Math.max(0, integer(req, "skip", 0));
-        int limit = Math.max(1000, Math.min(MAX_EXPORT_PAGE, integer(req, "limit", 20_000)));
-        HistoryService history = new HistoryService(session().getTagHistoryManager());
-        Series page = new Series(Series.Mode.RAW);
-        boolean complete = history.readExport(tag, start, end, limit + skip, page);
-        Series out = new Series(Series.Mode.RAW);
-        int skipped = 0;
-        for (int i = 0; i < page.size(); i++) {
-            if (skipped < skip && page.time(i) == start) {
-                skipped++;
-                continue;
-            }
-            if (page.time(i) < start || page.time(i) > end) {
-                continue;
-            }
-            out.add(page.time(i), page.value(i), page.quality(i));
+        List<TagRef> tags = new ArrayList<>();
+        for (String p : paths) {
+            tags.add(checkedTag(cfg, p));
         }
-        JsonObject o = out.toJson();
-        o.addProperty("done", complete);
-        if (!complete && out.size() > 0) {
-            long last = out.time(out.size() - 1);
-            int same = 0;
-            for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
-                same++;
+        exports.values().removeIf(x -> System.currentTimeMillis() - x.createdAt > EXPORT_TTL_MS);
+        if (exports.size() >= 2) {
+            throw new IllegalArgumentException("Another export of this chart is still running.");
+        }
+        String token = ChartService.newId();
+        exports.put(token, new ExportSession(start, end, List.copyOf(tags), cfg.maxExportPoints()));
+        JsonObject out = new JsonObject();
+        out.addProperty("token", token);
+        out.addProperty("pens", tags.size());
+        out.addProperty("maxPoints", cfg.maxExportPoints());
+        return out;
+    }
+
+    /**
+     * The next page of raw points of one pen of an export, in time order without bounding
+     * values. The first page of a pen also carries the last value before the range, for
+     * calculated pens.
+     */
+    private JsonObject exportPage(JsonObject req) throws Exception {
+        String token = str(req, "token", "");
+        ExportSession x = exports.get(token);
+        if (x == null) {
+            throw new IllegalArgumentException("This export is no longer running. Start it again.");
+        }
+        int pen = integer(req, "pen", -1);
+        if (pen < 0 || pen >= x.tags.size()) {
+            throw new IllegalArgumentException("No such pen in this export.");
+        }
+        HistoryService history = new HistoryService(session().getTagHistoryManager());
+        TagRef tag = x.tags.get(pen);
+        JsonObject o;
+        synchronized (x) {
+            if (x.done[pen]) {
+                o = new Series(Series.Mode.RAW).toJson();
+                o.addProperty("done", true);
+                return o;
             }
-            if (last == start) {
-                same += skip;
+            int skip = x.skip[pen];
+            Series page = new Series(Series.Mode.RAW);
+            boolean complete = history.readExport(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip, page);
+            Series out = new Series(Series.Mode.RAW);
+            int skipped = 0;
+            for (int i = 0; i < page.size(); i++) {
+                long t = page.time(i);
+                if (skipped < skip && t == x.cursor[pen]) {
+                    skipped++;
+                    continue;
+                }
+                if (t < x.start || t > x.end) {
+                    continue;
+                }
+                out.add(t, page.value(i), page.quality(i));
             }
-            o.addProperty("nextStart", last);
-            o.addProperty("nextSkip", same);
-        } else if (!complete) {
-            o.addProperty("done", true);
+            x.used += out.size();
+            if (x.used > x.budget) {
+                exports.remove(token);
+                throw new IllegalArgumentException("More than " + x.budget
+                    + " points: choose a shorter range or fewer pens.");
+            }
+            o = out.toJson();
+            if (!x.started[pen]) {
+                x.started[pen] = true;
+                HistoryService.Point prior = history.lastBefore(tag, x.start);
+                if (prior != null) {
+                    Series p = new Series(Series.Mode.RAW);
+                    p.add(prior.t(), prior.v(), prior.q());
+                    o.add("prior", p.toJson());
+                }
+            }
+            if (complete) {
+                x.done[pen] = true;
+            } else if (out.size() == 0) {
+                // A page of only skipped points cannot advance: a timestamp holds more points
+                // than an export page.
+                exports.remove(token);
+                throw new IllegalStateException("Too many points stored at one timestamp to export.");
+            } else {
+                long last = out.time(out.size() - 1);
+                int same = 0;
+                for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
+                    same++;
+                }
+                x.skip[pen] = last == x.cursor[pen] ? skip + same : same;
+                x.cursor[pen] = last;
+            }
+            o.addProperty("done", x.done[pen]);
+            boolean all = true;
+            for (boolean d : x.done) {
+                all &= d;
+            }
+            if (all) {
+                exports.remove(token);
+            }
         }
         return o;
     }
+
+    static final int EXPORT_PAGE = 20_000;
 
     private JsonObject live(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
@@ -514,8 +660,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 refused.add(key);
             }
         }
-        live.set(want, lng(req, "interval", 500));
+        long gen = lng(req, "gen", 0);
+        boolean applied = live.set(want, lng(req, "interval", 500), gen);
         JsonObject out = new JsonObject();
+        out.addProperty("gen", gen);
+        out.addProperty("applied", applied);
         out.addProperty("subscribed", want.size());
         out.add("refused", refused);
         return out;
@@ -598,10 +747,48 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return out;
     }
 
+    /**
+     * A chart state as the browser sends it for saving: at most the configuration's pens,
+     * every tag pen inside the rules, times a browser can show.
+     */
+    void validateState(ChartConfiguration cfg, JsonObject state) throws ChartException {
+        if (state == null) {
+            return;
+        }
+        JsonElement pensEl = state.get("pens");
+        if (pensEl != null && !pensEl.isJsonArray()) {
+            throw new ChartException(Code.INVALID, "The chart state is not valid.");
+        }
+        List<JsonObject> pens = objects(state, "pens");
+        if (pens.size() > cfg.maxPens()) {
+            throw new ChartException(Code.INVALID, "A chart here has at most " + cfg.maxPens() + " pens.");
+        }
+        PathRules rules = cfg.pathRules();
+        for (JsonObject pen : pens) {
+            String kind = str(pen, "kind", "tag");
+            if ("tag".equals(kind) && rules.allowedTag(str(pen, "path", "")).isEmpty()) {
+                throw new ChartException(Code.INVALID, "A pen is outside the tags this chart may use: "
+                    + str(pen, "path", ""));
+            }
+        }
+        for (String k : new String[] {"start", "end"}) {
+            JsonElement e = state.get(k);
+            if (e != null && !(e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()
+                    && Math.abs(e.getAsDouble()) < MAX_TIME)) {
+                throw new ChartException(Code.INVALID, "The chart's time range is not valid.");
+            }
+        }
+    }
+
+    /** Largest time a browser Date holds, in ms. */
+    static final double MAX_TIME = 8.64e15;
+
     private JsonObject createChart(JsonObject req) throws Exception {
-        ChartService charts = charts(configuration());
+        Configurations.Active act = configuration();
+        ChartService charts = charts(act);
         ChartUser user = user();
         JsonObject state = obj(req, "state");
+        validateState(act.config(), state);
         ChartRecord r = charts.create(user, str(req, "title", ""), str(req, "folder", ""),
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
             state == null ? "{}" : state.toString());
@@ -611,13 +798,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     private JsonObject updateChart(JsonObject req) throws Exception {
-        ChartService charts = charts(configuration());
+        Configurations.Active act = configuration();
+        ChartService charts = charts(act);
         ChartUser user = user();
         JsonObject p = obj(req, "patch");
         if (p == null) {
             throw new IllegalArgumentException("Nothing to change.");
         }
         JsonObject state = obj(p, "state");
+        validateState(act.config(), state);
         ChartService.Patch patch = new ChartService.Patch(
             str(p, "title"), str(p, "folder"),
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,

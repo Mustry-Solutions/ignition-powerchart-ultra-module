@@ -34,6 +34,11 @@ public final class TagInfoReader {
         this.tags = tags;
     }
 
+    /** Forgets everything read, after a configuration change. */
+    public void clear() {
+        cache.clear();
+    }
+
     public TagInfo read(TagRef tag) throws Exception {
         return readAll(List.of(tag)).get(tag.full().toLowerCase());
     }
