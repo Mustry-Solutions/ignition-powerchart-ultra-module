@@ -87,7 +87,8 @@ public final class Configurations {
             }
             next.put(name.toLowerCase(Locale.ROOT), build(name, c));
         }
-        active.clear();
+        // Replace entries one by one, never leaving the map empty while charts read it.
+        active.keySet().retainAll(next.keySet());
         active.putAll(next);
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
@@ -135,7 +136,9 @@ public final class Configurations {
             act.charts().ensureStorage();
             int n = act.charts().countLive();
             if (act.problem() != null) {
-                active.put(act.name().toLowerCase(Locale.ROOT), new Active(act.name(), act.config(), act.charts(), null));
+                // Only if nothing replaced it meanwhile (an edit or delete during the test).
+                active.replace(act.name().toLowerCase(Locale.ROOT), act,
+                    new Active(act.name(), act.config(), act.charts(), null));
             }
             return new TestResult(true, "Tables are in place. " + n + " saved chart(s).", n);
         } catch (Exception e) {
@@ -147,6 +150,6 @@ public final class Configurations {
     /** Clears a stored problem after a successful use of the configuration's database. */
     public void markHealthy(String name) {
         find(name).filter(a -> a.problem() != null && a.charts() != null).ifPresent(a ->
-            active.put(a.name().toLowerCase(Locale.ROOT), new Active(a.name(), a.config(), a.charts(), null)));
+            active.replace(a.name().toLowerCase(Locale.ROOT), a, new Active(a.name(), a.config(), a.charts(), null)));
     }
 }
