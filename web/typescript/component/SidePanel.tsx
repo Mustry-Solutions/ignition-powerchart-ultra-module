@@ -149,10 +149,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: true } } });
         this.props.browse(path).then((children) => {
             if (!this.mounted) return;
-            this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: false, children } } });
+            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, children } } }));
         }).catch((e: Error) => {
             if (!this.mounted) return;
-            this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: false, error: e.message } } });
+            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, error: e.message } } }));
         });
     }
 
