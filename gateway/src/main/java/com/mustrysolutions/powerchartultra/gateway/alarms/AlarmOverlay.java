@@ -1,10 +1,13 @@
 package com.mustrysolutions.powerchartultra.gateway.alarms;
 
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
 import com.inductiveautomation.ignition.common.alarming.AlarmEvent;
@@ -57,32 +60,48 @@ public final class AlarmOverlay {
         AlarmFilter journalFilter = new AlarmFilter();
         journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(start - LOOKBACK_MS), new Date(end)));
         journalFilter.and(AlarmFilter.SOURCE, sources);
-        Map<String, JsonObject> periods = new LinkedHashMap<>();
-        boolean truncated = collect(alarms.queryJournal(journal, journalFilter), tags, start, end, periods);
+        // The journal can hold an event's transitions (active, acknowledged, cleared) as
+        // separate rows: they are grouped by event id first, and only the assembled period
+        // is tested against the range.
+        List<Row> rows = new ArrayList<>();
+        boolean truncated = rows(alarms.queryJournal(journal, journalFilter), tags, rows);
         AlarmFilter statusFilter = new AlarmFilter();
         statusFilter.and(AlarmFilter.SOURCE, sources);
-        Map<String, JsonObject> current = new LinkedHashMap<>();
-        boolean statusRead = false;
+        Set<String> activeNow = null;
         try {
-            collect(alarms.queryStatus(statusFilter), tags, start, end, current);
-            statusRead = true;
+            List<Row> status = new ArrayList<>();
+            truncated |= rows(alarms.queryStatus(statusFilter), tags, status);
+            activeNow = new HashSet<>();
+            for (Row r : status) {
+                if (r.clear() <= 0) {
+                    activeNow.add(r.id());
+                }
+            }
+            rows.addAll(status);
         } catch (RuntimeException e) {
             // The journal alone still answers; the status adds only long-running alarms.
         }
-        if (statusRead) {
-            // A journal event from before the range with no clear (a gateway restart can leave
-            // one) counts only if the alarm is still active now; else it would run forever.
-            periods.entrySet().removeIf(en -> !en.getValue().has("clear") && en.getValue().get("active").getAsLong() < start
-                && !current.containsKey(en.getKey()));
-            for (Map.Entry<String, JsonObject> en : current.entrySet()) {
-                if (periods.size() >= MAX_EVENTS) {
-                    truncated = true;
-                    break;
-                }
-                periods.putIfAbsent(en.getKey(), en.getValue());
-            }
+        List<Period> periods = assemble(rows, activeNow, start, end);
+        if (periods.size() > MAX_EVENTS) {
+            periods = periods.subList(0, MAX_EVENTS);
+            truncated = true;
         }
-        periods.values().forEach(events::add);
+        for (Period p : periods) {
+            JsonObject o = new JsonObject();
+            o.addProperty("path", p.tag.full());
+            o.addProperty("name", p.name);
+            o.addProperty("label", p.label);
+            o.addProperty("priority", p.priority);
+            o.addProperty("priorityLevel", p.level);
+            o.addProperty("active", p.active);
+            if (p.ack > 0) {
+                o.addProperty("ack", p.ack);
+            }
+            if (p.clear > 0) {
+                o.addProperty("clear", p.clear);
+            }
+            events.add(o);
+        }
         if (truncated) {
             out.addProperty("truncated", true);
         }
@@ -92,53 +111,94 @@ public final class AlarmOverlay {
     /** How far before the range the journal is read for alarms still active at its start. */
     public static final long LOOKBACK_MS = 7 * 86_400_000L;
 
+    /** Most journal and status rows read for one overlay. */
+    static final int MAX_ROWS = 50_000;
+
+    /** One journal or status row: an event id with whatever transition times it carries. */
+    record Row(String id, TagRef tag, String name, String label, String priority, int level, long active, long ack,
+            long clear) {}
+
+    /** An alarm period, assembled from the rows of one event. */
+    static final class Period {
+        TagRef tag;
+        String name;
+        String label;
+        String priority;
+        int level;
+        long active;
+        long ack;
+        long clear;
+    }
+
     /** Whether an alarm period [active, clear] (clear 0: not cleared) overlaps [start, end]. */
     static boolean overlaps(long active, long clear, long start, long end) {
         return active > 0 && active <= end && (clear <= 0 || clear >= start);
     }
 
-    /** Adds the events that overlap the range, one per event id; true when the cap was reached. */
-    private static boolean collect(Iterable<AlarmEvent> result, List<TagRef> tags, long start, long end,
-            Map<String, JsonObject> out) {
+    /**
+     * Rows grouped by event id into periods that overlap the range, in order of their start.
+     * An event without a clear time that went active before the range counts only if the
+     * alarm status says it is still active ({@code activeNow}; null: status unknown, kept),
+     * since a gateway restart can leave such an event without one.
+     */
+    static List<Period> assemble(List<Row> rows, Set<String> activeNow, long start, long end) {
+        Map<String, Period> byId = new LinkedHashMap<>();
+        for (Row r : rows) {
+            Period p = byId.computeIfAbsent(r.id(), k -> new Period());
+            if (p.tag == null) {
+                p.tag = r.tag();
+                p.name = r.name();
+                p.label = r.label();
+                p.priority = r.priority();
+                p.level = r.level();
+            }
+            if (r.active() > 0 && (p.active <= 0 || r.active() < p.active)) {
+                p.active = r.active();
+            }
+            if (r.ack() > 0 && (p.ack <= 0 || r.ack() < p.ack)) {
+                p.ack = r.ack();
+            }
+            if (r.clear() > 0 && (p.clear <= 0 || r.clear() < p.clear)) {
+                p.clear = r.clear();
+            }
+        }
+        List<Period> out = new ArrayList<>();
+        for (Map.Entry<String, Period> e : byId.entrySet()) {
+            Period p = e.getValue();
+            if (!overlaps(p.active, p.clear, start, end)) {
+                continue;
+            }
+            if (p.clear <= 0 && p.active < start && activeNow != null && !activeNow.contains(e.getKey())) {
+                continue;
+            }
+            out.add(p);
+        }
+        out.sort(java.util.Comparator.comparingLong(p -> p.active));
+        return out;
+    }
+
+    /** The rows of the pens' alarms; true when MAX_ROWS was reached. */
+    private static boolean rows(Iterable<AlarmEvent> result, List<TagRef> tags, List<Row> out) {
         for (AlarmEvent e : result) {
             TagRef tag = match(e.getSource(), tags);
             if (tag == null) {
                 continue;
             }
-            long active = stamp(e.getActiveData());
-            long clear = stamp(e.getClearedData());
-            if (!overlaps(active, clear, start, end)) {
-                continue;
-            }
-            String id = e.getId() == null ? tag.full() + "@" + active : e.getId().toString();
-            if (out.containsKey(id)) {
-                continue;
-            }
-            if (out.size() >= MAX_EVENTS) {
+            if (out.size() >= MAX_ROWS) {
                 return true;
             }
-            JsonObject o = new JsonObject();
-            o.addProperty("path", tag.full());
-            o.addProperty("name", e.getName());
-            o.addProperty("label", e.getLabel() == null || e.getLabel().isBlank() ? e.getName() : e.getLabel());
-            o.addProperty("priority", String.valueOf(e.getPriority()));
-            o.addProperty("priorityLevel", e.getPriority() == null ? 0 : e.getPriority().ordinal());
-            time(o, "active", e.getActiveData());
-            time(o, "ack", e.getAckData());
-            time(o, "clear", e.getClearedData());
-            out.put(id, o);
+            long active = stamp(e.getActiveData());
+            String id = e.getId() == null ? tag.full() + "@" + e.getName() + "@" + active : e.getId().toString();
+            out.add(new Row(id, tag, e.getName(),
+                e.getLabel() == null || e.getLabel().isBlank() ? e.getName() : e.getLabel(),
+                String.valueOf(e.getPriority()), e.getPriority() == null ? 0 : e.getPriority().ordinal(),
+                active, stamp(e.getAckData()), stamp(e.getClearedData())));
         }
         return false;
     }
 
     private static long stamp(EventData d) {
         return d == null ? 0 : d.getTimestamp();
-    }
-
-    private static void time(JsonObject o, String key, EventData d) {
-        if (d != null && d.getTimestamp() > 0) {
-            o.addProperty(key, d.getTimestamp());
-        }
     }
 
     /** The pen tag an alarm source belongs to: the alarm's tag must be the pen's tag exactly. */

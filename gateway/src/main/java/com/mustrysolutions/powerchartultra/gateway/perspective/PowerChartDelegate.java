@@ -413,6 +413,21 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
     }
 
+    /**
+     * After a read: the tag's historian must still be an allowed one, or the read may have
+     * gone to a historian the tag moved to while it ran. Its data is then not sent.
+     */
+    private void recheckHistorian(ChartConfiguration cfg, TagRef tag) throws Exception {
+        PathRules rules = cfg.pathRules();
+        if (rules.historians().isEmpty()) {
+            return;
+        }
+        TagInfo i = infos.readFresh(tag);
+        if (i == null || !rules.allowsHistorian(i.historyProvider())) {
+            throw new SecurityException("This tag's historian is not allowed here: " + tag.full());
+        }
+    }
+
     private TagRef checkedTag(ChartConfiguration cfg, String path) throws Exception {
         PathRules rules = cfg.pathRules();
         TagRef tag = rules.allowedTag(path)
@@ -471,6 +486,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
         HistoryService history = new HistoryService(session().getTagHistoryManager());
         AtomicLong newest = latest(req);
+        String cfgName = currentConfiguration();
 
         // Each pen goes to the browser as its own "series" event as soon as it is read, so
         // pens appear as they load and no single message carries the whole chart. A pen the
@@ -485,8 +501,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                     return error("stale", "A newer request replaced this one.");
                 }
                 try {
-                    TagRef tag = checkedTag(cfg, path);
-                    return history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag)).toJson();
+                    // Checked against the configuration as it is when the read starts (it may
+                    // have changed while the read waited), and the historian again after it.
+                    ChartConfiguration now = services.configurations().find(cfgName).map(Configurations.Active::config)
+                        .orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
+                    checkRange(now, start, end);
+                    TagRef tag = checkedTag(now, path);
+                    JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag)).toJson();
+                    recheckHistorian(now, tag);
+                    return series;
                 } catch (SecurityException e) {
                     return error("forbidden", e.getMessage());
                 } catch (Exception e) {
@@ -635,6 +658,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             Series page = new Series(Series.Mode.RAW);
             long to = history.pageEnd(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
             boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
+            try {
+                recheckHistorian(cfg, tag);
+            } catch (Exception e) {
+                exports.remove(token);
+                throw e;
+            }
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
             int skipped = 0;

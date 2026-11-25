@@ -1,11 +1,24 @@
 package com.mustrysolutions.powerchartultra.gateway.alarms;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay.Row;
+import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+
 class AlarmOverlayTest {
+
+    private static final TagRef TAG = new TagRef("default", List.of("Tank", "Level"));
+
+    private static Row row(String id, long active, long ack, long clear) {
+        return new Row(id, TAG, "High", "High level", "High", 3, active, ack, clear);
+    }
 
     @Test
     void anAlarmActiveBeforeTheRangeAndStillActiveIsShown() {
@@ -18,5 +31,27 @@ class AlarmOverlayTest {
         assertFalse(AlarmOverlay.overlaps(100, 400, 500, 600));
         assertFalse(AlarmOverlay.overlaps(700, 0, 500, 600));
         assertFalse(AlarmOverlay.overlaps(0, 0, 500, 600));
+    }
+
+    @Test
+    void transitionsInSeparateRowsMakeOnePeriod() {
+        // Active at 100 and cleared at 150, as two journal rows: not shaded through the range.
+        var p = AlarmOverlay.assemble(List.of(row("e1", 100, 0, 0), row("e1", 0, 0, 150), row("e1", 0, 160, 0)),
+            Set.of(), 120, 600);
+        assertEquals(1, p.size());
+        assertEquals(100, p.get(0).active);
+        assertEquals(150, p.get(0).clear);
+        assertEquals(160, p.get(0).ack);
+        assertTrue(AlarmOverlay.assemble(List.of(row("e1", 100, 0, 0), row("e1", 0, 0, 150)), Set.of(), 200, 600).isEmpty());
+    }
+
+    @Test
+    void anUnclearedEventFromBeforeTheRangeCountsOnlyWhileActive() {
+        var rows = List.of(row("old", 50, 0, 0), row("now", 60, 0, 0));
+        var p = AlarmOverlay.assemble(rows, Set.of("now"), 100, 600);
+        assertEquals(1, p.size());
+        assertEquals(60, p.get(0).active);
+        // Without the status, both are kept rather than guessed away.
+        assertEquals(2, AlarmOverlay.assemble(rows, null, 100, 600).size());
     }
 }

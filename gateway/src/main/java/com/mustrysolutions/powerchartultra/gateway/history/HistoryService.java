@@ -262,19 +262,34 @@ public final class HistoryService {
         return to;
     }
 
-    /** Mean, minimum and maximum per slice, as three columns of one wide query. */
+    /**
+     * Mean, minimum and maximum per slice, as three columns of one wide query. The mean is
+     * the plain mean of the stored samples, as the fallback computes it, and nothing is
+     * interpolated: a slice without samples (a logging outage) stays a gap instead of
+     * getting a value drawn between its neighbours.
+     */
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
+        try {
+            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
+        } catch (Exception e) {
+            // A historian without the simple mean: its own (time-weighted) average.
+            return readAggregated(tag, start, end, buckets, AggregationMode.Average);
+        }
+    }
+
+    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean) throws Exception {
         QualifiedPath p = qualified(tag);
-        List<Aggregate> modes = List.of(AggregationMode.Average, AggregationMode.Minimum, AggregationMode.Maximum);
+        List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
             .paths(List.of(p, p, p))
             .aliases(List.of("avg", "min", "max"))
             .aggregationModes(modes)
-            .aggregationMode(AggregationMode.Average)
+            .aggregationMode(mean)
             .startDate(new Date(start))
             .endDate(new Date(end))
             .returnSize(Math.max(1, buckets))
             .returnFormat(ReturnFormat.Wide)
+            .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
         Series out = new Series(Series.Mode.AGGREGATED);
         run(params, new WideWriter(out));
