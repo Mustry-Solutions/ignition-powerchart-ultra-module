@@ -96,6 +96,12 @@ describe('aggregation sizing', () => {
         expect(next.v[2]).toBe(60);
     });
 
+    test('after an aggregated read, live samples inside its slices are not kept twice', () => {
+        const agg: PenData = { mode: 'agg', t: [0], v: [50], min: [10], max: [90] };
+        const current: PenData = { mode: 'raw', t: [980, 990, 1100], v: [90, 10, 30] };
+        expect(withLiveTail(agg, current, 1000).t).toEqual([0, 1100]);
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);

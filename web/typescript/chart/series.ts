@@ -40,6 +40,8 @@ export interface OpenSlice {
     ts: number[];
     /** The values at those timestamps, so a refresh can rebuild the slice from what it lacks. */
     vs: number[];
+    /** And their qualities. */
+    qs?: number[];
 }
 
 /** How a live pen folds its values once it has more than it should draw raw. */
@@ -114,7 +116,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
     let mode = d.mode;
     // The open slice is only valid while it is still the last point.
     let open: OpenSlice | undefined = d.open && d.t.length && d.t[d.t.length - 1] === Math.max(...d.open.ts)
-        ? { ...d.open, ts: d.open.ts.slice(), vs: d.open.vs.slice() } : undefined;
+        ? { ...d.open, ts: d.open.ts.slice(), vs: d.open.vs.slice(), qs: d.open.qs?.slice() } : undefined;
     let foldMs = d.foldMs;
     const exact: Record<number, string> = d.exact ? { ...d.exact } : {};
     // Values older than the newest point (a batch out of order) are merged in at their
@@ -135,6 +137,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             open.sum += value as number;
             open.ts.push(ti);
             open.vs.push(value as number);
+            (open.qs ||= new Array(open.ts.length - 1).fill(GOOD)).push(qi);
             v[k] = open.sum / open.n;
             delete exact[k]; // a mean has no exact digits
             min![k] = Math.min(min![k] ?? (value as number), value as number);
@@ -164,7 +167,8 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             }
             mode = 'agg';
             foldMs = fold!.sliceMs;
-            open = { slice: Math.floor(ti / fold!.sliceMs), n: 1, sum: value as number, ts: [ti], vs: [value as number] };
+            open = { slice: Math.floor(ti / fold!.sliceMs), n: 1, sum: value as number, ts: [ti], vs: [value as number],
+                qs: [qi] };
         } else {
             open = undefined;
         }
@@ -284,6 +288,9 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     // Only what came in live after the previous read: what that read brought, the new one
     // replaces (at its own resolution).
     last = Math.max(last, liveFrom);
+    // An aggregated read's slices sit at their start but hold every sample up to the read's
+    // end: live samples before it are in them already.
+    if (history.mode === 'agg' && Number.isFinite(readEnd)) last = Math.max(last, readEnd);
     const from = current.t.findIndex((x) => x > last);
     if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
     const tail: PenData = {
@@ -295,14 +302,17 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         let v = current.v[i];
         let lo = current.min?.[i] ?? null;
         let hi = current.max?.[i] ?? null;
+        let qi = current.q ? current.q[i] : GOOD;
         if (i === openAt && current.open) {
             // The open slice is rebuilt from its samples the history does not have yet.
-            const keep = current.open.ts.map((ts, k) => [ts, current.open!.vs[k]]).filter(([ts]) => ts > last);
+            const o = current.open;
+            const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > last);
             if (!keep.length) continue;
             const vals = keep.map(([, x]) => x);
             v = vals.reduce((a, x) => a + x, 0) / vals.length;
             lo = Math.min(...vals);
             hi = Math.max(...vals);
+            qi = Math.max(...keep.map(([, , q]) => q));
         } else if (current.foldMs && current.mode === 'agg' && current.min && current.max
             && current.min[i] !== current.max[i] && Math.floor(current.t[i] / current.foldMs) * current.foldMs <= last) {
             // A closed slice that began before the history's last point holds samples the
@@ -311,7 +321,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         }
         tail.t.push(current.t[i]);
         tail.v.push(v);
-        tail.q?.push(current.q![i]);
+        if (qi !== GOOD && !tail.q) tail.q = new Array(tail.t.length - 1).fill(GOOD);
+        tail.q?.push(qi);
         tail.min?.push(lo);
         tail.max?.push(hi);
     }
@@ -323,9 +334,10 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     if (current.foldMs) out.foldMs = current.foldMs;
     // A live slice still filling stays open if it is still the last point.
     if (current.open && out.t.length && out.t[out.t.length - 1] === current.t[current.t.length - 1]) {
-        const keep = current.open.ts.map((ts, k) => [ts, current.open!.vs[k]]).filter(([ts]) => ts > last);
-        out.open = { slice: current.open.slice, n: keep.length, sum: keep.reduce((a, [, x]) => a + x, 0),
-            ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x) };
+        const o = current.open;
+        const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts]) => ts > last);
+        out.open = { slice: o.slice, n: keep.length, sum: keep.reduce((a, [, x]) => a + x, 0),
+            ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x), qs: keep.map(([, , q]) => q) };
     }
     return out;
 }
