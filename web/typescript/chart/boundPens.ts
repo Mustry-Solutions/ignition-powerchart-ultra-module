@@ -261,7 +261,9 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
                 states[k] = s(v);
             }
         }
-        const { data, skipped } = parseRows(o.data, o.discrete === true && Object.keys(states).length === 0);
+        // An explicitly discrete pen keeps its values as written ("001" and "01" are two
+        // states, also when a states map names them).
+        const { data, skipped } = parseRows(o.data, o.discrete === true);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
             id,

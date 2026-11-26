@@ -1,3 +1,4 @@
+import { formatValue } from '../chart/format';
 import { needsQuery, planFor } from '../chart/aggregation';
 import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
 import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
@@ -323,6 +324,12 @@ describe('bound pens, discrete text', () => {
         expect(p.data.v).toEqual(['001', '1', '01']);
         const [n] = parseBoundPens([{ id: 'y', data: [{ t: 1, v: '001' }] }]);
         expect(n.data.v).toEqual([1]);
+        // Also with a states map naming them apart.
+        const [m] = parseBoundPens([{ id: 'z', discrete: true, states: { '001': 'Recipe A', '01': 'Recipe B' },
+            data: [{ t: 1, v: '001' }, { t: 2, v: '01' }] }]);
+        expect(m.data.v).toEqual(['001', '01']);
+        expect(formatValue('001', undefined, undefined, m.states)).toBe('Recipe A');
+        expect(formatValue('01', undefined, undefined, m.states)).toBe('Recipe B');
     });
 });
 

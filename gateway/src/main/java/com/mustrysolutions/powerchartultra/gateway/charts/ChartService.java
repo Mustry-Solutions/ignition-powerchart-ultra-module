@@ -24,7 +24,6 @@ public final class ChartService {
     public static final int MAX_FOLDER = 200;
     public static final int MAX_ROLES = 50;
     public static final int MAX_ROLE = 100;
-    /** Largest chart state accepted, in characters. */
     /**
      * Largest chart state in UTF-8 bytes: it fits the smallest text column of the
      * databases Ignition supports (MySQL TEXT holds 65,535 bytes), so no database cuts

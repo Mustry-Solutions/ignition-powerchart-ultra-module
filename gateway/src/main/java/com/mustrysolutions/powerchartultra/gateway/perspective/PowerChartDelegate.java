@@ -406,7 +406,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return e;
     }
 
-    /** A pen path the configuration allows, with its info, or an exception saying why not. */
     /** A tag for live values: inside the roots; the allowed historians only govern history. */
     private TagRef liveTag(ChartConfiguration cfg, String path) {
         return cfg.pathRules().allowedTag(path)
@@ -428,6 +427,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
+    /** A pen path the configuration allows, with its info, or an exception saying why not. */
     private TagRef checkedTag(ChartConfiguration cfg, String path) throws Exception {
         PathRules rules = cfg.pathRules();
         TagRef tag = rules.allowedTag(path)
