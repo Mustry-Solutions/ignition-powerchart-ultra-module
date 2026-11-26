@@ -15,6 +15,9 @@ export type MarkerMode = 'auto' | 'on' | 'off';
 export type CompareOffset = 'day' | 'week' | 'year';
 export type PlotMode = 'unit' | 'pen' | 'custom';
 
+/** Most comparisons on one chart, the preset counting as one. */
+export const MAX_COMPARISONS = 4;
+
 /** Most plots one chart may be split into by hand. */
 export const MAX_PLOTS = 12;
 
@@ -78,6 +81,9 @@ export interface ChartState {
     /** Stacked: a plot per unit (default), a plot per pen, or each pen's own plot number. */
     plotMode?: PlotMode;
     compare: CompareOffset | null;
+    /** Comparisons from earlier starts: how far back each reads, in ms from the chart's start,
+     * nearest first. With the preset at most four in all. Absent when there are none. */
+    compareShifts?: number[];
     markers: MarkerMode;
     band: boolean;
     alarms: boolean;
@@ -304,6 +310,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             p.expr = p.expr.replace(/\{\s*([A-Za-z0-9_-]+)\s*\}/g, (all, r: string) => (ids.has(r) ? `{#${r}}` : all));
         }
     }
+    const compare: CompareOffset | null = raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null;
+    const shifts = compareShiftsOf(raw.compareShifts, MAX_COMPARISONS - (compare ? 1 : 0));
     return {
         v: 1,
         pens,
@@ -314,7 +322,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
         ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),
-        compare: raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null,
+        compare,
+        ...(shifts.length ? { compareShifts: shifts } : {}),
         markers: raw.markers === 'on' || raw.markers === 'off' ? raw.markers : 'auto',
         band: raw.band !== false,
         alarms: raw.alarms === true,
@@ -324,6 +333,20 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             : [],
         notes
     };
+}
+
+/**
+ * Offsets of comparisons from earlier starts: positive whole milliseconds less than a
+ * century, each once, nearest first, at most `max`.
+ */
+export function compareShiftsOf(raw: unknown, max: number): number[] {
+    if (!Array.isArray(raw)) return [];
+    const out: number[] = [];
+    for (const x of raw) {
+        const v = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : NaN;
+        if (v >= 1000 && v < 100 * 366 * DAY && !out.some((o) => Math.abs(o - v) < 1000)) out.push(v);
+    }
+    return out.sort((a, b) => a - b).slice(0, Math.max(0, max));
 }
 
 /**

@@ -31,6 +31,10 @@
     "/overview": {
       "title": "Overview",
       "viewPath": "Overview"
+    },
+    "/batches": {
+      "title": "Batches",
+      "viewPath": "Batches"
     }
   },
   "sharedDocks": {}

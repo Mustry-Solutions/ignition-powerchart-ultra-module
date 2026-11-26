@@ -70,7 +70,11 @@ activation, no fee per gateway.
   The Excel file has a Chart sheet saying what was exported.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
-- **Period comparison**: the same pens a day, week or year earlier, dashed.
+- **Period comparison**: the same pens a day, week or year earlier, or from
+  earlier starts you give (View > Compare with > Other times…, or the
+  `compareTo` prop), up to four at once. Each comparison is the chart's span from
+  its start, lined up with the chart's start, drawn in its own dash and a lighter
+  shade of the pen's colour, with its own legend entry and x-trace values.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
   and notes. A note is put on a pen at a time (or over a period) and stored in
   that pen's historian as an 8.3 annotation, the same record
@@ -177,6 +181,7 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?}]`), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
+| `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
@@ -186,6 +191,30 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
+
+### Comparisons
+
+View > Compare with has the presets (1 day, 1 week or 1 year earlier) and
+Other times…, where you add earlier start times, typed as in the time picker
+(`2026-11-20 08:00`, `now-3d`) or picked on a calendar. A chart compares with
+at most four periods at once, the preset counting as one. Each comparison
+reads the chart's span from its start, and its start lines up with the chart's
+start. A time that is not before the chart's start is refused.
+
+A typed time is kept as its distance from the chart's start, so a live chart
+keeps comparing with the same stretch as it moves, and zoom and pan move the
+comparison along. Saved charts and links keep the comparisons.
+
+`compareTo` does the same from a binding, for example the starts of earlier
+batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
+
+```json
+"compareTo": ["2026-11-20T08:00:00+01:00", 1795440600000]
+```
+
+Its times are lined up with the chart's start when the prop changes and when a
+chart opens. They are not saved with a chart (the view supplies them), and the
+dialog lists them as "from the view".
 
 ## Time Range component
 
@@ -278,8 +307,8 @@ integrity numbers (where only 192 was good) read differently: map them to
 
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the
-earliest time it needs, which reaches one period back while a period
-comparison is on. Bind your query to `dataStart` and `end` so a bound pen reads
+earliest time it needs, which reaches back to the start of the earliest
+comparison while one is on. Bind your query to `dataStart` and `end` so a bound pen reads
 what is on screen and what the comparison shows. A live chart updates `output`
 when it has moved a twentieth of its span, not every second.
 

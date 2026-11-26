@@ -1,13 +1,14 @@
 /**
- * Period comparison: the same pens a day, week or year earlier, moved onto the visible
- * range. The shift follows the calendar in the chart's time zone at the start of the
- * range: "1 day earlier" is the same wall-clock time the day before (23 or 25 hours across
- * a clock change), "1 year earlier" the same date a year before (29 February becomes
- * 28 February). The whole range moves by that one amount, both to read the earlier data
- * and to draw it, so the earlier range is always in order and maps back exactly. Pure.
+ * Period comparison: the same pens a day, week or year earlier, or from earlier starts the
+ * user gives (kept as offsets from the chart's start), moved onto the visible range. A
+ * preset's shift follows the calendar in the chart's time zone at the start of the range:
+ * "1 day earlier" is the same wall-clock time the day before (23 or 25 hours across a clock
+ * change), "1 year earlier" the same date a year before (29 February becomes 28 February).
+ * The whole range moves by that one amount, both to read the earlier data and to draw it,
+ * so the earlier range is always in order and maps back exactly. Pure.
  */
-import { fromWallTime, wallTime } from './format';
-import { CompareOffset } from './state';
+import { fromWallTime, MONTHS, wallTime } from './format';
+import { CompareOffset, MAX_COMPARISONS } from './state';
 import { PenData } from './series';
 
 export const COMPARE_LABEL: Record<CompareOffset, string> = {
@@ -57,4 +58,126 @@ export function earlierRange(start: number, end: number, c: CompareOffset, tz = 
 /** Earlier data moved forward onto the visible range by the shift it was read with. */
 export function shiftForward(d: PenData, shift: number): PenData {
     return { ...d, t: d.t.map((t) => t + shift) };
+}
+
+/** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
+export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
+
+/** How much lighter than the pen each comparison is drawn (mixed with white). */
+const COMPARE_LIGHTEN = [0.3, 0.42, 0.52, 0.6];
+
+/** One earlier period the chart is compared with. */
+export interface Comparison {
+    /** Stable while the chart moves: the preset's name, else the offset ("s" typed, "b" from the binding). */
+    key: string;
+    /** How far back it reads, in ms. */
+    shift: number;
+    /** In the legend: "1 week earlier", "From 20 Nov 08:00". */
+    label: string;
+    /** In an x-trace box: "1w ago", "20 Nov 08:00". */
+    tag: string;
+    /** Its place on the chart (0 to 3): its dash and shade. */
+    index: number;
+    source: 'preset' | 'custom' | 'binding';
+}
+
+/** The comparison curve of one pen. */
+export interface CompareCurve {
+    index: number;
+    label: string;
+    tag: string;
+    data: PenData;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** 20 Nov 08:00 (with the seconds when they are not 0, the year when it is not the chart's). */
+export function compareTime(t: number, tz: string, ref: number): string {
+    const w = wallTime(t, tz);
+    const year = wallTime(ref, tz).year !== w.year ? ` ${w.year}` : '';
+    return `${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}${w.second ? `:${pad(w.second)}` : ''}`;
+}
+
+/**
+ * The chart's comparisons in order: the preset, those typed (nearest first), then those
+ * the view binds, at most four. One that reads the same period as another is left out.
+ */
+export function comparisonsOf(chart: { start: number; compare: CompareOffset | null; compareShifts?: number[] },
+    tz: string, bound: number[] = []): Comparison[] {
+    const out: Comparison[] = [];
+    const taken = (shift: number) => out.some((c) => Math.abs(c.shift - shift) < 1000);
+    if (chart.compare) {
+        out.push({ key: chart.compare, shift: compareShift(chart.start, chart.compare, tz), label: COMPARE_LABEL[chart.compare],
+            tag: COMPARE_TAG[chart.compare], index: 0, source: 'preset' });
+    }
+    const add = (shift: number, source: 'custom' | 'binding') => {
+        if (out.length >= MAX_COMPARISONS || !(shift > 0) || taken(shift)) return;
+        const from = chart.start - shift;
+        out.push({ key: `${source === 'custom' ? 's' : 'b'}${Math.round(shift)}`, shift, label: `From ${compareTime(from, tz, chart.start)}`,
+            tag: compareTime(from, tz, chart.start), index: out.length, source });
+    };
+    (chart.compareShifts ?? []).forEach((s) => add(s, 'custom'));
+    bound.forEach((s) => add(s, 'binding'));
+    return out;
+}
+
+/**
+ * The offset of a comparison starting at `t`, lined up with the chart's start, or why it
+ * cannot be one.
+ */
+export function shiftTo(t: number, start: number, tz: string): { ok: true; shift: number } | { ok: false; error: string } {
+    if (!Number.isFinite(t)) return { ok: false, error: 'That is not a time.' };
+    if (t >= start) {
+        return { ok: false, error: `${compareTime(t, tz, start)} is not before the chart's start (${compareTime(start, tz, start)}): `
+            + 'a comparison starts earlier than the chart.' };
+    }
+    return { ok: true, shift: start - t };
+}
+
+/** The times of the compareTo prop: epoch ms or ISO text, at most four, in their order. */
+export function parseCompareTimes(raw: unknown): number[] {
+    const list = Array.isArray(raw) ? raw : raw === null || raw === undefined || raw === '' ? [] : [raw];
+    const out: number[] = [];
+    for (const x of list) {
+        const t = typeof x === 'number' ? x : typeof x === 'string' && x.trim()
+            ? (/^-?\d+$/.test(x.trim()) ? Number(x.trim()) : Date.parse(x.trim())) : NaN;
+        if (Number.isFinite(t) && Math.abs(t) < 8.64e15 && !out.includes(t)) out.push(t);
+        if (out.length >= MAX_COMPARISONS) break;
+    }
+    return out;
+}
+
+/** A comparison's colour: the pen's, lighter (or the colour as is when it is not #rrggbb). */
+export function compareColor(hex: string, index: number): string {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex);
+    if (!m) return hex;
+    const f = COMPARE_LIGHTEN[Math.min(index, COMPARE_LIGHTEN.length - 1)];
+    const n = parseInt(m[1], 16);
+    const mix = (c: number) => Math.round(c + (255 - c) * f).toString(16).padStart(2, '0');
+    return `#${mix((n >> 16) & 255)}${mix((n >> 8) & 255)}${mix(n & 255)}`;
+}
+
+/**
+ * Where a step lane's strips go (fractions of its height, top to bottom): the states now,
+ * then one strip per comparison. Null when the comparisons' strips would be thinner than
+ * 3 px: then the earlier states are read in the x-trace only.
+ */
+export function laneStrips(height: number, n: number): Array<[number, number]> | null {
+    if (n <= 0) return [[0, 1]];
+    // (The states now keep room for their text, 10 px on the lowest lane.)
+    const now = n === 1 ? 0.62 : 0.56;
+    if (((height - 4) * (1 - now)) / n - 1 < 3) return null;
+    const out: Array<[number, number]> = [[0, now]];
+    for (let i = 0; i < n; i++) out.push([now + ((1 - now) * i) / n, now + ((1 - now) * (i + 1)) / n]);
+    return out;
+}
+
+const COMPARE_SHORT: Record<CompareOffset, string> = { day: '1 day', week: '1 week', year: '1 year' };
+
+/** What the toolbar's chip says after "vs": the one comparison, else how many there are. */
+export function compareChip(list: Comparison[]): string | null {
+    if (!list.length) return null;
+    if (list.length > 1) return `${list.length} periods`;
+    const c = list[0];
+    return c.source === 'preset' ? COMPARE_SHORT[c.key as CompareOffset] : c.tag;
 }

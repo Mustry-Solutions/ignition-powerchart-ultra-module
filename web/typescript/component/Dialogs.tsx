@@ -1,6 +1,10 @@
 import * as React from 'react';
 import { CALC_PRESETS, unitOf } from '../chart/calc';
-import { formatInput, fromInputValue } from '../chart/format';
+import { COMPARE_DASHES, compareColor, Comparison } from '../chart/compare';
+import { formatInput, formatLong, fromInputValue, wallTime } from '../chart/format';
+import { MAX_COMPARISONS } from '../chart/state';
+import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
+import { MonthCalendar } from './TimePicker';
 
 interface ModalProps {
     title: string;
@@ -484,6 +488,134 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                 )}
                 {problem && <div className="pcu-error" role="alert">{problem}</div>}
                 {p.error && <div className="pcu-error" role="alert" data-testid="pcu-note-error">{p.error}</div>}
+            </Modal>
+        );
+    }
+}
+
+interface CompareProps {
+    start: number;
+    end: number;
+    live: boolean;
+    tz: string;
+    comparisons: Comparison[];
+    /** Adds a comparison starting at t; returns why it cannot be one, or null. */
+    onAdd(t: number): string | null;
+    onRemove(c: Comparison): void;
+    onClear(): void;
+    onClose(): void;
+}
+
+interface CompareState {
+    text: string;
+    error: string | null;
+    calendar: boolean;
+    month: { year: number; month: number };
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * Comparisons from other times: earlier starts typed as in the time picker (or picked on a
+ * calendar), each the chart's span from there, lined up with the chart's start. Changes apply
+ * at once; the list says which earlier period each one reads.
+ */
+export class CompareDialog extends React.Component<CompareProps, CompareState> {
+    constructor(props: CompareProps) {
+        super(props);
+        const w = wallTime(props.start, props.tz);
+        this.state = { text: '', error: null, calendar: false, month: { year: w.year, month: w.month } };
+    }
+
+    private add() {
+        const p = this.props;
+        const text = this.state.text.trim();
+        if (!text) return;
+        const t = parseTime(text, p.tz, Date.now());
+        if (t === null) {
+            this.setState({ error: `"${text}" is not a time. Type it as 2026-11-20 08:00.` });
+            return;
+        }
+        const error = p.onAdd(t);
+        if (error) this.setState({ error });
+        else this.setState({ error: null, text: '', calendar: false });
+    }
+
+    render() {
+        const p = this.props;
+        const s = this.state;
+        const now = Date.now();
+        const full = p.comparisons.length >= MAX_COMPARISONS;
+        const typed = parseTime(s.text, p.tz, now);
+        const startW = wallTime(p.start, p.tz);
+        // (The placeholder is a time that would be taken: the day before the chart's start.)
+        const dayBefore = wallTime(Date.UTC(startW.year, startW.month - 1, startW.day - 1, 12), 'UTC');
+        const removable = p.comparisons.some((c) => c.source !== 'binding');
+        return (
+            <Modal title="Compare with other times" onClose={p.onClose} testId="pcu-compare-dialog" returnFocus='[data-testid="pcu-view"]' footer={<>
+                <button type="button" className="pcu-btn" data-testid="pcu-compare-clear" disabled={!removable}
+                    title={removable ? undefined : 'No comparison to take off'} onClick={p.onClear}>Clear comparisons</button>
+                <span className="pcu-spacer" />
+                <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-dialog-ok" onClick={p.onClose}>Done</button>
+            </>}>
+                <p className="pcu-muted pcu-small pcu-flush">
+                    Each comparison is the chart's span ({spanWords(p.end - p.start)}) from an earlier start, lined up with the chart's
+                    start ({formatLong(p.start, p.tz)}).{p.live ? ' As the live chart moves, each one moves with it.' : ''} At most {MAX_COMPARISONS}.</p>
+                <ul className="pcu-cmp-list" data-testid="pcu-compare-list">
+                    {p.comparisons.map((c) => (
+                        <li key={c.key} className="pcu-cmp-list__row" data-testid="pcu-compare-row" data-key={c.key}>
+                            <svg className="pcu-legend__dash" viewBox="0 0 22 4" width="22" height="4" aria-hidden="true">
+                                <line x1="0" y1="2" x2="22" y2="2" stroke={compareColor('#52514e', c.index)} strokeWidth="2"
+                                    strokeDasharray={COMPARE_DASHES[c.index % COMPARE_DASHES.length].join(' ')} />
+                            </svg>
+                            <span className="pcu-cmp-list__text">
+                                <span className="pcu-cmp-list__label">{c.label}</span>
+                                <span className="pcu-muted pcu-small" data-testid="pcu-compare-period">
+                                    {rangeLabel(p.start - c.shift, p.end - c.shift, false, p.tz, now)}
+                                    {c.source === 'binding' ? ', from the view' : ''}</span>
+                            </span>
+                            {c.source !== 'binding' && (
+                                <button type="button" className="pcu-icon" aria-label={`Remove the comparison ${c.label.toLowerCase()}`}
+                                    data-testid="pcu-compare-remove" onClick={() => p.onRemove(c)}>×</button>
+                            )}
+                        </li>
+                    ))}
+                    {p.comparisons.length === 0 && <li className="pcu-muted pcu-small">No comparison yet.</li>}
+                </ul>
+                <label className="pcu-form__row">Earlier start
+                    <span className="pcu-tp__input">
+                        <input type="text" className={`pcu-input pcu-mono${s.error ? ' pcu-invalid' : ''}`} value={s.text} spellCheck={false}
+                            placeholder={`${dayBefore.year}-${pad2(dayBefore.month)}-${pad2(dayBefore.day)} ${pad2(startW.hour)}:${pad2(startW.minute)}`}
+                            data-testid="pcu-compare-time" disabled={full} aria-describedby="pcu-compare-help"
+                            onChange={(e) => this.setState({ text: e.target.value, error: null })}
+                            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); this.add(); } }} />
+                        <button type="button" className={`pcu-icon pcu-tp__cal${s.calendar ? ' pcu-icon--on' : ''}`} disabled={full}
+                            aria-label="Pick the day on a calendar" aria-pressed={s.calendar} data-testid="pcu-compare-cal"
+                            onClick={() => this.setState({ calendar: !s.calendar })}>
+                            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2 6.5h12M5 1.5v3M11 1.5v3" stroke="currentColor" strokeWidth="1.4" /></svg>
+                        </button>
+                        <button type="button" className="pcu-btn" data-testid="pcu-compare-add" disabled={full || !s.text.trim()}
+                            onClick={() => this.add()}>Add</button>
+                    </span>
+                    {s.error && <span className="pcu-error pcu-small" role="alert" data-testid="pcu-compare-error">{s.error}</span>}
+                    {!s.error && typed !== null && typed < p.start && (
+                        <span className="pcu-muted pcu-small" data-testid="pcu-compare-resolved">
+                            {rangeLabel(typed, typed + (p.end - p.start), false, p.tz, now)}</span>
+                    )}
+                    {!s.error && (typed === null || typed >= p.start) && (
+                        <span className="pcu-muted pcu-small" id="pcu-compare-help">{full
+                            ? `${MAX_COMPARISONS} comparisons: remove one to add another.`
+                            : `As in the time picker: 2026-11-20 08:00, or now-3d. ${p.tz}, 24-hour clock.`}</span>
+                    )}
+                </label>
+                {s.calendar && !full && (
+                    <MonthCalendar month={s.month} tz={p.tz} onMonth={(month) => this.setState({ month })}
+                        selected={(text) => s.text.trim().slice(0, 10) === text}
+                        // (A day picked starts at the time of day the chart starts, so the two line up.)
+                        onPick={(d) => this.setState({ text: `${d.year}-${pad2(d.month)}-${pad2(d.day)} ${pad2(startW.hour)}:${pad2(startW.minute)}`,
+                            error: null, calendar: false })}
+                        hint="The day; the time is the chart's start time, which you can change." />
+                )}
             </Modal>
         );
     }

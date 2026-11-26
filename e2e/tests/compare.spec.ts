@@ -1,0 +1,121 @@
+import { expect, openChart, test } from './helpers';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** The chart's start as wall time, `days` back at hh:mm: the text to type and the label it gives. */
+function earlier(start: string, days: number, hh: number, mm: number): { text: string; tag: string } {
+    const [y, m, d] = start.slice(0, 10).split('-').map(Number);
+    const w = new Date(Date.UTC(y, m - 1, d - days));
+    return {
+        text: `${w.getUTCFullYear()}-${pad(w.getUTCMonth() + 1)}-${pad(w.getUTCDate())} ${pad(hh)}:${pad(mm)}`,
+        tag: `${w.getUTCDate()} ${MONTHS[w.getUTCMonth()]}${w.getUTCFullYear() !== y ? ` ${w.getUTCFullYear()}` : ''} ${pad(hh)}:${pad(mm)}`
+    };
+}
+
+test('comparisons with times of your own: legend, x-trace, a link, and clearing them', async ({ page }) => {
+    const root = await openChart(page);
+    // A fixed range, so the comparisons' labels do not move with the clock.
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+    const start = (await root.getAttribute('data-start'))!;
+    const a = earlier(start, 6, 8, 0);
+    const b = earlier(start, 3, 14, 30);
+
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-other').click();
+    const dialog = page.getByTestId('pcu-compare-dialog');
+    await expect(dialog).toBeVisible();
+    // A time after the chart's start is refused, saying why.
+    await dialog.getByTestId('pcu-compare-time').fill(earlier(start, -1, 8, 0).text);
+    await dialog.getByTestId('pcu-compare-add').click();
+    await expect(dialog.getByTestId('pcu-compare-error')).toContainText("is not before the chart's start");
+    await dialog.getByTestId('pcu-compare-time').fill(a.text);
+    await dialog.getByTestId('pcu-compare-add').click();
+    await dialog.getByTestId('pcu-compare-time').fill(b.text);
+    await dialog.getByTestId('pcu-compare-time').press('Enter');
+    // Nearest first, each shown as the earlier period it reads.
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(2);
+    await expect(dialog.getByTestId('pcu-compare-row').first()).toContainText(`From ${b.tag}`);
+    await expect(dialog.getByTestId('pcu-compare-row').last()).toContainText(`From ${a.tag}`);
+    await dialog.getByTestId('pcu-dialog-ok').click();
+    await expect(dialog).toHaveCount(0);
+
+    const legend = page.getByTestId('pcu-legend-compare');
+    const check = async (pin: boolean) => {
+        await expect(legend).toHaveCount(2);
+        await expect(legend.nth(0)).toHaveText(`From ${b.tag}`);
+        await expect(legend.nth(1)).toHaveText(`From ${a.tag}`);
+        await expect(page.getByTestId('pcu-compare-chip')).toHaveText('vs 2 periods');
+        // A trace box per pen and comparison, each tagged with its period.
+        if (pin) {
+            const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+            await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.4);
+            await page.mouse.move(1, 1);
+        }
+        const boxes = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
+        await expect(boxes.filter({ hasText: a.tag })).toHaveCount(2);
+        await expect(boxes.filter({ hasText: b.tag })).toHaveCount(2);
+    };
+    await check(true);
+
+    // The link keeps them (and the pinned trace).
+    await expect(page).toHaveURL(/#pcu=/);
+    await page.reload();
+    await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await check(false);
+
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-other').click();
+    await page.getByTestId('pcu-compare-clear').click();
+    await expect(page.getByTestId('pcu-compare-row')).toHaveCount(0);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(legend).toHaveCount(0);
+    await expect(page.getByTestId('pcu-compare-chip')).toHaveCount(0);
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: a.tag })).toHaveCount(0);
+});
+
+test('a preset and a time of your own together, and the preset menu at four', async ({ page }) => {
+    const root = await openChart(page);
+    await page.getByTestId('pcu-live').click();
+    const start = (await root.getAttribute('data-start'))!;
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-week').click();
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-other').click();
+    const dialog = page.getByTestId('pcu-compare-dialog');
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveText([/1 week earlier/]);
+    for (const days of [2, 3, 4]) {
+        await dialog.getByTestId('pcu-compare-time').fill(earlier(start, days, 8, 0).text);
+        await dialog.getByTestId('pcu-compare-add').click();
+    }
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(4);
+    // Four is the most: no fifth.
+    await expect(dialog.getByTestId('pcu-compare-time')).toBeDisabled();
+    // Taking the preset off from the dialog leaves the others.
+    await dialog.getByTestId('pcu-compare-row').first().getByTestId('pcu-compare-remove').click();
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(3);
+    await dialog.getByTestId('pcu-dialog-ok').click();
+    await page.getByTestId('pcu-view').click();
+    await expect(page.getByTestId('pcu-compare-week')).toBeEnabled();
+    await page.getByTestId('pcu-compare-none').click();
+    await expect(page.getByTestId('pcu-legend-compare')).toHaveCount(0);
+});
+
+test('comparisons from the view: compareTo bound to earlier batches', async ({ page }) => {
+    await openChart(page, '/batches');
+    // Three earlier batches, each from the same point in its batch as the chart's start.
+    const legend = page.getByTestId('pcu-legend-compare');
+    await expect(legend).toHaveCount(3);
+    await expect(legend.first()).toHaveText(/^From \d+ \w{3} \d\d:\d\d/);
+    await expect(page.getByTestId('pcu-compare-chip')).toHaveText('vs 3 periods');
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-other').click();
+    const rows = page.getByTestId('pcu-compare-row');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.first()).toContainText('from the view');
+    // The view's comparisons are the binding's to change: no remove, and nothing to clear.
+    await expect(page.getByTestId('pcu-compare-remove')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-compare-clear')).toBeDisabled();
+});

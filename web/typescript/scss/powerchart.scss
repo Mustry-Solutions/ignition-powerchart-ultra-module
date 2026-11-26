@@ -311,6 +311,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 .pcu-legend__value { font-variant-numeric: tabular-nums; color: var(--pcu-ink-2); }
 .pcu-legend__error { color: #9b2424; font-size: 12px; }
+/* A comparison's legend entry and dialog row: its dash, in its shade. */
+.pcu-legend__dash { flex: 0 0 auto; display: block; }
+.pcu-menu__count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
+.pcu-cmp-list { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 2px; }
+.pcu-cmp-list__row { display: flex; align-items: center; gap: 10px; padding: 4px 2px 4px 6px; border-radius: 4px;
+    &:hover { background: var(--pcu-surface-2); } }
+.pcu-cmp-list__text { display: grid; flex: 1 1 auto; min-width: 0; }
+.pcu-cmp-list__label { font-weight: 600; }
 .pcu-swatch {
     display: inline-block;
     width: 16px;

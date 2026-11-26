@@ -20,6 +20,8 @@ export interface PowerChartProps {
     initial: { pens: InitialPen[]; span: string; live: boolean; stacked: boolean };
     boundPens: unknown;
     annotations: unknown;
+    /** Earlier starts to compare with (epoch ms or ISO text), each lined up with the chart's start. */
+    compareTo: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
@@ -68,6 +70,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
         },
         boundPens: plain(tree.read('boundPens', [])),
         annotations: plain(tree.read('annotations', [])),
+        compareTo: plain(tree.read('compareTo', [])),
         panel: {
             open: panel.open !== false,
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
