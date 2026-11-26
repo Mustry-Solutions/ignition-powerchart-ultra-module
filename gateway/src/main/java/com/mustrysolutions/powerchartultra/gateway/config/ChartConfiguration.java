@@ -27,6 +27,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  * @param maxRangeDays longest time range, in days
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
  * @param maxExportPoints most points in one export
+ * @param noteRoles roles that may add, change and remove notes (historian annotations); empty: everyone who may save
  */
 public record ChartConfiguration(
     String databaseConnection,
@@ -39,7 +40,8 @@ public record ChartConfiguration(
     Integer maxPens,
     Integer maxRangeDays,
     String alarmJournal,
-    Integer maxExportPoints
+    Integer maxExportPoints,
+    List<String> noteRoles
 ) {
 
     public static final ResourceType RESOURCE_TYPE =
@@ -54,7 +56,7 @@ public record ChartConfiguration(
 
     public static final ChartConfiguration DEFAULT = new ChartConfiguration("", TablePrefix.DEFAULT,
         "Administrator", List.of(), List.of(), List.of(), List.of(), DEFAULT_MAX_PENS, DEFAULT_MAX_RANGE_DAYS,
-        "", DEFAULT_MAX_EXPORT_POINTS);
+        "", DEFAULT_MAX_EXPORT_POINTS, List.of());
 
     public static final ResourceTypeMeta<ChartConfiguration> META =
         ResourceTypeMeta.newBuilder(ChartConfiguration.class)
@@ -76,6 +78,7 @@ public record ChartConfiguration(
         maxRangeDays = clamp(maxRangeDays, DEFAULT_MAX_RANGE_DAYS, 1, LIMIT_MAX_RANGE_DAYS);
         alarmJournal = trim(alarmJournal);
         maxExportPoints = clamp(maxExportPoints, DEFAULT_MAX_EXPORT_POINTS, 1000, LIMIT_MAX_EXPORT_POINTS);
+        noteRoles = clean(noteRoles);
     }
 
     /** Throws {@link IllegalArgumentException} for a value a person must correct. */
@@ -88,7 +91,7 @@ public record ChartConfiguration(
     }
 
     public ChartPermissions permissions() {
-        return new ChartPermissions(adminRole, saveRoles, shareRoles);
+        return new ChartPermissions(adminRole, saveRoles, shareRoles, noteRoles);
     }
 
     public PathRules pathRules() {

@@ -460,3 +460,118 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-field input { width: 150px; font-size: 12px; }
 .pcu-field input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
 .pcu-field input { font-variant-numeric: tabular-nums; }
+
+// ----- Toolbar, second generation: icon buttons, menus with checks, the time picker -----
+.pcu-btn--icon { width: 30px; justify-content: center; padding: 0; }
+.pcu-btn__text { margin-left: 2px; }
+.pcu-caret { font-size: 10px; color: var(--pcu-ink-3); margin-left: 2px; }
+.pcu-group--tight { gap: 2px; }
+.pcu-toolbar__row--tools { gap: 8px; }
+.pcu-spinner { display: inline-block; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1px; border-radius: 50%;
+    border: 2px solid var(--pcu-line); border-top-color: var(--pcu-accent); animation: pcu-spin 0.8s linear infinite; }
+@keyframes pcu-spin { to { transform: rotate(360deg); } }
+.pcu-menu__list button { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pcu-menu__check { width: 12px; flex: 0 0 auto; color: var(--pcu-accent); font-weight: 700; }
+.pcu-menu__note { padding: 6px 10px 4px; font-size: 11px; color: var(--pcu-ink-2); max-width: 240px; white-space: normal; line-height: 1.4; }
+.pcu-menu__list .pcu-menu__danger { color: #9b2424; }
+
+.pcu-tp { position: relative; }
+.pcu-tp__bar { display: inline-flex; align-items: center; gap: 2px; }
+.pcu-tp__shift { width: 28px; justify-content: center; padding: 0; font-size: 16px; }
+.pcu-tp__button { min-width: 150px; max-width: 340px; font-variant-numeric: tabular-nums; }
+.pcu-tp__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-tp__zoom { width: 30px; justify-content: center; padding: 0; }
+.pcu-live { gap: 6px; }
+.pcu-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pcu-ink-3); }
+.pcu-live--on .pcu-live__dot { background: #1baf7a; box-shadow: 0 0 0 3px rgba(27, 175, 122, 0.2); animation: pcu-pulse 2s ease-in-out infinite; }
+@keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px rgba(27, 175, 122, 0.08); } }
+.pcu-tp__panel {
+    position: absolute;
+    top: 34px;
+    right: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: minmax(260px, 1fr) 210px;
+    grid-template-areas: "abs quick" "foot foot";
+    gap: 0;
+    width: 540px;
+    max-width: calc(100vw - 16px);
+    background: #fff;
+    border: 1px solid var(--pcu-line);
+    border-radius: 8px;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.16);
+}
+.pcu-tp__abs { grid-area: abs; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; border-right: 1px solid var(--pcu-line); }
+.pcu-tp__quick { grid-area: quick; padding: 10px; display: flex; flex-direction: column; gap: 6px; max-height: 420px; }
+.pcu-tp__quick .pcu-tp__list { overflow: auto; flex: 1 1 auto; }
+.pcu-tp__foot { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px;
+    border-top: 1px solid var(--pcu-line); background: var(--pcu-surface); border-radius: 0 0 8px 8px; font-size: 12px; }
+.pcu-tp__field { display: grid; gap: 3px; }
+.pcu-tp__label { font-size: 12px; color: var(--pcu-ink-2); }
+.pcu-tp__input { display: flex; gap: 4px; .pcu-input { flex: 1 1 auto; font-variant-numeric: tabular-nums; } }
+.pcu-tp__cal { border: 1px solid var(--pcu-line); background: #fff; width: 32px; display: inline-flex; align-items: center; justify-content: center; }
+.pcu-icon--on { background: #e6effb; color: #184f95; }
+.pcu-tp__hint { margin: 0; line-height: 1.45; }
+.pcu-tp__list { list-style: none; margin: 0; padding: 0;
+    button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 5px 8px; border-radius: 5px; cursor: pointer;
+        &:hover { background: var(--pcu-surface-2); } }
+    .pcu-tp__on { background: #e6effb; color: #184f95; font-weight: 600; } }
+.pcu-input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
+.pcu-cal { border: 1px solid var(--pcu-line); border-radius: 6px; padding: 8px; }
+.pcu-cal__head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
+.pcu-cal__grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.pcu-cal__dow { font-size: 11px; color: var(--pcu-ink-3); padding: 2px 0; }
+.pcu-cal__day { border: 0; background: transparent; border-radius: 5px; padding: 5px 0; cursor: pointer; font-variant-numeric: tabular-nums;
+    &:hover { background: var(--pcu-surface-2); }
+    &--out { color: var(--pcu-ink-3); }
+    &--today { box-shadow: inset 0 0 0 1px var(--pcu-accent); }
+    &--on { background: var(--pcu-accent); color: #fff; &:hover { background: #256abf; } } }
+
+// ----- Pens grouped by plot, and the notes list -----
+.pcu-plotgroup { margin-bottom: 8px; }
+.pcu-plotgroup--framed { border: 1px solid var(--pcu-line); border-radius: 8px; padding: 2px 8px; background: #fff; }
+.pcu-plotgroup--framed .pcu-pen:last-child { border-bottom: 0; }
+.pcu-plotgroup__title { margin: 6px 0 2px; }
+.pcu-plotgroup--new { border: 1px dashed var(--pcu-line); border-radius: 8px; padding: 10px; text-align: center; color: var(--pcu-ink-3); font-size: 12px; }
+.pcu-pen[draggable="true"] .pcu-pen__name { cursor: grab; }
+.pcu-notes li { display: flex; align-items: flex-start; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--pcu-line); }
+.pcu-notes__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: 0 0 auto; }
+.pcu-notes__body { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; text-align: left; border: 0; background: transparent; padding: 0;
+    cursor: pointer; &:disabled { cursor: default; } &:hover:not(:disabled) .pcu-notes__text { text-decoration: underline; } }
+.pcu-notes__pen { font-size: 11px; color: var(--pcu-ink-3); }
+.pcu-modal__footer .pcu-spacer { flex: 1 1 auto; }
+
+// ----- The clean display, for dashboards: only the chart -----
+.pcu[data-display="clean"] { min-height: 120px; min-width: 160px; background: transparent; }
+.pcu-legend--clean { padding: 4px 8px 0; min-height: 22px; font-size: 12px; }
+.pcu-legend__item--static { cursor: default; &:hover { background: transparent; } }
+
+@media (max-width: 640px) {
+    .pcu-tp__panel { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; max-width: none; max-height: 85vh; overflow: auto;
+        grid-template-columns: 1fr; grid-template-areas: "abs" "quick" "foot"; border-radius: 12px 12px 0 0; }
+    .pcu-tp__abs { border-right: 0; border-bottom: 1px solid var(--pcu-line); }
+    .pcu-tp__button { min-width: 0; max-width: 180px; }
+    .pcu-toolbar--narrow .pcu-btn__text { display: none; }
+}
+
+// ----- The tag tree, closer to a file tree: guides, chevrons, icons, checkboxes -----
+.pcu-tree__row { position: relative; gap: 5px; min-height: 26px; padding-right: 6px; user-select: none; }
+.pcu-tree__row[aria-disabled="true"] { cursor: default; }
+.pcu-tree__guide { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--pcu-line); }
+.pcu-tree__caret { width: 14px; height: 14px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+    color: var(--pcu-ink-2); transition: transform 0.12s ease; svg { display: block; } }
+.pcu-tree__caret--open { transform: rotate(90deg); }
+.pcu-tree__check { margin: 0; width: 14px; height: 14px; flex: 0 0 auto; pointer-events: none; accent-color: var(--pcu-accent); }
+.pcu-tree__icon { flex: 0 0 auto; }
+.pcu-tree__icon--provider { color: #6250d6; }
+.pcu-tree__icon--folder { color: #d9a400; }
+.pcu-tree__icon--tag { color: var(--pcu-ink-2); }
+.pcu-tree__tag--on { font-weight: 400; background: #eef4fc; .pcu-tree__name { font-weight: 600; } }
+.pcu-tree__tag--on:hover { background: #e3edfa !important; }
+.pcu-tree__help { margin: -4px 0 6px; }
+.pcu-tree-wrap { margin: 0 -4px; }
+.pcu-canvas-wrap--drop { outline: 2px dashed var(--pcu-accent); outline-offset: -4px; background: rgba(42, 120, 214, 0.04); }
+.pcu-plotgroup__units { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.pcu-tp--compact .pcu-tp__button { min-width: 0; max-width: 132px; }
+.pcu-toolbar--narrow .pcu-toolbar__row--tools { gap: 4px; flex-wrap: nowrap; }
+.pcu-toolbar--narrow .pcu-toolbar__row--tools .pcu-spacer { flex: 0 1 auto; min-width: 0; }

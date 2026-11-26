@@ -1,0 +1,18 @@
+{
+  "databaseConnection": "powerchart",
+  "tablePrefix": "pct_",
+  "adminRole": "Administrator",
+  "saveRoles": [],
+  "shareRoles": [],
+  "historianProviders": [
+    "Timescale"
+  ],
+  "browseRoots": [
+    "[default]PowerChartTimescale"
+  ],
+  "maxPens": 20,
+  "maxRangeDays": 366,
+  "alarmJournal": "",
+  "maxExportPoints": 2000000,
+  "noteRoles": []
+}

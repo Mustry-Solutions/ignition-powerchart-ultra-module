@@ -24,9 +24,14 @@ test('the pen limit and range limit come from the configuration', async ({ page 
     await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Temperature"]').click();
     await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Mode"]').click();
     await expect(page.getByTestId('pcu-toast')).toContainText('at most 3 pens');
-    // 7 days is the longest range: no 30d or 1y preset.
-    await expect(page.getByTestId('pcu-preset-7d')).toBeVisible();
-    await expect(page.getByTestId('pcu-preset-30d')).toHaveCount(0);
+    // 7 days is the longest range: no quick range of 30 days or a year.
+    await page.getByTestId('pcu-range').click();
+    await expect(page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 7 days$/ })).toBeVisible();
+    await expect(page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ })).toHaveCount(0);
+    // And a longer range typed in is refused with the reason.
+    await page.getByTestId('pcu-tp-from').fill('now-30d');
+    await page.getByTestId('pcu-tp-apply').click();
+    await expect(page.getByTestId('pcu-tp-panel').getByRole('alert')).toContainText('At most 7 days');
 });
 
 test('a configuration written from the browser is ignored', async ({ page }) => {

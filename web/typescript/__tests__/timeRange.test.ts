@@ -1,0 +1,105 @@
+import { formatInput } from '../chart/format';
+import { monthGrid, parseTime, quickRanges, rangeLabel, rangeText, resolveRange, spanExpr, spanWords, startOf } from '../chart/timeRange';
+import { DAY, HOUR } from '../chart/state';
+
+const TZ = 'Europe/Brussels';
+// Thursday 26 November 2026 14:37:12 in Brussels (UTC+1).
+const NOW = Date.UTC(2026, 10, 26, 13, 37, 12);
+const at = (text: string) => formatInput(parseTime(text, TZ, NOW)!, TZ);
+const atUp = (text: string) => formatInput(parseTime(text, TZ, NOW, true)!, TZ);
+
+describe('time expressions', () => {
+    it('reads now with offsets', () => {
+        expect(parseTime('now', TZ, NOW)).toBe(NOW);
+        expect(parseTime('now-6h', TZ, NOW)).toBe(NOW - 6 * HOUR);
+        expect(parseTime('now - 1d - 2h', TZ, NOW)).toBe(NOW - DAY - 2 * HOUR);
+        expect(parseTime('now+15m', TZ, NOW)).toBe(NOW + 15 * 60_000);
+    });
+
+    it('rounds in the time zone, up for To', () => {
+        expect(at('now/d')).toBe('2026-11-26 00:00:00');
+        expect(atUp('now/d')).toBe('2026-11-27 00:00:00');
+        expect(at('now-1d/d')).toBe('2026-11-25 00:00:00');
+        expect(at('now/w')).toBe('2026-11-23 00:00:00'); // Monday
+        expect(atUp('now/w')).toBe('2026-11-30 00:00:00');
+        expect(at('now/M')).toBe('2026-11-01 00:00:00');
+        expect(atUp('now-1M/M')).toBe('2026-11-01 00:00:00');
+        expect(at('now/y')).toBe('2026-01-01 00:00:00');
+    });
+
+    it('takes calendar days across a clock change', () => {
+        // 29 March 2026: the clocks in Brussels go forward; a day back from the 30th 12:00 is the 29th 12:00.
+        const t = Date.UTC(2026, 2, 30, 10, 0, 0);
+        expect(formatInput(parseTime('now-1d', TZ, t)!, TZ)).toBe('2026-03-29 12:00:00');
+    });
+
+    it('reads dates and date-times', () => {
+        expect(at('2026-11-20')).toBe('2026-11-20 00:00:00');
+        expect(atUp('2026-11-20')).toBe('2026-11-21 00:00:00');
+        expect(at('2026-11-20 08:30')).toBe('2026-11-20 08:30:00');
+        expect(parseTime('yesterday', TZ, NOW)).toBeNull();
+        expect(parseTime('', TZ, NOW)).toBeNull();
+    });
+
+    it('resolves a range, live only when To is now', () => {
+        expect(resolveRange('now-8h', 'now', TZ, NOW)).toEqual({ ok: true, start: NOW - 8 * HOUR, end: NOW, live: true });
+        const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
+        expect(y.ok && y.live).toBe(false);
+        expect(resolveRange('now', 'now-1h', TZ, NOW)).toEqual({ ok: false, field: 'range', error: 'From must come before To.' });
+        expect(resolveRange('soon', 'now', TZ, NOW)).toMatchObject({ ok: false, field: 'from' });
+        expect(resolveRange('now-30d', 'now', TZ, NOW, 7 * DAY)).toMatchObject({ ok: false, field: 'range' });
+    });
+
+    it('shows a range as expressions', () => {
+        expect(rangeText(NOW - 8 * HOUR, NOW, true, TZ)).toEqual({ from: 'now-8h', to: 'now' });
+        expect(rangeText(NOW - 14 * DAY, NOW, true, TZ)).toEqual({ from: 'now-2w', to: 'now' });
+        expect(rangeText(NOW - HOUR, NOW, false, TZ).to).toBe('2026-11-26 14:37:12');
+        expect(spanExpr(90 * 60_000)).toBe('90m');
+    });
+});
+
+describe('range labels', () => {
+    it('names live spans and known days', () => {
+        expect(rangeLabel(NOW - 8 * HOUR, NOW, true, TZ, NOW)).toBe('Last 8 hours');
+        expect(rangeLabel(NOW - 7 * DAY, NOW, true, TZ, NOW)).toBe('Last 7 days');
+        const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
+        expect(y.ok && rangeLabel(y.start, y.end, false, TZ, NOW)).toBe('Yesterday');
+    });
+
+    it('keeps one date for a range within a day', () => {
+        const s = parseTime('2026-11-20 08:00', TZ, NOW)!;
+        expect(rangeLabel(s, s + 8 * HOUR, false, TZ, NOW)).toBe('20 Nov, 08:00 to 16:00');
+        expect(rangeLabel(s, s + 30 * HOUR, false, TZ, NOW)).toBe('20 Nov 08:00 to 21 Nov 14:00');
+        const old = parseTime('2025-03-01 06:00', TZ, NOW)!;
+        expect(rangeLabel(old, old + HOUR, false, TZ, NOW)).toBe('1 Mar 2025, 06:00 to 07:00');
+    });
+
+    it('words spans', () => {
+        expect(spanWords(HOUR)).toBe('1 hour');
+        expect(spanWords(15 * 60_000)).toBe('15 minutes');
+        expect(spanWords(14 * DAY)).toBe('14 days');
+        expect(spanWords(365 * DAY)).toBe('1 year');
+        expect(spanWords(9.5 * HOUR)).toBe('9.5 hours');
+    });
+});
+
+describe('quick ranges and the calendar', () => {
+    it('leaves out ranges longer than allowed', () => {
+        const labels = quickRanges(TZ, NOW, 7 * DAY).map((q) => q.label);
+        expect(labels).toContain('Last 7 days');
+        expect(labels).not.toContain('Last 30 days');
+        expect(labels).toContain('This week');
+        expect(labels).not.toContain('This month');
+    });
+
+    it('lays out a month from Monday', () => {
+        const g = monthGrid(2026, 11);
+        expect(g[0][0]).toEqual({ year: 2026, month: 10, day: 26, inMonth: false });
+        expect(g[0][6]).toEqual({ year: 2026, month: 11, day: 1, inMonth: true });
+        expect(g.flat().filter((d) => d.inMonth)).toHaveLength(30);
+    });
+
+    it('starts a week on Monday', () => {
+        expect(formatInput(startOf(NOW, 'w', TZ), TZ)).toBe('2026-11-23 00:00:00');
+    });
+});

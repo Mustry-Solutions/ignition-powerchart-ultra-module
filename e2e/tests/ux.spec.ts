@@ -1,0 +1,96 @@
+import { expect, fromText, openChart, openTab, plots, preset, setRange, spanMs, test } from './helpers';
+
+test.describe('time picker', () => {
+    test('quick ranges, relative expressions, a calendar, the arrows and zoom out', async ({ page }) => {
+        await openChart(page);
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
+        // A named day is a fixed range, shown by its name.
+        await preset(page, 'Yesterday');
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('Yesterday');
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        await expect.poll(() => fromText(page)).toMatch(/ 00:00:00$/);
+        // A To of now follows the clock.
+        await setRange(page, 'now-2h', 'now');
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('Last 2 hours');
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+        // Back by half the range leaves now; zoom out doubles the span.
+        await page.getByTestId('pcu-shift-back').click();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        expect(await spanMs(page)).toBe(2 * 3_600_000);
+        await page.getByTestId('pcu-zoom-out').click();
+        await expect.poll(() => spanMs(page)).toBe(4 * 3_600_000);
+        // Two days picked on the calendar: the first day 00:00 to the end of the second.
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-cal-from').click();
+        const days = page.locator('[data-testid=pcu-calendar] .pcu-cal__day:not(.pcu-cal__day--out)');
+        await days.nth(9).click();
+        await days.nth(10).click();
+        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(/-10 00:00:00$/);
+        await expect(page.getByTestId('pcu-tp-to')).toHaveValue(/-11$/);
+        await page.getByTestId('pcu-tp-apply').click();
+        expect(await spanMs(page)).toBe(2 * 86_400_000);
+        await expect(page.getByTestId('pcu-range-label')).toHaveText(/^10 \w{3} 00:00 to 12 \w{3} 00:00$/);
+        // A mistake is explained, not applied.
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-from').fill('yesterday morning');
+        await page.getByTestId('pcu-tp-apply').click();
+        await expect(page.getByTestId('pcu-tp-panel').getByRole('alert')).toContainText('is not a time');
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+    });
+});
+
+test.describe('plots', () => {
+    test('one plot, a plot per unit, a plot per pen, and a pen moved to a plot of its own', async ({ page }) => {
+        await openChart(page);
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line2"]').click();
+        await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line2/Flow"]').click();
+        await openTab(page, 'pens');
+        // Three pens, two units: one plot with two axes.
+        await expect(page.getByTestId('pcu-plots')).toContainText('Plots');
+        await plots(page, 'unit');
+        await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
+        await expect(page.getByTestId('pcu-plot-group')).toHaveCount(2);
+        await plots(page, 'pen');
+        await expect(page.getByTestId('pcu-plots')).toContainText('3 plots');
+        await plots(page, 'single');
+        await expect(page.getByTestId('pcu-plots')).toContainText('Plots');
+        // A pen put in a plot of its own: the others stay together.
+        const pressure = page.getByTestId('pcu-pen').filter({ hasText: 'discharge pressure' });
+        await pressure.locator('.pcu-pen__name').click();
+        await pressure.getByTestId('pcu-pen-plot').selectOption({ label: 'New plot below' });
+        await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
+        await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'discharge pressure' })).toHaveAttribute('data-plot', '2');
+        await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line 2 outlet flow' })).toHaveAttribute('data-plot', '1');
+    });
+
+    test('a tag dragged from the tree onto the chart is added', async ({ page }) => {
+        await openChart(page);
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Tank"]').click();
+        await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]').dragTo(page.getByTestId('pcu-plot'));
+        await expect(page.getByTestId('pcu-legend')).toContainText('Buffer tank level');
+    });
+});
+
+test('a clean dashboard: only charts, no controls, the wheel leaves the range alone', async ({ page }) => {
+    await page.goto('/data/perspective/client/powerchart/dashboard');
+    const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
+    await expect(charts).toHaveCount(4, { timeout: 60_000 });
+    await expect(page.getByTestId('pcu-range')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-panel-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-tab-tags')).toHaveCount(0);
+    const first = charts.first();
+    await expect(first.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    const start = await first.getAttribute('data-start');
+    const plot = await first.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.move(plot!.x + plot!.width / 2, plot!.y + plot!.height / 2);
+    await page.mouse.wheel(0, -400);
+    await page.mouse.down();
+    await page.mouse.move(plot!.x + plot!.width / 2 + 120, plot!.y + plot!.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    expect(await first.getAttribute('data-start')).toBe(start);
+    // Hovering still shows the values.
+    await page.mouse.move(plot!.x + plot!.width * 0.6, plot!.y + plot!.height / 2);
+    await expect(first.locator('[data-testid=pcu-trace-box]').first()).toBeVisible();
+});

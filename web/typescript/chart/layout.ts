@@ -4,7 +4,7 @@
  * axis drag, box zoom) use the same numbers, so pointer positions map to times and values
  * without asking the chart. Pure.
  */
-import { Axis, AxisLayout, AxisPen, layoutAxes } from './axes';
+import { Axis, AxisLayout, AxisPen, layoutAxes, PlotMode } from './axes';
 import { AxisScale } from './state';
 
 export interface Rect {
@@ -114,8 +114,9 @@ export function hit(rects: Rect[], x: number, y: number): number {
  * unit with its own readable axis; drawing and pointer use this one result.
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
-    manual: Record<string, AxisScale>, width: number, height: number): { layout: AxisLayout; geometry: Geometry } {
-    let layout = layoutAxes(pens, start, end, stacked, manual);
+    manual: Record<string, AxisScale>, width: number, height: number,
+    mode: PlotMode = 'unit'): { layout: AxisLayout; geometry: Geometry } {
+    let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
     if (!stacked && layout.axes.length > 1 && g.plotWidth < Math.max(120, width * 0.45)) {

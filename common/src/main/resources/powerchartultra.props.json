@@ -123,6 +123,17 @@
             "description": "Hide the chart actions (save, share, ...) and the tag browser: a fixed trend for an overview screen.",
             "default": false
         },
+        "display": {
+            "type": "string",
+            "enum": ["full", "clean"],
+            "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no buttons, no time selection, no zoom, hover shows the values. The range comes from initial (span, live) or the saved chart in chartId.",
+            "default": "full"
+        },
+        "legend": {
+            "type": "boolean",
+            "description": "In the clean display: show the pen names and their latest values above the plot.",
+            "default": true
+        },
         "output": {
             "type": "object",
             "description": "Written by the component. Bind query parameters of bound pens to output.dataStart and output.end.",

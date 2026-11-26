@@ -1,9 +1,9 @@
 import * as fs from 'fs';
-import { expect, openChart, test } from './helpers';
+import { expect, openChart, preset, test } from './helpers';
 
 test('CSV export has pen names with units and real timestamps', async ({ page }) => {
     await openChart(page);
-    await page.getByTestId('pcu-preset-1h').click();
+    await preset(page, '1h');
     await page.getByTestId('pcu-export').click();
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('pcu-export-csv').click()]);
     expect(download.suggestedFilename()).toMatch(/^trend \d{4}-\d{2}-\d{2} \d{4}\.csv$/);
@@ -17,7 +17,7 @@ test('CSV export has pen names with units and real timestamps', async ({ page })
 
 test('xlsx export is a workbook with Chart and Data sheets', async ({ page }) => {
     await openChart(page);
-    await page.getByTestId('pcu-preset-1h').click();
+    await preset(page, '1h');
     await page.getByTestId('pcu-export').click();
     const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('pcu-export-xlsx').click()]);
     expect(download.suggestedFilename()).toMatch(/\.xlsx$/);
@@ -32,7 +32,7 @@ test('xlsx export is a workbook with Chart and Data sheets', async ({ page }) =>
 test('a long export is read page by page with every stored point, each once', async ({ page }) => {
     test.setTimeout(180_000);
     await openChart(page);
-    await page.getByTestId('pcu-preset-7d').click();
+    await preset(page, '7d');
     await page.getByTestId('pcu-export').click();
     const [download] = await Promise.all([page.waitForEvent('download', { timeout: 150_000 }),
         page.getByTestId('pcu-export-csv').click()]);

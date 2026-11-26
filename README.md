@@ -12,9 +12,11 @@ activation, no fee per gateway.
 
 ## What it does
 
-- **Tag browser** with search, friendly names (the tag's tooltip), units and a
-  mark on tags already on the chart. It starts at the configured browse roots
-  and never shows tags outside them.
+- **Tag tree** like a file tree: tag providers, folders and tags with a data
+  type icon, friendly name (the tag's tooltip) and unit, and a checkbox ticked
+  for tags already on the chart. Tick a tag to add it or drag it onto the chart;
+  arrow keys move through the tree. Search finds tags by name or path. It starts
+  at the configured browse roots and never shows tags outside them.
 - **Any historian.** Tag pens read through the 8.3 tag history API, so Core,
   SQL Historian, TimescaleDB, Factry and other providers all work. Reads are
   tall and raw: every stored value, not a resampled grid.
@@ -24,10 +26,20 @@ activation, no fee per gateway.
   Zoom in and the raw points come back.
 - **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
   only. Drag an axis to move it, scroll on it to scale it, double-click it to go
-  back to automatic. **Stack** puts each unit in its own plot in one click.
-- **One time model**: span presets, a typed range on a 24-hour clock in the
-  chart's time zone, span lock, Go to now and Live. Live appends new values as
-  they arrive; it never re-queries the window, so values on screen do not move.
+  back to automatic.
+- **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
+  the **Plots** menu in one click. To lay plots out by hand, pick a plot for a
+  pen in the Pens tab (or drag the pen onto another plot, or onto "new plot");
+  the Pens tab lists the pens plot by plot.
+- **One time model, picked as in Grafana**: the range button says what is shown
+  ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens From and To,
+  which take relative expressions (`now-6h`, `now-1d/d` for yesterday 00:00,
+  `now/w` for this week) or absolute times on a 24-hour clock in the chart's time
+  zone, a calendar for a day or a range of days, recently used ranges, and a
+  searchable list of quick ranges. A To of `now` follows the clock (Live). Next
+  to it: back and forward by half the range, zoom out, Live, and Lock the span in
+  the picker. Live appends new values as they arrive; it never re-queries the
+  window, so values on screen do not move.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
   months in the chart's time zone, with the date written where the day changes.
 - **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
@@ -58,7 +70,16 @@ activation, no fee per gateway.
   scale, sum, ...).
 - **Period comparison**: the same pens a day, week or year earlier, dashed.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
-  notes placed on the chart and annotations you bind (batches, shifts, ...).
+  and notes. A note is put on a pen at a time (or over a period) and stored in
+  that pen's historian as an 8.3 annotation, the same record
+  `system.historian.storeAnnotations` writes and `system.historian.queryAnnotations`
+  reads: notes written by scripts show on the chart, and notes made on the chart
+  are seen by every chart and script. Any historian that keeps annotations works
+  (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
+  from the Pens tab. Annotations you bind (batches, shifts, ...) show too.
+- **Clean display** for dashboards (`display: "clean"`): only the plot, the
+  legend with the latest values and the hover values; no buttons, no time
+  selection, no zoom, and the mouse wheel scrolls the page.
 - **Mobile**: the side panel becomes a drawer, controls wrap, touch pans and
   pinches.
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
@@ -71,7 +92,7 @@ activation, no fee per gateway.
    [releases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases)
    and install it under **Platform > System > Modules**. Ignition 8.3 and the
    Perspective module are required.
-2. Open **Platform > PowerChart Ultra > Configurations** and create a
+2. Open **Services > PowerChart Ultra** and create a
    configuration named `default`. Pick the database connection for saved charts;
    the tables are created on first use. Everything else has a sensible default.
 3. In the Designer, drop **PowerChart Ultra** (palette category *Mustry
@@ -89,7 +110,7 @@ does nothing, so no demo user with a known password appears.
 
 ## Gateway configuration
 
-Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
+Each named configuration (**Services > PowerChart Ultra**) has:
 
 | Setting | Meaning |
 |---|---|
@@ -98,13 +119,17 @@ Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
+| Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
 | Maximum pens, range (days), export points | Limits per chart. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
-A change applies at once, without a gateway restart. **Test** checks the
-database and counts the saved charts. Configurations are ordinary 8.3 config
+The page lists the configurations with their status, like the platform's own
+pages; each has its own URL to create (`/app/services/powerchart-ultra/create`)
+and edit (`/app/services/powerchart-ultra/edit/<name>`), with the settings in
+sections. A change applies at once, without a gateway restart. **Test
+connection** checks the database and counts the saved charts. Configurations are ordinary 8.3 config
 resources (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
 so they can be kept in Git and deployed like any other resource.
 
@@ -151,6 +176,8 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
+| `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
+| `legend` | `true` | In the clean display: show the pen names and latest values above the plot. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
@@ -335,13 +362,25 @@ ops/e2e.sh --fresh       # what CI runs: fresh stack, then the suite
 
 `ops/setup.sh` signs the module with a local dev certificate, accepts it and
 the EULA without the wizard, seeds the dev config (file secret provider,
-PostgreSQL connection, Core historian, alarm journal, two configurations) and
-starts the sample project, which creates demo users, tags and 30 days of
-history. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
+PostgreSQL connection, Core historian, alarm journal, configurations `default`,
+`restricted` and `timescale`) and starts the sample project, which creates demo
+users, tags and 30 days of history, and a few notes through
+`system.historian.storeAnnotations`.
+
+The stack also runs the Mustry TimescaleDB historian (provider `Timescale`, in
+the PostgreSQL container, which has the TimescaleDB extension) when its checkout
+sits next to this one (`../timescaledb-historian-module`, or set
+`TSDB_MODULE_DIR`). Setup stages its unsigned build (built once if missing;
+`TSDB_REBUILD=1` builds it again) and the sample project fills
+`[default]PowerChartTimescale` with history and notes on it, for the `/timescale`
+page and the `timescale` configuration. Without the checkout the stack runs on
+the Core historian only. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
 Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
 
-Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> and
-the gateway page at <http://localhost:9188/app/powerchart-ultra>.
+Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
+historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
+`/overview` and `/restricted`, and the gateway page at
+<http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence
 

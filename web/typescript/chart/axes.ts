@@ -3,7 +3,7 @@
  * of its unit over the visible range, unless dragged to a manual scale. Stacked charts
  * put each unit in its own plot. Discrete pens get lanes instead of an axis. Pure.
  */
-import { AxisScale } from './state';
+import { AxisScale, PlotMode } from './state';
 import { PenData, windowOf } from './series';
 
 export interface AxisPen {
@@ -17,7 +17,15 @@ export interface AxisPen {
     extra?: PenData[];
     /** Drawn as a line (not steps): a cut line ends on an interpolated value. */
     linear?: boolean;
+    /** The plot the pen was put in (1 = first), for the "custom" plot layout. */
+    plot?: number;
 }
+
+/**
+ * How analog pens share plots when the chart is stacked: a plot per unit, a plot per pen,
+ * or the plot each pen was put in. Not stacked: one plot for all.
+ */
+export type { PlotMode } from './state';
 
 export interface Axis {
     /** Key for manual scales in the chart state: the unit, or "" for pens without one. */
@@ -102,55 +110,74 @@ export function niceRange(lo: number, hi: number): [number, number] {
 }
 
 export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked: boolean,
-    manual: Record<string, AxisScale>): AxisLayout {
+    manual: Record<string, AxisScale>, mode: PlotMode = 'unit'): AxisLayout {
     const lanes = pens.filter((p) => p.discrete && p.visible).map((p) => p.id);
-    const units: string[] = [];
-    const byUnit = new Map<string, AxisPen[]>();
+    const plotKey = (p: AxisPen): string => !stacked ? '' : mode === 'pen' ? `p:${p.id}`
+        : mode === 'custom' ? `c:${Math.max(1, Math.round(p.plot ?? 1))}` : `u:${p.unit.trim()}`;
+    // Plots in order of their first pen (custom: by plot number), each with its units in
+    // order of their first pen. A plot whose pens are all hidden takes no room.
+    const plotOrder: string[] = [];
+    const groups = new Map<string, Map<string, AxisPen[]>>();
     for (const p of pens) {
         if (p.discrete) continue;
-        const key = p.unit.trim();
-        if (!byUnit.has(key)) {
-            byUnit.set(key, []);
-            units.push(key);
+        const pk = plotKey(p);
+        if (!groups.has(pk)) {
+            groups.set(pk, new Map());
+            plotOrder.push(pk);
         }
-        byUnit.get(key)!.push(p);
+        const units = groups.get(pk)!;
+        const key = p.unit.trim();
+        if (!units.has(key)) units.set(key, []);
+        units.get(key)!.push(p);
+    }
+    if (stacked && mode === 'custom') {
+        plotOrder.sort((a, b) => Number(a.slice(2)) - Number(b.slice(2)));
     }
     const axes: Axis[] = [];
-    const slots = new Map<string, number>();
     let plotsUsed = 0;
-    units.forEach((key, i) => {
-        const group = byUnit.get(key)!;
-        const visible = group.filter((p) => p.visible);
-        if (visible.length === 0) {
-            return; // A unit with only hidden pens takes no axis and no plot.
+    for (const pk of plotOrder) {
+        const units = groups.get(pk)!;
+        const hasVisible = [...units.values()].some((g) => g.some((p) => p.visible));
+        if (!hasVisible) {
+            continue; // A plot with only hidden pens takes no plot and no axis.
         }
         const plot = stacked ? plotsUsed : 0;
         plotsUsed++;
-        const pinned = group.find((p) => p.side !== 'auto')?.side as 'left' | 'right' | undefined;
-        const side = pinned ?? (stacked ? 'left' : (axes.length % 2 === 0 ? 'left' : 'right'));
-        const slotKey = `${plot}:${side}`;
-        const slot = slots.get(slotKey) ?? 0;
-        slots.set(slotKey, slot + 1);
-        let lo = Infinity;
-        let hi = -Infinity;
-        for (const p of visible) {
-            for (const d of [p.data, ...(p.extra ?? [])]) {
-                const e = d ? extent(d, start, end, p.linear !== false) : null;
-                if (e) {
-                    lo = Math.min(lo, e[0]);
-                    hi = Math.max(hi, e[1]);
+        const slots = new Map<string, number>();
+        let inPlot = 0;
+        for (const [key, group] of units) {
+            const visible = group.filter((p) => p.visible);
+            if (visible.length === 0) {
+                continue; // A unit with only hidden pens takes no axis.
+            }
+            const pinned = group.find((p) => p.side !== 'auto')?.side as 'left' | 'right' | undefined;
+            // Not stacked, units alternate over the whole chart; stacked, within each plot.
+            const n = stacked ? inPlot : axes.length;
+            const side = pinned ?? (n % 2 === 0 ? 'left' : 'right');
+            inPlot++;
+            const slotKey = `${plot}:${side}`;
+            const slot = slots.get(slotKey) ?? 0;
+            slots.set(slotKey, slot + 1);
+            let lo = Infinity;
+            let hi = -Infinity;
+            for (const p of visible) {
+                for (const d of [p.data, ...(p.extra ?? [])]) {
+                    const e = d ? extent(d, start, end, p.linear !== false) : null;
+                    if (e) {
+                        lo = Math.min(lo, e[0]);
+                        hi = Math.max(hi, e[1]);
+                    }
                 }
             }
+            const m = manual[key];
+            let range: [number, number] = lo <= hi ? niceRange(lo, hi) : [0, 1];
+            if (m) {
+                range = [m.min, m.max];
+            }
+            axes.push({ key, unit: key, side, slot, plot, penIds: group.map((p) => p.id), min: range[0], max: range[1],
+                manual: !!m });
         }
-        const m = manual[key];
-        let range: [number, number] = lo <= hi ? niceRange(lo, hi) : [0, 1];
-        if (m) {
-            range = [m.min, m.max];
-        }
-        void i;
-        axes.push({ key, unit: key, side, slot, plot, penIds: group.map((p) => p.id), min: range[0], max: range[1],
-            manual: !!m });
-    });
+    }
     return { axes, plots: stacked ? Math.max(1, plotsUsed) : 1, lanes };
 }
 

@@ -33,7 +33,7 @@ import com.mustrysolutions.powerchartultra.gateway.web.ConfigRoutes;
 
 /**
  * Gateway hook: registers the component and its model delegate, runs the named
- * configurations, mounts the gateway page (Platform > PowerChart Ultra) and its JSON
+ * configurations, mounts the gateway page (Services > PowerChart Ultra) and its JSON
  * routes, and serves the web bundle.
  */
 public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
@@ -42,6 +42,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
     private GatewayContext context;
     private Configurations configurations;
+    /** The gateway page, under /app; the list, /create and /edit/<name> sit below it. */
+    static final String PAGE_PATH = "/services/powerchart-ultra";
+
     private ComponentRegistry componentRegistry;
     private ComponentModelDelegateRegistry delegateRegistry;
     private ExecutorService requests;
@@ -53,12 +56,14 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         this.context = context;
         this.configurations = new Configurations(context);
         var nav = context.getWebResourceManager().getNavigationModel();
-        nav.getPlatform().addCategory("powerchart-ultra", category -> category
+        // Services > PowerChart Ultra, next to Historians. One splat route: the page routes the
+        // list (/), /create and /edit/<name> itself, so each has its own URL like native pages.
+        nav.getServices().addCategory("powerchart-ultra", category -> category
             .label("PowerChart Ultra")
             .addAssociatedResourceType(ChartConfiguration.RESOURCE_TYPE)
-            .addPage("Configurations", page -> page.mount("/powerchart-ultra", "ConfigurationsPage",
+            .mount(PAGE_PATH + "/*", "ConfigurationsPage",
                 new SystemJsModule("com.mustrysolutions.powerchartultra.ConfigurationsPage",
-                    "/res/" + URL_ALIAS + "/configurations-page.js"))));
+                    "/res/" + URL_ALIAS + "/configurations-page.js")));
     }
 
     @Override

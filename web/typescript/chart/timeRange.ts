@@ -1,0 +1,235 @@
+/**
+ * The time picker's language, as in Grafana: a range is two expressions, From and To. Each is
+ * "now" with offsets and an optional rounding ("now-6h", "now-1d/d", "now/w"), a date
+ * ("2026-11-26", the whole day), or a date and time ("2026-11-26 08:00"). A To of exactly
+ * "now" follows the clock (live). Rounding works in the chart's time zone: "now/d" is
+ * today 00:00 as From and tomorrow 00:00 as To. Pure.
+ */
+import { formatInput, fromInputValue, fromWallTime, MONTHS, wallTime } from './format';
+import { DAY, HOUR } from './state';
+
+export type Unit = 's' | 'm' | 'h' | 'd' | 'w' | 'M' | 'y';
+
+const FIXED: Partial<Record<Unit, number>> = { s: 1000, m: 60_000, h: HOUR, d: DAY, w: 7 * DAY };
+const UNIT_WORDS: Record<Unit, [string, string]> = {
+    s: ['second', 'seconds'], m: ['minute', 'minutes'], h: ['hour', 'hours'], d: ['day', 'days'], w: ['week', 'weeks'],
+    M: ['month', 'months'], y: ['year', 'years']
+};
+
+/** The start of the unit (second to year, weeks from Monday) that holds t, in the zone. */
+export function startOf(t: number, unit: Unit, tz: string): number {
+    const w = wallTime(t, tz);
+    const at = (year: number, month: number, day: number, hour = 0, minute = 0, second = 0) =>
+        fromWallTime({ year, month, day, hour, minute, second, ms: 0 }, tz);
+    switch (unit) {
+        case 's': return at(w.year, w.month, w.day, w.hour, w.minute, w.second);
+        case 'm': return at(w.year, w.month, w.day, w.hour, w.minute);
+        case 'h': return at(w.year, w.month, w.day, w.hour);
+        case 'd': return at(w.year, w.month, w.day);
+        case 'w': {
+            const back = (w.weekday + 6) % 7; // Monday is the first day
+            const d = new Date(Date.UTC(w.year, w.month - 1, w.day - back));
+            return at(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+        }
+        case 'M': return at(w.year, w.month, 1);
+        case 'y': return at(w.year, 1, 1);
+    }
+}
+
+/** t moved by n units: clock units by their length, days and longer by the calendar. */
+export function add(t: number, n: number, unit: Unit, tz: string): number {
+    const fixed = FIXED[unit];
+    if (fixed && unit !== 'd' && unit !== 'w') {
+        return t + n * fixed;
+    }
+    const w = wallTime(t, tz);
+    const d = new Date(Date.UTC(w.year, w.month - 1, w.day));
+    if (unit === 'd') d.setUTCDate(d.getUTCDate() + n);
+    else if (unit === 'w') d.setUTCDate(d.getUTCDate() + 7 * n);
+    else if (unit === 'M') d.setUTCMonth(d.getUTCMonth() + n, Math.min(w.day, 28));
+    else d.setUTCFullYear(d.getUTCFullYear() + n);
+    const day = unit === 'M' || unit === 'y'
+        ? Math.min(w.day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()) : d.getUTCDate();
+    return fromWallTime({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day, hour: w.hour, minute: w.minute,
+        second: w.second, ms: w.ms }, tz);
+}
+
+/**
+ * The instant an expression means, or null when it is not one. As To (roundUp), a rounding
+ * or a bare date means the end of that unit: the start of the next one.
+ */
+export function parseTime(text: string, tz: string, now: number, roundUp = false): number | null {
+    const s = text.trim();
+    if (!s) return null;
+    const rel = /^now((?:\s*[+-]\s*\d+\s*[smhdwMy])*)\s*(?:\/\s*([smhdwMy]))?$/.exec(s);
+    if (rel) {
+        let t = now;
+        const steps = rel[1].matchAll(/([+-])\s*(\d+)\s*([smhdwMy])/g);
+        for (const m of steps) {
+            t = add(t, (m[1] === '-' ? -1 : 1) * parseInt(m[2], 10), m[3] as Unit, tz);
+        }
+        if (rel[2]) {
+            const u = rel[2] as Unit;
+            t = startOf(t, u, tz);
+            if (roundUp) t = add(t, 1, u, tz);
+        }
+        return t;
+    }
+    const date = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+    if (date) {
+        const t = fromInputValue(`${date[1]}-${date[2]}-${date[3]} 00:00:00`, tz);
+        return t === null ? null : roundUp ? add(t, 1, 'd', tz) : t;
+    }
+    return fromInputValue(s, tz);
+}
+
+/** A span as an expression unit, when it is a whole number of one: 15m, 8h, 7d, 2w. */
+export function spanExpr(ms: number): string | null {
+    for (const u of ['w', 'd', 'h', 'm', 's'] as Unit[]) {
+        const size = FIXED[u]!;
+        if (ms >= size && ms % size === 0) {
+            return `${ms / size}${u}`;
+        }
+    }
+    return null;
+}
+
+/** The From and To a range shows in the picker. */
+export function rangeText(start: number, end: number, live: boolean, tz: string): { from: string; to: string } {
+    if (live) {
+        const e = spanExpr(Math.round((end - start) / 1000) * 1000);
+        return { from: e ? `now-${e}` : formatInput(start, tz), to: 'now' };
+    }
+    return { from: formatInput(start, tz), to: formatInput(end, tz) };
+}
+
+export type Resolved = { ok: true; start: number; end: number; live: boolean } | { ok: false; field: 'from' | 'to' | 'range'; error: string };
+
+/** From and To typed in the picker, checked: a To of "now" follows the clock. */
+export function resolveRange(from: string, to: string, tz: string, now: number, maxRange = Infinity): Resolved {
+    const start = parseTime(from, tz, now, false);
+    if (start === null) {
+        return { ok: false, field: 'from', error: from.trim() ? `"${from.trim()}" is not a time.` : 'Give a start.' };
+    }
+    const end = parseTime(to, tz, now, true);
+    if (end === null) {
+        return { ok: false, field: 'to', error: to.trim() ? `"${to.trim()}" is not a time.` : 'Give an end.' };
+    }
+    if (end <= start) {
+        return { ok: false, field: 'range', error: 'From must come before To.' };
+    }
+    if (end - start > maxRange) {
+        return { ok: false, field: 'range', error: `At most ${spanWords(maxRange)} fit in one chart here.` };
+    }
+    return { ok: true, start, end, live: /^now$/i.test(to.trim()) };
+}
+
+export interface QuickRange {
+    label: string;
+    from: string;
+    to: string;
+}
+
+export const QUICK_RANGES: QuickRange[] = [
+    { label: 'Last 5 minutes', from: 'now-5m', to: 'now' },
+    { label: 'Last 15 minutes', from: 'now-15m', to: 'now' },
+    { label: 'Last 30 minutes', from: 'now-30m', to: 'now' },
+    { label: 'Last 1 hour', from: 'now-1h', to: 'now' },
+    { label: 'Last 3 hours', from: 'now-3h', to: 'now' },
+    { label: 'Last 8 hours', from: 'now-8h', to: 'now' },
+    { label: 'Last 12 hours', from: 'now-12h', to: 'now' },
+    { label: 'Last 24 hours', from: 'now-24h', to: 'now' },
+    { label: 'Last 2 days', from: 'now-2d', to: 'now' },
+    { label: 'Last 7 days', from: 'now-7d', to: 'now' },
+    { label: 'Last 30 days', from: 'now-30d', to: 'now' },
+    { label: 'Last 90 days', from: 'now-90d', to: 'now' },
+    { label: 'Last 6 months', from: 'now-6M', to: 'now' },
+    { label: 'Last 1 year', from: 'now-1y', to: 'now' },
+    { label: 'Today', from: 'now/d', to: 'now/d' },
+    { label: 'Yesterday', from: 'now-1d/d', to: 'now-1d/d' },
+    { label: 'Day before yesterday', from: 'now-2d/d', to: 'now-2d/d' },
+    { label: 'This week', from: 'now/w', to: 'now/w' },
+    { label: 'Previous week', from: 'now-1w/w', to: 'now-1w/w' },
+    { label: 'This month', from: 'now/M', to: 'now/M' },
+    { label: 'Previous month', from: 'now-1M/M', to: 'now-1M/M' },
+    { label: 'This year', from: 'now/y', to: 'now/y' }
+];
+
+/** The quick ranges a configuration allows (its longest range), now resolved. */
+export function quickRanges(tz: string, now: number, maxRange: number): Array<QuickRange & { start: number; end: number; live: boolean }> {
+    const out: Array<QuickRange & { start: number; end: number; live: boolean }> = [];
+    for (const q of QUICK_RANGES) {
+        const r = resolveRange(q.from, q.to, tz, now, maxRange);
+        if (r.ok) out.push({ ...q, start: r.start, end: r.end, live: r.live });
+    }
+    return out;
+}
+
+/** "8 hours", "15 minutes", "7 days", "1 year", "1.5 hours"; else the largest whole unit. */
+export function spanWords(ms: number): string {
+    const units: Array<[number, Unit]> = [[365 * DAY, 'y'], [7 * DAY, 'w'], [DAY, 'd'], [HOUR, 'h'], [60_000, 'm'], [1000, 's']];
+    for (const [size, u] of units) {
+        if (ms < size) continue;
+        const n = ms / size;
+        if (Math.abs(n - Math.round(n)) < 1e-9) {
+            const k = Math.round(n);
+            // Whole weeks read as days up to four weeks: "Last 14 days", like the quick ranges.
+            if (u === 'w' && k <= 4) return `${k * 7} days`;
+            return `${k} ${UNIT_WORDS[u][k === 1 ? 0 : 1]}`;
+        }
+        if (u !== 'w' && Math.abs(n * 10 - Math.round(n * 10)) < 1e-9) {
+            return `${n.toFixed(1)} ${UNIT_WORDS[u][1]}`;
+        }
+    }
+    return `${Math.max(1, Math.round(ms / 1000))} seconds`;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * What the picker button says: "Last 8 hours" while live, the quick range's name when a
+ * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
+ */
+export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number): string {
+    if (live) {
+        // The quick range's own name when the span is one ("Last 24 hours", not "Last 1 day").
+        for (const q of QUICK_RANGES) {
+            if (q.to !== 'now') continue;
+            const from = parseTime(q.from, tz, now);
+            if (from !== null && Math.abs(now - from - (end - start)) < 1000) return q.label;
+        }
+        return `Last ${spanWords(end - start)}`;
+    }
+    for (const q of QUICK_RANGES) {
+        if (q.to === 'now') continue;
+        const r = resolveRange(q.from, q.to, tz, now);
+        if (r.ok && r.start === start && r.end === end) return q.label;
+    }
+    const a = wallTime(start, tz);
+    const b = wallTime(end, tz);
+    const thisYear = wallTime(now, tz).year;
+    const time = (w: ReturnType<typeof wallTime>) => `${pad(w.hour)}:${pad(w.minute)}${w.second ? `:${pad(w.second)}` : ''}`;
+    const date = (w: ReturnType<typeof wallTime>, year: boolean) => `${w.day} ${MONTHS[w.month - 1]}${year ? ` ${w.year}` : ''}`;
+    const years = a.year !== thisYear || b.year !== thisYear;
+    if (a.year === b.year && a.month === b.month && a.day === b.day) {
+        return `${date(a, years)}, ${time(a)} to ${time(b)}`;
+    }
+    return `${date(a, years)} ${time(a)} to ${date(b, years)} ${time(b)}`;
+}
+
+/** Days of a month view for the calendar: weeks from Monday, with the days around it. */
+export function monthGrid(year: number, month: number): Array<Array<{ year: number; month: number; day: number; inMonth: boolean }>> {
+    const first = new Date(Date.UTC(year, month - 1, 1));
+    const back = (first.getUTCDay() + 6) % 7;
+    const weeks: Array<Array<{ year: number; month: number; day: number; inMonth: boolean }>> = [];
+    for (let w = 0; w < 6; w++) {
+        const week = [];
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(Date.UTC(year, month - 1, 1 - back + w * 7 + i));
+            week.push({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), inMonth: d.getUTCMonth() + 1 === month });
+        }
+        if (w > 3 && !week.some((d) => d.inMonth)) break;
+        weeks.push(week);
+    }
+    return weeks;
+}

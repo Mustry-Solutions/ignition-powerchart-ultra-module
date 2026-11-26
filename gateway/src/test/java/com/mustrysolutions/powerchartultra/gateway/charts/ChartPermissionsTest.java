@@ -111,6 +111,19 @@ class ChartPermissionsTest {
     }
 
     @Test
+    void notesFollowNoteRolesElseSaveRoles() {
+        assertTrue(open.canNote(ALICE));
+        assertFalse(open.canNote(ChartUser.ANONYMOUS));
+        ChartPermissions saveOnly = new ChartPermissions("Administrator", List.of("Engineer"), List.of());
+        assertFalse(saveOnly.canNote(ALICE));
+        assertTrue(saveOnly.canNote(BOB));
+        ChartPermissions noteRoles = new ChartPermissions("Administrator", List.of("Engineer"), List.of(), List.of("Operator"));
+        assertTrue(noteRoles.canNote(ALICE));
+        assertFalse(noteRoles.canNote(BOB));
+        assertTrue(noteRoles.canNote(ADMIN));
+    }
+
+    @Test
     void unknownVisibilityIsPrivate() {
         assertEquals(Visibility.PRIVATE, Visibility.parse("public"));
         assertEquals(Visibility.PRIVATE, Visibility.parse(null));

@@ -84,9 +84,47 @@ export function unique(prefix: string): string {
     return `${prefix} ${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 }
 
-/** The chart's From field as epoch ms, read back through its text (YYYY-MM-DD HH:mm:ss). */
+/** The chart's start as text (YYYY-MM-DD HH:mm:ss in its time zone). */
 export async function fromText(page: Page): Promise<string> {
-    return page.getByTestId('pcu-start').inputValue();
+    return (await page.getByTestId('pcu-root').getAttribute('data-start')) ?? '';
+}
+
+/** The visible span in ms. */
+export async function spanMs(page: Page): Promise<number> {
+    return Number(await page.getByTestId('pcu-root').getAttribute('data-span'));
+}
+
+const QUICK: Record<string, string> = {
+    '15m': 'Last 15 minutes', '1h': 'Last 1 hour', '8h': 'Last 8 hours', '1d': 'Last 24 hours', '7d': 'Last 7 days',
+    '30d': 'Last 30 days', '1y': 'Last 1 year'
+};
+
+/** Picks a quick range in the time picker: 15m, 1h, 8h, 1d, 7d, 30d or 1y (or a label). */
+export async function preset(page: Page, key: string): Promise<void> {
+    await page.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-quick-item').filter({ hasText: new RegExp(`^${QUICK[key] ?? key}$`) }).click();
+    await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+}
+
+/** Types From and To in the time picker and applies them. */
+export async function setRange(page: Page, from: string, to: string): Promise<void> {
+    await page.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-from').fill(from);
+    await page.getByTestId('pcu-tp-to').fill(to);
+    await page.getByTestId('pcu-tp-apply').click();
+    await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+}
+
+/** Runs a chart action that lives in the More menu (save a copy, rename, revert, new, delete). */
+export async function chartAction(page: Page, testId: string): Promise<void> {
+    await page.getByTestId('pcu-chart-menu').click();
+    await page.getByTestId(testId).click();
+}
+
+/** Arranges the plots: single, unit, pen. */
+export async function plots(page: Page, layout: 'single' | 'unit' | 'pen'): Promise<void> {
+    await page.getByTestId('pcu-plots').click();
+    await page.getByTestId(`pcu-plots-${layout}`).click();
 }
 
 /** Signs in to the gateway web UI as the dev admin. */

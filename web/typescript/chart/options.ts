@@ -197,9 +197,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     }));
 
     const yAxis: Record<string, unknown>[] = [];
+    // One y axis per unit per plot: the same unit can sit in two plots (a plot per pen).
     const axisIndex = new Map<string, number>();
+    const axisId = (a: { plot: number; key: string }) => `${a.plot}\u0000${a.key}`;
     layout.axes.forEach((a) => {
-        axisIndex.set(a.key, yAxis.length);
+        axisIndex.set(axisId(a), yAxis.length);
         const decimals = axisDecimals(a.max - a.min);
         yAxis.push({
             type: 'value',
@@ -296,7 +298,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         }
         const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
         if (!axis) continue;
-        const yi = axisIndex.get(axis.key)!;
+        const yi = axisIndex.get(axisId(axis))!;
         if (pen.data) {
         const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
@@ -375,9 +377,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const pxPerMs = g.plotWidth / Math.max(1, end - start);
         // A label only where there is room for it, so dense notes never overlap.
         let lastLabelX = -Infinity;
-        const roomFor = (t: number, text: string, width: number): boolean => {
-            const x = (Math.max(t, start) - start) * pxPerMs;
+        // A range's label starts at its start; a line's label is centred on the line.
+        const roomFor = (t: number, text: string, width: number, centred = false): boolean => {
             const needed = Math.min(160, text.length * 6.5 + 8);
+            const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
             if (width < needed || x < lastLabelX) return false;
             lastLabelX = x + needed;
             return true;
@@ -393,7 +396,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
                 markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
-                    label: { show: top && roomFor(n.t, n.text, 160), formatter: () => n.text, position: 'end', color: INK.primary,
+                    label: { show: top && roomFor(n.t, n.text, 160, true), formatter: () => n.text, position: 'end', color: INK.primary,
                         fontSize: 11 } });
             }
         }
@@ -407,7 +410,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         }
         if (!markLines.length && !markAreas.length) return;
         const yi = i < g.plots.length
-            ? (layout.axes.findIndex((a) => a.plot === i) >= 0 ? axisIndex.get(layout.axes.find((a) => a.plot === i)!.key)! : 0)
+            ? (layout.axes.findIndex((a) => a.plot === i) >= 0 ? axisIndex.get(axisId(layout.axes.find((a) => a.plot === i)!))! : 0)
             : laneAxis[i - g.plots.length];
         series.push({
             id: `overlay:${i}`,

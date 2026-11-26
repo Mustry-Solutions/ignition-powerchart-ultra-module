@@ -22,6 +22,10 @@ export interface PowerChartProps {
     annotations: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
+    /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
+    display: 'full' | 'clean';
+    /** Clean display: the legend with names and values above the plot. */
+    legend: boolean;
 }
 
 function plain(x: unknown): unknown {
@@ -37,6 +41,13 @@ function plain(x: unknown): unknown {
 }
 
 export function readProps(tree: PropertyTree): PowerChartProps {
+    const props = readAll(tree);
+    // A clean chart on a dashboard: read only, no side panel, and it neither reads nor writes
+    // the address bar (several on one page would fight over it).
+    return props.display === 'clean' ? { ...props, readOnly: true, urlState: false, panel: { ...props.panel, open: false } } : props;
+}
+
+function readAll(tree: PropertyTree): PowerChartProps {
     const initial = (plain(tree.read('initial', {})) ?? {}) as Record<string, unknown>;
     const panel = (plain(tree.read('panel', {})) ?? {}) as Record<string, unknown>;
     return {
@@ -59,6 +70,8 @@ export function readProps(tree: PropertyTree): PowerChartProps {
             open: panel.open !== false,
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
         },
-        readOnly: tree.readBoolean('readOnly', false)
+        readOnly: tree.readBoolean('readOnly', false),
+        display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
+        legend: tree.readBoolean('legend', true)
     };
 }

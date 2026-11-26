@@ -1,4 +1,4 @@
-import { expect, openChart, openTab, test } from './helpers';
+import { expect, openChart, openTab, preset, signIn, test, unique } from './helpers';
 
 test('calculated pen: derivative of a tag pen', async ({ page }) => {
     await openChart(page);
@@ -26,7 +26,7 @@ test('bound pen from the database with its unit', async ({ page }) => {
     await openTab(page, 'tags');
     await page.locator('[data-testid=pcu-bound][data-id=lab-ph]').click();
     await expect(page.getByTestId('pcu-legend')).toContainText(/Lab pH\s*\d+\.\d\d/);
-    await page.getByTestId('pcu-preset-7d').click();
+    await preset(page, '7d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ point\(s\)/);
 });
@@ -35,7 +35,7 @@ test('bound pen from a dataset', async ({ page }) => {
     await openChart(page);
     await openTab(page, 'tags');
     await page.locator('[data-testid=pcu-bound][data-id=lab-turbidity]').click();
-    await page.getByTestId('pcu-preset-7d').click();
+    await preset(page, '7d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab turbidity' })).toContainText(/[1-9]\d* point\(s\)/);
     await expect(page.getByTestId('pcu-legend')).toContainText(/Lab turbidity\s*\d+\.\d\d NTU/);
@@ -58,13 +58,13 @@ test('zooming into an aggregated comparison reads it again at the finer resoluti
         if (text.includes('"stream":"compare"')) compares.push(text);
     }));
     await openChart(page);
-    await page.getByTestId('pcu-preset-30d').click();
+    await preset(page, '30d');
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-compare-day').click();
     await expect.poll(() => compares.length).toBeGreaterThan(0);
     await page.waitForTimeout(1500);
     const before = compares.length;
-    await page.getByTestId('pcu-preset-8h').click();
+    await preset(page, '8h');
     await expect.poll(() => compares.length, { timeout: 10_000 }).toBeGreaterThan(before);
 });
 
@@ -72,7 +72,7 @@ test('a sparse bound pen reads the same with a comparison on or off', async ({ p
     await openChart(page);
     await openTab(page, 'tags');
     await page.locator('[data-testid=pcu-bound][data-id=lab-ph]').click();
-    await page.getByTestId('pcu-preset-15m').click();
+    await preset(page, '15m');
     await page.getByTestId('pcu-live').click();
     await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
     const plot = page.getByTestId('pcu-plot');
@@ -96,19 +96,67 @@ test('a sparse bound pen reads the same with a comparison on or off', async ({ p
 
 test('alarm overlay and notes', async ({ page }) => {
     await openChart(page);
+    await signIn(page, 'alice');
     await page.getByTestId('pcu-search').fill('tank');
     await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]').click();
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-alarms').click();
     await expect(page.getByTestId('pcu-legend')).not.toContainText('Alarms:');
     // The demo tank runs above its 82 % high-level alarm: the journal has its periods.
-    await page.getByTestId('pcu-preset-1d').click();
+    await preset(page, '1d');
     await expect(page.getByTestId('pcu-alarm-count')).toContainText(/\d+ alarm period/);
+    // A note on a pen goes to its historian as an annotation.
+    const text = unique('Filter changed');
     await page.getByTestId('pcu-note').click();
     const plot = await page.getByTestId('pcu-plot').boundingBox();
     await page.mouse.click(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);
-    await page.getByTestId('pcu-note-text').fill('Filter changed');
+    await page.getByTestId('pcu-note-pen').selectOption({ label: 'Buffer tank level' });
+    await page.getByTestId('pcu-note-text').fill(text);
     await page.getByTestId('pcu-dialog-ok').click();
     await openTab(page, 'pens');
-    await expect(page.locator('.pcu-notes')).toContainText('Filter changed');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toContainText('Buffer tank level');
+    // Another session reads it back from the historian.
+    await page.reload();
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await preset(page, '1d');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible({ timeout: 30_000 });
+    // And it can be changed and removed again.
+    await page.getByTestId('pcu-note-item').filter({ hasText: text }).locator('button').click();
+    await page.getByTestId('pcu-note-delete').click();
+    await page.getByTestId('pcu-note-delete-confirm').click();
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toHaveCount(0);
+});
+
+test('an anonymous note stays with the chart', async ({ page }) => {
+    await openChart(page);
+    await page.getByTestId('pcu-note').click();
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.click(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);
+    await expect(page.getByTestId('pcu-note-local')).toContainText('Sign in to store notes');
+    await page.getByTestId('pcu-note-text').fill('Visitor remark');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Visitor remark' })).toContainText('This chart');
+});
+
+test('notes written by a script on the TimescaleDB historian show, and new ones are stored there', async ({ page }) => {
+    await openChart(page, '/timescale');
+    await signIn(page, 'alice');
+    await preset(page, '7d');
+    await openTab(page, 'pens');
+    // Written by the sample project with system.historian.storeAnnotations.
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Filter FT-101 replaced' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Tank cleaning (CIP)' })).toBeVisible();
+    const text = unique('Timescale note');
+    await page.getByTestId('pcu-note').click();
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.click(plot!.x + plot!.width * 0.6, plot!.y + plot!.height * 0.5);
+    await page.getByTestId('pcu-note-text').fill(text);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await page.reload();
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await preset(page, '7d');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible({ timeout: 30_000 });
 });
