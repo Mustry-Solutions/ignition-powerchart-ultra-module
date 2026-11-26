@@ -2600,7 +2600,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
                 data-span={chart.end - chart.start}
-                onKeyDown={(e) => { if (e.key === 'Escape' && s.noteMode) this.setState({ noteMode: false }); }}>
+                onKeyDown={(e) => {
+                    if (e.key !== 'Escape') return;
+                    if (s.noteMode) this.setState({ noteMode: false });
+                    if (s.alarmList) this.setState({ alarmList: false });
+                }}>
                 {!clean && <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}
                     start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}

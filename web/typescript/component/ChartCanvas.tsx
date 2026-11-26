@@ -124,8 +124,9 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     componentDidUpdate(prev: Props): void {
         if (prev.option !== this.props.option) this.apply();
-        // A note list closes when the range moves.
-        if (this.state.flagList && (prev.start !== this.props.start || prev.end !== this.props.end)) this.setState({ flagList: null });
+        // A note list closes when the user moves the range; Live creeping forward leaves it open.
+        const span = this.props.end - this.props.start;
+        if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) this.setState({ flagList: null });
     }
 
     /** A note list closes on a pointer anywhere else (a dialog opening is such a pointer too). */
@@ -194,8 +195,13 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         const p = this.local(e);
         if (this.props.locked) {
-            // A tap on a touch screen shows the values there; nothing changes the range.
-            if (e.pointerType !== 'mouse') this.hover(p.x, p.y);
+            // A tap on a touch screen shows the values there and keeps them after the finger lifts;
+            // a second tap on the same spot clears them. Nothing changes the range.
+            if (e.pointerType !== 'mouse') {
+                const again = this.tapX !== null && Math.abs(p.x - this.tapX) < 12;
+                this.tapX = again ? null : p.x;
+                if (again) { cancelAnimationFrame(this.hoverFrame); this.props.onHover(null); } else this.hover(p.x, p.y);
+            }
             return;
         }
         this.pointers.set(e.pointerId, p);
@@ -344,7 +350,11 @@ export class ChartCanvas extends React.Component<Props, State> {
         });
     }
 
-    private onLeave = () => {
+    /** Where a locked chart was last tapped, its readout kept until a second tap there. */
+    private tapX: number | null = null;
+
+    private onLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (this.props.locked && e.pointerType !== 'mouse' && this.tapX !== null) return;
         cancelAnimationFrame(this.hoverFrame);
         if (!this.drag) this.props.onHover(null);
     };
@@ -413,9 +423,14 @@ export class ChartCanvas extends React.Component<Props, State> {
                     e.stopPropagation();
                     const ts = outside(side).map((tr) => tr.t);
                     const t = side === 'left' ? Math.max(...ts) : Math.min(...ts);
-                    // (On whole minutes: a range from a jump reads as a range a person picked.)
+                    // (On whole minutes or seconds, as a person would pick it, as long as the trace stays well inside.)
                     const span = this.props.end - this.props.start;
-                    const from = Math.round((t - span / 2) / 60_000) * 60_000;
+                    const centred = t - span / 2;
+                    const step = [60_000, 1_000].find((st) => {
+                        const f = Math.round(centred / st) * st;
+                        return t >= f + span * 0.1 && t <= f + span * 0.9;
+                    });
+                    const from = step ? Math.round(centred / step) * step : centred;
                     this.props.onBoxZoom(from, from + span);
                 }}
                 style={side === 'left' ? { left: g.plotLeft, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) } : { right: g.width - g.plotLeft - g.plotWidth, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }}
