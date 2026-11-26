@@ -209,6 +209,9 @@ def _range(output):
 	end = output.get("end") if output else 0
 	if not start or not end or end <= start:
 		return now - 30 * 86400000, now
+	# The range comes from the browser: keep it to what a chart here may show (366 days).
+	if end - start > 366 * 86400000:
+		start = end - 366 * 86400000
 	pad = (end - start) / 10
 	return start - pad, end + pad
 

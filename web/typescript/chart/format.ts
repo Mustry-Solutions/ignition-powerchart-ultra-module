@@ -109,7 +109,8 @@ export function formatValue(v: number | string | null, pattern?: string, unit?: 
         return '';
     }
     if (typeof v === 'string') {
-        return v;
+        // The exact text first: a states map can name "001" and "01" apart.
+        return states?.[v] ?? v;
     }
     if (states) {
         const text = states[String(v)] ?? states[String(Math.round(v))];

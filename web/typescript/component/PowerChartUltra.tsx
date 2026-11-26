@@ -190,7 +190,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.routeId = id;
             this.openChart(id, false, d && d.ok ? d.state : null);
         } else {
-            this.newChart(false);
+            this.newChart(false, false);
             if (d && d.ok) {
                 this.fromLink = true;
                 this.setState({ chart: d.state, history: emptyHistory(d.state) });
@@ -1577,14 +1577,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.history.replaceState(window.history.state, '', url);
     }
 
-    private newChart(push: boolean) {
+    /** A new chart; with `nav` false the address is left as it is (browser Back restored it). */
+    private newChart(push: boolean, nav = true) {
         this.chartGen++;
         this.fromLink = false;
         const chart = this.initialChart(Date.now());
         this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null,
             alarms: [], alarmError: null, alarmsTruncated: false });
-        this.navigate(null, push);
-        this.afterChartChange(chart);
+        if (nav) this.navigate(null, push);
+        else this.routeId = null;
+        this.afterChartChange(chart, nav);
     }
 
     private existingFolders(): string[] {
@@ -1926,7 +1928,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 const c = sampleAt(p.compare, t, linear);
                 if (c && typeof c.v === 'number') {
                     add(axis.plot, { id: `${p.id}:cmp`, y: yOf(r, c.v, axis.min, axis.max), height: 20,
-                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: formatValue(c.v, p.format, p.unit), color: p.color,
+                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`,
+                        value: formatValue(c.v, p.format, p.unit) + (c.q === 1 ? ' (uncertain)' : ''), color: p.color,
                         muted: true });
                 }
             }

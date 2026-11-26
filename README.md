@@ -142,7 +142,7 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 |---|---|---|
 | `configuration` | `default` | Name of the gateway configuration. |
 | `chartId` | `""` | Saved chart to open. Bind to the page parameter of `/trends/:chartId`. |
-| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone. |
+| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone, so a saved chart cannot be linked or kept over a reload on that page. |
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |

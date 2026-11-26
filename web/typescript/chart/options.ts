@@ -138,7 +138,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const labelOf = new Map(tickTimes.map((t, i) => [t, tickLabels[i]]));
 
     const rects = [...g.plots, ...g.lanes];
-    const grids = rects.map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height, containLabel: false }));
+    // Exactly these rectangles: ECharts 6 would otherwise shrink a grid to fit its axis
+    // labels, and the pointer (x-trace, box zoom) maps times on the rectangles given here.
+    const grids = rects.map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height, containLabel: false,
+        outerBoundsMode: 'none' }));
     const last = rects.length - 1;
     const xAxis = rects.map((_, i) => ({
         type: 'value',
@@ -240,7 +243,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
                                 lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity }
                         }];
-                        if (h >= 12 && w > text.length * 6.5 + 8) {
+                        if (h >= 10 && w > text.length * 6.5 + 8) {
                             children.push({
                                 type: 'text',
                                 style: { text, x: x0 + 4, y: y + h / 2, verticalAlign: 'middle',
