@@ -168,7 +168,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
     private calcCache: { key: unknown[]; result: Record<string, PenResult> } = { key: [], result: {} };
     private optionCache: { key: unknown[]; option: Record<string, unknown> | null; layout: AxisLayout | null;
-        geometry: Geometry | null } = { key: [], option: null, layout: null, geometry: null };
+        geometry: Geometry | null; autoStacked?: 'narrow' | 'many' } = { key: [], option: null, layout: null, geometry: null };
     private dragAxisStart: Record<string, { min: number; max: number }> = {};
     private panStart: ChartState | null = null;
 
@@ -2287,14 +2287,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 data: p.data, extra: p.compare ? [p.compare] : undefined, linear: p.line !== 'step'
             };
         });
-        const { layout, geometry: g } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
+        const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
             this.state.size.h, chart.plotMode ?? 'unit');
         const option = buildOption({
             pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now()), tz: this.tz,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms,
             compareLabel: chart.compare ? COMPARE_LABEL[chart.compare] : undefined
         });
-        this.optionCache = { key, option, layout, geometry: g };
+        this.optionCache = { key, option, layout, geometry: g, autoStacked };
         return this.optionCache;
     }
 
@@ -2434,6 +2434,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const items = this.state.alarms.slice().sort((a, b) => b.active - a.active);
         return (
             <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list">
+                <div className="pcu-alarmlist__head">
+                    <span>{plural(items.length, 'alarm period')} in this range</span>
+                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-alarm-list-close"
+                        onClick={() => this.setState({ alarmList: false })}>×</button>
+                </div>
                 <table>
                     <thead><tr><th>Alarm</th><th>Pen</th><th>Priority</th><th>Active</th><th>Cleared</th></tr></thead>
                     <tbody>
@@ -2444,11 +2449,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     title="Show this period on the chart"
                                     onClick={() => this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined)}
                                     onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined); }}>
-                                    <td><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
-                                    <td>{pen ? this.penName(pen) : a.path}</td>
-                                    <td>{a.priority}</td>
-                                    <td>{formatShort(a.active, this.tz, 'date')}</td>
-                                    <td>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
+                                    <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
+                                    <td className="pcu-alarmlist__pen">{pen ? this.penName(pen) : a.path}</td>
+                                    <td className="pcu-alarmlist__prio">{a.priority}</td>
+                                    <td className="pcu-alarmlist__from">{formatShort(a.active, this.tz, 'date')}</td>
+                                    <td className={a.clear ? 'pcu-alarmlist__cleared' : 'pcu-alarmlist__active'}>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
                                 </tr>
                             );
                         })}
@@ -2587,7 +2592,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ...this.boundNotes().map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
         ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.data.t.length, skipped: b.skipped }));
-        const title = s.saved?.title ?? 'Unsaved chart';
+        // (Read only, a chart that can never be saved is named by its pens.)
+        const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
         const narrow = s.size.w < 520 && s.panelOpen;
         const clean = p.display === 'clean';
         return (
@@ -2599,7 +2605,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}
                     start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}
                     plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
-                    autoStacked={!chart.stacked && !!layout && layout.plots > 1}
+                    autoStacked={this.optionCache?.autoStacked}
                     compare={chart.compare} markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}

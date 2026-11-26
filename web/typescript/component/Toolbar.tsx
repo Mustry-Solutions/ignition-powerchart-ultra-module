@@ -23,7 +23,8 @@ export interface ToolbarProps {
     spanLock: boolean;
     plots: PlotLayout;
     /** Stacked by the chart itself: too narrow for its unit axes side by side. */
-    autoStacked?: boolean;
+    /** Why the chart shows a plot per unit although the layout asks for one plot. */
+    autoStacked?: 'narrow' | 'many';
     /** Plots on screen now. */
     plotCount: number;
     compare: CompareOffset | null;
@@ -79,6 +80,8 @@ interface State {
 const COMPARE_SHORT: Record<CompareOffset, string> = { day: '1 day', week: '1 week', year: '1 year' };
 
 const VIS_LABEL: Record<string, string> = { private: 'Private', everyone: 'Shared with everyone', roles: 'Shared with roles' };
+
+const AUTO_REASON = { narrow: 'Too narrow for the unit axes side by side', many: 'More than four units' };
 
 const PLOT_LABEL: Record<PlotLayout, string> = {
     single: 'One plot', unit: 'A plot per unit', pen: 'A plot per pen', custom: 'Plots as set per pen'
@@ -218,15 +221,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             <div className="pcu-menu">
                 {this.button(<>{ICON[shown]}<span className="pcu-btn__text">{p.plotCount > 1 ? `${p.plotCount} plots` : 'Plots'}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
                     () => this.toggle('plots'), { testId: 'pcu-plots', haspopup: true, expanded: this.state.menu === 'plots',
-                        title: `${PLOT_LABEL[shown]}${p.autoStacked ? ' (the chart is too narrow for its axes side by side)' : ''}` })}
+                        title: `${PLOT_LABEL[shown]}${p.autoStacked ? ` (${AUTO_REASON[p.autoStacked]})` : ''}` })}
                 {this.state.menu === 'plots' && (
                     <div className="pcu-menu__list" role="menu">
                         <div className="pcu-menu__head">Arrange the pens</div>
                         {options.map((o) => this.item(<>{ICON[o]} {PLOT_LABEL[o]}</>, () => p.onPlots(o),
-                            { checked: p.plots === o, testId: `pcu-plots-${o}` }))}
+                            { checked: shown === o, testId: `pcu-plots-${o}` }))}
                         <div className="pcu-menu__note">
-                            {p.autoStacked ? 'Too narrow for the unit axes side by side: shown a plot per unit for now. '
-                                : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
+                            {p.autoStacked ? `${AUTO_REASON[p.autoStacked]}: shown a plot per unit. ` : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
                     </div>
                 )}
             </div>

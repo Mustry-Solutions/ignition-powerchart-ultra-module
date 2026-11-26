@@ -39,10 +39,11 @@ export const LANE_GAP = 4;
 /** Room above each lane for its pen's name. */
 export const LANE_LABEL = 13;
 /** Tallest lane, when a chart has only lanes and room to spare. */
-export const MAX_LANE = 60;
+export const MAX_LANE = 96;
 export const PLOT_GAP = 14;
 export const TOP = 26;
-export const BOTTOM = 40;
+/** The time axis strip: tick labels, the date under them, and a row for pinned trace times. */
+export const BOTTOM = 52;
 export const SIDE_PAD = 10;
 /** Smallest analog plot; with more plots and lanes than fit, the chart grows and scrolls. */
 export const MIN_PLOT = 60;
@@ -124,7 +125,7 @@ export function hit(rects: Rect[], x: number, y: number): number {
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
     manual: Record<string, AxisScale>, width: number, height: number,
-    mode: PlotMode = 'unit'): { layout: AxisLayout; geometry: Geometry } {
+    mode: PlotMode = 'unit'): { layout: AxisLayout; geometry: Geometry; autoStacked?: 'narrow' | 'many' } {
     let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
@@ -132,8 +133,10 @@ export function arrange(pens: AxisPen[], start: number, end: number, stacked: bo
     // (And more than two axes a side anywhere: a plot per unit reads better than six scales.)
     if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2)
         || layout.axes.length > 4)) {
+        const reason = layout.axes.length > 4 ? 'many' : 'narrow';
         layout = layoutAxes(pens, start, end, true, manual);
         g = geometry(width, height, layout, laneLabel);
+        return { layout, geometry: g, autoStacked: reason };
     }
     return { layout, geometry: g };
 }

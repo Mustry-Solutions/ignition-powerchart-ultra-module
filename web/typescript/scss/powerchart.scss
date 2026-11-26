@@ -597,9 +597,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-link { border: 0; background: transparent; color: var(--pcu-accent); padding: 2px 0 6px; cursor: pointer; text-align: left; &:hover { text-decoration: underline; } }
 .pcu-axis-auto { position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); z-index: 6; font-size: 10px; line-height: 14px;
     padding: 0 6px; border-radius: 8px; border: 1px solid #86b6ef; background: #e6effb; color: #184f95; cursor: pointer; white-space: nowrap; }
-.pcu-flag { position: absolute; z-index: 5; width: 10px; height: 12px; padding: 0; border: 0; cursor: pointer; background: currentColor;
-    clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); opacity: 0.9;
-    &:hover, &:focus-visible { opacity: 1; transform: scale(1.25); } }
+// A flag is drawn small, but its button (the place to tap) is larger, centred on the note's time.
+.pcu-flag-hit { position: absolute; z-index: 5; width: 22px; height: 22px; margin-left: -11px; margin-top: -3px; padding: 0; border: 0;
+    background: transparent; cursor: pointer; display: flex; align-items: flex-start; justify-content: center;
+    &:hover .pcu-flag, &:focus-visible .pcu-flag { opacity: 1; transform: scale(1.25); } }
+.pcu-flag { display: block; width: 10px; height: 12px; margin-top: 3px; background: currentColor;
+    clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); opacity: 0.9; }
 .pcu-flag--static { cursor: help; }
 .pcu-btn__chip { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
 .pcu-chart__vis { color: var(--pcu-ink-2); display: inline-flex; } .pcu-folder__name { display: flex; align-items: center; gap: 5px; }
@@ -621,9 +624,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         border-radius: 5px; cursor: pointer; font-size: 12px; white-space: pre-line; &:hover:not(:disabled) { background: var(--pcu-surface-2); }
         &:disabled { cursor: default; color: var(--pcu-ink); } } }
 .pcu-flaglist__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
-.pcu-alarms-wrap { position: relative; display: inline-flex; align-items: center; }
+.pcu-alarms-wrap { position: static; display: inline-flex; align-items: center; }
+// (The alarm list hangs from the legend's right edge: wherever the count sits, it opens inside the chart.)
+.pcu-legend { position: relative; }
 .pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
-.pcu-alarmlist { position: absolute; top: 22px; right: 0; z-index: 30; width: min(560px, 92vw); max-height: 300px; overflow: auto; background: #fff;
+.pcu-alarmlist { position: absolute; top: 100%; right: 8px; z-index: 30; width: min(560px, 92vw); max-width: calc(100% - 16px); max-height: 300px; overflow: auto; background: #fff;
     border: 1px solid var(--pcu-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 4px;
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
     th { text-align: left; color: var(--pcu-ink-3); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--pcu-line); }
@@ -640,11 +645,18 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-alarms-wrap { order: -1; position: static; }
     .pcu-alarmlist { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60vh; border-radius: 12px 12px 0 0;
         thead { display: none; }
-        tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 4px; border-bottom: 1px solid var(--pcu-line); }
+        // A card: the alarm and its priority, its pen, then when it was active and cleared.
+        tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "name prio" "pen pen" "from to"; gap: 2px 8px;
+            padding: 8px 4px; border-bottom: 1px solid var(--pcu-line); }
         td { border: 0; padding: 0 4px; white-space: normal; }
-        td:nth-child(2) { color: var(--pcu-ink-2); }
+        .pcu-alarmlist__name { grid-area: name; font-weight: 600; }
+        .pcu-alarmlist__prio { grid-area: prio; color: var(--pcu-ink-2); }
+        .pcu-alarmlist__pen { grid-area: pen; color: var(--pcu-ink-2); }
+        .pcu-alarmlist__from { grid-area: from; }
+        .pcu-alarmlist__cleared, .pcu-alarmlist__active { grid-area: to; text-align: right; }
         td:nth-child(4)::before { content: 'Active '; color: var(--pcu-ink-3); }
-        td:nth-child(5)::before { content: 'Cleared '; color: var(--pcu-ink-3); } }
+        td.pcu-alarmlist__cleared::before { content: 'Cleared '; color: var(--pcu-ink-3); }
+        td.pcu-alarmlist__active { color: #9b2424; font-weight: 600; } }
 }
 .pcu-legend__states { display: inline-flex; gap: 6px; font-size: 11px; color: var(--pcu-ink-2); }
 .pcu-legend__state { display: inline-flex; align-items: center; gap: 3px; }
@@ -664,9 +676,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 40px; }
     .pcu-icon { min-width: 40px; min-height: 40px; }
     .pcu-pen__row input[type="checkbox"] { width: 22px; height: 22px; }
-    .pcu-flag { width: 18px; height: 20px; }
-    .pcu-flag--many { width: 24px; height: 22px; font-size: 11px; line-height: 16px; }
-    .pcu-legend__item { min-height: 32px; }
+    .pcu-flag-hit { width: 40px; height: 40px; margin-left: -20px; margin-top: -8px; }
+    .pcu-flag { width: 14px; height: 16px; margin-top: 8px; }
+    .pcu-flag--many { width: 24px; height: 20px; font-size: 11px; line-height: 20px; margin-top: 6px; }
+    .pcu-legend__item { min-height: 40px; }
+    .pcu-trace__close { min-width: 32px; min-height: 28px; }
 }
 .pcu-tp__resolved { padding: 0; font-variant-numeric: tabular-nums; }
 .pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
@@ -674,6 +688,23 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: #0b0b0b; }
 @media (max-width: 600px) {
     .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { display: flex; overflow: hidden; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
     .pcu-legend__value { white-space: nowrap; flex: 0 0 auto; }
 }
+.pcu-flaglist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px; font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.04em; }
+@media (max-width: 640px) {
+    // Menus as a sheet at the bottom of the screen: never cut off at a side.
+    .pcu-menu__list, .pcu-menu__list--right, .pcu-toolbar__row > .pcu-menu:last-child .pcu-menu__list {
+        position: fixed; top: auto; left: 8px; right: 8px; bottom: 8px; min-width: 0; max-height: 70vh; overflow: auto;
+        border-radius: 12px; box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.18); }
+    .pcu-menu__note { max-width: none; }
+}
+@media (max-width: 600px) {
+    // One column: a full pen name and its value on each row.
+    .pcu-legend:not(.pcu-legend--clean) { grid-template-columns: 1fr; max-height: 30vh; overflow-y: auto; }
+}
+@media (pointer: coarse) {
+    .pcu-menu__list button, .pcu-tp__quick button, .pcu-flaglist button { min-height: 40px; }
+}
+.pcu-alarmlist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px;
+    font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }

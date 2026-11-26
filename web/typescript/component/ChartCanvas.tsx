@@ -4,6 +4,7 @@ import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { clusterFlags, NoteFlag } from '../chart/flags';
+import { shortNames } from '../chart/names';
 import { Geometry, hit, timeAt } from '../chart/layout';
 
 export type { NoteFlag };
@@ -87,20 +88,8 @@ function badgeTop(axisTop: number, row: number, under = 0): number {
     return row <= 1 ? axisTop + 1 + under + row * BADGE_ROW : axisTop + 1 - (row - 1) * BADGE_ROW;
 }
 
-/**
- * A pen's name in a word or two for a box short of room: its last word ("Line 1 outlet flow"
- * is "flow"), or the last two when the last is short ("Line 2 PH" is "2 PH").
- */
-export function shortName(name: string): string {
-    const words = name.replace(/\(.*?\)/g, '').trim().split(/\s+/).filter(Boolean);
-    if (!words.length) return '';
-    const last = words[words.length - 1];
-    const s = last.length < 4 && words.length > 1 ? `${words[words.length - 2]} ${last}` : last;
-    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
-}
-
 /** The first badge row goes under the time labels, so a trace never hides them. */
-const UNDER_LABELS = 15;
+const UNDER_LABELS = 27;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -127,15 +116,33 @@ export class ChartCanvas extends React.Component<Props, State> {
         this.resize.observe(this.viewport);
         this.resize.observe(this.host);
         this.overlay?.addEventListener('wheel', this.onWheel, { passive: false });
+        document.addEventListener('pointerdown', this.closeFlagList, true);
+        document.addEventListener('keydown', this.flagListKey, true);
         this.measure();
         this.apply();
     }
 
     componentDidUpdate(prev: Props): void {
         if (prev.option !== this.props.option) this.apply();
+        // A note list closes when the range moves.
+        if (this.state.flagList && (prev.start !== this.props.start || prev.end !== this.props.end)) this.setState({ flagList: null });
     }
 
+    /** A note list closes on a pointer anywhere else (a dialog opening is such a pointer too). */
+    private closeFlagList = (e: PointerEvent) => {
+        if (!this.state.flagList) return;
+        const t = e.target as Element | null;
+        if (t && t.closest && (t.closest('.pcu-flaglist') || t.closest('.pcu-flag-hit'))) return;
+        this.setState({ flagList: null });
+    };
+
+    private flagListKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && this.state.flagList) this.setState({ flagList: null });
+    };
+
     componentWillUnmount(): void {
+        document.removeEventListener('pointerdown', this.closeFlagList, true);
+        document.removeEventListener('keydown', this.flagListKey, true);
         this.overlay?.removeEventListener('wheel', this.onWheel);
         this.resize?.disconnect();
         this.chart?.dispose();
@@ -353,6 +360,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         const maxWidth = place.maxWidth;
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         const bottom = g.timeAxis.top;
+        const shorts = shortNames(tr.boxes.map((b) => b.name));
         return (
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
                 <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
@@ -379,7 +387,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
                         {!place.compact && <span className="pcu-trace__name">{b.name}</span>}
-                        {place.compact && <span className="pcu-trace__name pcu-trace__name--short">{shortName(b.name)}</span>}
+                        {place.compact && <span className="pcu-trace__name pcu-trace__name--short">{shorts[k]}</span>}
                     </div>
                 ))}
             </div>
@@ -405,10 +413,12 @@ export class ChartCanvas extends React.Component<Props, State> {
                     e.stopPropagation();
                     const ts = outside(side).map((tr) => tr.t);
                     const t = side === 'left' ? Math.max(...ts) : Math.min(...ts);
+                    // (On whole minutes: a range from a jump reads as a range a person picked.)
                     const span = this.props.end - this.props.start;
-                    this.props.onBoxZoom(t - span / 2, t + span / 2);
+                    const from = Math.round((t - span / 2) / 60_000) * 60_000;
+                    this.props.onBoxZoom(from, from + span);
                 }}
-                style={side === 'left' ? { left: g.plotLeft + 4, top: (g.plots[0]?.top ?? 0) + 4 } : { right: g.width - g.plotLeft - g.plotWidth + 4, top: (g.plots[0]?.top ?? 0) + 4 }}
+                style={side === 'left' ? { left: g.plotLeft, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) } : { right: g.width - g.plotLeft - g.plotWidth, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }}
                 title={`${outside(side).length === 1 ? 'A pinned trace is' : `${outside(side).length} pinned traces are`} ${side === 'left' ? 'before' : 'after'} this range: ${outside(side).map((tr) => tr.header).join(', ')}`}>
                 {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? 'pinned trace' : `${outside(side).length} pinned traces`}{side === 'right' ? ' ▸' : ''}
             </button>
@@ -433,7 +443,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
             boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length,
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + shortName(b.name).length + 1, home: b.home })) })),
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + shortNames(tr.boxes.map((x) => x.name))[tr.boxes.indexOf(b)].length + 1,
+                home: b.home })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {
@@ -458,7 +469,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 <div className="pcu-canvas__inner" style={{ height }}>
                 <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} style={{ height: g ? g.height : undefined, bottom: g ? 'auto' : undefined }} />
                 <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
-                    style={{ cursor: this.cursor(), touchAction: height && this.viewport && height > this.viewport.clientHeight + 1 ? 'pan-y' : 'none' }}
+                    style={{ cursor: this.cursor(), touchAction: this.props.locked || (height && this.viewport && height > this.viewport.clientHeight + 1) ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
@@ -482,21 +493,28 @@ export class ChartCanvas extends React.Component<Props, State> {
                         const key = c.map((x) => x.id).join('|');
                         return (
                             <React.Fragment key={key}>
-                                <button type="button" className={`pcu-flag${f.open || many ? '' : ' pcu-flag--static'}${many ? ' pcu-flag--many' : ''}`}
+                                <button type="button" className="pcu-flag-hit"
                                     data-testid="pcu-note-flag" data-count={c.length}
                                     title={many ? `${c.length} notes here: click to list them\n\n${c.map((x) => x.text.split('\n')[0]).join('\n')}` : f.text}
-                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: f.x - (many ? 8 : 5), top: f.y, color: f.color }}
+                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: f.x, top: f.y }}
                                     onPointerDown={(e) => e.stopPropagation()}
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         // Several, or one that cannot be changed: its text in a list (a tap has no hover).
                                         if (many || !f.open) this.setState({ flagList: this.state.flagList === key ? null : key });
                                         else this.props.onFlag?.(f.id);
-                                    }}>{many ? c.length : null}</button>
+                                    }}>
+                                    <span className={`pcu-flag${many ? ' pcu-flag--many' : ''}`} style={{ color: f.color }}>{many ? c.length : null}</span>
+                                </button>
                                 {this.state.flagList === key && g && (
                                     <div className="pcu-flaglist" role="menu" data-testid="pcu-note-list"
-                                        style={{ width: Math.min(260, g.width - 8), left: Math.max(4, Math.min(g.width - 4 - Math.min(260, g.width - 8), f.x - 120)), top: f.y + 18 }}
+                                        style={{ width: Math.min(260, g.width - 8), left: Math.max(4, Math.min(g.width - 4 - Math.min(260, g.width - 8), f.x - 120)), top: f.y + 18 + Math.min(220, c.length * 44 + 8) > g.height ? Math.max(4, f.y - Math.min(220, c.length * 44 + 8) - 4) : f.y + 18 }}
                                         onPointerDown={(e) => e.stopPropagation()}>
+                                        <div className="pcu-flaglist__head">
+                                            <span>{c.length === 1 ? 'Note' : `${c.length} notes`}</span>
+                                            <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-note-list-close"
+                                                onClick={(e) => { e.stopPropagation(); this.setState({ flagList: null }); }}>×</button>
+                                        </div>
                                         {c.map((x) => (
                                             <button key={x.id} type="button" role="menuitem" disabled={!x.open}
                                                 onClick={(e) => { e.stopPropagation(); this.setState({ flagList: null }); this.props.onFlag?.(x.id); }}>
