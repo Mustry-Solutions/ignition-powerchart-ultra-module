@@ -123,7 +123,9 @@ export function isRelative(text: string): boolean {
     return /^now\b/i.test(text.trim());
 }
 
-const compact = (x: string) => x.trim().replace(/\s+/g, '');
+// (A relative expression loses its spaces, "now - 6h" is "now-6h"; an absolute time keeps the one
+// between its date and time, "2026-11-26 08:38", or it would no longer read as a time.)
+const compact = (x: string) => (isRelative(x) ? x.trim().replace(/\s+/g, '') : x.trim().replace(/\s+/g, ' '));
 
 /** From and To typed in the picker, checked: a To of "now" follows the clock. */
 export function resolveRange(from: string, to: string, tz: string, now: number, maxRange = Infinity): Resolved {

@@ -364,6 +364,46 @@ export class ChartCanvas extends React.Component<Props, State> {
         });
     }
 
+    /** The time the keyboard reading is at, while the plot has the focus. */
+    private keyT: number | null = null;
+
+    private onPlotFocus = (e: React.FocusEvent<HTMLDivElement>) => {
+        if (e.target !== e.currentTarget || this.keyT !== null) return;
+        // (Focus from a click is the pointer's business; from Tab, the reading starts mid-range.)
+        if (!e.currentTarget.matches(':focus-visible')) return;
+        this.keyT = this.props.start + (this.props.end - this.props.start) / 2;
+        this.props.onHover(this.keyT);
+    };
+
+    private onPlotBlur = () => {
+        if (this.keyT === null) return;
+        this.keyT = null;
+        this.props.onHover(null);
+    };
+
+    private onPlotKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.target !== e.currentTarget) return;
+        const { start, end } = this.props;
+        const span = end - start;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            const step = span / (e.shiftKey ? 10 : 100);
+            const from = this.keyT ?? start + span / 2;
+            this.keyT = Math.max(start, Math.min(end, from + (e.key === 'ArrowLeft' ? -step : step)));
+            this.props.onHover(this.keyT);
+        } else if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            this.keyT = e.key === 'Home' ? start : end;
+            this.props.onHover(this.keyT);
+        } else if (e.key === 'Enter' && this.keyT !== null) {
+            e.preventDefault();
+            this.props.onClickTime(this.keyT, true, 0);
+        } else if (e.key === 'Escape' && this.keyT !== null) {
+            this.keyT = null;
+            this.props.onHover(null);
+        }
+    };
+
     /** Where a locked chart was last tapped, its readout kept until a second tap there. */
     private tapX: number | null = null;
     private tapY = 0;
@@ -504,6 +544,10 @@ export class ChartCanvas extends React.Component<Props, State> {
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
+                    // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
+                    tabIndex={0} role="application" aria-roledescription="trend chart"
+                    aria-label="Trend chart: Left and Right move the reading (Shift for larger steps), Enter pins a trace, Escape clears it"
+                    onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"

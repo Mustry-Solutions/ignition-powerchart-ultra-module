@@ -846,7 +846,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.inFlight = null;
             this.refreshAlarms(); // no pens: clears the overlay and drops replies on their way
             this.refreshNotes();
-            this.setState({ data, loaded: { start, end, aggregated: false, width }, alarms: [] });
+            this.setState({ data, loaded: { start, end, asOf: now, aggregated: false, width }, alarms: [] });
             this.queryCompare();
             return;
         }
@@ -873,7 +873,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
                 // Live switched off while it ran: what is shown reaches the frozen end.
                 const paused = liveBreaks !== this.liveBreaks;
-                return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width,
+                return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
                     live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined } };
             });
             this.queryCompare();
@@ -2630,10 +2630,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!p.data || (h !== null && h >= start && h <= end)) return '';
         const r = this.readAt(p, Math.min(end, Date.now()), false);
         if (!r.s) return '';
+        // What a point on the line is: a bucket's average (aggregated data), a live value (after the
+        // last history read) or a value stored in the historian.
+        const agg = p.data.mode === 'agg';
+        const what = (t: number, many: boolean) => agg ? (many ? 'bucket averages' : 'the average of the bucket')
+            : t > this.lastReadEnd && this.state.chart.live ? (many ? 'live values' : 'a live value') : (many ? 'stored values' : 'a stored value');
         if (r.s.interpolated && r.s.between) {
-            return `\nRead off the line between values stored at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
+            return `\nRead off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
         }
-        return `\nValue stored at ${formatLong(r.s.t, this.tz)}`;
+        const v = what(r.s.t, false);
+        return `\n${v[0].toUpperCase()}${v.slice(1)} at ${formatLong(r.s.t, this.tz)}`;
     }
 
     /**
@@ -2646,7 +2652,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // before its read starts.)
         if (!this.neededTagPens(chart).length) return false;
         if (!loaded) return true;
-        if (chart.start < loaded.start || (!chart.live && chart.end > loaded.end)) return true;
+        // (A range ending later than its read was read up to the time of the read: the rest is still
+        // to come, not a read on its way.)
+        const wanted = Math.min(chart.end, loaded.asOf ?? chart.end);
+        if (chart.start < loaded.start || (!chart.live && wanted > loaded.end + 1)) return true;
         return loading > 0 && loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
     }
 
