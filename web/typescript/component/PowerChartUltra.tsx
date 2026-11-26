@@ -21,7 +21,7 @@ import {
     setEnd, setLive, setRange, setStart, tick, zoom
 } from '../chart/timeModel';
 import { layoutLabels } from '../chart/traceLayout';
-import { decodeState, encodeState, HASH_KEY, parseHash, withStateInHash } from '../chart/urlState';
+import { decodeState, encodeState, parseHash, withStateInHash } from '../chart/urlState';
 import { ChartCanvas, TraceView } from './ChartCanvas';
 import { CalcDialog, CalcValues, ConfirmDialog, NoteDialog, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { ExportTooLarge, runExport } from './exporter';
@@ -173,7 +173,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A link pasted into the same tab only changes the hash: apply its chart. */
     private onHashChange = () => {
         if (!this.mounted || this.state.phase !== 'ready' || !this.props.props.urlState || this.isDesigner()) return;
-        const encoded = parseHash(window.location.hash).get(HASH_KEY);
+        const encoded = parseHash(window.location.hash).get(this.props.props.urlKey);
         if (!encoded || encoded === this.lastHash) return;
         const d = decodeState(encoded, Date.now());
         if (!d.ok) {
@@ -342,7 +342,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen).
         let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
         let notice = this.state.notice;
-        const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(HASH_KEY) : undefined;
+        const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(this.props.props.urlKey) : undefined;
         let fromUrl: ChartState | null = null;
         if (hash) {
             const d = decodeState(hash, now);
@@ -477,11 +477,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const b = bound.find((x) => x.id === p.ref);
                     const a = chart.start - shift;
                     const e = chart.end - shift;
-                    if (b && boundCovers(b, a, e)) {
+                    // The part of the earlier period the binding covers (it may trail the newest
+                    // part between output writes): drawn up to there, not held beyond it.
+                    const coverEnd = b?.covers ? Math.min(e, b.covers.end) : e;
+                    if (b && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
                         // Rows inside the earlier period only: a sparse pen with none there
                         // has no comparison, rather than an old value held across it.
-                        const earlier = sliceData(b.data, a, e, false);
-                        if (earlier.t.length) inputs[p.id] = { data: shiftForward(earlier, shift) };
+                        const earlier = sliceData(b.data, a, coverEnd, false);
+                        if (earlier.t.length) {
+                            const moved = shiftForward(earlier, shift);
+                            inputs[p.id] = { data: coverEnd < e ? { ...moved, heldUntil: coverEnd + shift } : moved };
+                        }
                     }
                 }
             }
@@ -1130,7 +1136,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             const changed = !saved || !sameChart(chart, saved.state);
             const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
-            const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded) : window.location.hash;
+            const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
             this.lastHash = encoded;
             const path = window.location.pathname;
             if (hash !== window.location.hash) {
@@ -1181,7 +1187,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!force && last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
             && out.changed === last.changed && out.end - out.start === last.end - last.start
             && out.start - out.dataStart === last.start - last.dataStart
-            && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
+            && Math.abs(out.start - last.start) < Math.min((out.end - out.start) / 20,
+                // (with a comparison, often enough that the earlier period stays covered)
+                chart.compare ? (out.start - out.dataStart) / 4 : Infinity)) {
             return;
         }
         try {
@@ -1509,7 +1517,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Drops the chart state from the address, keeping anything else in the fragment. */
     private clearHash() {
         if (!this.props.props.urlState || this.isDesigner()) return;
-        const hash = withStateInHash(window.location.hash, null);
+        const hash = withStateInHash(window.location.hash, null, this.props.props.urlKey);
         if (hash === window.location.hash) return;
         const url = window.location.pathname + window.location.search + hash;
         window.history.replaceState(window.history.state, '', url);
@@ -1840,7 +1848,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText, color: p.color });
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality, color: p.color });
                 continue;
             }
             const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
@@ -1878,7 +1886,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const show = (v: Value, q: number): string => q === BAD ? 'Bad quality'
             : v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states)
                 + (q === UNCERTAIN ? ' (uncertain)' : '');
-        const t = this.state.hoverT ?? this.state.chart.traces[0] ?? null;
+        const { start, end } = this.state.chart;
+        const t = this.state.hoverT ?? this.state.chart.traces.find((x) => x >= start && x <= end) ?? null;
         if (t !== null) {
             const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
             return s ? show(s.v, s.q) : '';

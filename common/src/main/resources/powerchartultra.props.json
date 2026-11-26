@@ -27,6 +27,11 @@
             "description": "Keep the full chart state in the URL (after #), so an unsaved chart can be shared as a link.",
             "default": true
         },
+        "urlKey": {
+            "type": "string",
+            "description": "Name of this chart's entry in the URL fragment (#pcu=...). Give each chart its own when a page has more than one.",
+            "default": "pcu"
+        },
         "timeZone": {
             "type": "string",
             "description": "IANA time zone of the time axis, x-trace and export, such as Europe/Brussels. Empty: the browser's time zone.",

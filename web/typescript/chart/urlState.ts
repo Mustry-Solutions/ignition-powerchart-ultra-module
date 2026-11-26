@@ -161,14 +161,14 @@ export function parseHash(hash: string): Map<string, string> {
 }
 
 /** The hash with this chart's entry set (or removed when state is null), others kept. */
-export function withStateInHash(hash: string, encoded: string | null): string {
+export function withStateInHash(hash: string, encoded: string | null, key = HASH_KEY): string {
     const map = parseHash(hash);
     if (encoded === null) {
-        map.delete(HASH_KEY);
+        map.delete(key);
     } else {
-        map.set(HASH_KEY, encoded);
+        map.set(key, encoded);
     }
     const parts: string[] = [];
-    map.forEach((v, k) => parts.push(`${encodeURIComponent(k)}=${k === HASH_KEY ? v : encodeURIComponent(v)}`));
+    map.forEach((v, k) => parts.push(`${encodeURIComponent(k)}=${k === key ? v : encodeURIComponent(v)}`));
     return parts.length ? `#${parts.join('&')}` : '';
 }
