@@ -298,6 +298,11 @@ describe('series', () => {
         expect(sampleAt(d, 25, true)).toMatchObject({ v: null, q: 2 });
         expect(sampleAt(d, -1, true)).toBeNull();
         expect(sampleAt(d, 99, true)).toMatchObject({ v: 4 });
+        // Between a good value and a bad one the line stops: nothing to read there.
+        const fault = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 2, 3], q: [0, 0, 2] };
+        expect(sampleAt(fault, 15, true)).toBeNull();
+        expect(sampleAt(fault, 15, false)).toMatchObject({ v: 2 });
+        expect(sampleAt(fault, 20, true)).toMatchObject({ v: null, q: 2 });
     });
 
     test('bad periods and windows', () => {

@@ -8,7 +8,7 @@ import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart/compare';
-import { browserTimeZone, formatLong, formatShort, formatValue, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
@@ -535,9 +535,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (b && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
                         // Rows inside the earlier period only: a sparse pen with none there
                         // has no comparison, rather than an old value held across it. A step
-                        // pen keeps the row before: its state holds until the next change, as
-                        // in the current lane.
-                        const earlier = sliceData(b.data, a, coverEnd, this.penDiscrete(p));
+                        // pen (or a numeric pen drawn as steps) keeps the row before: its value
+                        // holds until the next change, as in the current chart.
+                        const earlier = sliceData(b.data, a, coverEnd, this.penDiscrete(p) || p.line === 'step');
                         if (earlier.t.length) {
                             const moved = shiftForward(earlier, shift);
                             inputs[p.id] = { data: coverEnd < e ? { ...moved, heldUntil: coverEnd + shift } : moved };
@@ -725,8 +725,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // Reset, a pan), and as a live chart moves past its look-ahead.
             const cover = this.compareCover;
             const slack = chart.live ? (chart.end - chart.start) / 50 : 1;
+            // (And when a zoom into an aggregated comparison wants finer data, as the chart's
+            // own history does.)
+            const coarse = !!cover?.aggregated && (end - chart.start > 0 && (cover.end - cover.start) / (end - chart.start) > 1.8
+                || width > cover.width * 1.5);
             if (chart.compare && (compareKey !== this.compareKey || !cover || chart.start < cover.start - 1
-                || end > cover.end + slack)) this.queryCompare();
+                || end > cover.end + slack || coarse)) this.queryCompare();
             // Alarms likewise: read again when the range leaves what they were read for.
             // (A live chart's moving end is left to the 30-second alarm timer; a range ending
             // in the future counts as reaching now.)
@@ -836,12 +840,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
             this.maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
         const [a, b] = [chart.start - shift, end + ahead - shift];
-        this.compareCover = { start: chart.start, end: end + ahead };
+        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
+        this.compareCover = { start: chart.start, end: end + ahead, aggregated: false, width };
         if (!pens.length) {
             this.setState({ compare: {} });
             return;
         }
-        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
         const plan = planFor(width, pens.length);
         const seq = this.nextCompareSeq();
         this.compareFor = shift;
@@ -853,6 +857,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
             });
             if (!this.mounted || seq !== this.compareSeq || gen !== this.chartGen) return;
+            // Aggregated (or cut short): a zoom in reads it again at the finer resolution.
+            if (this.compareCover) {
+                this.compareCover.aggregated = Object.values(this.compareBuffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
+            }
             this.setState({ compare: this.compareBuffer });
             const missing = pens.filter((p) => this.compareErrors.includes(p.id) || !(p.id in this.compareBuffer));
             if (missing.length) {
@@ -903,7 +911,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private received = new Set<string>();
     private compareSeq = -1;
     private compareKey = '';
-    private compareCover: { start: number; end: number } | null = null;
+    private compareCover: { start: number; end: number; aggregated: boolean; width: number } | null = null;
     /** The shift the comparison in flight was read with. */
     private compareFor: number | null = null;
     private compareBuffer: Record<string, PenData> = {};
@@ -1891,11 +1899,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
         type Item = { id: string; y: number; height: number; name: string; value: string; color: string; muted?: boolean;
-            tag?: string };
+            tag?: string; home?: [number, number] };
         const tag = chart.compare ? COMPARE_TAG[chart.compare] : undefined;
         const byPlot = new Map<number, Item[]>();
         const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
+            // Its own plot or lane: a value shown without the pen name must stay beside it.
+            const r = plot >= 1000 ? g.lanes[plot - 1000] : g.plots[plot];
+            if (r) item.home = [r.top, r.top + r.height];
             byPlot.get(plot)!.push(item);
         };
         for (const p of pens) {
@@ -1948,15 +1959,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const maxY = Math.max(...rects.map((r) => r.top + r.height)) + 2;
             layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
-                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted, tag: it.tag });
+                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted, tag: it.tag,
+                    home: it.home });
             });
         }
         const span = chart.end - chart.start;
         // (The short form, used when badges crowd, keeps the date when the range spans days.)
-        const sameDay = formatShort(chart.start, this.tz, true).split(' ').slice(0, 2).join(' ')
-            === formatShort(chart.end, this.tz, true).split(' ').slice(0, 2).join(' ');
-        return { t, x, header: formatLong(t, this.tz, span < 120_000), short: formatShort(t, this.tz, !sameDay, span < 120_000),
-            pinned, boxes };
+        return { t, x, header: formatLong(t, this.tz, span < 120_000), short: formatShort(t, this.tz, shortDateParts(chart.start, chart.end, this.tz),
+            span < 120_000), pinned, boxes };
     }
 
     private legendValue(p: RenderPen): string {

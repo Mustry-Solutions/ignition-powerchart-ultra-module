@@ -51,6 +51,23 @@ test('period comparison draws the same pens a week earlier', async ({ page }) =>
         .toHaveCount(2);
 });
 
+test('zooming into an aggregated comparison reads it again at the finer resolution', async ({ page }) => {
+    const compares: string[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const text = String(f.payload);
+        if (text.includes('"stream":"compare"')) compares.push(text);
+    }));
+    await openChart(page);
+    await page.getByTestId('pcu-preset-30d').click();
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    await expect.poll(() => compares.length).toBeGreaterThan(0);
+    await page.waitForTimeout(1500);
+    const before = compares.length;
+    await page.getByTestId('pcu-preset-8h').click();
+    await expect.poll(() => compares.length, { timeout: 10_000 }).toBeGreaterThan(before);
+});
+
 test('alarm overlay and notes', async ({ page }) => {
     await openChart(page);
     await page.getByTestId('pcu-search').fill('tank');

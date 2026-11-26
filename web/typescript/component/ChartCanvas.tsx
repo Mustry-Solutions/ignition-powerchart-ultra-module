@@ -19,7 +19,9 @@ export interface TraceView {
     pinned: boolean;
     boxes: Array<{ id: string; top: number; y: number; name: string; value: string; color: string; muted?: boolean;
         /** A short mark shown in place of the name when room is short (the comparison's period). */
-        tag?: string }>;
+        tag?: string;
+        /** Top and bottom of the box's own plot or lane. */
+        home?: [number, number] }>;
 }
 
 export interface CanvasHandlers {
@@ -371,7 +373,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
             boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length,
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) })) })),
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0), home: b.home })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {

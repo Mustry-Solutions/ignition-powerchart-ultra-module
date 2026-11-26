@@ -436,8 +436,9 @@ export interface Sample {
 
 /**
  * The pen's value at time `at` for the x-trace: the stored value at or before it for step
- * pens and text, linear interpolation for linear pens. Null outside the data or in a
- * bad-quality gap.
+ * pens and text, linear interpolation for linear pens. Null outside the data, and on a
+ * linear pen between a good value and a bad one (where the line stops); bad quality at and
+ * after a bad value.
  */
 export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null {
     // Past the time its values are held to (a binding that has not answered yet): no data.
@@ -456,7 +457,8 @@ export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null
     }
     const v2 = d.v[i + 1];
     if (typeof v2 !== 'number' || quality(d, i + 1) === BAD) {
-        return { t: d.t[i], v, q, interpolated: false };
+        // The line stops at the last good value before a bad one: nothing to read in between.
+        return null;
     }
     const f = (at - d.t[i]) / (d.t[i + 1] - d.t[i]);
     return { t: at, v: v + (v2 - v) * f, q: Math.max(q, quality(d, i + 1)), interpolated: true };
