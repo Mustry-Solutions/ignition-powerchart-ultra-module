@@ -81,7 +81,7 @@ const COMPARE_SHORT: Record<CompareOffset, string> = { day: '1 day', week: '1 we
 
 const VIS_LABEL: Record<string, string> = { private: 'Private', everyone: 'Shared with everyone', roles: 'Shared with roles' };
 
-const AUTO_REASON = { narrow: 'Too narrow for the unit axes side by side', many: 'More than four units' };
+const AUTO_REASON = { narrow: 'Too narrow for the unit axes side by side', many: 'More than three units' };
 
 const PLOT_LABEL: Record<PlotLayout, string> = {
     single: 'One plot', unit: 'A plot per unit', pen: 'A plot per pen', custom: 'Plots as set per pen'
@@ -179,7 +179,14 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             <button type="button" role={opts.role ?? (opts.checked === undefined ? 'menuitem' : 'menuitemradio')}
                 aria-checked={opts.checked} disabled={opts.disabled} data-testid={opts.testId} title={opts.title}
                 className={opts.danger ? 'pcu-menu__danger' : undefined}
-                onClick={() => { this.setState({ menu: null }); onClick(); }}>
+                onClick={(e) => {
+                    // The focus goes back to the menu's button first; a dialog the item opens then
+                    // takes it, and gives it back there when it closes.
+                    const trigger = e.currentTarget.closest('.pcu-menu')?.querySelector<HTMLElement>('[aria-haspopup]');
+                    this.setState({ menu: null });
+                    trigger?.focus();
+                    onClick();
+                }}>
                 <span className="pcu-menu__check" aria-hidden="true">{opts.checked ? '✓' : ''}</span>{label}
             </button>
         );
@@ -328,8 +335,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             testId: 'pcu-panel-toggle', active: p.panelOpen, icon: true })}
                     <div className="pcu-title" data-testid="pcu-title">
                         <span className="pcu-title__text">{p.title}</span>
-                        {p.changed && <span className={`pcu-badge${p.narrow ? ' pcu-badge--dot' : ''}`} data-testid="pcu-changed"
-                            title="The chart on screen differs from the saved one">{p.narrow ? '' : 'Changed'}</span>}
+                        {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
+                        {p.changed && <span className="pcu-badge" data-testid="pcu-changed"
+                            title="The chart on screen differs from the saved one">{p.narrow ? 'Edited' : 'Changed'}</span>}
                         {p.visibility && <span className="pcu-title__meta">{VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}

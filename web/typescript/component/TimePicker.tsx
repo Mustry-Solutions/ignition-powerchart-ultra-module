@@ -92,6 +92,13 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         document.removeEventListener('mousedown', this.outside, true);
     }
 
+    /** The panel closed with the focus in it (now gone): back to the range button. */
+    componentDidUpdate(_: TimePickerProps, prev: State): void {
+        if (prev.open && !this.state.open && (!document.activeElement || document.activeElement === document.body)) {
+            this.root.current?.querySelector<HTMLElement>('[data-testid="pcu-range"]')?.focus();
+        }
+    }
+
     private outside = (e: MouseEvent) => {
         if (this.state.open && this.root.current && !this.root.current.contains(e.target as Node)) {
             this.setState({ open: false });

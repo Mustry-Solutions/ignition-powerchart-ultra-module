@@ -130,10 +130,10 @@ export function arrange(pens: AxisPen[], start: number, end: number, stacked: bo
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
     // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
-    // (And more than two axes a side anywhere: a plot per unit reads better than six scales.)
+    // (And more than three units anywhere: a plot per unit reads better than two scales a side.)
     if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2)
-        || layout.axes.length > 4)) {
-        const reason = layout.axes.length > 4 ? 'many' : 'narrow';
+        || layout.axes.length > 3)) {
+        const reason = layout.axes.length > 3 ? 'many' : 'narrow';
         layout = layoutAxes(pens, start, end, true, manual);
         g = geometry(width, height, layout, laneLabel);
         return { layout, geometry: g, autoStacked: reason };
