@@ -11,7 +11,7 @@ import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { Geometry, geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -237,6 +237,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
         if (this.state.phase !== 'ready') return;
         const chart = this.state.chart;
+        if (prevState.chart.compare !== chart.compare && Object.keys(this.state.compare).length) {
+            // Earlier values of another period are not shown under the new one's label.
+            this.setState({ compare: {} });
+        }
         if (prevState.chart.alarms !== chart.alarms) {
             // The overlay reads alarms only: no history read for it.
             this.refreshAlarms();
@@ -402,7 +406,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Data per pen id: tag pens from the gateway, bound pens from props, calculated here. */
     private penData(): Record<string, PenResult> {
-        const key = [this.state.chart.pens, this.state.data, this.boundPens()];
+        const chart = this.state.chart;
+        // Whether each range-bound pen is behind the visible range is part of what is shown.
+        const behind = this.boundPens().map((b) => (b.covers && (b.covers.start > chart.start + 1000 || b.covers.end < chart.start) ? 1 : 0)).join('');
+        const key = [chart.pens, this.state.data, this.boundPens(), behind];
         if (key.every((k, i) => k === this.penDataCache.key[i])) {
             return this.penDataCache.value;
         }
@@ -421,12 +428,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (r) out[p.id] = r;
             } else if (p.kind === 'bound') {
                 const b = bound.find((x) => x.id === p.ref);
-                out[p.id] = b ? { data: b.data } : { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } };
+                // A binding that says its rows are for another range (it has not caught up with
+                // a move yet) shows nothing for now rather than old readings.
+                const behind = b?.covers && (b.covers.start > chart.start + 1000 || b.covers.end < chart.start);
+                out[p.id] = !b ? { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } }
+                    : behind ? {} : { data: b.data };
             }
         }
         const calcs = chart.pens.filter((p) => p.kind === 'calc');
         if (!calcs.length) return out;
-        const key = [chart.pens, this.state.data, bound];
+        const key = [chart.pens, this.state.data, bound, JSON.stringify(Object.keys(out).filter((k) => !out[k].data && !out[k].error))];
         if (key.every((k, i) => k === this.calcCache.key[i])) {
             return { ...out, ...this.calcCache.result };
         }
@@ -497,7 +508,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             try {
                 const data = calculate(pen.expr ?? '', (ref) => {
                     const target = resolveId(ref);
-                    if (!target) throw new CalcError(`No pen {${ref}} on this chart.`);
+                    if (!target) {
+                        const many = pens.filter((p) => this.penName(p).toLowerCase() === ref.toLowerCase()).length > 1;
+                        throw new CalcError(many ? `{${ref}} names more than one pen: use its id, such as {${pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase())!.id}}.`
+                            : `No pen {${ref}} on this chart.`);
+                    }
                     const r = result[target.id] ?? inputs[target.id];
                     if (!r || !r.data) throw new CalcError(r?.error ? `{${ref}}: ${r.error.message}` : `{${ref}} has no data yet.`);
                     return r.data;
@@ -655,6 +670,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // given to a new pen for another tag).
         const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
         for (const id of Object.keys(this.liveSince)) if (!keep.has(id)) delete this.liveSince[id];
+        for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
         const data: Record<string, PenResult> = {};
         Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
         this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path!]));
@@ -783,6 +799,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private dataPath: Record<string, string> = {};
     /** Per pen, the time of the first value that came in live (for this chart and tag). */
     private liveSince: Record<string, number> = {};
+    /** Per pen, live values the historian did not hold at the last read (at most 20,000). */
+    private liveArchive: Record<string, PenData | undefined> = {};
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
     private prevQueryEnd = -Infinity;
@@ -837,8 +855,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // that came in live, and (on a fixed range) only up to its end.
                 const since = this.liveSince[key];
                 const liveRead = s.chart.live || this.queryLive;
+                // Live values the historian has not stored yet are also kept aside, so a read of
+                // another range (a zoom while paused) does not lose the only copy of them.
+                const cur = s.data[key]?.data;
+                const kept = this.liveArchive[key];
+                const source = kept ? (cur ? mergePoints(cur, kept) : kept) : cur;
                 let d = since === undefined ? r.data
-                    : withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom, { from: since, to: liveRead ? Infinity : readEnd });
+                    : withLiveTail(r.data, source, readEnd, liveFrom, { from: since, to: liveRead ? Infinity : readEnd });
+                if (since !== undefined && source) {
+                    const unstored = sliceData(source, Math.max(since, (r.data.storedUntil ?? -Infinity) + 1), Infinity, false);
+                    const n = unstored.t.length;
+                    this.liveArchive[key] = n ? (n > 20_000 ? sliceData(unstored, unstored.t[n - 20_000], Infinity, false) : unstored)
+                        : undefined;
+                }
                 // Values that came in while the read ran follow the same rule: after an
                 // aggregated read, those before its end are inside its slices already.
                 // The same rule as values already on screen (a bad one and what follows it
@@ -1258,12 +1287,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private submitCalc = (v: CalcValues) => {
         const d = this.state.dialog;
         if (!d || d.kind !== 'calc') return;
+        // Names are kept as the ids of the pens they name today, so renaming or removing a pen
+        // later never redirects the calculation to another one.
+        const expr = this.exprWithIds(v.expr, this.state.chart.pens);
         if (d.editId) {
-            this.changePen(d.editId, { expr: v.expr, name: v.name, unit: v.unit || undefined });
+            this.changePen(d.editId, { expr, name: v.name, unit: v.unit || undefined });
         } else {
             if (this.atPenLimit()) return;
             this.updatePens((pens) => [...pens, {
-                id: newPenId(pens, 'c'), kind: 'calc', expr: v.expr, name: v.name, unit: v.unit || undefined,
+                id: newPenId(pens, 'c'), kind: 'calc', expr, name: v.name, unit: v.unit || undefined,
                 color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
             }]);
         }
@@ -1426,6 +1458,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private afterChartChange(chart: ChartState, url = true) {
         this.lastReadEnd = -Infinity;
         this.liveSince = {};
+        this.liveArchive = {};
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.nextSeq();
         this.nextCompareSeq();
@@ -1587,7 +1620,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The pen a calculation refers to: by id first, else by name (the one rule everywhere). */
     private resolvePen(pens: PenState[], ref: string): PenState | undefined {
-        return pens.find((p) => p.id === ref) ?? pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase());
+        const byId = pens.find((p) => p.id === ref);
+        if (byId) return byId;
+        // A name two pens share refers to neither: the calculation says so instead of
+        // quietly using one of them.
+        const named = pens.filter((p) => this.penName(p).toLowerCase() === ref.toLowerCase());
+        return named.length === 1 ? named[0] : undefined;
+    }
+
+    /** An expression with its pen names replaced by the pens' ids, so it keeps its inputs. */
+    private exprWithIds(expr: string, pens: PenState[]): string {
+        return expr.replace(/\{\s*([^{}]+?)\s*\}/g, (all, ref: string) => {
+            const p = this.resolvePen(pens, ref);
+            return p ? `{${p.id}}` : all;
+        });
     }
 
     /** Pens an export needs: the visible ones and everything visible calculated pens use. */
