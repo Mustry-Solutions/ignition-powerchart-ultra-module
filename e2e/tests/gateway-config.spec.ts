@@ -1,42 +1,72 @@
+import { Page } from '@playwright/test';
 import { expect, gatewayLogin, test } from './helpers';
 
-test('gateway page: list, create, edit, test, refuse a bad prefix, delete', async ({ page }) => {
+const LIST = '/app/services/powerchart-ultra';
+
+/** Picks an option in one of the platform's select inputs. */
+async function pick(page: Page, testId: string, label: string) {
+    await page.locator(`[data-testid=${testId}] [role=combobox]`).click();
+    await page.getByRole('option', { name: label, exact: true }).click();
+}
+
+const field = (page: Page, testId: string) => page.locator(`[data-testid=${testId}] input, textarea[data-testid=${testId}]`).first();
+
+test('gateway page: list, create and edit on their own URLs, test, refuse a bad prefix, delete', async ({ page }) => {
     const name = `e2e-${Date.now().toString(36)}`;
-    page.on('dialog', (d) => d.accept());
     await gatewayLogin(page);
-    await page.goto('/app/powerchart-ultra');
+    await page.goto(LIST);
     await expect(page.locator('[data-testid=pcu-config-row][data-name=default]')).toBeVisible();
     await expect(page.locator('[data-testid=pcu-config-row][data-name=restricted]')).toContainText('[default]PowerChartDemo/Line1');
+    await expect(page.locator('[data-testid=pcu-config-row][data-name=timescale]')).toContainText('Timescale');
 
-    await page.getByText('Create configuration').click();
-    await page.getByTestId('pcu-f-name').fill(name);
-    await page.getByTestId('pcu-f-db').selectOption('powerchart');
-    await page.getByTestId('pcu-f-prefix').fill('bad prefix;');
-    await page.getByTestId('pcu-f-save').click();
-    await expect(page.getByText(/Table prefix must start with a letter/)).toBeVisible();
+    // Create: its own page, with the fields in sections.
+    await page.getByTestId('pcu-create').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
+    await field(page, 'pcu-f-name').fill(name);
+    await pick(page, 'pcu-f-db', 'powerchart');
+    await field(page, 'pcu-f-prefix').fill('bad prefix;');
+    await expect(page.locator('[data-field=tablePrefix] [role=alert]')).toContainText('Letters, digits and underscores');
+    await expect(page.getByTestId('pcu-f-save')).toBeDisabled();
     // The default configuration's table: refused, two configurations never share charts.
-    await page.getByTestId('pcu-f-prefix').fill('pcu_');
+    await field(page, 'pcu-f-prefix').fill('pcu_');
     await page.getByTestId('pcu-f-save').click();
-    await expect(page.getByText(/already stores its charts in database 'powerchart' with table prefix 'pcu_'/)).toBeVisible();
-    await page.getByTestId('pcu-f-prefix').fill('e2e_');
-    await page.getByTestId('pcu-f-roots').fill('[default]PowerChartDemo/Tank');
-    await page.getByTestId('pcu-f-max-pens').fill('4');
-    await page.getByTestId('pcu-f-journal').selectOption('Journal');
+    await expect(page.getByTestId('pcu-form-error')).toContainText(/already stores its charts in database 'powerchart' with table prefix 'pcu_'/);
+    await field(page, 'pcu-f-prefix').fill('e2e_');
+    await field(page, 'pcu-f-roots').fill('[default]PowerChartDemo/Tank');
+    await field(page, 'pcu-f-max-pens').fill('4');
+    await pick(page, 'pcu-f-journal', 'Journal');
     await page.getByTestId('pcu-f-save').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
     const row = page.locator(`[data-testid=pcu-config-row][data-name="${name}"]`);
-    await expect(row).toContainText('e2e_chart');
-    await expect(row).toContainText('4 pens');
+    await expect(row).toContainText('Tables e2e_*');
+    await expect(row).toContainText('[default]PowerChartDemo/Tank');
 
+    await row.getByTestId('pcu-row-menu').click();
     await row.getByTestId('pcu-test').click();
-    await expect(row.getByTestId('pcu-test-result')).toContainText('Tables are in place');
+    await expect(page.getByText(/Tables are in place/).first()).toBeVisible();
 
-    await row.getByTestId('pcu-edit').click();
-    await page.getByTestId('pcu-f-max-pens').fill('6');
-    await page.getByTestId('pcu-f-save-roles').fill('Engineer');
+    // Edit: a link to its own URL; Back returns to the list.
+    await row.getByTestId('pcu-config-link').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
+    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('4');
+    await expect(page.getByTestId('pcu-f-save')).toBeDisabled();
+    await field(page, 'pcu-f-max-pens').fill('6');
+    await field(page, 'pcu-f-save-roles').fill('Engineer');
     await page.getByTestId('pcu-f-save').click();
-    await expect(row).toContainText('6 pens');
-    await expect(row).toContainText('save: Engineer');
+    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
+    await expect(row).toContainText('Save: Engineer');
+    await page.goto(`${LIST}/edit/${name}`);
+    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('6');
+    await page.getByTestId('pcu-back-to-list').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
 
+    // A configuration that does not exist says so.
+    await page.goto(`${LIST}/edit/no-such-${name}`);
+    await expect(page.getByText(`There is no configuration named 'no-such-${name}'.`)).toBeVisible();
+
+    await page.goto(LIST);
+    await row.getByTestId('pcu-row-menu').click();
     await row.getByTestId('pcu-delete-config').click();
+    await page.getByTestId('pcu-confirm-delete').click();
     await expect(row).toHaveCount(0);
 });

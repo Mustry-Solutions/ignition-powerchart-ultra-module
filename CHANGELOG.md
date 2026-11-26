@@ -5,6 +5,28 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### UX round two
+
+- Time picker after Grafana's: the range in words, From and To with relative
+  expressions (`now-6h`, `now-1d/d`, `now/w`) or absolute times, a calendar,
+  recently used and searchable quick ranges, back and forward by half the range,
+  zoom out, Live, and Lock the span. Replaces the span buttons and the From and
+  To fields.
+- Plots menu: one plot, a plot per unit or a plot per pen; pens can be put in a
+  plot by hand from the Pens tab (pick or drag), which lists them plot by plot.
+- Tag tree like a file tree: providers, folders and tags with icons and a
+  checkbox for "on the chart", keyboard navigation, drag a tag onto the chart.
+- Notes are historian annotations on a pen's tag, shared with
+  `system.historian.storeAnnotations` and `queryAnnotations`; they can be changed
+  and deleted, and a configuration names the roles that may add them.
+- Clean display (`display: "clean"`) for dashboards: only the chart.
+- The gateway page moved to Services > PowerChart Ultra and reads like the
+  platform's pages: a list with status cards, and create and edit on their own
+  URLs, in sections.
+- Dev stack: the Mustry TimescaleDB historian next to the Core historian, with a
+  `timescale` configuration, a `/timescale` page and a clean `/dashboard`.
+- A calculated pen's name follows its pens' names as their tag information loads.
+
 ### First version
 
 - Perspective trend component on Apache ECharts: tag pens from any 8.3

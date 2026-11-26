@@ -19,7 +19,7 @@ import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 
 /**
- * JSON API of the gateway page (Platform > PowerChart Ultra), mounted at
+ * JSON API of the gateway page (Services > PowerChart Ultra), mounted at
  * {@code /data/powerchart-ultra/}. Reading needs the gateway's read permission,
  * changes its write permission, as the platform's own config pages.
  */
@@ -218,6 +218,7 @@ public final class ConfigRoutes {
         o.addProperty("maxRangeDays", c.maxRangeDays());
         o.addProperty("alarmJournal", c.alarmJournal());
         o.addProperty("maxExportPoints", c.maxExportPoints());
+        o.add("noteRoles", array(c.noteRoles()));
         return o;
     }
 
@@ -225,7 +226,7 @@ public final class ConfigRoutes {
         return new ChartConfiguration(str(o, "databaseConnection"), str(o, "tablePrefix"), str(o, "adminRole"),
             strings(o, "saveRoles"), strings(o, "shareRoles"), strings(o, "historianProviders"),
             strings(o, "browseRoots"), integer(o, "maxPens"), integer(o, "maxRangeDays"), str(o, "alarmJournal"),
-            integer(o, "maxExportPoints"));
+            integer(o, "maxExportPoints"), strings(o, "noteRoles"));
     }
 
     private static String str(JsonObject o, String key) {

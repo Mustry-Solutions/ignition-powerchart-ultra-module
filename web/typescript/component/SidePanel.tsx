@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AxisSide, LineMode, Note, PenState } from '../chart/state';
+import { AxisSide, LineMode, PenState } from '../chart/state';
 import { formatLong } from '../chart/format';
 
 export interface TagNodeInfo {
@@ -49,6 +49,22 @@ export interface PenRow {
     reduced?: boolean;
     /** Live values were skipped because they came too fast. */
     overrun?: boolean;
+    /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
+    plot: number;
+    /** Units on that plot, for its heading. */
+    plotUnits?: string;
+}
+
+/** A note in the list: from the pen's historian, or kept with the chart. */
+export interface NoteRow {
+    id: string;
+    t: number;
+    t2?: number;
+    text: string;
+    /** Name of the pen it is on; empty for a chart note. */
+    pen: string;
+    color?: string;
+    historian: boolean;
 }
 
 export interface BoundRow {
@@ -69,7 +85,11 @@ export interface SidePanelProps {
     onBound: Set<string>;
     pens: PenRow[];
     bound: BoundRow[];
-    notes: Note[];
+    notes: NoteRow[];
+    notesError?: string | null;
+    canNote: boolean;
+    /** Plots on the chart now. */
+    plotCount: number;
     tz: string;
     charts: ChartSummary[] | null;
     chartsError: string | null;
@@ -84,7 +104,9 @@ export interface SidePanelProps {
     onPenChange(id: string, patch: Partial<PenState>): void;
     onPenRemove(id: string): void;
     onPenMove(id: string, dir: -1 | 1): void;
+    onPenPlot(id: string, plot: number): void;
     onNoteRemove(id: string): void;
+    onNoteOpen(id: string): void;
     onOpenChart(id: string): void;
     onRefreshCharts(): void;
     onClose(): void;
@@ -184,15 +206,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const on = this.props.onPaths.has(node.path.toLowerCase());
         const info = node.info;
         const label = info?.friendlyName || node.name;
+        const title = `${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
+            + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: click to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
         return (
-            <li key={node.path}>
-                <button type="button" className={`pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
-                    style={{ paddingLeft: 8 + depth * 14 }} disabled={this.props.readOnly}
-                    title={`${node.path}${info?.description ? `\n${info.description}` : ''}${info && !info.history
-                        ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: click to remove' : 'Click to add to the chart'}`}
-                    data-testid="pcu-tag" data-path={node.path} aria-pressed={on}
-                    onClick={() => this.props.onToggleTag(node)}>
-                    <span className="pcu-tree__mark" aria-hidden="true">{on ? '✓' : '+'}</span>
+            <li key={node.path} role="none">
+                <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={-1}
+                    className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
+                    style={{ paddingLeft: 6 + depth * 16 }} title={title} data-testid="pcu-tag" data-path={node.path} aria-pressed={on}
+                    aria-disabled={this.props.readOnly || undefined}
+                    draggable={!this.props.readOnly}
+                    onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-tag', node.path); e.dataTransfer.setData('text/plain', node.path); e.dataTransfer.effectAllowed = 'copy'; }}
+                    onClick={() => { if (!this.props.readOnly) this.props.onToggleTag(node); }}
+                    onKeyDown={(e) => this.treeKey(e, () => { if (!this.props.readOnly) this.props.onToggleTag(node); })}>
+                    {this.guides(depth)}
+                    <span className="pcu-tree__caret" aria-hidden="true" />
+                    <input type="checkbox" className="pcu-tree__check" checked={on} readOnly tabIndex={-1} aria-hidden="true" />
+                    {tagIcon(info)}
                     <span className="pcu-tree__name">
                         {label}
                         {label !== node.name && <span className="pcu-tree__sub"> {node.name}</span>}
@@ -201,30 +230,60 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {info?.unit && <span className="pcu-tree__unit">{info.unit}</span>}
                     {info && !info.history && <span className="pcu-tree__flag" title="Not historised">live</span>}
                     {on && <span className="pcu-sr">on the chart</span>}
-                </button>
+                </div>
             </li>
         );
     }
 
+    /** Thin vertical lines that show which folder a row is in, as in a file tree. */
+    private guides(depth: number) {
+        return Array.from({ length: depth }, (_, i) => (
+            <span key={i} className="pcu-tree__guide" style={{ left: 14 + i * 16 }} aria-hidden="true" />
+        ));
+    }
+
+    /** Arrow keys move through the tree, Right and Left open and close a folder, Enter or Space picks. */
+    private treeKey(e: React.KeyboardEvent<HTMLElement>, pick: () => void, folder?: { open: boolean; toggle(): void }) {
+        const rows = Array.from((e.currentTarget.closest('.pcu-tree-wrap, .pcu-tree-results') ?? document)
+            .querySelectorAll<HTMLElement>('[role=treeitem]'));
+        const i = rows.indexOf(e.currentTarget as HTMLElement);
+        const focus = (k: number) => { const r = rows[Math.max(0, Math.min(rows.length - 1, k))]; if (r) r.focus(); };
+        if (e.key === 'ArrowDown') { e.preventDefault(); focus(i + 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); focus(i - 1); }
+        else if (e.key === 'Home') { e.preventDefault(); focus(0); }
+        else if (e.key === 'End') { e.preventDefault(); focus(rows.length - 1); }
+        else if (e.key === 'ArrowRight' && folder && !folder.open) { e.preventDefault(); folder.toggle(); }
+        else if (e.key === 'ArrowLeft' && folder && folder.open) { e.preventDefault(); folder.toggle(); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
+    }
+
     private renderNodes(nodes: TagNode[], depth: number): React.ReactNode {
         return (
-            <ul className="pcu-tree" role="group">
+            <ul className="pcu-tree" role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? 'Tags' : undefined}>
                 {nodes.map((n) => {
                     if (!n.folder) return this.renderTag(n, depth);
                     const f = this.state.folders[n.path];
+                    const open = !!f?.open;
+                    const provider = /^\[[^\]]+\]$/.test(n.path) || (depth === 0 && /^\[[^\]]+\]/.test(n.name));
+                    const toggle = () => this.toggleFolder(n.path);
                     return (
-                        <li key={n.path}>
-                            <button type="button" className="pcu-tree__folder" style={{ paddingLeft: 8 + depth * 14 }}
-                                aria-expanded={!!f?.open} data-testid="pcu-folder" data-path={n.path}
-                                onClick={() => this.toggleFolder(n.path)}>
-                                <span className="pcu-tree__caret" aria-hidden="true">{f?.open ? '▾' : '▸'}</span>
-                                {n.name}
-                            </button>
-                            {f?.open && f.loading && <div className="pcu-muted" style={{ paddingLeft: 22 + depth * 14 }}>Loading…</div>}
-                            {f?.open && f.error && <div className="pcu-error" style={{ paddingLeft: 22 + depth * 14 }}>{f.error}</div>}
-                            {f?.open && f.children && (f.children.length
+                        <li key={n.path} role="none">
+                            <div role="treeitem" aria-level={depth + 1} aria-expanded={open} tabIndex={depth === 0 ? 0 : -1}
+                                className="pcu-tree__row pcu-tree__folder" style={{ paddingLeft: 6 + depth * 16 }}
+                                data-testid="pcu-folder" data-path={n.path} title={n.path}
+                                onClick={toggle} onKeyDown={(e) => this.treeKey(e, toggle, { open, toggle })}>
+                                {this.guides(depth)}
+                                <span className={`pcu-tree__caret${open ? ' pcu-tree__caret--open' : ''}`} aria-hidden="true">
+                                    <svg viewBox="0 0 10 10" width="10" height="10"><path d="M3 1.5L7 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                                </span>
+                                {provider ? ICONS.provider : open ? ICONS.folderOpen : ICONS.folder}
+                                <span className="pcu-tree__name">{n.name}</span>
+                                {f?.loading && <span className="pcu-spinner" aria-label="Loading" />}
+                            </div>
+                            {open && f.error && <div className="pcu-error" style={{ paddingLeft: 40 + depth * 16 }}>{f.error}</div>}
+                            {open && f.children && (f.children.length
                                 ? this.renderNodes(f.children, depth + 1)
-                                : <div className="pcu-muted" style={{ paddingLeft: 22 + depth * 14 }}>Empty</div>)}
+                                : <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }}>Empty folder</div>)}
                         </li>
                     );
                 })}
@@ -237,13 +296,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const s = this.state;
         return (
             <div className="pcu-panel__body">
-                <input type="search" className="pcu-input pcu-search" placeholder="Search tags" value={s.query}
+                <input type="search" className="pcu-input pcu-search" placeholder="Search tags by name or path" value={s.query}
                     aria-label="Search tags" data-testid="pcu-search" onChange={(e) => this.onQuery(e.target.value)} />
+                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help">Tick a tag to put it on the chart, or drag it onto a plot.</p>}
                 {s.results ? (
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
                         {s.results.items.length === 0 && !s.searching && <div className="pcu-muted">No tags match "{s.query}".</div>}
-                        <ul className="pcu-tree">{s.results.items.map((n) => this.renderTag(n, 0, true))}</ul>
+                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n) => this.renderTag(n, 0, true))}</ul>
                         {!s.results.complete && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
                     </div>
                 ) : s.searching ? <div className="pcu-muted">Searching…</div> : (
@@ -257,19 +317,23 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {p.bound.length > 0 && (
                     <div className="pcu-section">
                         <h4 className="pcu-h">Bound pens</h4>
-                        <ul className="pcu-tree">
+                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Bound pens">
                             {p.bound.map((b) => {
                                 const on = p.onBound.has(b.id);
                                 return (
-                                    <li key={b.id}>
-                                        <button type="button" className={`pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
-                                            disabled={p.readOnly} aria-pressed={on} data-testid="pcu-bound" data-id={b.id}
-                                            title={`${b.points} point(s)${b.skipped ? `, ${b.skipped} row(s) without a readable time` : ''}`}
-                                            onClick={() => p.onToggleBound(b.id)}>
-                                            <span className="pcu-tree__mark" aria-hidden="true">{on ? '✓' : '+'}</span>
+                                    <li key={b.id} role="none">
+                                        <div role="treeitem" tabIndex={-1} aria-selected={on} aria-pressed={on}
+                                            className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
+                                            aria-disabled={p.readOnly || undefined} data-testid="pcu-bound" data-id={b.id}
+                                            style={{ paddingLeft: 6 }}
+                                            title={`${b.points} point(s)${b.skipped ? `, ${b.skipped} row(s) without a readable time` : ''}\nFrom a binding on this view`}
+                                            onClick={() => { if (!p.readOnly) p.onToggleBound(b.id); }}
+                                            onKeyDown={(e) => this.treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
+                                            <input type="checkbox" className="pcu-tree__check" checked={on} readOnly tabIndex={-1} aria-hidden="true" />
+                                            {ICONS.bound}
                                             <span className="pcu-tree__name">{b.name}</span>
                                             {b.unit && <span className="pcu-tree__unit">{b.unit}</span>}
-                                        </button>
+                                        </div>
                                     </li>
                                 );
                             })}
@@ -285,81 +349,142 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         );
     }
 
+    private renderPen(r: PenRow, i: number, count: number) {
+        const p = this.props;
+        const open = this.state.editing === r.pen.id;
+        const plots = Math.max(1, p.plotCount);
+        return (
+            <li key={r.pen.id} className="pcu-pen" data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
+                draggable={!p.readOnly && !r.discrete}
+                onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-pen', r.pen.id); e.dataTransfer.effectAllowed = 'move'; }}>
+                <div className="pcu-pen__row">
+                    <input type="checkbox" checked={r.pen.visible} aria-label={`Show ${r.name}`}
+                        onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
+                    <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
+                        disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
+                    <button type="button" className="pcu-pen__name" title={`${r.source}\nClick for its settings${!p.readOnly && !r.discrete ? '; drag onto another plot to move it' : ''}`}
+                        aria-expanded={open} onClick={() => this.setState({ editing: open ? null : r.pen.id })}>
+                        {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
+                        <span className="pcu-pen__src">{r.source}</span>
+                    </button>
+                    {!p.readOnly && (
+                        <button type="button" className="pcu-icon" aria-label={`Remove ${r.name}`} title="Remove from the chart"
+                            data-testid="pcu-pen-remove" onClick={() => p.onPenRemove(r.pen.id)}>×</button>
+                    )}
+                </div>
+                {r.error && <div className="pcu-error">{r.error}</div>}
+                {!r.error && <div className="pcu-pen__stat">{r.points ? `${r.points.toLocaleString('en')} point(s)${r.aggregated
+                    ? ', aggregated to the chart width' : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
+                        : ', raw'}` : 'No data in this range'}</div>}
+                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
+                {open && !p.readOnly && (
+                    <div className="pcu-pen__edit">
+                        <label>Name <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name}
+                            onChange={(e) => p.onPenChange(r.pen.id, { name: e.target.value || undefined })} /></label>
+                        <label>Unit <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit}
+                            onChange={(e) => p.onPenChange(r.pen.id, { unit: e.target.value || undefined })} /></label>
+                        <label>Format <input className="pcu-input" value={r.pen.format ?? ''} placeholder={r.format || '#,##0.##'}
+                            onChange={(e) => p.onPenChange(r.pen.id, { format: e.target.value || undefined })} /></label>
+                        {!r.discrete && (
+                            <label>Plot <select className="pcu-input" value={r.plot || 1} data-testid="pcu-pen-plot"
+                                onChange={(e) => p.onPenPlot(r.pen.id, parseInt(e.target.value, 10))}>
+                                {Array.from({ length: plots }, (_, k) => <option key={k + 1} value={k + 1}>Plot {k + 1}</option>)}
+                                <option value={plots + 1}>New plot below</option>
+                            </select></label>
+                        )}
+                        <label>Axis <select className="pcu-input" value={r.pen.axis}
+                            onChange={(e) => p.onPenChange(r.pen.id, { axis: e.target.value as AxisSide })}>
+                            <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
+                        </select></label>
+                        <label>Line <select className="pcu-input" value={r.pen.line}
+                            onChange={(e) => p.onPenChange(r.pen.id, { line: e.target.value as LineMode })}>
+                            <option value="linear">Straight between points</option><option value="step">Steps (hold value)</option>
+                        </select></label>
+                        <label className="pcu-check"><input type="checkbox" checked={r.discrete}
+                            onChange={(e) => p.onPenChange(r.pen.id, { discrete: e.target.checked })} /> Step lane (states)</label>
+                        <div className="pcu-row">
+                            <button type="button" className="pcu-btn" disabled={i === 0} onClick={() => p.onPenMove(r.pen.id, -1)}>Up</button>
+                            <button type="button" className="pcu-btn" disabled={i === count - 1} onClick={() => p.onPenMove(r.pen.id, 1)}>Down</button>
+                            {r.pen.kind === 'calc' && <button type="button" className="pcu-btn" onClick={() => p.onEditCalc(r.pen.id)}>Expression…</button>}
+                        </div>
+                    </div>
+                )}
+            </li>
+        );
+    }
+
     private renderPens() {
         const p = this.props;
         if (p.pens.length === 0) {
             return <div className="pcu-panel__body"><p className="pcu-muted">No pens yet. Add tags from the Tags tab.</p></div>;
         }
+        // Grouped as the chart draws them: plot by plot, then the step lanes, then hidden pens.
+        const groups: Array<{ key: string; title: string; plot: number; rows: PenRow[] }> = [];
+        const groupOf = (r: PenRow) => (r.discrete ? 'lanes' : r.plot ? `plot${r.plot}` : 'hidden');
+        const order = (k: string) => (k === 'lanes' ? 1000 : k === 'hidden' ? 2000 : parseInt(k.slice(4), 10));
+        for (const r of p.pens) {
+            const k = groupOf(r);
+            let g = groups.find((x) => x.key === k);
+            if (!g) {
+                g = { key: k, plot: r.plot, rows: [],
+                    title: k === 'lanes' ? 'Step lanes' : k === 'hidden' ? 'Hidden' : `Plot ${r.plot}${r.plotUnits ? ` · ${r.plotUnits}` : ''}` };
+                groups.push(g);
+            }
+            g.rows.push(r);
+        }
+        groups.sort((a, b) => order(a.key) - order(b.key));
+        const grouped = p.plotCount > 1 || groups.length > 1;
+        const drop = (plot: number) => !p.readOnly && plot > 0 ? {
+            onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
+            onDrop: (e: React.DragEvent) => {
+                const id = e.dataTransfer.getData('application/x-pcu-pen');
+                if (id) { e.preventDefault(); p.onPenPlot(id, plot); }
+            }
+        } : {};
         return (
             <div className="pcu-panel__body">
-                <ul className="pcu-pens">
-                    {p.pens.map((r, i) => {
-                        const open = this.state.editing === r.pen.id;
-                        return (
-                            <li key={r.pen.id} className="pcu-pen" data-testid="pcu-pen" data-id={r.pen.id}>
-                                <div className="pcu-pen__row">
-                                    <input type="checkbox" checked={r.pen.visible} aria-label={`Show ${r.name}`}
-                                        onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
-                                    <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
-                                        disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
-                                    <button type="button" className="pcu-pen__name" title={r.source} aria-expanded={open}
-                                        onClick={() => this.setState({ editing: open ? null : r.pen.id })}>
-                                        {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
-                                        <span className="pcu-pen__src">{r.source}</span>
-                                    </button>
-                                    {!p.readOnly && (
-                                        <button type="button" className="pcu-icon" aria-label={`Remove ${r.name}`} title="Remove from the chart"
-                                            data-testid="pcu-pen-remove" onClick={() => p.onPenRemove(r.pen.id)}>×</button>
-                                    )}
-                                </div>
-                                {r.error && <div className="pcu-error">{r.error}</div>}
-                                {!r.error && <div className="pcu-pen__stat">{r.points ? `${r.points.toLocaleString('en')} point(s)${r.aggregated
-                                    ? ', aggregated to the chart width' : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
-                                        : ', raw'}` : 'No data in this range'}</div>}
-                                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
-                                {open && !p.readOnly && (
-                                    <div className="pcu-pen__edit">
-                                        <label>Name <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { name: e.target.value || undefined })} /></label>
-                                        <label>Unit <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { unit: e.target.value || undefined })} /></label>
-                                        <label>Format <input className="pcu-input" value={r.pen.format ?? ''} placeholder={r.format || '#,##0.##'}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { format: e.target.value || undefined })} /></label>
-                                        <label>Axis <select className="pcu-input" value={r.pen.axis}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { axis: e.target.value as AxisSide })}>
-                                            <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
-                                        </select></label>
-                                        <label>Line <select className="pcu-input" value={r.pen.line}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { line: e.target.value as LineMode })}>
-                                            <option value="linear">Straight between points</option><option value="step">Steps (hold value)</option>
-                                        </select></label>
-                                        <label className="pcu-check"><input type="checkbox" checked={r.discrete}
-                                            onChange={(e) => p.onPenChange(r.pen.id, { discrete: e.target.checked })} /> Step lane (states)</label>
-                                        <div className="pcu-row">
-                                            <button type="button" className="pcu-btn" disabled={i === 0} onClick={() => p.onPenMove(r.pen.id, -1)}>Up</button>
-                                            <button type="button" className="pcu-btn" disabled={i === p.pens.length - 1} onClick={() => p.onPenMove(r.pen.id, 1)}>Down</button>
-                                            {r.pen.kind === 'calc' && <button type="button" className="pcu-btn" onClick={() => p.onEditCalc(r.pen.id)}>Expression…</button>}
-                                        </div>
-                                    </div>
-                                )}
-                            </li>
-                        );
-                    })}
-                </ul>
-                {p.notes.length > 0 && (
-                    <div className="pcu-section">
-                        <h4 className="pcu-h">Notes</h4>
-                        <ul className="pcu-notes">
-                            {p.notes.map((n) => (
-                                <li key={n.id}>
-                                    <span className="pcu-notes__time">{formatLong(n.t, p.tz)}</span>
-                                    <span className="pcu-notes__text">{n.text}</span>
-                                    {!p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
-                                </li>
-                            ))}
+                {groups.map((g) => (
+                    <div key={g.key} className={`pcu-plotgroup${grouped ? ' pcu-plotgroup--framed' : ''}`} data-testid="pcu-plot-group"
+                        data-plot={g.plot} {...drop(g.key.startsWith('plot') ? g.plot : 0)}>
+                        {grouped && <h4 className="pcu-h pcu-plotgroup__title">{g.title.split(' · ')[0]}
+                    {g.title.includes(' · ') && <span className="pcu-plotgroup__units"> · {g.title.split(' · ')[1]}</span>}</h4>}
+                        <ul className="pcu-pens">
+                            {g.rows.map((r) => this.renderPen(r, p.pens.indexOf(r), p.pens.length))}
                         </ul>
                     </div>
+                ))}
+                {!p.readOnly && p.pens.some((r) => !r.discrete) && (
+                    <div className="pcu-plotgroup pcu-plotgroup--new" data-testid="pcu-plot-new" {...drop(Math.max(1, p.plotCount) + 1)}>
+                        Drop a pen here for a new plot below
+                    </div>
                 )}
+                {this.renderNotes()}
+            </div>
+        );
+    }
+
+    private renderNotes() {
+        const p = this.props;
+        if (p.notes.length === 0 && !p.notesError) return null;
+        return (
+            <div className="pcu-section" data-testid="pcu-notes">
+                <h4 className="pcu-h">Notes in this range</h4>
+                {p.notesError && <div className="pcu-error pcu-small">{p.notesError}</div>}
+                <ul className="pcu-notes">
+                    {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
+                        <li key={n.id} data-testid="pcu-note-item">
+                            <span className="pcu-notes__dot" style={{ background: n.color ?? '#52514e' }} aria-hidden="true" />
+                            <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote}
+                                title={n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian') : 'Kept with this chart'}
+                                onClick={() => p.onNoteOpen(n.id)}>
+                                <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
+                                <span className="pcu-notes__text">{n.text}</span>
+                                <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
+                            </button>
+                            {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
+                        </li>
+                    ))}
+                </ul>
             </div>
         );
     }
@@ -444,4 +569,26 @@ export function toHex(c: string): string {
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
     if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
     return '#2a78d6';
+}
+
+const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;
+
+const ICONS = {
+    provider: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--provider"><ellipse cx="8" cy="3.8" rx="5.5" ry="2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M2.5 3.8v8.4c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1V3.8M2.5 8c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>,
+    folder: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--folder"><path d="M1.5 4.2c0-.7.5-1.2 1.2-1.2h3.4l1.5 1.6h5.7c.7 0 1.2.5 1.2 1.2v6.4c0 .7-.5 1.2-1.2 1.2H2.7c-.7 0-1.2-.5-1.2-1.2z" fill="currentColor" opacity="0.85" /></svg>,
+    folderOpen: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--folder"><path d="M1.5 4.2c0-.7.5-1.2 1.2-1.2h3.4l1.5 1.6h5c.7 0 1.2.5 1.2 1.2v.9H4.3L2.2 12.6l-.7-.4z" fill="currentColor" opacity="0.6" /><path d="M4.1 7h10.6l-2 6.4H2z" fill="currentColor" opacity="0.85" /></svg>,
+    number: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4 11l2.2-6M7.8 11L10 5M3.6 7.2h7.6M3.2 9h7.6" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" /></svg>,
+    bool: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="4.5" width="13" height="7" rx="3.5" fill="none" stroke="currentColor" strokeWidth="1.2" /><circle cx="11" cy="8" r="2" fill="currentColor" /></svg>,
+    text: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4.5 11l2-6 2 6M5.2 9h2.6M10 8.2h2.2M10 10.2h2.2" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" /></svg>,
+    bound: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M6.5 9.5l3-3M5 7.5L3.6 8.9a2.3 2.3 0 003.3 3.3L8.3 11M11 8.5l1.4-1.4a2.3 2.3 0 00-3.3-3.3L7.7 5.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
+    tag: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M2 3.2v4.3l6.3 6.3 5.5-5.5L7.5 2H3.2C2.5 2 2 2.5 2 3.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /><circle cx="5" cy="5" r="1.1" fill="currentColor" /></svg>
+};
+
+/** A tag's icon by its data type: number, boolean, text, or a plain tag when not known. */
+function tagIcon(info: TagNodeInfo | undefined): React.ReactElement {
+    const t = (info?.dataType ?? '').toLowerCase();
+    if (t.startsWith('bool')) return ICONS.bool;
+    if (t.includes('string') || t.includes('text') || t === 'document') return ICONS.text;
+    if (/int|float|double|long|short|byte|number/.test(t)) return ICONS.number;
+    return ICONS.tag;
 }

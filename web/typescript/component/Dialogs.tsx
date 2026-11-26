@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { CALC_PRESETS } from '../chart/calc';
-import { formatLong } from '../chart/format';
+import { formatInput, fromInputValue } from '../chart/format';
 
 interface ModalProps {
     title: string;
@@ -162,24 +162,32 @@ interface CalcProps {
 interface CalcState extends CalcValues {
     a: string;
     b: string;
+    /** The preset that named the pen, while the name was not typed: the name follows the pens' names as they load. */
+    autoName: { preset: number; a: string; b: string } | null;
 }
 
 export class CalcDialog extends React.Component<CalcProps, CalcState> {
     constructor(props: CalcProps) {
         super(props);
-        this.state = { ...props.initial, a: props.pens[0]?.id ?? '', b: props.pens[1]?.id ?? props.pens[0]?.id ?? '' };
+        this.state = { ...props.initial, a: props.pens[0]?.id ?? '', b: props.pens[1]?.id ?? props.pens[0]?.id ?? '', autoName: null };
+    }
+
+    private autoName(n: NonNullable<CalcState['autoName']>): string {
+        const p = CALC_PRESETS[n.preset];
+        const nameOf = (id: string) => this.props.pens.find((x) => x.id === id)?.name ?? id;
+        return `${p.label.split(' (')[0]} of ${nameOf(n.a)}${p.inputs > 1 ? ` and ${nameOf(n.b)}` : ''}`;
     }
 
     private preset(i: number) {
         const p = CALC_PRESETS[i];
         const a = this.state.a;
         const b = this.state.b;
-        const nameOf = (id: string) => this.props.pens.find((x) => x.id === id)?.name ?? id;
-        this.setState({ expr: p.expr(a, b), name: this.state.name || `${p.label.split(' (')[0]} of ${nameOf(a)}${p.inputs > 1 ? ` and ${nameOf(b)}` : ''}` });
+        const typed = !!this.state.name && !this.state.autoName;
+        this.setState({ expr: p.expr(a, b), autoName: typed ? null : { preset: i, a, b } });
     }
 
     render() {
-        const s = this.state;
+        const s = { ...this.state, name: this.state.autoName ? this.autoName(this.state.autoName) : this.state.name };
         const error = s.expr.trim() ? this.props.validate(s.expr) : 'Write an expression or pick one below.';
         const select = (value: string, onChange: (v: string) => void, label: string) => (
             <label>{label} <select className="pcu-input" value={value} onChange={(e) => onChange(e.target.value)}>
@@ -212,7 +220,7 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                     delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
                 <div className="pcu-row">
-                    <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value })} /></label>
+                    <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>
                     <label>Unit <input className="pcu-input" value={s.unit} onChange={(e) => this.setState({ unit: e.target.value })} /></label>
                 </div>
             </Modal>
@@ -220,25 +228,123 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
     }
 }
 
-export class NoteDialog extends React.Component<{ t: number; tz: string; onSubmit(text: string, color: string): void; onClose(): void },
-    { text: string; color: string }> {
-    state = { text: '', color: '#52514e' };
+export interface NotePen {
+    id: string;
+    name: string;
+    color: string;
+    path: string;
+}
+
+export interface NoteValues {
+    penId: string | null;
+    text: string;
+    time: number;
+    endTime: number | null;
+    color: string;
+}
+
+interface NoteProps {
+    t: number;
+    endTime: number | null;
+    text: string;
+    tz: string;
+    /** Tag pens the note can be put on (their historians keep it); none: the note stays with the chart. */
+    pens: NotePen[];
+    /** Why the note stays with the chart (no tag pen, or the user may not store notes). */
+    hint?: string;
+    penId: string | null;
+    editing: boolean;
+    busy?: boolean;
+    error?: string | null;
+    onSubmit(v: NoteValues): void;
+    onDelete?(): void;
+    onClose(): void;
+}
+
+interface NoteState {
+    text: string;
+    penId: string | null;
+    start: string;
+    end: string;
+    color: string;
+    confirmDelete: boolean;
+}
+
+/**
+ * A note at a time on a pen. On a tag pen it is an annotation in the pen's historian, the same
+ * record system.historian.storeAnnotations writes, so every chart and script sees it. With an
+ * end it marks a period. Without a tag pen it stays with this chart.
+ */
+export class NoteDialog extends React.Component<NoteProps, NoteState> {
+    constructor(props: NoteProps) {
+        super(props);
+        this.state = { text: props.text, penId: props.penId, start: formatInput(props.t, props.tz),
+            end: props.endTime ? formatInput(props.endTime, props.tz) : '', color: '#52514e', confirmDelete: false };
+    }
+
+    private values(): NoteValues | string {
+        const s = this.state;
+        const time = fromInputValue(s.start, this.props.tz);
+        if (time === null) return 'The time is not a date and time (YYYY-MM-DD HH:mm:ss).';
+        let endTime: number | null = null;
+        if (s.end.trim()) {
+            endTime = fromInputValue(s.end, this.props.tz);
+            if (endTime === null) return 'The end is not a date and time (YYYY-MM-DD HH:mm:ss).';
+            if (endTime <= time) return 'The end comes after the time.';
+        }
+        if (!s.text.trim()) return 'Write the note.';
+        return { penId: s.penId, text: s.text.trim(), time, endTime, color: s.color };
+    }
 
     render() {
+        const p = this.props;
+        const s = this.state;
+        const v = this.values();
+        const problem = typeof v === 'string' && (s.text.trim() || v !== 'Write the note.') ? v : null;
+        const pen = p.pens.find((x) => x.id === s.penId);
+        const submit = () => { if (typeof v !== 'string' && !p.busy) p.onSubmit(v); };
         return (
-            <Modal title="Add a note" onClose={this.props.onClose} testId="pcu-note-dialog" footer={<>
-                <button type="button" className="pcu-btn" onClick={this.props.onClose}>Cancel</button>
-                <button type="button" className="pcu-btn pcu-btn--primary" disabled={!this.state.text.trim()} data-testid="pcu-dialog-ok"
-                    onClick={() => this.props.onSubmit(this.state.text.trim(), this.state.color)}>Add</button>
+            <Modal title={p.editing ? 'Note' : 'Add a note'} onClose={p.onClose} testId="pcu-note-dialog" footer={<>
+                {p.onDelete && (s.confirmDelete
+                    ? <button type="button" className="pcu-btn pcu-btn--danger" data-testid="pcu-note-delete-confirm" disabled={p.busy}
+                        onClick={p.onDelete}>Delete this note</button>
+                    : <button type="button" className="pcu-btn" data-testid="pcu-note-delete" onClick={() => this.setState({ confirmDelete: true })}>Delete…</button>)}
+                <span className="pcu-spacer" />
+                <button type="button" className="pcu-btn" onClick={p.onClose}>Cancel</button>
+                <button type="button" className="pcu-btn pcu-btn--primary" disabled={typeof v === 'string' || p.busy} data-testid="pcu-dialog-ok"
+                    onClick={submit}>{p.busy ? 'Saving…' : p.editing ? 'Save' : 'Add'}</button>
             </>}>
-                <p className="pcu-muted">{formatLong(this.props.t, this.props.tz)}</p>
                 <label className="pcu-form__row">Note
-                    <input className="pcu-input" value={this.state.text} maxLength={300} data-testid="pcu-note-text"
+                    <textarea className="pcu-input" value={s.text} maxLength={1000} rows={3} data-testid="pcu-note-text" autoFocus
                         onChange={(e) => this.setState({ text: e.target.value })}
-                        onKeyDown={(e) => { if (e.key === 'Enter' && this.state.text.trim()) this.props.onSubmit(this.state.text.trim(), this.state.color); }} />
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
                 </label>
-                <label className="pcu-form__row">Colour
-                    <input type="color" value={this.state.color} onChange={(e) => this.setState({ color: e.target.value })} /></label>
+                <div className="pcu-row">
+                    <label>Time <input className="pcu-input pcu-mono" value={s.start} data-testid="pcu-note-time" spellCheck={false}
+                        onChange={(e) => this.setState({ start: e.target.value })} /></label>
+                    <label>Until (optional) <input className="pcu-input pcu-mono" value={s.end} placeholder="for a period" data-testid="pcu-note-end"
+                        spellCheck={false} onChange={(e) => this.setState({ end: e.target.value })} /></label>
+                </div>
+                {p.pens.length > 0 ? (
+                    <label className="pcu-form__row">On pen
+                        <select className="pcu-input" value={s.penId ?? ''} disabled={p.editing} data-testid="pcu-note-pen"
+                            onChange={(e) => this.setState({ penId: e.target.value || null })}>
+                            {p.pens.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                        </select>
+                        <span className="pcu-muted pcu-small">
+                            {pen ? `Stored in the historian of ${pen.path}: every chart and script that reads its annotations sees it.`
+                                : ''}</span>
+                    </label>
+                ) : (
+                    <>
+                        <p className="pcu-muted pcu-small" data-testid="pcu-note-local">{p.hint ?? 'No tag pen to put it on: the note is kept with this chart.'}</p>
+                        <label className="pcu-form__row">Colour
+                            <input type="color" value={s.color} onChange={(e) => this.setState({ color: e.target.value })} /></label>
+                    </>
+                )}
+                <p className="pcu-muted pcu-small">{p.tz}, 24-hour clock.</p>
+                {problem && <div className="pcu-error" role="alert">{problem}</div>}
+                {p.error && <div className="pcu-error" role="alert" data-testid="pcu-note-error">{p.error}</div>}
             </Modal>
         );
     }

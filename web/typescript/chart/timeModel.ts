@@ -208,6 +208,31 @@ export function setEnd<T extends Range & { spanLock: boolean }>(state: T, end: n
     return setRange(state, Math.min(state.start, end - MIN_SPAN), end, now, maxRange);
 }
 
+/**
+ * A range picked in the time picker, as picked: a live one ends now and follows the clock,
+ * a fixed one may end in the future (Today runs to midnight). Longer than allowed keeps
+ * its end and loses the start.
+ */
+export function pickRange<T extends Range>(state: T, start: number, end: number, live: boolean, now: number,
+    maxRange: number): T {
+    const s = clampSpan(end - start, maxRange);
+    return live ? withRange(state, now - s, now, true) : withRange(state, end - s, end, false);
+}
+
+/** The picker's arrows: back or forward by half the span. Forward stops at now. */
+export function shiftHalf<T extends Range>(state: T, direction: -1 | 1, now: number): T {
+    const half = (state.end - state.start) / 2;
+    if (direction > 0 && state.end + half >= now && state.end <= now) {
+        return withRange(state, now - (state.end - state.start), now, false);
+    }
+    return pan(state, direction * half, now);
+}
+
+/** The picker's zoom out: twice the span around the middle (a live chart stays live). */
+export function zoomOut<T extends Range & { spanLock: boolean }>(state: T, now: number, maxRange: number): T {
+    return { ...zoom({ ...state, spanLock: false }, 2, 0.5, now, maxRange), spanLock: state.spanLock };
+}
+
 /** Zoom and pan history: Back returns to the previous range, Reset to the first. */
 export interface RangeHistory {
     stack: Range[];

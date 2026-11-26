@@ -16,6 +16,18 @@
       "title": "Restricted",
       "viewPath": "Restricted"
     },
+    "/timescale": {
+      "title": "Timescale",
+      "viewPath": "Timescale"
+    },
+    "/timescale/:chartId": {
+      "title": "Timescale trend",
+      "viewPath": "Timescale"
+    },
+    "/dashboard": {
+      "title": "Dashboard",
+      "viewPath": "Dashboard"
+    },
     "/overview": {
       "title": "Overview",
       "viewPath": "Overview"

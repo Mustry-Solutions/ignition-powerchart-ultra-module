@@ -54,6 +54,8 @@ def header(title):
                 link("trends", "Trends", "/trends"),
                 link("overview", "Overview", "/overview"),
                 link("restricted", "Restricted", "/restricted"),
+                link("timescale", "Timescale", "/timescale"),
+                link("dashboard", "Dashboard", "/dashboard"),
                 {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
                  "props": {}},
                 label("user", binding={"type": "expr", "config": {"expression": user_expr}},
@@ -80,6 +82,40 @@ def chart(props, bound=False, chart_id=True):
     return c
 
 
+def dashboard_tile(name, pens, span, extra=None):
+    """One clean chart on the dashboard: only the plot, its legend and hover values."""
+    c = chart(dict({"configuration": "default", "display": "clean", "chartUrl": "", "newChartUrl": "",
+                    "urlState": False, "panel": {"open": False, "width": 320},
+                    "initial": {"pens": [{"path": p} for p in pens], "span": span, "live": True,
+                                "stacked": False}}, **(extra or {})), chart_id=False)
+    c["meta"]["name"] = name
+    c["position"] = {"grow": 1, "basis": "0px"}
+    c["props"]["style"] = {"border": "1px solid #e0dfd9", "borderRadius": "6px", "backgroundColor": "#ffffff"}
+    return c
+
+
+def dashboard():
+    def row(name, children):
+        return {"type": "ia.container.flex", "version": 0, "meta": {"name": name}, "position": {"grow": 1, "basis": "0px"},
+                "props": {"direction": "row", "style": {"gap": "12px"}}, "children": children}
+    grid = {"type": "ia.container.flex", "version": 0, "meta": {"name": "grid"}, "position": {"grow": 1, "basis": "400px"},
+            "props": {"direction": "column", "style": {"gap": "12px", "padding": "12px"}},
+            "children": [
+                row("top", [
+                    dashboard_tile("flow", ["[default]PowerChartDemo/Line1/Flow", "[default]PowerChartDemo/Line2/Flow"], "1h"),
+                    dashboard_tile("level", ["[default]PowerChartDemo/Tank/Level"], "8h")]),
+                row("bottom", [
+                    dashboard_tile("pressure", ["[default]PowerChartDemo/Line1/Pressure",
+                                                "[default]PowerChartDemo/Line1/Temperature"], "1d"),
+                    dashboard_tile("pump", ["[default]PowerChartDemo/Line1/PumpRunning",
+                                            "[default]PowerChartDemo/Line1/Mode"], "1d")])]}
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#f4f4f2"}},
+                     "children": [header("PowerChart Ultra: clean charts on a dashboard"), grid]}}
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -99,6 +135,16 @@ views = {
                     "span": "8h", "live": True, "stacked": False},
         "boundPens": [], "annotations": [],
     }, bound=True), {"chartId": ""}),
+    "Timescale": view("PowerChart Ultra: TimescaleDB historian", chart({
+        "configuration": "timescale",
+        "chartUrl": "/timescale/{chartId}",
+        "newChartUrl": "/timescale",
+        "urlKey": "tc",
+        "initial": {"pens": [{"path": "[default]PowerChartTimescale/Line1/Flow"},
+                             {"path": "[default]PowerChartTimescale/Tank/Level"}],
+                    "span": "1d", "live": True, "stacked": False},
+    }), {"chartId": ""}),
+    "Dashboard": dashboard(),
     "Restricted": view("PowerChart Ultra: restricted configuration", chart({
         "configuration": "restricted",
         "chartUrl": "",
@@ -130,6 +176,9 @@ pages = {"pages": {
     "/trends": {"title": "Trends", "viewPath": "Trends"},
     "/trends/:chartId": {"title": "Trend", "viewPath": "Trends"},
     "/restricted": {"title": "Restricted", "viewPath": "Restricted"},
+    "/timescale": {"title": "Timescale", "viewPath": "Timescale"},
+    "/timescale/:chartId": {"title": "Timescale trend", "viewPath": "Timescale"},
+    "/dashboard": {"title": "Dashboard", "viewPath": "Dashboard"},
     "/overview": {"title": "Overview", "viewPath": "Overview"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)

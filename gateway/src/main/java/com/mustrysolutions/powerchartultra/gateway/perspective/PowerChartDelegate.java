@@ -38,6 +38,7 @@ import com.inductiveautomation.perspective.gateway.messages.EventFiredMsg;
 import com.inductiveautomation.perspective.gateway.property.PropertyTree;
 
 import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay;
+import com.mustrysolutions.powerchartultra.gateway.annotations.HistorianNotes;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
@@ -255,6 +256,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "export.page" -> exportPage(req);
             case "live" -> live(req);
             case "alarms" -> alarms(req);
+            case "notes" -> notes(req);
+            case "notes.save" -> saveNote(req);
+            case "notes.delete" -> deleteNote(req);
             case "charts.list" -> listCharts();
             case "charts.open" -> openChart(req);
             case "charts.create" -> createChart(req);
@@ -287,7 +291,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
-                + "Platform > PowerChart Ultra, or set the component's configuration prop."));
+                + "Services > PowerChart Ultra, or set the component's configuration prop."));
     }
 
     private ChartService charts(Configurations.Active a) throws ChartException {
@@ -329,12 +333,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             u.addProperty("canSave", a.charts() != null && p.canSave(user));
             u.addProperty("canShare", a.charts() != null && p.canShare(user));
             u.addProperty("isAdmin", p.isAdmin(user));
+            u.addProperty("canNote", p.canNote(user));
         } else {
             c.addProperty("problem", "No PowerChart Ultra configuration named '" + name
-                + "'. Create it on the gateway under Platform > PowerChart Ultra.");
+                + "'. Create it on the gateway under Services > PowerChart Ultra.");
             u.addProperty("canSave", false);
             u.addProperty("canShare", false);
             u.addProperty("isAdmin", false);
+            u.addProperty("canNote", false);
         }
         out.add("configuration", c);
         return out;
@@ -779,6 +785,70 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             throw new ChartException(Code.NOT_CONFIGURED, "No alarm journal is set in this configuration.");
         }
         return new AlarmOverlay(services.context().getAlarmManager()).query(cfg.alarmJournal(), tags, start, end);
+    }
+
+    // ----- notes: historian annotations on the pens' tags -----
+
+    private HistorianNotes historianNotes() {
+        return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()));
+    }
+
+    private JsonObject notes(JsonObject req) throws Exception {
+        ChartConfiguration cfg = configuration().config();
+        long start = lng(req, "start", 0);
+        long end = lng(req, "end", 0);
+        checkRange(cfg, start, end);
+        List<TagRef> tags = new ArrayList<>();
+        for (String p : strings(req, "paths")) {
+            if (tags.size() >= cfg.maxPens()) {
+                break;
+            }
+            try {
+                tags.add(checkedTag(cfg, p));
+            } catch (SecurityException ignored) {
+                // A pen that is not allowed has no notes to show either.
+            }
+        }
+        return historianNotes().query(tags, start, end);
+    }
+
+    private TagRef noteTag(ChartConfiguration cfg, JsonObject req) throws Exception {
+        if (!cfg.permissions().canNote(user())) {
+            throw new ChartException(Code.FORBIDDEN, user().authenticated()
+                ? "You may not add or change notes here." : "Sign in to add notes.");
+        }
+        return checkedTag(cfg, str(req, "path", ""));
+    }
+
+    private JsonObject saveNote(JsonObject req) throws Exception {
+        ChartConfiguration cfg = configuration().config();
+        TagRef tag = noteTag(cfg, req);
+        long time = lng(req, "time", 0);
+        long endTime = lng(req, "endTime", 0);
+        if (time <= 0) {
+            throw new ChartException(Code.INVALID, "A note needs a time.");
+        }
+        String id;
+        try {
+            id = historianNotes().save(tag, str(req, "id", ""), time, endTime > 0 ? endTime : null,
+                str(req, "text", ""));
+        } catch (IllegalArgumentException e) {
+            throw new ChartException(Code.INVALID, e.getMessage());
+        }
+        JsonObject out = new JsonObject();
+        out.addProperty("id", id);
+        return out;
+    }
+
+    private JsonObject deleteNote(JsonObject req) throws Exception {
+        ChartConfiguration cfg = configuration().config();
+        TagRef tag = noteTag(cfg, req);
+        try {
+            historianNotes().delete(tag, str(req, "id", ""), lng(req, "time", 0));
+        } catch (IllegalArgumentException e) {
+            throw new ChartException(Code.INVALID, e.getMessage());
+        }
+        return new JsonObject();
     }
 
     // ----- saved charts -----

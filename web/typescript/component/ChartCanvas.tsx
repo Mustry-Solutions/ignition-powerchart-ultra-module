@@ -50,6 +50,8 @@ interface Props extends CanvasHandlers {
     panMode: boolean;
     traces: TraceView[];
     hover: TraceView | null;
+    /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
+    locked?: boolean;
 }
 
 type Drag =
@@ -156,6 +158,11 @@ export class ChartCanvas extends React.Component<Props, State> {
     private onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 && e.pointerType === 'mouse') return;
         const p = this.local(e);
+        if (this.props.locked) {
+            // A tap on a touch screen shows the values there; nothing changes the range.
+            if (e.pointerType !== 'mouse') this.hover(p.x, p.y);
+            return;
+        }
         this.pointers.set(e.pointerId, p);
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
         this.downAt = p;
@@ -254,6 +261,8 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     /** A native, non-passive listener: a wheel the chart uses must not also scroll the page. */
     private onWheel = (e: WheelEvent) => {
+        // A locked chart leaves the wheel to the page it sits on.
+        if (this.props.locked) return;
         const p = this.local(e);
         const g = this.props.geometry;
         if (!g) return;
@@ -282,6 +291,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     private overlay: HTMLDivElement | null = null;
 
     private onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (this.props.locked) return;
         const p = this.local(e);
         const axis = this.axisAt(p.x, p.y);
         if (axis) this.props.onAxisReset(axis.key);

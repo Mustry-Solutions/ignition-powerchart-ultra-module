@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "9a3d4c2b-7e1f-4a6b-8c5d-3e2f1a0b9c87",
+    "enabled": true,
+    "description": "Sample project Timescale trends: demo tags stored by the Mustry TimescaleDB historian."
+  }
+}

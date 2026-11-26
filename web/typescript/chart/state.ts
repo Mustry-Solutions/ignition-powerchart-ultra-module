@@ -8,6 +8,10 @@ export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
 export type MarkerMode = 'auto' | 'on' | 'off';
 export type CompareOffset = 'day' | 'week' | 'year';
+export type PlotMode = 'unit' | 'pen' | 'custom';
+
+/** Most plots one chart may be split into by hand. */
+export const MAX_PLOTS = 12;
 
 export interface PenState {
     /** Stable within the chart; calculated pens refer to other pens by it. */
@@ -29,6 +33,8 @@ export interface PenState {
     line: LineMode;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
     discrete?: boolean;
+    /** The plot the pen is in (1 = top) when the chart's plots are arranged by hand. */
+    plot?: number;
 }
 
 export interface Note {
@@ -53,7 +59,10 @@ export interface ChartState {
     end: number;
     live: boolean;
     spanLock: boolean;
+    /** More than one plot; plotMode says how pens share them. */
     stacked: boolean;
+    /** Stacked: a plot per unit (default), a plot per pen, or each pen's own plot number. */
+    plotMode?: PlotMode;
     compare: CompareOffset | null;
     markers: MarkerMode;
     band: boolean;
@@ -217,6 +226,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }
+        if (typeof p.plot === 'number' && Number.isFinite(p.plot)) {
+            pen.plot = Math.max(1, Math.min(MAX_PLOTS, Math.round(p.plot)));
+        }
         seen.add(id);
         pens.push(pen);
     }
@@ -265,6 +277,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         live: raw.live === true,
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
+        ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),
         compare: raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null,
         markers: raw.markers === 'on' || raw.markers === 'off' ? raw.markers : 'auto',
         band: raw.band !== false,

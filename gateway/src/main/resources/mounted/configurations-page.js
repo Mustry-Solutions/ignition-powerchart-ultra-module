@@ -1,35 +1,56 @@
 /*
- * PowerChart Ultra configurations page (Platform > PowerChart Ultra > Configurations) for
- * the 8.3 gateway web UI. Hand-written SystemJS module, no build step, as in the Secrets
- * and Screen Census modules. Plain form elements; ui.PageHeader and ui.Alert from the
- * platform design system.
+ * PowerChart Ultra configurations (Services > PowerChart Ultra) for the 8.3 gateway web UI.
+ * Hand-written SystemJS module, no build step, as in the Secrets and Screen Census modules,
+ * built from the platform's own design system so it reads like a native page:
+ *
+ *   /app/services/powerchart-ultra               the list: status cards, a filter, a table
+ *   /app/services/powerchart-ultra/create        a new configuration
+ *   /app/services/powerchart-ultra/edit/<name>   one configuration, in sections
+ *
+ * Each has its own URL (Back, bookmarks and links work), like the platform's pages. The
+ * page is mounted on one splat route and routes the rest itself with the platform's
+ * react-router.
  *
  * GET  /data/powerchart-ultra/configurations
  * POST /data/powerchart-ultra/configurations/save | delete | test
  * A POST needs the CSRF token from the Redux store (state.userSession.csrfToken).
+ *
+ * Design system props (learned empirically, the library ships minified): PageHeader
+ * {pageTitle, actionButtons}, Card {title}, TextInput {value, onChange, placeholder},
+ * SelectInput {value, values: [{label, value}], onChange}, Checkbox (uncontrolled:
+ * {label, defaultValue, onChange}, remount with a key), Alert {state, title},
+ * StatusBadge {type, customLabel}, useToasts().notify({type, title, message}).
  */
 System.register(
-  ["react", "react-redux", "@inductiveautomation/ignition-web-ui"],
+  ["react", "react-redux", "react-router-dom", "@inductiveautomation/ignition-web-ui"],
   function (_export) {
     "use strict";
-    var React, ReactRedux, ui;
-    var BASE = "/data/powerchart-ultra/configurations";
-    var LABEL = { display: "block", fontWeight: 600, marginBottom: 4 };
-    var HELP = { color: "#697077", fontSize: 12, margin: "4px 0 0" };
-    var INPUT = { padding: "6px 8px", fontSize: 14, width: "100%", boxSizing: "border-box" };
-    var AREA = Object.assign({}, INPUT, { fontFamily: "monospace", minHeight: 64 });
-    var ROW = { marginBottom: 16 };
-    var BTN = { padding: "6px 14px", fontSize: 14, marginRight: 8, cursor: "pointer" };
+    var React, ReactRedux, Router, ui;
+    var API = "/data/powerchart-ultra/configurations";
+    var ROUTE = "/services/powerchart-ultra";
+    var MUTED = "#697077";
+    var BORDER = "#d5d8dc";
+    var BLUE = "#0b6bb2";
+    var RED = "#d32f2f";
+    var SECTIONS = [
+      { id: "general", title: "General" },
+      { id: "charts", title: "Saved Charts" },
+      { id: "access", title: "Permissions" },
+      { id: "tags", title: "Tags and Historians" },
+      { id: "limits", title: "Limits" },
+      { id: "overlays", title: "Overlays" }
+    ];
 
     function lines(text) {
-      return String(text || "").split("\n").map(function (l) { return l.trim(); })
+      return String(text || "").split(/[\n,]/).map(function (l) { return l.trim(); })
         .filter(function (l) { return l !== ""; });
     }
 
     function blank() {
-      return { originalName: "", name: "default", enabled: true, description: "", databaseConnection: "",
-        tablePrefix: "pcu_", adminRole: "Administrator", saveRoles: "", shareRoles: "", historianProviders: [],
-        browseRoots: "", maxPens: "20", maxRangeDays: "366", alarmJournal: "", maxExportPoints: "2000000" };
+      return { originalName: "", name: "", enabled: true, description: "", databaseConnection: "",
+        tablePrefix: "pcu_", adminRole: "Administrator", saveRoles: "", shareRoles: "", noteRoles: "",
+        historianProviders: [], browseRoots: "", maxPens: "20", maxRangeDays: "366", alarmJournal: "",
+        maxExportPoints: "2000000" };
     }
 
     function toForm(item) {
@@ -37,15 +58,26 @@ System.register(
       return { originalName: item.name, name: item.name, enabled: item.enabled, description: item.description || "",
         databaseConnection: c.databaseConnection, tablePrefix: c.tablePrefix, adminRole: c.adminRole,
         saveRoles: c.saveRoles.join("\n"), shareRoles: c.shareRoles.join("\n"),
+        noteRoles: (c.noteRoles || []).join("\n"),
         historianProviders: c.historianProviders.slice(), browseRoots: c.browseRoots.join("\n"),
         maxPens: String(c.maxPens), maxRangeDays: String(c.maxRangeDays), alarmJournal: c.alarmJournal,
         maxExportPoints: String(c.maxExportPoints) };
+    }
+
+    function status(it) {
+      if (!it.enabled) { return { type: "default", label: "DISABLED", text: "Disabled: charts that name it show why." }; }
+      if (it.problem) { return { type: "error", label: "FAULTED", text: it.problem }; }
+      if (!it.config.databaseConnection) {
+        return { type: "warning", label: "RUNNING", text: "Running. No database: charts can be explored, not saved." };
+      }
+      return { type: "success", label: "RUNNING", text: "Running." };
     }
 
     return {
       setters: [
         function (m) { React = m.default || m; },
         function (m) { ReactRedux = (m.default && m.default.useStore) ? m.default : m; },
+        function (m) { Router = m; },
         function (m) { ui = m; }
       ],
       execute: function () {
@@ -56,7 +88,7 @@ System.register(
           var token = state && state.userSession && state.userSession.csrfToken;
           var headers = { "Content-Type": "application/json" };
           if (token) { headers["X-CSRF-Token"] = token; }
-          return fetch(BASE + path, { method: "POST", credentials: "same-origin", headers: headers,
+          return fetch(API + path, { method: "POST", credentials: "same-origin", headers: headers,
             body: JSON.stringify(body) })
             .then(function (r) {
               return r.json().catch(function () { return {}; }).then(function (j) {
@@ -66,33 +98,299 @@ System.register(
             });
         }
 
-        function field(label, help, input) {
-          return h("div", { style: ROW },
-            h("label", { style: LABEL }, label), input,
-            help ? h("p", { style: HELP }, help) : null);
+        function useData() {
+          var d = React.useState(null); var data = d[0], setData = d[1];
+          var e = React.useState(null); var error = e[0], setError = e[1];
+          var load = React.useCallback(function () {
+            return fetch(API, { credentials: "same-origin" })
+              .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
+              .then(function (j) { setData(j); setError(null); })
+              .catch(function (ex) { setError("Cannot load the configurations: " + ex.message); });
+          }, []);
+          React.useEffect(function () { load(); }, [load]);
+          return { data: data, error: error, reload: load };
         }
 
-        function ConfigurationsPage() {
+        // ----- small building blocks in the platform's look -----
+
+        function Btn(props) {
+          var primary = props.primary, danger = props.danger;
+          var style = {
+            display: "inline-flex", alignItems: "center", gap: 8, height: 36, padding: "0 14px", fontSize: 15,
+            fontFamily: "inherit", borderRadius: 2, cursor: props.disabled ? "default" : "pointer",
+            border: "1px solid " + (primary ? BLUE : danger ? RED : BLUE),
+            background: primary ? BLUE : "#fff", color: primary ? "#fff" : danger ? RED : BLUE,
+            opacity: props.disabled ? 0.45 : 1, whiteSpace: "nowrap"
+          };
+          return h("button", { type: "button", style: Object.assign(style, props.style || {}), disabled: props.disabled,
+            onClick: props.onClick, "data-testid": props.testId, title: props.title }, props.children);
+        }
+
+        function Badge(props) {
+          var s = props.status;
+          return h("span", { title: s.text, "data-testid": "pcu-config-status" },
+            h(ui.StatusBadge, { type: s.type, customLabel: s.label }));
+        }
+
+        function Field(props) {
+          return h("div", { style: { margin: "18px 0" }, "data-field": props.name },
+            h("label", { style: { display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6 } },
+              props.label, props.required ? h("span", { style: { color: RED } }, " *") : null),
+            props.children,
+            props.error ? h("div", { role: "alert", style: { fontSize: 12, color: RED, marginTop: 5 } }, props.error) : null,
+            props.help ? h("div", { style: { fontSize: 12, color: MUTED, marginTop: 5, lineHeight: 1.45 } }, props.help) : null);
+        }
+
+        function Area(props) {
+          return h("textarea", { value: props.value, rows: props.rows || 3, placeholder: props.placeholder,
+            "data-testid": props.testId, spellCheck: false,
+            style: { width: "100%", boxSizing: "border-box", padding: "8px 10px", fontSize: 14, fontFamily: "inherit",
+              border: "1px solid " + BORDER, borderRadius: 2, resize: "vertical" },
+            onChange: function (ev) { props.onChange(ev.target.value); } });
+        }
+
+        function Input(props) {
+          return h("div", { "data-testid": props.testId },
+            h(ui.TextInput, { value: props.value, placeholder: props.placeholder, type: props.type,
+              onChange: function (ev) { props.onChange(ev.target.value); } }));
+        }
+
+        function Select(props) {
+          var values = props.options.map(function (o) { return { label: o.label, value: o.value }; });
+          return h("div", { "data-testid": props.testId },
+            h(ui.SelectInput, { value: props.value, values: values,
+              onChange: function (ev) { props.onChange(ev.target.value); } }));
+        }
+
+        function StatCard(props) {
+          return h("div", { style: { flex: 1, minWidth: 200, border: "1px solid " + BORDER, borderRadius: 2,
+              background: "#fff", padding: "20px 16px", minHeight: 120, boxSizing: "border-box" } },
+            h("div", { style: { fontSize: 13, fontWeight: 700, letterSpacing: "0.02em" } }, props.title.toUpperCase()),
+            h("div", { style: { textAlign: "center", fontSize: 44, fontWeight: 300, color: props.color, marginTop: 18 },
+              "data-testid": props.testId }, props.value),
+            props.note ? h("div", { style: { textAlign: "center", color: MUTED, fontSize: 13 } }, props.note) : null);
+        }
+
+        function Modal(props) {
+          return h("div", { role: "dialog", "aria-modal": true, "aria-label": props.title,
+              style: { position: "fixed", inset: 0, background: "rgba(16,22,26,0.45)", display: "flex",
+                alignItems: "center", justifyContent: "center", zIndex: 1300 } },
+            h("div", { style: { background: "#fff", width: 520, maxWidth: "92vw", borderRadius: 2,
+                boxShadow: "0 8px 32px rgba(0,0,0,0.25)" } },
+              h("div", { style: { padding: "16px 20px", borderBottom: "1px solid " + BORDER, fontSize: 18, fontWeight: 600 } },
+                props.title),
+              h("div", { style: { padding: "16px 20px", fontSize: 14, lineHeight: 1.5 } }, props.children),
+              h("div", { style: { padding: "12px 20px", borderTop: "1px solid " + BORDER, display: "flex",
+                  justifyContent: "space-between" } }, props.footer)));
+        }
+
+        // ----- the list -----
+
+        function RowMenu(props) {
+          var o = React.useState(false); var open = o[0], setOpen = o[1];
+          React.useEffect(function () {
+            if (!open) { return undefined; }
+            var close = function () { setOpen(false); };
+            document.addEventListener("click", close);
+            return function () { document.removeEventListener("click", close); };
+          }, [open]);
+          var item = function (label, onClick, testId, color) {
+            return h("button", { type: "button", role: "menuitem", "data-testid": testId,
+              style: { display: "block", width: "100%", textAlign: "left", padding: "8px 16px", border: 0,
+                background: "transparent", fontSize: 14, cursor: "pointer", color: color || "inherit",
+                fontFamily: "inherit" },
+              onClick: function (ev) { ev.stopPropagation(); setOpen(false); onClick(); } }, label);
+          };
+          return h("div", { style: { position: "relative", display: "inline-block" } },
+            h("button", { type: "button", "aria-label": "More actions for " + props.name, "aria-haspopup": "menu",
+              "data-testid": "pcu-row-menu",
+              style: { border: 0, background: "transparent", cursor: "pointer", fontSize: 20, color: BLUE,
+                width: 32, height: 32, lineHeight: "20px" },
+              onClick: function (ev) { ev.stopPropagation(); setOpen(!open); } }, "⋮"),
+            open ? h("div", { role: "menu", style: { position: "absolute", right: 0, top: 32, zIndex: 20, minWidth: 180,
+                background: "#fff", border: "1px solid " + BORDER, boxShadow: "0 4px 16px rgba(0,0,0,0.15)",
+                padding: "4px 0" } },
+              item("Edit", props.onEdit, "pcu-edit"),
+              item("Test connection", props.onTest, "pcu-test"),
+              item("Duplicate", props.onDuplicate, "pcu-duplicate"),
+              item("Delete", props.onDelete, "pcu-delete-config", RED)) : null);
+        }
+
+        function ListPage(props) {
           var store = ReactRedux.useStore();
-          var d = React.useState(null); var data = d[0], setData = d[1];
-          var f = React.useState(null); var form = f[0], setForm = f[1];
-          var e = React.useState(null); var error = e[0], setError = e[1];
-          var m = React.useState(null); var message = m[0], setMessage = m[1];
+          var navigate = Router.useNavigate();
+          var toasts = ui.useToasts();
+          var res = useData();
+          var f = React.useState(""); var filter = f[0], setFilter = f[1];
+          var c = React.useState(null); var confirm = c[0], setConfirm = c[1];
           var t = React.useState({}); var tests = t[0], setTests = t[1];
+
+          var header = h(ui.PageHeader, { pageTitle: "PowerChart Ultra Configurations" });
+          if (!res.data) {
+            return h("div", null, header, h("div", { style: { padding: 24 } }, res.error
+              ? h(ui.Alert, { state: "error", isDismissible: false, title: res.error }) : "Loading…"));
+          }
+          var items = res.data.items;
+          var shown = items.filter(function (it) {
+            var q = filter.trim().toLowerCase();
+            return !q || (it.name + " " + (it.description || "") + " " + it.config.databaseConnection + " "
+              + it.config.historianProviders.join(" ")).toLowerCase().indexOf(q) >= 0;
+          });
+          var running = items.filter(function (it) { return it.enabled && !it.problem; }).length;
+          var faulted = items.filter(function (it) { return it.enabled && it.problem; }).length;
+          var saving = items.filter(function (it) { return it.enabled && !it.problem && it.config.databaseConnection; }).length;
+
+          var test = function (name) {
+            var next = Object.assign({}, tests); next[name] = "running"; setTests(next);
+            post(store, "/test", { name: name }).then(function (j) {
+              toasts.notify({ type: j.ok ? "success" : "error", title: "Configuration '" + name + "'", message: j.message });
+              var n = Object.assign({}, tests); delete n[name]; setTests(n); res.reload();
+            }).catch(function (ex) {
+              toasts.notify({ type: "error", title: "Configuration '" + name + "'", message: ex.message });
+              var n = Object.assign({}, tests); delete n[name]; setTests(n);
+            });
+          };
+          var remove = function (name) {
+            post(store, "/delete", { name: name }).then(function () {
+              setConfirm(null);
+              toasts.notify({ type: "success", title: "Deleted '" + name + "'",
+                message: "Saved charts stay in the database." });
+              res.reload();
+            }).catch(function (ex) { setConfirm(null); toasts.notify({ type: "error", title: "Not deleted", message: ex.message }); });
+          };
+
+          var th = function (label, width) {
+            return h("th", { style: { textAlign: "left", padding: "10px 12px", fontSize: 13, fontWeight: 700,
+              borderBottom: "1px solid #b9bfc5", width: width, whiteSpace: "nowrap" } }, label.toUpperCase());
+          };
+          var td = { padding: "10px 12px", verticalAlign: "top", borderBottom: "1px solid #e4e6e8", fontSize: 14 };
+          var sub = function (text) { return h("div", { style: { fontSize: 12, color: MUTED, marginTop: 2 } }, text); };
+
+          var rows = shown.map(function (it) {
+            var cfg = it.config;
+            var s = status(it);
+            return h("tr", { key: it.name, "data-testid": "pcu-config-row", "data-name": it.name },
+              h("td", { style: td },
+                h(Router.Link, { to: ROUTE + "/edit/" + encodeURIComponent(it.name), "data-testid": "pcu-config-link",
+                  style: { color: BLUE, fontWeight: 600, textDecoration: "none" } }, it.name),
+                it.description ? sub(it.description) : null),
+              h("td", { style: td }, cfg.databaseConnection || h("span", { style: { color: MUTED } }, "None"),
+                cfg.databaseConnection ? sub("Tables " + cfg.tablePrefix + "*") : sub("Charts are not saved")),
+              h("td", { style: td }, cfg.historianProviders.join(", ") || "All historians",
+                sub(cfg.browseRoots.join(", ") || "Every tag provider")),
+              h("td", { style: td }, cfg.adminRole || h("span", { style: { color: MUTED } }, "None"),
+                sub("Save: " + (cfg.saveRoles.join(", ") || "any signed-in user"))),
+              h("td", { style: td }, h(Badge, { status: s }), tests[it.name] ? sub("Testing…")
+                : it.problem && it.enabled ? h("div", { style: { fontSize: 12, color: RED, marginTop: 4, maxWidth: 280 },
+                  "data-testid": "pcu-test-result" }, it.problem) : null),
+              h("td", { style: Object.assign({}, td, { textAlign: "right", width: 40 }) },
+                h(RowMenu, { name: it.name,
+                  onEdit: function () { navigate(ROUTE + "/edit/" + encodeURIComponent(it.name)); },
+                  onTest: function () { test(it.name); },
+                  onDuplicate: function () { navigate(ROUTE + "/create?from=" + encodeURIComponent(it.name)); },
+                  onDelete: function () { setConfirm(it.name); } })));
+          });
+
+          return h("div", null, header,
+            h("div", { style: { padding: "24px 24px 64px" } },
+              res.error ? h("div", { style: { marginBottom: 16 } }, h(ui.Alert, { state: "error", isDismissible: false, title: res.error })) : null,
+              h("p", { style: { margin: "0 0 20px", color: MUTED, fontSize: 14, maxWidth: 900, lineHeight: 1.5 } },
+                "A configuration sets where a PowerChart Ultra stores its saved charts, who may save, share and add notes, "
+                + "and which tags and historians it may show. The chart component's configuration prop names one. "
+                + "Changes apply at once, without a restart."),
+              h("h2", { style: { fontSize: 18, fontWeight: 600, margin: "0 0 12px" } }, "Status"),
+              h("div", { style: { display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 28 } },
+                h(StatCard, { title: "Running configurations", value: running + " / " + items.length, color: BLUE,
+                  testId: "pcu-stat-running" }),
+                h(StatCard, { title: "Faulted configurations", value: String(faulted), color: faulted ? RED : MUTED }),
+                h(StatCard, { title: "Saving charts", value: String(saving), color: BLUE, note: "with a database connection" })),
+              h("h2", { style: { fontSize: 18, fontWeight: 600, margin: "0 0 12px" } }, "Configurations"),
+              h("div", { style: { display: "flex", alignItems: "center", gap: 12, padding: 8, background: "#f4f5f6",
+                  border: "1px solid " + BORDER, borderBottom: 0 } },
+                h("div", { style: { width: 300 } }, h(ui.TextInput, { value: filter, placeholder: "Filter configurations…",
+                  onChange: function (ev) { setFilter(ev.target.value); } })),
+                h("div", { style: { flex: 1 } }),
+                h(Btn, { primary: true, testId: "pcu-create", onClick: function () { navigate(ROUTE + "/create"); } },
+                  "Create Configuration", h("span", { "aria-hidden": true, style: { fontSize: 20, lineHeight: "16px" } }, "+"))),
+              h("div", { style: { border: "1px solid " + BORDER, borderTop: 0, background: "#fff", overflowX: "auto" } },
+                items.length === 0
+                  ? h("div", { style: { padding: 32, textAlign: "center", color: MUTED } },
+                      h("div", { style: { fontSize: 16, color: "#21272a", marginBottom: 6 } }, "No configurations yet"),
+                      "Create one named 'default' so charts can start.")
+                  : h("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 900 } },
+                      h("thead", null, h("tr", null, th("Name"), th("Database"), th("Historians and tags"),
+                        th("Admin role"), th("Status"), th(""))),
+                      h("tbody", null, rows))),
+              h("div", { style: { fontSize: 13, marginTop: 10 } }, "Showing " + shown.length + " of " + items.length + " items")),
+            confirm ? h(Modal, { title: "Delete configuration '" + confirm + "'?",
+                footer: [h(Btn, { key: "c", onClick: function () { setConfirm(null); } }, "Cancel"),
+                  h(Btn, { key: "d", primary: true, testId: "pcu-confirm-delete", style: { background: RED, borderColor: RED },
+                    onClick: function () { remove(confirm); } }, "Delete")] },
+              "Saved charts stay in the database. Charts that name this configuration show why they cannot load "
+              + "until it exists again.") : null);
+        }
+
+        // ----- create and edit -----
+
+        function EditPage(props) {
+          var store = ReactRedux.useStore();
+          var navigate = Router.useNavigate();
+          var toasts = ui.useToasts();
+          var res = useData();
+          var name = props.name;
+          var fromName = props.from;
+          var f = React.useState(null); var form = f[0], setForm = f[1];
+          var o = React.useState(null); var original = o[0], setOriginal = o[1];
           var b = React.useState(false); var busy = b[0], setBusy = b[1];
+          var e = React.useState(null); var error = e[0], setError = e[1];
+          var g = React.useState(0); var gen = g[0], setGen = g[1];
 
-          var load = function () {
-            return fetch(BASE, { credentials: "same-origin" })
-              .then(function (r) { if (!r.ok) { throw new Error("HTTP " + r.status); } return r.json(); })
-              .then(function (j) { setData(j); })
-              .catch(function (ex) { setError("Cannot load the configurations: " + ex.message); });
-          };
-          React.useEffect(function () { load(); }, []);
+          React.useEffect(function () {
+            if (!res.data || form) { return; }
+            var base;
+            if (name) {
+              var it = res.data.items.filter(function (x) { return x.name === name; })[0];
+              if (!it) { return; }
+              base = toForm(it);
+            } else if (fromName) {
+              var src = res.data.items.filter(function (x) { return x.name === fromName; })[0];
+              base = src ? Object.assign(toForm(src), { originalName: "", name: fromName + "-copy",
+                tablePrefix: src.config.tablePrefix.replace(/_?$/, "") + "2_" }) : blank();
+            } else {
+              base = blank();
+              if (res.data.items.length === 0) { base.name = "default"; }
+            }
+            setForm(base);
+            setOriginal(JSON.stringify(base));
+            setGen(gen + 1);
+          }, [res.data, name, fromName]);
 
+          var title = name ? "Edit Configuration" : "Create Configuration";
+          var crumbs = h("div", { style: { fontSize: 14, margin: "0 0 16px" } },
+            h(Router.Link, { to: ROUTE, style: { color: BLUE, textDecoration: "none" }, "data-testid": "pcu-back-to-list" },
+              "PowerChart Ultra Configurations"),
+            h("span", { style: { color: MUTED, margin: "0 8px" } }, "/"),
+            h("span", null, name || "New configuration"));
+          var header = h(ui.PageHeader, { pageTitle: name ? title + ": " + name : title });
+
+          if (!res.data) {
+            return h("div", null, header, h("div", { style: { padding: 24 } }, res.error
+              ? h(ui.Alert, { state: "error", isDismissible: false, title: res.error }) : "Loading…"));
+          }
+          if (name && !form && !res.data.items.some(function (x) { return x.name === name; })) {
+            return h("div", null, header, h("div", { style: { padding: 24 } }, crumbs,
+              h(ui.Alert, { state: "error", isDismissible: false, title: "There is no configuration named '" + name + "'." })));
+          }
+          if (!form) { return h("div", null, header); }
+
+          var dirty = JSON.stringify(form) !== original;
           var set = function (key, value) {
-            var next = Object.assign({}, form); next[key] = value; setForm(next); setMessage(null); setError(null);
+            var next = Object.assign({}, form); next[key] = value; setForm(next); setError(null);
           };
-
+          var leave = function () {
+            if (dirty && !window.confirm("Leave without saving your changes?")) { return; }
+            navigate(ROUTE);
+          };
           var save = function () {
             setBusy(true);
             setError(null);
@@ -102,159 +400,149 @@ System.register(
               config: {
                 databaseConnection: form.databaseConnection, tablePrefix: form.tablePrefix.trim(),
                 adminRole: form.adminRole.trim(), saveRoles: lines(form.saveRoles), shareRoles: lines(form.shareRoles),
+                noteRoles: lines(form.noteRoles),
                 historianProviders: form.historianProviders, browseRoots: lines(form.browseRoots),
                 maxPens: form.maxPens, maxRangeDays: form.maxRangeDays, alarmJournal: form.alarmJournal,
                 maxExportPoints: form.maxExportPoints
               }
             }).then(function (j) {
               setBusy(false);
-              setForm(null);
-              setMessage("Saved '" + j.name + "'. Charts use it at once; no restart needed.");
-              return load();
+              toasts.notify({ type: "success", title: (name ? "Saved '" : "Created '") + j.name + "'",
+                message: "Charts use it at once; no restart needed." });
+              navigate(ROUTE);
             }).catch(function (ex) { setBusy(false); setError(ex.message); });
           };
 
-          var remove = function (name) {
-            if (!window.confirm("Delete configuration '" + name + "'? Saved charts stay in the database; " +
-                "charts that use this configuration stop working until it exists again.")) { return; }
-            post(store, "/delete", { name: name })
-              .then(function () { setMessage("Deleted '" + name + "'."); return load(); })
-              .catch(function (ex) { setError(ex.message); });
+          var data = res.data;
+          var withMissing = function (list, value, none) {
+            var opts = [{ label: none, value: "" }].concat(list.map(function (n) { return { label: n, value: n }; }));
+            if (value && list.indexOf(value) < 0) { opts.push({ label: value + " (missing)", value: value }); }
+            return opts;
+          };
+          var historians = data.historians.concat(form.historianProviders.filter(function (x) {
+            return data.historians.indexOf(x) < 0; }));
+          var nameError = form.name.trim() === "" ? "A configuration needs a name." : null;
+          var prefixError = /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
+            : "Letters, digits and underscores, starting with a letter (at most 20).";
+          var numberError = function (v) { return /^\d+$/.test(String(v).trim()) ? null : "A whole number."; };
+          var invalid = !!(nameError || prefixError || numberError(form.maxPens) || numberError(form.maxRangeDays)
+            || numberError(form.maxExportPoints));
+
+          var card = function (id, title, kids) {
+            return h("div", { key: id, id: "pcu-sec-" + id, style: { marginBottom: 24, scrollMarginTop: 16 } },
+              h(ui.Card, { title: title.toUpperCase() }, h("div", { style: { padding: "4px 16px 12px" } }, kids)));
           };
 
-          var test = function (name) {
-            var next = Object.assign({}, tests); next[name] = { running: true }; setTests(next);
-            post(store, "/test", { name: name })
-              .then(function (j) { var n = Object.assign({}, tests); n[name] = j; setTests(n); load(); })
-              .catch(function (ex) { var n = Object.assign({}, tests); n[name] = { ok: false, message: ex.message }; setTests(n); });
-          };
+          var form1 = [
+            card("general", "General", [
+              h(Field, { key: "n", name: "name", label: "Name", required: true, error: nameError,
+                help: "The chart component's configuration prop names it, such as default. Renaming does not move saved charts." },
+                h(Input, { value: form.name, testId: "pcu-f-name", onChange: function (v) { set("name", v); } })),
+              h(Field, { key: "d", name: "description", label: "Description" },
+                h(Input, { value: form.description, testId: "pcu-f-description", onChange: function (v) { set("description", v); } })),
+              h(Field, { key: "e", name: "enabled", label: "Enabled" },
+                h(ui.Checkbox, { key: "en" + gen, label: "Charts may use this configuration", defaultValue: form.enabled,
+                  onChange: function (ev) { set("enabled", ev.target.checked); } }))]),
+            card("charts", "Saved Charts", [
+              h(Field, { key: "db", name: "databaseConnection", label: "Database Connection",
+                help: "Saved charts are stored in this Ignition database connection. Tables are created and extended automatically. None: charts can be explored and shared as links, not saved." },
+                h(Select, { value: form.databaseConnection, testId: "pcu-f-db",
+                  options: withMissing(data.connections, form.databaseConnection, "None"),
+                  onChange: function (v) { set("databaseConnection", v); } })),
+              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: prefixError,
+                help: "Put in front of every table name, such as pcu_ for pcu_chart. Two configurations on one database need different prefixes." },
+                h(Input, { value: form.tablePrefix, testId: "pcu-f-prefix", onChange: function (v) { set("tablePrefix", v); } }))]),
+            card("access", "Permissions", [
+              h(Field, { key: "a", name: "adminRole", label: "Admin Role",
+                help: "Users with this role manage every saved chart and every note." },
+                h(Input, { value: form.adminRole, testId: "pcu-f-admin", onChange: function (v) { set("adminRole", v); } })),
+              h(Field, { key: "s", name: "saveRoles", label: "Roles That May Save",
+                help: "One role per line. Empty: every signed-in user. Anonymous sessions never save." },
+                h(Area, { value: form.saveRoles, testId: "pcu-f-save-roles", onChange: function (v) { set("saveRoles", v); } })),
+              h(Field, { key: "sh", name: "shareRoles", label: "Roles That May Share",
+                help: "One role per line. Empty: everyone who may save." },
+                h(Area, { value: form.shareRoles, testId: "pcu-f-share-roles", onChange: function (v) { set("shareRoles", v); } })),
+              h(Field, { key: "nr", name: "noteRoles", label: "Roles That May Add Notes",
+                help: "Notes are annotations in the pens' historian, the same ones system.historian.storeAnnotations writes. One role per line. Empty: everyone who may save." },
+                h(Area, { value: form.noteRoles, testId: "pcu-f-note-roles", onChange: function (v) { set("noteRoles", v); } }))]),
+            card("tags", "Tags and Historians", [
+              h(Field, { key: "h", name: "historianProviders", label: "Allowed Historians",
+                help: "Pens read only from the ticked historians. None ticked: every historian." },
+                historians.length ? h("div", { "data-testid": "pcu-f-historians" }, historians.map(function (hp) {
+                  var on = form.historianProviders.indexOf(hp) >= 0;
+                  return h("div", { key: hp + gen, style: { margin: "4px 0" } }, h(ui.Checkbox, {
+                    label: hp + (data.historians.indexOf(hp) < 0 ? " (missing)" : ""), defaultValue: on,
+                    onChange: function (ev) {
+                      var cur = form.historianProviders.filter(function (x) { return x !== hp; });
+                      set("historianProviders", ev.target.checked ? cur.concat([hp]) : cur);
+                    } }));
+                })) : h("div", { style: { color: MUTED, fontSize: 14 } }, "No historians on this gateway.")),
+              h(Field, { key: "r", name: "browseRoots", label: "Tag Browser Roots",
+                help: "One tag path per line, such as [default]Plant. The tag browser starts here and pens must be under one of them. Empty: every tag provider (" + data.tagProviders.join(", ") + ")." },
+                h(Area, { value: form.browseRoots, testId: "pcu-f-roots", placeholder: "[default]Plant",
+                  onChange: function (v) { set("browseRoots", v); } }))]),
+            card("limits", "Limits", [
+              h(Field, { key: "mp", name: "maxPens", label: "Maximum Pens", error: numberError(form.maxPens),
+                help: "Most pens on one chart (1 to 100)." },
+                h(Input, { value: form.maxPens, testId: "pcu-f-max-pens", onChange: function (v) { set("maxPens", v); } })),
+              h(Field, { key: "mr", name: "maxRangeDays", label: "Maximum Range (days)", error: numberError(form.maxRangeDays),
+                help: "The longest time range a chart may show or export." },
+                h(Input, { value: form.maxRangeDays, testId: "pcu-f-max-range", onChange: function (v) { set("maxRangeDays", v); } })),
+              h(Field, { key: "me", name: "maxExportPoints", label: "Maximum Export Points", error: numberError(form.maxExportPoints),
+                help: "Most stored points in one CSV or Excel export." },
+                h(Input, { value: form.maxExportPoints, testId: "pcu-f-max-export",
+                  onChange: function (v) { set("maxExportPoints", v); } }))]),
+            card("overlays", "Overlays", [
+              h(Field, { key: "j", name: "alarmJournal", label: "Alarm Journal",
+                help: "Alarms of the pens' tags from this journal can be shown over the chart. None: no alarm overlay." },
+                h(Select, { value: form.alarmJournal, testId: "pcu-f-journal",
+                  options: withMissing(data.journals, form.alarmJournal, "None"),
+                  onChange: function (v) { set("alarmJournal", v); } }))])
+          ];
 
-          var header = h(ui.PageHeader, { pageTitle: "PowerChart Ultra", actionButtons: form ? [] : [{
-            children: "Create configuration", onClick: function () { setForm(blank()); setMessage(null); setError(null); },
-            "data-testid": "pcu-create"
-          }] });
+          var nav = h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
+            h("div", { style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, "CATEGORIES"),
+            SECTIONS.map(function (s) {
+              return h("a", { key: s.id, href: "#pcu-sec-" + s.id, style: { display: "block", padding: "6px 0 6px 12px",
+                  borderLeft: "2px solid " + BORDER, color: "#21272a", textDecoration: "none", fontSize: 14 },
+                onClick: function (ev) {
+                  ev.preventDefault();
+                  var el = document.getElementById("pcu-sec-" + s.id);
+                  if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+                } }, s.title);
+            }));
 
-          var banner = h("div", null,
-            error ? h("div", { style: { margin: "8px 0" } }, h(ui.Alert, { state: "error", isDismissible: false, title: error })) : null,
-            message ? h("div", { style: { margin: "8px 0" } }, h(ui.Alert, { state: "success", isDismissible: false, title: message })) : null);
+          return h("div", null, header,
+            h("div", { style: { padding: "20px 24px 0" } }, crumbs),
+            h("div", { style: { display: "flex", justifyContent: "center", gap: 32, padding: "0 24px 24px" } },
+              h("div", { style: { width: 640, maxWidth: "100%" }, "data-testid": "pcu-config-form" },
+                error ? h("div", { style: { marginBottom: 16 }, "data-testid": "pcu-form-error" },
+                  h(ui.Alert, { state: "error", isDismissible: false, title: error })) : null,
+                form1),
+              nav),
+            h("div", { style: { position: "sticky", bottom: 0, zIndex: 10, display: "flex",
+                justifyContent: "flex-end", gap: 12, padding: "12px 24px", background: "#fff",
+                borderTop: "1px solid " + BORDER, boxShadow: "0 -2px 8px rgba(0,0,0,0.06)" } },
+              h(Btn, { onClick: leave, testId: "pcu-f-cancel" }, "Cancel"),
+              h(Btn, { primary: true, onClick: save, disabled: busy || invalid || (!dirty && !!name), testId: "pcu-f-save",
+                title: invalid ? "Correct the marked fields first" : !dirty && name ? "Nothing changed" : "" },
+                busy ? "Saving…" : name ? "Save Changes" : "Create Configuration")));
+        }
 
-          if (!data) {
-            return h("div", { style: { padding: 16 } }, header, banner, error ? null : h("p", null, "Loading…"));
+        function ConfigurationsPage() {
+          var loc = Router.useLocation();
+          var idx = loc.pathname.indexOf(ROUTE);
+          var rest = idx >= 0 ? loc.pathname.slice(idx + ROUTE.length) : "";
+          var m = /^\/edit\/(.+?)\/?$/.exec(rest);
+          if (m) {
+            var name = decodeURIComponent(m[1]);
+            return h(EditPage, { key: "edit:" + name, name: name });
           }
-
-          if (form) {
-            var connOptions = [h("option", { key: "", value: "" }, "(none: charts can be explored, not saved)")].concat(
-              data.connections.map(function (n) { return h("option", { key: n, value: n }, n); }));
-            if (form.databaseConnection && data.connections.indexOf(form.databaseConnection) < 0) {
-              connOptions.push(h("option", { key: form.databaseConnection, value: form.databaseConnection },
-                form.databaseConnection + " (missing)"));
-            }
-            var journalOptions = [h("option", { key: "", value: "" }, "(none: no alarm overlay)")].concat(
-              data.journals.map(function (n) { return h("option", { key: n, value: n }, n); }));
-            if (form.alarmJournal && data.journals.indexOf(form.alarmJournal) < 0) {
-              journalOptions.push(h("option", { key: form.alarmJournal, value: form.alarmJournal }, form.alarmJournal + " (missing)"));
-            }
-            var historians = data.historians.concat(form.historianProviders.filter(function (x) {
-              return data.historians.indexOf(x) < 0; }));
-            return h("div", { style: { padding: 16, maxWidth: 820 } }, header, banner,
-              h(ui.Card, { title: form.originalName ? "Edit '" + form.originalName + "'" : "New configuration" },
-                h("div", { style: { padding: 8 } },
-                  field("Name", "The component's configuration prop names this, such as default.",
-                    h("input", { style: INPUT, value: form.name, "data-testid": "pcu-f-name",
-                      onChange: function (ev) { set("name", ev.target.value); } })),
-                  field("Enabled", null, h("label", null, h("input", { type: "checkbox", checked: form.enabled,
-                    onChange: function (ev) { set("enabled", ev.target.checked); } }), " Charts may use this configuration")),
-                  field("Description", null, h("input", { style: INPUT, value: form.description,
-                    onChange: function (ev) { set("description", ev.target.value); } })),
-                  field("Database connection", "Saved charts are stored here. Tables are created and extended automatically.",
-                    h("select", { style: INPUT, value: form.databaseConnection, "data-testid": "pcu-f-db",
-                      onChange: function (ev) { set("databaseConnection", ev.target.value); } }, connOptions)),
-                  field("Table prefix", "Put in front of every table name, such as pcu_ for pcu_chart. Letters, digits and underscores; starts with a letter.",
-                    h("input", { style: INPUT, value: form.tablePrefix, "data-testid": "pcu-f-prefix",
-                      onChange: function (ev) { set("tablePrefix", ev.target.value); } })),
-                  field("Admin role", "Users with this role manage every saved chart.",
-                    h("input", { style: INPUT, value: form.adminRole, "data-testid": "pcu-f-admin",
-                      onChange: function (ev) { set("adminRole", ev.target.value); } })),
-                  field("Roles that may save", "One per line. Empty: every signed-in user. Anonymous sessions never save.",
-                    h("textarea", { style: AREA, value: form.saveRoles, "data-testid": "pcu-f-save-roles",
-                      onChange: function (ev) { set("saveRoles", ev.target.value); } })),
-                  field("Roles that may share", "One per line. Empty: everyone who may save.",
-                    h("textarea", { style: AREA, value: form.shareRoles, "data-testid": "pcu-f-share-roles",
-                      onChange: function (ev) { set("shareRoles", ev.target.value); } })),
-                  field("Allowed historians", "Pens read only from the ticked historians. None ticked: every historian.",
-                    h("div", null, historians.length ? historians.map(function (hp) {
-                      var on = form.historianProviders.indexOf(hp) >= 0;
-                      return h("label", { key: hp, style: { display: "block" } }, h("input", { type: "checkbox", checked: on,
-                        onChange: function () {
-                          set("historianProviders", on ? form.historianProviders.filter(function (x) { return x !== hp; })
-                            : form.historianProviders.concat([hp]));
-                        } }), " " + hp);
-                    }) : h("p", { style: HELP }, "No historians on this gateway."))),
-                  field("Tag browser roots", "One tag path per line, such as [default]Plant. The browser starts here and pens must be under one of them. Empty: every tag provider (" + data.tagProviders.join(", ") + ").",
-                    h("textarea", { style: AREA, value: form.browseRoots, "data-testid": "pcu-f-roots",
-                      onChange: function (ev) { set("browseRoots", ev.target.value); } })),
-                  h("div", { style: { display: "flex", gap: 16 } },
-                    h("div", { style: { flex: 1 } }, field("Maximum pens", null, h("input", { style: INPUT, value: form.maxPens,
-                      "data-testid": "pcu-f-max-pens", onChange: function (ev) { set("maxPens", ev.target.value); } }))),
-                    h("div", { style: { flex: 1 } }, field("Maximum range (days)", null, h("input", { style: INPUT, value: form.maxRangeDays,
-                      "data-testid": "pcu-f-max-range", onChange: function (ev) { set("maxRangeDays", ev.target.value); } }))),
-                    h("div", { style: { flex: 1 } }, field("Maximum export points", null, h("input", { style: INPUT, value: form.maxExportPoints,
-                      onChange: function (ev) { set("maxExportPoints", ev.target.value); } })))),
-                  field("Alarm journal", "Alarms of the pens' tags from this journal can be shown over the chart.",
-                    h("select", { style: INPUT, value: form.alarmJournal, "data-testid": "pcu-f-journal",
-                      onChange: function (ev) { set("alarmJournal", ev.target.value); } }, journalOptions)),
-                  h("div", null,
-                    h("button", { type: "button", style: BTN, disabled: busy, onClick: save, "data-testid": "pcu-f-save" },
-                      busy ? "Saving…" : "Save"),
-                    h("button", { type: "button", style: BTN, onClick: function () { setForm(null); setError(null); } }, "Cancel")))));
+          if (/^\/create\/?$/.test(rest)) {
+            var from = new URLSearchParams(loc.search).get("from");
+            return h(EditPage, { key: "create:" + (from || ""), name: null, from: from });
           }
-
-          var th = function (label) {
-            return h("th", { style: { textAlign: "left", padding: "8px 12px", fontSize: 11, textTransform: "uppercase",
-              letterSpacing: "0.05em", opacity: 0.65, borderBottom: "2px solid #ddd" } }, label);
-          };
-          var td = { padding: "8px 12px", verticalAlign: "top", borderBottom: "1px solid #eee" };
-          var rows = data.items.map(function (it) {
-            var c = it.config;
-            var tr = tests[it.name];
-            var status = !it.enabled ? "Disabled"
-              : it.problem ? "Problem: " + it.problem
-              : !c.databaseConnection ? "Running; saving off (no database)" : "Running";
-            return h("tr", { key: it.name, "data-testid": "pcu-config-row", "data-name": it.name },
-              h("td", { style: Object.assign({}, td, { fontWeight: 600 }) }, it.name,
-                it.description ? h("div", { style: { fontWeight: 400, fontSize: 12, opacity: 0.7 } }, it.description) : null),
-              h("td", { style: td }, c.databaseConnection || "(none)", h("div", { style: { fontSize: 12, opacity: 0.7 } },
-                "tables " + c.tablePrefix + "chart")),
-              h("td", { style: td }, "admin: " + (c.adminRole || "(none)"),
-                h("div", { style: { fontSize: 12, opacity: 0.7 } }, "save: " + (c.saveRoles.join(", ") || "any signed-in user")),
-                h("div", { style: { fontSize: 12, opacity: 0.7 } }, "share: " + (c.shareRoles.join(", ") || "anyone who may save"))),
-              h("td", { style: td }, c.browseRoots.join(", ") || "all tags",
-                h("div", { style: { fontSize: 12, opacity: 0.7 } }, (c.historianProviders.join(", ") || "all historians") +
-                  " · " + c.maxPens + " pens · " + c.maxRangeDays + " days")),
-              h("td", { style: Object.assign({}, td, { color: it.problem ? "#c94f4f" : "inherit" }) }, status,
-                tr ? h("div", { style: { fontSize: 12, color: tr.running ? "inherit" : tr.ok ? "#3d9c6a" : "#c94f4f" },
-                  "data-testid": "pcu-test-result" }, tr.running ? "Testing…" : tr.message) : null),
-              h("td", { style: Object.assign({}, td, { whiteSpace: "nowrap" }) },
-                h("button", { type: "button", style: BTN, "data-testid": "pcu-edit",
-                  onClick: function () { setForm(toForm(it)); setMessage(null); setError(null); } }, "Edit"),
-                h("button", { type: "button", style: BTN, "data-testid": "pcu-test", onClick: function () { test(it.name); } }, "Test"),
-                h("button", { type: "button", style: BTN, "data-testid": "pcu-delete-config",
-                  onClick: function () { remove(it.name); } }, "Delete")));
-          });
-
-          return h("div", { style: { padding: 16, maxWidth: 1200 } }, header, banner,
-            h("p", { style: { opacity: 0.75, margin: "8px 0 16px" } },
-              "Each configuration sets where a PowerChart Ultra stores saved charts, who may save and share, and which tags it may show. " +
-              "The component's configuration prop names one; most gateways need only 'default'."),
-            h(ui.Card, { title: "Configurations" },
-              data.items.length === 0
-                ? h("p", { style: { padding: 12, opacity: 0.75 } },
-                    "No configurations yet. Create one named 'default' so charts can start.")
-                : h("div", { style: { overflowX: "auto" } },
-                    h("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 860 } },
-                      h("thead", null, h("tr", null, th("Name"), th("Database"), th("Roles"), th("Tags and limits"),
-                        th("Status"), th(""))),
-                      h("tbody", null, rows)))));
+          return h(ListPage, null);
         }
 
         _export("ConfigurationsPage", ConfigurationsPage);

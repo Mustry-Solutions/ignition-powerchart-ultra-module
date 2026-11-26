@@ -1,0 +1,294 @@
+import * as React from 'react';
+import { formatLong, offsetAt, wallTime } from '../chart/format';
+import { monthGrid, quickRanges, rangeLabel, rangeText, resolveRange } from '../chart/timeRange';
+import { MONTHS } from '../chart/format';
+
+export interface TimePickerProps {
+    start: number;
+    end: number;
+    live: boolean;
+    tz: string;
+    maxRange: number;
+    spanLock: boolean;
+    /** A compact button (phones): the label only, no arrows text. */
+    compact?: boolean;
+    onApply(start: number, end: number, live: boolean): void;
+    onShift(direction: -1 | 1): void;
+    onZoomOut(): void;
+    onLive(live: boolean): void;
+    onSpanLock(on: boolean): void;
+}
+
+type Field = 'from' | 'to';
+
+interface State {
+    open: boolean;
+    from: string;
+    to: string;
+    error: { field: 'from' | 'to' | 'range'; text: string } | null;
+    calendar: Field | null;
+    month: { year: number; month: number };
+    /** The day picked first in the calendar, waiting for the second. */
+    pending: string | null;
+    search: string;
+}
+
+const RECENT_KEY = 'pcu-recent-ranges';
+const MAX_RECENT = 4;
+
+function readRecent(): Array<{ from: string; to: string }> {
+    try {
+        const v = JSON.parse(window.localStorage.getItem(RECENT_KEY) ?? '[]');
+        return Array.isArray(v) ? v.filter((x) => x && typeof x.from === 'string' && typeof x.to === 'string').slice(0, MAX_RECENT) : [];
+    } catch {
+        return [];
+    }
+}
+
+function remember(from: string, to: string) {
+    try {
+        const list = readRecent().filter((r) => !(r.from === from && r.to === to));
+        list.unshift({ from, to });
+        window.localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, MAX_RECENT)));
+    } catch {
+        // Private mode or storage full: recent ranges are a convenience only.
+    }
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+function offsetLabel(t: number, tz: string): string {
+    const off = Math.round(offsetAt(t, tz) / 60000);
+    return `UTC${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+}
+
+/**
+ * The time range control, after Grafana's: arrows to move the range back and forward by half
+ * its span, a button showing the range ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00")
+ * that opens From and To with relative expressions and a calendar next to a searchable list
+ * of quick ranges, a zoom out, and Live.
+ */
+export class TimePicker extends React.Component<TimePickerProps, State> {
+    private root = React.createRef<HTMLDivElement>();
+    private fromInput = React.createRef<HTMLInputElement>();
+
+    constructor(props: TimePickerProps) {
+        super(props);
+        const w = wallTime(props.end, props.tz);
+        this.state = { open: false, from: '', to: '', error: null, calendar: null, month: { year: w.year, month: w.month },
+            pending: null, search: '' };
+    }
+
+    componentDidMount(): void {
+        document.addEventListener('mousedown', this.outside, true);
+    }
+
+    componentWillUnmount(): void {
+        document.removeEventListener('mousedown', this.outside, true);
+    }
+
+    private outside = (e: MouseEvent) => {
+        if (this.state.open && this.root.current && !this.root.current.contains(e.target as Node)) {
+            this.setState({ open: false });
+        }
+    };
+
+    private open() {
+        const p = this.props;
+        const text = rangeText(p.start, p.end, p.live, p.tz);
+        const w = wallTime(p.start, p.tz);
+        this.setState({ open: true, from: text.from, to: text.to, error: null, calendar: null, pending: null, search: '',
+            month: { year: w.year, month: w.month } }, () => this.fromInput.current?.focus());
+    }
+
+    private apply(from = this.state.from, to = this.state.to, keep = true) {
+        const r = resolveRange(from, to, this.props.tz, Date.now(), this.props.maxRange);
+        if (!r.ok) {
+            this.setState({ error: { field: r.field, text: r.error } });
+            return;
+        }
+        if (keep) remember(from.trim(), to.trim());
+        this.setState({ open: false, error: null });
+        this.props.onApply(r.start, r.end, r.live);
+    }
+
+    private pickDay(d: { year: number; month: number; day: number }) {
+        const text = `${d.year}-${pad(d.month)}-${pad(d.day)}`;
+        const s = this.state;
+        // The first click sets From (the whole day), the second sets To: a range of days, as in Grafana.
+        if (s.calendar === 'from' && !s.pending) {
+            this.setState({ from: `${text} 00:00:00`, to: text, pending: text, error: null });
+            return;
+        }
+        if (s.pending) {
+            const [a, b] = s.pending <= text ? [s.pending, text] : [text, s.pending];
+            this.setState({ from: `${a} 00:00:00`, to: b, pending: null, calendar: null, error: null });
+            return;
+        }
+        this.setState({ to: text, calendar: null, error: null });
+    }
+
+    private renderCalendar() {
+        const s = this.state;
+        const { year, month } = s.month;
+        const today = wallTime(Date.now(), this.props.tz);
+        const step = (n: number) => {
+            const d = new Date(Date.UTC(year, month - 1 + n, 1));
+            this.setState({ month: { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 } });
+        };
+        const sel = (text: string) => {
+            const day = (v: string) => v.trim().slice(0, 10);
+            return day(s.from) === text || day(s.to) === text || s.pending === text;
+        };
+        return (
+            <div className="pcu-cal" data-testid="pcu-calendar">
+                <div className="pcu-cal__head">
+                    <button type="button" className="pcu-icon" aria-label="Previous month" onClick={() => step(-1)}>‹</button>
+                    <span>{MONTHS[month - 1]} {year}</span>
+                    <button type="button" className="pcu-icon" aria-label="Next month" onClick={() => step(1)}>›</button>
+                </div>
+                <div className="pcu-cal__grid" role="grid">
+                    {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-cal__dow">{d}</span>)}
+                    {monthGrid(year, month).flat().map((d) => {
+                        const text = `${d.year}-${pad(d.month)}-${pad(d.day)}`;
+                        const isToday = d.year === today.year && d.month === today.month && d.day === today.day;
+                        return (
+                            <button key={text} type="button" data-day={text}
+                                className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${sel(text) ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
+                                onClick={() => this.pickDay(d)}>{d.day}</button>
+                        );
+                    })}
+                </div>
+                <p className="pcu-muted pcu-small">{s.pending ? 'Now pick the last day.' : s.calendar === 'from'
+                    ? 'Pick the first day, then the last.' : 'Pick the last day.'}</p>
+            </div>
+        );
+    }
+
+    private renderPanel() {
+        const p = this.props;
+        const s = this.state;
+        const now = Date.now();
+        const q = s.search.trim().toLowerCase();
+        const quick = quickRanges(p.tz, now, p.maxRange).filter((r) => !q || r.label.toLowerCase().includes(q)
+            || r.from.toLowerCase().includes(q));
+        const recent = readRecent();
+        const field = (f: Field, label: string, ref?: React.RefObject<HTMLInputElement>) => (
+            <label className="pcu-tp__field">
+                <span className="pcu-tp__label">{label}</span>
+                <span className="pcu-tp__input">
+                    <input ref={ref} type="text" className={`pcu-input${s.error && (s.error.field === f || s.error.field === 'range') ? ' pcu-invalid' : ''}`}
+                        value={s[f]} spellCheck={false} data-testid={`pcu-tp-${f}`} aria-label={label}
+                        onChange={(e) => this.setState({ [f]: e.target.value, error: null } as Pick<State, Field | 'error'>)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') this.apply(); }} />
+                    <button type="button" className={`pcu-icon pcu-tp__cal${s.calendar === f ? ' pcu-icon--on' : ''}`}
+                        aria-label={`Pick the ${label.toLowerCase()} date on a calendar`} aria-pressed={s.calendar === f}
+                        data-testid={`pcu-tp-cal-${f}`}
+                        onClick={() => {
+                            const w = wallTime(p.start, p.tz);
+                            this.setState({ calendar: s.calendar === f ? null : f, pending: null,
+                                month: s.calendar === f ? s.month : { year: w.year, month: w.month } });
+                        }}>
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2 6.5h12M5 1.5v3M11 1.5v3" stroke="currentColor" strokeWidth="1.4" /></svg>
+                    </button>
+                </span>
+                {s.error && s.error.field === f && <span className="pcu-error pcu-small" role="alert">{s.error.text}</span>}
+            </label>
+        );
+        return (
+            <div className="pcu-tp__panel" role="dialog" aria-label="Time range" data-testid="pcu-tp-panel"
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); this.setState({ open: false }); } }}>
+                <div className="pcu-tp__abs">
+                    <h4 className="pcu-h">Absolute time range</h4>
+                    {field('from', 'From', this.fromInput)}
+                    {field('to', 'To')}
+                    {s.error && s.error.field === 'range' && <div className="pcu-error pcu-small" role="alert">{s.error.text}</div>}
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-tp-apply" onClick={() => this.apply()}>
+                        Apply time range</button>
+                    <p className="pcu-muted pcu-small pcu-tp__hint">
+                        Relative: now-6h, now-1d/d (yesterday 00:00), now/w (this week). A To of now follows the clock.
+                        Absolute: 2026-11-26 08:00, or a date for the whole day.</p>
+                    {s.calendar && this.renderCalendar()}
+                    {!s.calendar && recent.length > 0 && (
+                        <div className="pcu-tp__recent">
+                            <h4 className="pcu-h">Recently used</h4>
+                            <ul className="pcu-tp__list">
+                                {recent.map((r) => {
+                                    const res = resolveRange(r.from, r.to, p.tz, now, p.maxRange);
+                                    if (!res.ok) return null;
+                                    return (
+                                        <li key={`${r.from}|${r.to}`}>
+                                            <button type="button" onClick={() => this.apply(r.from, r.to)}>
+                                                {rangeLabel(res.start, res.end, res.live, p.tz, now)}
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </div>
+                    )}
+                </div>
+                <div className="pcu-tp__quick">
+                    <input type="search" className="pcu-input" placeholder="Search quick ranges" value={s.search}
+                        aria-label="Search quick ranges" data-testid="pcu-tp-search"
+                        onChange={(e) => this.setState({ search: e.target.value })} />
+                    <ul className="pcu-tp__list" data-testid="pcu-tp-quick">
+                        {quick.map((r) => {
+                            const on = r.live === p.live && Math.abs(r.end - r.start - (p.end - p.start)) < 1000
+                                && (p.live || Math.abs(r.start - p.start) < 1000);
+                            return (
+                                <li key={r.label}>
+                                    <button type="button" className={on ? 'pcu-tp__on' : ''} aria-current={on || undefined}
+                                        data-testid="pcu-tp-quick-item" data-from={r.from}
+                                        onClick={() => this.apply(r.from, r.to, false)}>{r.label}</button>
+                                </li>
+                            );
+                        })}
+                        {quick.length === 0 && <li className="pcu-muted">No quick range matches.</li>}
+                    </ul>
+                </div>
+                <div className="pcu-tp__foot">
+                    <span title="Times are shown and typed in the chart's time zone">
+                        {p.tz} <span className="pcu-muted">{offsetLabel(p.end, p.tz)}</span></span>
+                    <label className="pcu-check" title="Moving the range or typing one edge keeps the span; zooming is off">
+                        <input type="checkbox" checked={p.spanLock} data-testid="pcu-spanlock"
+                            onChange={(e) => p.onSpanLock(e.target.checked)} /> Lock the span</label>
+                </div>
+            </div>
+        );
+    }
+
+    render() {
+        const p = this.props;
+        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now());
+        return (
+            <div className={`pcu-tp${p.compact ? ' pcu-tp--compact' : ''}`} ref={this.root}>
+                <div className="pcu-tp__bar" role="group" aria-label="Time range">
+                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label="Move the range back by half"
+                        title="Back by half the range" data-testid="pcu-shift-back" onClick={() => p.onShift(-1)}>‹</button>
+                    <button type="button" className={`pcu-btn pcu-tp__button${this.state.open ? ' pcu-btn--on' : ''}`}
+                        aria-haspopup="dialog" aria-expanded={this.state.open} data-testid="pcu-range"
+                        title={`${formatLong(p.start, p.tz)} to ${formatLong(p.end, p.tz)} (${p.tz})`}
+                        onClick={() => (this.state.open ? this.setState({ open: false }) : this.open())}>
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                        <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>
+                        <span aria-hidden="true" className="pcu-caret">▾</span>
+                    </button>
+                    <button type="button" className="pcu-btn pcu-tp__shift" aria-label="Move the range forward by half"
+                        title={p.live ? 'Already at now' : 'Forward by half the range'} disabled={p.live}
+                        data-testid="pcu-shift-forward" onClick={() => p.onShift(1)}>›</button>
+                    {!p.compact && <button type="button" className="pcu-btn pcu-tp__zoom" aria-label="Zoom out" title="Zoom out: twice the range"
+                        data-testid="pcu-zoom-out" onClick={p.onZoomOut}>
+                        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M10.6 10.6L14 14M4.8 7h4.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+                    </button>}
+                    <button type="button" className={`pcu-btn pcu-live${p.live ? ' pcu-btn--on pcu-live--on' : ''}`}
+                        aria-pressed={p.live} data-testid="pcu-live"
+                        title={p.live ? 'Following the clock: click to stop here' : 'Go to now and follow the clock'}
+                        onClick={() => p.onLive(!p.live)}>
+                        <span className="pcu-live__dot" aria-hidden="true" />Live</button>
+                </div>
+                {this.state.open && this.renderPanel()}
+            </div>
+        );
+    }
+}

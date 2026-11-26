@@ -47,3 +47,6 @@ bin/
 # --- macOS ---
 .DS_Store
 test-results/
+
+# --- Local helper scripts (screenshots while developing) ---
+e2e/*.local.mjs

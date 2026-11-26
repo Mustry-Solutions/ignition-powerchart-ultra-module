@@ -93,15 +93,36 @@ A change applies without a gateway restart.
 - Runtime restrictions from the configuration: no typing of arbitrary tag
   paths outside the allowed providers and root.
 
+### UX decisions (Jasper, 2026-11-26)
+
+- **Tag tree** like Ignition's Power Chart tag browser: providers, folders and
+  tags as a tree with chevrons, icons and a checkbox for "on the chart"; drag a
+  tag onto the chart.
+- **Plots** chosen in one menu: one plot, a plot per unit, a plot per pen, or by
+  hand per pen (Pens tab, grouped by plot).
+- **Time picker like Grafana's**: one button with the range in words, From and
+  To with relative expressions (`now-6h`, `now/d`), a calendar, quick ranges,
+  arrows by half the range, zoom out, Live. The mouse wheel zoom stays as it is.
+- **Notes are historian annotations** on a pen's tag (`system.historian`
+  interop), so they work with every historian that keeps annotations.
+- **Clean display** (`display: "clean"`) for dashboards: only the chart.
+- **Gateway page** reads like a native 8.3 page (as the TimescaleDB historian's
+  config): a list with status, and create and edit on their own URLs.
+- The dev stack runs two historians: Core and the Mustry TimescaleDB historian,
+  each with its own configuration.
+- UI/UX is reviewed by two independent reviewers until both score it 9/10.
+
 ## Conventions
 
 - Follow `mustry-perspective-component-module` for the component toolchain
   (React class components, strict TypeScript, Webpack, Jest, Playwright,
   props schema in `common/src/main/resources/*.props.json`, component id in
   four places) and for its `ops/` scripts and release workflow.
-- Gateway config page: copy the hand-written React page loaded through
-  SystemJS with named resources, as in `ignition-secrets-module` and
-  `ignition-screen-census-module` (DB connection picker, `DBTableSchema`).
+- Gateway config page: a hand-written SystemJS page built from the platform's
+  design system (`@inductiveautomation/ignition-web-ui`: PageHeader, Card,
+  TextInput, SelectInput, Checkbox, StatusBadge, useToasts) and its
+  `react-router-dom`, mounted on one splat route under Services, with the list,
+  `/create` and `/edit/<name>` routed by the page itself.
   Read `docs/ignition-notes.md` in `Mustry-Solutions/ignition-modules`
   (PR #11) before writing gateway code.
 - Credentials are Ignition secrets only. Failures are visible. A fresh install
@@ -110,7 +131,8 @@ A change applies without a gateway restart.
 - Never edit or reformat `license.html` once it exists: Ignition remembers
   EULA acceptance by its checksum.
 - Module version in `module.xml` is a plain `x.y.z`.
-- Local dev gateway in Docker on host port **9188** (Postgres on **5437**).
+- Local dev gateway in Docker on host port **9188** (Postgres with TimescaleDB
+  on **5437**; the Mustry TimescaleDB historian from `../timescaledb-historian-module`).
   Ports 8088, 8090, 9088, 9488, 9788, 5433, 5435 and 9464 belong to other
   Mustry stacks.
 - Commits follow Conventional Commits. After the initial build, changes reach
@@ -145,12 +167,15 @@ Perspective session.
   at once) and DBTableSchema setup; `charts/` the saved-chart store, service and
   permissions (pure, unit tested); `history/` path rules, history queries through
   `TagHistoryManager`, downsampling, live feed; `tags/` browse and tag info;
-  `alarms/` journal overlay; `perspective/PowerChartDelegate` the component's
-  gateway end; `web/ConfigRoutes` and `resources/mounted/configurations-page.js`
-  the gateway page.
-- `web/typescript/chart/`: pure logic (state, URL state, time model, aggregation
-  sizing, series and live appends, bound pens, calculated pens, formats, time
-  axis, axes, trace layout, lanes, export, zip, ECharts option), all Jest tested.
+  `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
+  annotations (`TagHistoryManager.queryAnnotations`/`storeAnnotations`);
+  `perspective/PowerChartDelegate` the component's gateway end;
+  `web/ConfigRoutes` and `resources/mounted/configurations-page.js` the gateway
+  page (Services > PowerChart Ultra, `/app/services/powerchart-ultra`).
+- `web/typescript/chart/`: pure logic (state, URL state, time model, the time
+  picker's expressions and quick ranges, aggregation sizing, series and live
+  appends, bound pens, calculated pens, formats, time axis, axes and plot
+  layouts, trace layout, lanes, export, zip, ECharts option), all Jest tested.
   `web/typescript/component/`: the React class component and its parts.
 
 Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
@@ -161,6 +186,18 @@ component's props (read on the session queue), every tag path against the
 configuration's roots and historians.
 
 ## Ignition 8.3 facts learned here
+
+- A gateway web UI page mounted at `/path/*` gets every route below it (the app's
+  router uses the mount URL as is). The design system, `react-router-dom` and
+  `react-hook-form` are in the app's SystemJS import map; MUI selects are
+  comboboxes (click, then the option), not native selects.
+- `system.historian.storeAnnotations(paths, starts, ends, types, data)` returns
+  one QualityCode, not a list. The Core historian stores annotations through
+  store and forward, so a read right after the write can miss it for a moment.
+- `system.util.getModules()` reports a running module's State as `ACTIVE`.
+- An unsigned module in the Docker image is accepted with the
+  `ACCEPT_MODULE_CERTS` environment variable (its id) plus
+  `-Dignition.allowunsignedmodules=true`; the licence still goes in modules.json.
 
 - Read a component's property tree only on the session's execution queue
   (`session.queue().runOrSubmit`). From other threads the read fails.

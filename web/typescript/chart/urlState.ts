@@ -71,6 +71,7 @@ export function compact(state: ChartState): Record<string, unknown> {
             if (p.axis !== 'auto') o.axis = p.axis;
             if (p.line !== 'linear') o.line = p.line;
             if (p.discrete !== undefined) o.discrete = p.discrete;
+            if (p.plot !== undefined) o.plot = p.plot;
             return o;
         })
     };
@@ -86,6 +87,7 @@ export function compact(state: ChartState): Record<string, unknown> {
             out[k] = state[k];
         }
     }
+    if (state.plotMode && state.plotMode !== 'unit') out.plotMode = state.plotMode;
     if (Object.keys(state.axes).length) out.axes = state.axes;
     if (state.traces.length) out.traces = state.traces;
     if (state.notes.length) out.notes = state.notes;

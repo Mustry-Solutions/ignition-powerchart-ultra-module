@@ -7,6 +7,9 @@ It does all that only on a gateway started with the environment variable
 PCU_DEMO=1 (the dev stack in this repository): the demo users have a published
 password, so a gateway that merely imports the sample project gets none of them.
 
+setupExtras() then writes a few notes through system.historian.storeAnnotations and, on a
+gateway with the Mustry TimescaleDB historian, the same demo tags with history there.
+
 labPens() and batchNotes() feed the bound-pen and annotation examples from the
 PostgreSQL tables in ops/db/init.sql (database connection "powerchart").
 """
@@ -200,6 +203,117 @@ def setup():
 		LOG.warn("Demo setup failed, retrying: %s" % e)
 	except java.lang.Throwable, t:
 		LOG.warn("Demo setup failed, retrying: %s" % t)
+
+
+# --- The second historian and historian notes ---------------------------------------
+# The same kind of demo tags on the Mustry TimescaleDB historian (provider "Timescale"),
+# for the sample project's /timescale page and configuration "timescale". Only on a
+# gateway that has that module. And a few notes on both historians, written the way any
+# script does it: system.historian.storeAnnotations. The chart shows them as notes.
+
+TS_ROOT = "[default]PowerChartTimescale"
+TS_MODULE = "com.mustrysolutions.timescaledb"
+NOTES_DONE = "[default]_PowerChartDemoNotes"
+TS_DONE = "[default]_PowerChartDemoTimescale"
+
+
+def _has_module(module_id):
+	modules = system.util.getModules()
+	columns = [c.lower() for c in modules.getColumnNames()]
+	for row in range(modules.getRowCount()):
+		values = dict(zip(columns, [modules.getValueAt(row, c) for c in range(modules.getColumnCount())]))
+		if values.get("id") == module_id and str(values.get("state", "active")).upper() in ("ACTIVE", "RUNNING"):
+			return True
+	return False
+
+
+def _done(path):
+	value = system.tag.readBlocking([path])[0]
+	return value.quality.isGood() and value.value == 1
+
+
+def _mark(path):
+	system.tag.configure("[default]", [{"name": path.split("]")[1], "tagType": "AtomicTag", "valueSource": "memory",
+		"dataType": "Int4", "value": 1}], "o")
+
+
+def _ts_tags():
+	common = {"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadbandStyle": "Discrete",
+		"historicalDeadband": 0.0}
+	line = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression=_expr_flow(1), engUnit=u"m³/h", formatString="#,##0.0", tooltip="Line 1 outlet flow (Timescale)")
+	pressure = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="3.2 + 0.0055*{[.]Flow} + 0.15*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/1.3) + 1)",
+		engUnit="bar", formatString="0.00", tooltip="Line 1 discharge pressure (Timescale)")
+	level = dict(common, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)",
+		engUnit="%", formatString="0.0", tooltip="Buffer tank level (Timescale)")
+	return [{"name": "Line1", "tagType": "Folder", "tags": [line, pressure]},
+		{"name": "Tank", "tagType": "Folder", "tags": [level]}]
+
+
+def _ts_backfill(end):
+	start = end - DAYS * 86400000
+	step = 60000
+	good = QualityCode.Good.getCode()
+	rnd = random.Random(7)
+	for path, fn, noise in (("Line1/Flow", lambda t: flow(t, 1), 0.4),
+			("Line1/Pressure", lambda t: pressure(t, 1), 0.01), ("Tank/Level", level, 0.2)):
+		values, qualities, stamps = [], [], []
+		t = start
+		while t < end:
+			values.append(fn(t) + rnd.gauss(0, noise))
+			qualities.append(good)
+			stamps.append(system.date.fromMillis(t))
+			t += step
+		for i in range(0, len(values), 5000):
+			n = len(values[i:i + 5000])
+			result = system.historian.storeDataPoints([TS_ROOT + "/" + path] * n, values[i:i + 5000],
+				stamps[i:i + 5000], qualities[i:i + 5000])
+			if not result.isGood():
+				raise Exception("storing %s on Timescale failed: %s" % (path, result))
+
+
+def _notes(root, end):
+	"""A few notes through the historian API, as an operator's script would write them."""
+	day = 86400000
+	paths = [root + "/Line1/Flow", root + "/Tank/Level", root + "/Line1/Flow"]
+	starts = [system.date.fromMillis(end - 2 * day - 3 * 3600000), system.date.fromMillis(end - day - 5 * 3600000),
+		system.date.fromMillis(end - 5 * 3600000)]
+	ends = [None, system.date.fromMillis(end - day - 3 * 3600000), None]
+	types = ["note", "range", "note"]
+	data = ["Filter FT-101 replaced", "Tank cleaning (CIP)", "Flow set point raised to 125"]
+	result = system.historian.storeAnnotations(paths, starts, ends, types, data)
+	# One quality code for the whole call (a list on some versions).
+	for r in (result if isinstance(result, (list, tuple)) else [result]):
+		if hasattr(r, "isGood") and not r.isGood():
+			LOG.warn("Storing demo notes under %s: %s" % (root, r))
+
+
+def setupExtras():
+	if java.lang.System.getenv("PCU_DEMO") != "1":
+		return
+	try:
+		core = system.tag.readBlocking([DONE])[0]
+		if not (core.quality.isGood() and core.value == VERSION):
+			return
+		now = system.date.toMillis(system.date.now()) - 60000
+		if not _done(NOTES_DONE):
+			_mark(NOTES_DONE)
+			_notes(ROOT, now)
+			LOG.info("PowerChart demo notes ready")
+		if not _done(TS_DONE):
+			if not _has_module(TS_MODULE):
+				return
+			_mark(TS_DONE)
+			system.tag.configure("[default]", [{"name": "PowerChartTimescale", "tagType": "Folder", "tags": _ts_tags()}], "o")
+			_ts_backfill(now)
+			_notes(TS_ROOT, now)
+			LOG.info("PowerChart Timescale demo ready")
+	except Exception, e:
+		LOG.warn("Demo extras failed: %s" % e)
+	except java.lang.Throwable, t:
+		LOG.warn("Demo extras failed: %s" % t)
 
 
 def _range(output):

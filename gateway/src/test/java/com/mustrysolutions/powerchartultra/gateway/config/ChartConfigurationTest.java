@@ -13,25 +13,26 @@ class ChartConfigurationTest {
 
     @Test
     void missingValuesFallBackToDefaults() {
-        ChartConfiguration c = new ChartConfiguration(null, null, null, null, null, null, null, null, null, null, null);
+        ChartConfiguration c = new ChartConfiguration(null, null, null, null, null, null, null, null, null, null, null, null);
         assertEquals("pcu_", c.tablePrefix());
         assertEquals(20, c.maxPens());
         assertEquals(366, c.maxRangeDays());
         assertEquals(List.of(), c.saveRoles());
         assertTrue(!c.savesCharts());
+        assertEquals(List.of(), c.noteRoles());
     }
 
     @Test
     void listsAreTrimmedAndDeduplicated() {
         ChartConfiguration c = new ChartConfiguration("db", "pcu_", "Admin", Arrays.asList(" A ", "A", "", null),
-            List.of(), List.of(), List.of(), 5, 30, "", 5000);
+            List.of(), List.of(), List.of(), 5, 30, "", 5000, null);
         assertEquals(List.of("A"), c.saveRoles());
     }
 
     @Test
     void limitsAreClamped() {
         ChartConfiguration c = new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of(),
-            100_000, -4, "", 1);
+            100_000, -4, "", 1, null);
         assertEquals(ChartConfiguration.LIMIT_MAX_PENS, c.maxPens());
         assertEquals(1, c.maxRangeDays());
         assertEquals(1000, c.maxExportPoints());
@@ -40,10 +41,10 @@ class ChartConfigurationTest {
     @Test
     void validateRefusesUnsafePrefixAndBadRoots() {
         assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "x; drop", "", List.of(),
-            List.of(), List.of(), List.of(), 5, 5, "", 5000).validate());
+            List.of(), List.of(), List.of(), 5, 5, "", 5000, null).validate());
         assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", "", List.of(),
-            List.of(), List.of(), List.of("Plant/Line1"), 5, 5, "", 5000).validate());
+            List.of(), List.of(), List.of("Plant/Line1"), 5, 5, "", 5000, null).validate());
         new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of("[default]Plant"), 5, 5,
-            "", 5000).validate();
+            "", 5000, null).validate();
     }
 }

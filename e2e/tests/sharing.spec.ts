@@ -1,4 +1,4 @@
-import { expect, openTab, sessionAs, SESSION, test, unique } from './helpers';
+import { SESSION, chartAction, expect, openTab, preset, sessionAs, test, unique } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -12,7 +12,7 @@ test('anonymous sessions explore but cannot save', async ({ browser }) => {
 test('save private, share with a role, open by URL as others, delete', async ({ browser }) => {
     const title = unique('E2E private');
     const alice = await sessionAs(browser, 'alice');
-    await alice.page.getByTestId('pcu-preset-1d').click();
+    await preset(alice.page, '1d');
     await alice.page.getByTestId('pcu-save').click();
     await alice.page.getByTestId('pcu-dialog-title').fill(title);
     await alice.page.getByTestId('pcu-dialog-folder').fill('E2E/Line 1');
@@ -29,11 +29,11 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await expect(alice.page.locator('.pcu-folder__name').filter({ hasText: 'E2E/Line 1' })).toBeVisible();
 
     // A change shows the Changed mark; Revert takes it back.
-    await alice.page.getByTestId('pcu-preset-30d').click();
+    await preset(alice.page, '30d');
     await expect(alice.page.getByTestId('pcu-changed')).toBeVisible();
     await expect(alice.page).toHaveURL(/#pcu=/);
     const withState = alice.page.url();
-    await alice.page.getByTestId('pcu-revert').click();
+    await chartAction(alice.page, 'pcu-revert');
     await expect(alice.page.getByTestId('pcu-changed')).toHaveCount(0);
 
     // Bob cannot open a private chart, and the page never shows its title.
@@ -46,7 +46,7 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await expect(bob.page.getByTestId('pcu-notice')).toContainText('You do not have access to this chart');
     await expect(bob.page).not.toHaveURL(/#pcu=/);
     // The page's own default chart (8 hours), not the 30 days in the link.
-    await expect(bob.page.locator('.pcu-span')).toHaveText('8 h');
+    await expect(bob.page.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
     await expect(bob.page.locator('body')).not.toContainText(title);
 
     // Shared with Engineer: Bob opens it read-only and may save a copy.
@@ -58,11 +58,15 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await bob.page.reload();
     await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
     await expect(bob.page.getByTestId('pcu-title')).toContainText('Alice');
+    await bob.page.getByTestId('pcu-chart-menu').click();
     await expect(bob.page.getByTestId('pcu-delete')).toHaveCount(0);
     await expect(bob.page.getByTestId('pcu-rename')).toHaveCount(0);
-    await bob.page.getByTestId('pcu-preset-1h').click();
+    await bob.page.keyboard.press('Escape');
+    await preset(bob.page, '1h');
     await expect(bob.page.getByTestId('pcu-save')).toHaveCount(0);
+    await bob.page.getByTestId('pcu-chart-menu').click();
     await expect(bob.page.getByTestId('pcu-save-copy')).toBeEnabled();
+    await bob.page.keyboard.press('Escape');
 
     // Anonymous: no access to a role-shared chart.
     const anon = await sessionAs(browser, null, `/trends/${id}`);
@@ -78,18 +82,18 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await expect(anon.page.getByTestId('pcu-title')).toContainText(title);
 
     // Bob saves a copy of his own.
-    await bob.page.getByTestId('pcu-save-copy').click();
+    await chartAction(bob.page, 'pcu-save-copy');
     await expect(bob.page.getByTestId('pcu-dialog-title')).toHaveValue(`Copy of ${title}`);
     await bob.page.getByTestId('pcu-dialog-ok').click();
     await expect(bob.page.getByTestId('pcu-title')).toContainText(`Copy of ${title}`);
     await expect(bob.page).not.toHaveURL(new RegExp(id));
 
     // Rename, then delete with confirmation; links then say it was deleted.
-    await alice.page.getByTestId('pcu-rename').click();
+    await chartAction(alice.page, 'pcu-rename');
     await alice.page.getByTestId('pcu-dialog-title').fill(`${title} renamed`);
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText(`${title} renamed`);
-    await alice.page.getByTestId('pcu-delete').click();
+    await chartAction(alice.page, 'pcu-delete');
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-toast')).toContainText('Chart deleted');
     await anon.page.reload();
@@ -117,8 +121,7 @@ test('an admin opens and manages a private chart of someone else', async ({ brow
     const id = carol.page.url().split('#')[0].split('/').pop()!;
     const admin = await sessionAs(browser, 'admin', `/trends/${id}`);
     await expect(admin.page.getByTestId('pcu-title')).toContainText(title);
-    await expect(admin.page.getByTestId('pcu-delete')).toBeVisible();
-    await admin.page.getByTestId('pcu-delete').click();
+    await chartAction(admin.page, 'pcu-delete');
     await admin.page.getByTestId('pcu-dialog-ok').click();
     await expect(admin.page.getByTestId('pcu-toast')).toContainText('Chart deleted');
     await admin.context.close();

@@ -118,10 +118,35 @@ build_and_stage_module() {
   fi
 
   mkdir -p "${MODULES_DIR}"
-  # Clear old copies so only the current build is staged.
-  rm -f "${MODULES_DIR}"/*.modl 2>/dev/null || true
+  # Clear old copies so only the current build is staged (the TimescaleDB historian stays).
+  rm -f "${MODULES_DIR}"/PowerChart*.modl 2>/dev/null || true
   cp "${modl}" "${MODULES_DIR}/"
   ok "Staged $(basename "${modl}") -> ops/modules/"
+}
+
+# --- the Mustry TimescaleDB historian (second demo historian) ------------------------
+# Stages the historian's unsigned .modl from its own checkout (TSDB_MODULE_DIR, default
+# ../timescaledb-historian-module), building it once if it has no build yet. Without the
+# checkout the stack runs with the Core historian only and the Timescale demo stays empty.
+TSDB_MODULE_DIR="${TSDB_MODULE_DIR:-${PROJECT_ROOT}/../timescaledb-historian-module}"
+
+stage_tsdb_module() {
+  local modl
+  rm -f "${MODULES_DIR}"/TimescaleDB*.modl 2>/dev/null || true
+  if [[ ! -d "${TSDB_MODULE_DIR}" ]]; then
+    warn "No TimescaleDB historian checkout at ${TSDB_MODULE_DIR}: the Timescale demo is skipped."
+    return 0
+  fi
+  modl="$(find "${TSDB_MODULE_DIR}/build" -maxdepth 1 -name '*.unsigned.modl' 2>/dev/null | head -1)"
+  if [[ -z "${modl}" || -n "${TSDB_REBUILD:-}" ]]; then
+    info "Building the TimescaleDB historian (unsigned, without its tests)..."
+    ( cd "${TSDB_MODULE_DIR}" && ./gradlew build -x test -PskipSigning=true --console plain \
+        -Dorg.gradle.java.installations.auto-download=false ) || { warn "Its build failed: the Timescale demo is skipped."; return 0; }
+    modl="$(find "${TSDB_MODULE_DIR}/build" -maxdepth 1 -name '*.unsigned.modl' | head -1)"
+  fi
+  mkdir -p "${MODULES_DIR}"
+  cp "${modl}" "${MODULES_DIR}/TimescaleDB-Historian.modl"
+  ok "Staged the TimescaleDB historian ($(basename "${modl}")) -> ops/modules/"
 }
 
 # --- wait for gateway -----------------------------------------------------
@@ -183,37 +208,42 @@ wait_for_modules_registry() {
 # entry into the gateway-written file (never replace it: it also carries every
 # built-in module). Requires python3 (same dependency as ops/schema-guard.sh).
 accept_staged_module() {
-  local modl fingerprint tmp
-  modl="$(find "${MODULES_DIR}" -maxdepth 1 -name '*.modl' | head -1)"
-  [[ -n "${modl}" ]] || { err "No staged .modl in ops/modules."; return 1; }
+  local fingerprint tmp
+  [[ -n "$(find "${MODULES_DIR}" -maxdepth 1 -name '*.modl' | head -1)" ]] || { err "No staged .modl in ops/modules."; return 1; }
   fingerprint="$(openssl x509 -in "${CERT_FILE}" -noout -fingerprint -sha1 \
                    | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
   [[ -n "${fingerprint}" ]] || { err "Could not fingerprint ${CERT_FILE}."; return 1; }
 
-  # The module ships an EULA (license.html inside the .modl); acceptance
-  # persists as the CRC32 of that file (matches the platform's
-  # ModuleUtil.calculateLicenseCrc: trick ported back from the observability
-  # module's ops). Without it every fresh boot parks in commissioning.
-  license_crc="$(python3 -c "import zipfile,zlib,sys; print(zlib.crc32(zipfile.ZipFile(sys.argv[1]).read('license.html')))" "${modl}")"
-  info "Pre-accepting the module certificate (fingerprint ${fingerprint}) + license (crc ${license_crc})..."
+  # Each staged module ships an EULA (license.html inside the .modl); acceptance persists
+  # as the CRC32 of that file (matches the platform's ModuleUtil.calculateLicenseCrc: trick
+  # ported back from the observability module's ops). Without it every fresh boot parks in
+  # commissioning. The dev-signed PowerChart Ultra also gets its certificate accepted; the
+  # TimescaleDB historian is unsigned (the dev gateway allows unsigned modules).
+  info "Pre-accepting the staged modules (dev certificate ${fingerprint}) and their licences..."
   "${COMPOSE[@]}" stop gateway
   tmp="$(mktemp -d)"
   docker cp "${CONTAINER_NAME}:/usr/local/bin/ignition/data/modules.json" "${tmp}/modules.json"
-  LICENSE_CRC="${license_crc}" MODULE_ID="${MODULE_ID}" MODL_NAME="$(basename "${modl}")" FINGERPRINT="${fingerprint}" \
-  python3 - "${tmp}/modules.json" <<'EOF'
-import json, os, sys
-path = sys.argv[1]
+  FINGERPRINT="${fingerprint}" python3 - "${tmp}/modules.json" "${MODULES_DIR}" <<'PY'
+import json, os, re, sys, zipfile, zlib
+path, staged = sys.argv[1], sys.argv[2]
 with open(path) as f:
     modules = json.load(f)
-modules[os.environ["MODULE_ID"]] = {
-    "filename": f"/external-modules/{os.environ['MODL_NAME']}",
-    "onStartup": "enabled",
-    "certFingerprint": os.environ["FINGERPRINT"],
-    "licenseAgreementHash": int(os.environ["LICENSE_CRC"]),
-}
+for name in sorted(os.listdir(staged)):
+    if not name.endswith(".modl"):
+        continue
+    with zipfile.ZipFile(os.path.join(staged, name)) as z:
+        module_id = re.search(r"<id>\s*([^<\s]+)\s*</id>", z.read("module.xml").decode()).group(1)
+        signed = any(n.lower() == "signatures.properties" for n in z.namelist())
+        entry = {"filename": f"/external-modules/{name}", "onStartup": "enabled"}
+        if "license.html" in z.namelist():
+            entry["licenseAgreementHash"] = zlib.crc32(z.read("license.html"))
+        if signed:
+            entry["certFingerprint"] = os.environ["FINGERPRINT"]
+    modules[module_id] = entry
+    print(f"  {module_id}: {name}{' (signed)' if signed else ' (unsigned)'}")
 with open(path, "w") as f:
     json.dump(modules, f, indent=2)
-EOF
+PY
   docker cp "${tmp}/modules.json" "${CONTAINER_NAME}:/usr/local/bin/ignition/data/modules.json"
   rm -rf "${tmp}"
   # docker cp writes the file as root; the gateway must be able to rewrite its

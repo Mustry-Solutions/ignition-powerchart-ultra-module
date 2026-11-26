@@ -1,0 +1,14 @@
+{
+  "scope": "A",
+  "version": 1,
+  "restricted": false,
+  "overridable": true,
+  "files": [
+    "config.json"
+  ],
+  "attributes": {
+    "uuid": "5f0c6a51-3b2e-4c8e-9d7a-2a6e1f4b8c93",
+    "enabled": true,
+    "description": "Demo tag history in TimescaleDB (Mustry TimescaleDB historian)."
+  }
+}
