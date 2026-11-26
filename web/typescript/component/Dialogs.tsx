@@ -76,7 +76,10 @@ export class Modal extends React.Component<ModalProps> {
 
     render() {
         return (
-            <div className="pcu-modal" role="presentation" onPointerDown={(e) => { if (this.props.closeOnBackdrop && e.target === e.currentTarget) this.props.onClose(); }}
+            <div className="pcu-modal" role="presentation"
+                onPointerDown={(e) => { if (this.props.closeOnBackdrop && e.target === e.currentTarget) this.props.onClose(); }}
+                // (A tap beside a dialog that stays open keeps the focus where it was, so Escape still works.)
+                onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
                 onKeyDown={(e) => { if (e.key === 'Escape') this.props.onClose(); else this.trap(e); }}>
                 <div className="pcu-modal__box" role="dialog" aria-modal="true" aria-label={this.props.title}
                     data-testid={this.props.testId} ref={(el) => { this.box = el; }}>

@@ -764,3 +764,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     // Menu rows a finger can hit.
     .pcu-menu__list button { min-height: 40px; }
 }
+.pcu-notes__why { display: block; font-size: 11px; color: var(--pcu-ink-3); }
+.pcu-flaglist__text { white-space: pre-line; }
+@media (max-width: 640px), (pointer: coarse) { .pcu-legend__more { min-height: 40px; } }
