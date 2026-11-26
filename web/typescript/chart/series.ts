@@ -418,49 +418,17 @@ export function sliceData(d: PenData, start: number, end: number, withPrior = tr
 }
 
 /**
- * Rows in [start, end] with the one before and the one after, for a line drawn (and read)
- * across the edges; nothing when no row is inside and the range is not bracketed on both
- * sides (no value is held across it).
+ * Rows in [start, end] with the one before and the one after (where there are), for a line
+ * drawn and read across the edges as the chart draws it: held from the row before when
+ * nothing follows.
  */
 export function sliceBracketed(d: PenData, start: number, end: number): PenData {
     const [a0, b0] = windowOf(d.t, start, end);
-    const before = a0 > 0;
-    const after = b0 < d.t.length;
-    if (a0 === b0 && !(before && after)) return sliceData(d, start, end, false);
-    const a = before ? a0 - 1 : a0;
-    const b = after ? b0 + 1 : b0;
+    const a = a0 > 0 ? a0 - 1 : a0;
+    const b = b0 < d.t.length ? b0 + 1 : b0;
     const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
     if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
     if (d.q) out.q = d.q.slice(a, b);
-    return out;
-}
-
-/**
- * The data up to `at`: rows after it dropped, with a point at `at` in their place (the
- * value interpolated on a line, held on steps), so a line ends where its read ends with
- * the value a reading at that time gives.
- */
-export function clipAt(d: PenData, at: number, linear: boolean): PenData {
-    const b = indexAtOrBefore(d.t, at) + 1;
-    if (b >= d.t.length) return d;
-    const cut = <T>(xs: T[]) => xs.slice(0, b);
-    const out: PenData = { ...d, t: cut(d.t), v: cut(d.v) };
-    if (d.min && d.max) { out.min = cut(d.min); out.max = cut(d.max); }
-    if (d.q) out.q = cut(d.q);
-    const i = b - 1;
-    if (i >= 0 && d.t[i] < at) {
-        const v = d.v[i];
-        const v2 = d.v[b];
-        const good = (k: number) => !d.q || d.q[k] !== BAD;
-        const f = (at - d.t[i]) / (d.t[b] - d.t[i]);
-        const lerp = (x: number | null | undefined, y: number | null | undefined) =>
-            (linear && typeof x === 'number' && typeof y === 'number' ? x + (y - x) * f : x ?? null);
-        const ok = linear && typeof v === 'number' && typeof v2 === 'number' && good(i) && good(b);
-        out.t.push(at);
-        out.v.push(ok ? lerp(v as number, v2 as number) : v);
-        if (out.min && out.max) { out.min.push(ok ? lerp(d.min![i], d.min![b]) : d.min![i]); out.max.push(ok ? lerp(d.max![i], d.max![b]) : d.max![i]); }
-        if (out.q) out.q.push(d.q![i]);
-    }
     return out;
 }
 

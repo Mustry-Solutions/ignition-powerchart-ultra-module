@@ -86,6 +86,24 @@ export function linePoints(d: PenData, start: number, end: number, until: number
     return out;
 }
 
+/**
+ * Line points up to `at`: later points dropped, the line ended at `at` with the value
+ * between the last point and the next (a line), or the last value (steps); a gap (null)
+ * on either side ends it at the last point instead, as an x-trace reading there does.
+ */
+export function clipPoints(points: Array<[number, number | null]>, at: number, linear: boolean): Array<[number, number | null]> {
+    const i = points.findIndex((p) => p[0] > at);
+    if (i < 0) return points;
+    const out = points.slice(0, i);
+    const last = out[out.length - 1];
+    const next = points[i];
+    if (last && last[0] < at && last[1] !== null) {
+        if (!linear) out.push([at, last[1]]);
+        else if (next[1] !== null) out.push([at, last[1] + ((next[1] - last[1]) * (at - last[0])) / (next[0] - last[0])]);
+    }
+    return out;
+}
+
 function bandPoints(d: PenData, start: number, end: number): { lo: Array<[number, number | null]>; span: Array<[number, number | null]> } {
     let [a, b] = windowOf(d.t, start, end);
     if (a > 0) a--;
@@ -328,8 +346,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 type: 'line',
                 xAxisIndex: axis.plot,
                 yAxisIndex: yi,
-                // Not held past what its binding covers.
-                data: linePoints(pen.compare, start, end, Math.min(end, pen.compare.heldUntil ?? Infinity)),
+                // Not drawn past what was read (or what its binding covers).
+                data: clipPoints(linePoints(pen.compare, start, end, Math.min(end, pen.compare.heldUntil ?? Infinity)),
+                    pen.compare.heldUntil ?? Infinity, pen.line !== 'step'),
                 showSymbol: false,
                 step: pen.line === 'step' ? 'end' : false,
                 connectNulls: false,

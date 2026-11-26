@@ -101,7 +101,7 @@ Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
 | Maximum pens, range (days), export points | Limits per chart. |
-| Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones only while still active), with their clear up to about three months after the range. |
+| Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
 A change applies at once, without a gateway restart. **Test** checks the
 database and counts the saved charts. Configurations are ordinary 8.3 config
