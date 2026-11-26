@@ -152,7 +152,7 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
-| `output` | | Written by the component: `start`, `end` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.start` and `output.end`. |
+| `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
 
