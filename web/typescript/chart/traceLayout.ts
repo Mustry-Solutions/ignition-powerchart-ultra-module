@@ -207,21 +207,13 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             const rows = tr.boxes.length + 1;
             const w = Math.min(width - 16, 300);
             const block = (y: number): R => ({ x0: 8, x1: 8 + w, y0: y, y1: y + rows * READOUT_ROW });
-            // A readout headed by its time, so it may stand apart from its line: in the chart's
-            // top-left corner if it fits there clear of other values, else below the chart.
-            let y = lo + 4;
+            // (Not over the chart: a readout there hid the very lines it reads. The chart shows a
+            // button that scrolls down to it.)
+            let y = hi + 4;
             for (let k = 0; k < 200; k++) {
                 const blocking = hits(block(y));
                 if (!blocking.length) break;
                 y = Math.max(...blocking.map((p) => p.y1)) + 4;
-            }
-            if (y + rows * READOUT_ROW > hi) {
-                y = hi + 4;
-                for (let k = 0; k < 200; k++) {
-                    const blocking = hits(block(y));
-                    if (!blocking.length) break;
-                    y = Math.max(...blocking.map((p) => p.y1)) + 4;
-                }
             }
             const b = block(y);
             placed.push(b);
