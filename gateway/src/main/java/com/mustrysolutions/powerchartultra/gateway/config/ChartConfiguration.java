@@ -2,10 +2,20 @@ package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.util.List;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
+import com.inductiveautomation.ignition.common.gson.reflect.TypeToken;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceType;
 import com.inductiveautomation.ignition.gateway.config.ResourceTypeMeta;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.DefaultValue;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.Description;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.FormCategory;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.FormField;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.Label;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.ListType;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.Maximum;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.Minimum;
+import com.inductiveautomation.ignition.gateway.dataroutes.openapi.annotations.Pattern;
+import com.inductiveautomation.ignition.gateway.web.nav.FormFieldType;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
@@ -16,6 +26,11 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  * A named PowerChart Ultra configuration, a gateway config resource stored at
  * {@code data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/config.json}.
  * The component's {@code configuration} prop names one.
+ *
+ * <p>The annotations describe the fields for the platform's resource REST API
+ * ({@code /data/api/v1/resources/com.mustrysolutions.powerchartultra/configuration}) and for the
+ * gateway page, whose form is generated from them ({@code web/ConfigurationForm}). Category names
+ * are matched in upper case by the form, as the platform does.
  *
  * @param databaseConnection Ignition database connection for saved charts; blank: charts cannot be saved
  * @param tablePrefix put in front of every table name (letters, digits, underscores)
@@ -33,23 +48,120 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  *     {@code "Cleaning = #2f6fb0"} (a state's value or label, then a #rrggbb colour); empty: automatic colours
  */
 public record ChartConfiguration(
+    @FormCategory(SAVED_CHARTS)
+    @Label("Database Connection")
+    @FormField(FormFieldType.SELECT)
+    @Description("Saved charts are stored in this Ignition database connection. Tables are created and "
+        + "extended automatically. None: charts can be explored and shared as links, not saved. Changing it "
+        + "(or the table prefix) points this configuration at other tables: the charts saved so far stay in "
+        + "the old ones, and changing it back shows them again.")
     String databaseConnection,
+
+    @FormCategory(SAVED_CHARTS)
+    @Label("Table Prefix")
+    @FormField(FormFieldType.TEXT)
+    @DefaultValue(TablePrefix.DEFAULT)
+    @Pattern(TablePrefix.PATTERN)
+    @Description("Put in front of every table name, such as pcu_ for pcu_chart: a letter, then letters, digits "
+        + "and underscores, at most 20. Two configurations on one database need different prefixes.")
     String tablePrefix,
+
+    @FormCategory(PERMISSIONS)
+    @Label("Admin Role")
+    @FormField(FormFieldType.TEXT)
+    @DefaultValue("Administrator")
+    @Description("Users with this role manage every saved chart and every note.")
     String adminRole,
+
+    @FormCategory(PERMISSIONS)
+    @Label("Roles That May Save")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("One role per line. Empty: every signed-in user. Anonymous sessions never save.")
     List<String> saveRoles,
+
+    @FormCategory(PERMISSIONS)
+    @Label("Roles That May Share")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("One role per line. Empty: everyone who may save.")
     List<String> shareRoles,
+
+    @FormCategory(TAGS)
+    @Label("Allowed Historians")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("Pens read history only from these historian providers, one per line. Empty: every historian.")
     List<String> historianProviders,
+
+    @FormCategory(TAGS)
+    @Label("Tag Browser Roots")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("One tag path per line, such as [default]Plant. The tag browser starts here and pens must be "
+        + "under one of them. Empty: every tag provider.")
     List<String> browseRoots,
+
+    @FormCategory(LIMITS)
+    @Label("Maximum Pens")
+    @FormField(FormFieldType.NUMBER)
+    @DefaultValue("20")
+    @Minimum("1")
+    @Maximum("100")
+    @Description("Most pens on one chart (1 to 100).")
     Integer maxPens,
+
+    @FormCategory(LIMITS)
+    @Label("Maximum Range (days)")
+    @FormField(FormFieldType.NUMBER)
+    @DefaultValue("366")
+    @Minimum("1")
+    @Maximum("36600")
+    @Description("The longest time range a chart may show or export (1 to 36,600 days).")
     Integer maxRangeDays,
+
+    @FormCategory(OVERLAYS)
+    @Label("Alarm Journal")
+    @FormField(FormFieldType.SELECT)
+    @Description("Alarms of the pens' tags from this journal can be shown over the chart. None: no alarm overlay.")
     String alarmJournal,
+
+    @FormCategory(LIMITS)
+    @Label("Maximum Export Points")
+    @FormField(FormFieldType.NUMBER)
+    @DefaultValue("2000000")
+    @Minimum("1000")
+    @Maximum("20000000")
+    @Description("Most stored points in one CSV or Excel export (1,000 to 20,000,000).")
     Integer maxExportPoints,
+
+    @FormCategory(PERMISSIONS)
+    @Label("Roles That May Add Notes")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("Notes are annotations in the pens' historian, the same ones system.historian.storeAnnotations "
+        + "writes. One role per line. Empty: everyone who may save. The admin role always may.")
     List<String> noteRoles,
+
+    @FormCategory(DISPLAY)
+    @Label("State Colours")
+    @FormField(FormFieldType.TEXTAREA)
+    @ListType(String.class)
+    @Description("Colours of states in step lanes, for every chart of this configuration: one per line, a "
+        + "state's value or label, then a colour, such as Cleaning = #2f6fb0. A chart can still set its own. "
+        + "States not listed get an automatic colour.")
     List<String> stateColors
 ) {
 
+    static final String SAVED_CHARTS = "Saved Charts";
+    static final String PERMISSIONS = "Permissions";
+    static final String TAGS = "Tags and Historians";
+    static final String LIMITS = "Limits";
+    static final String OVERLAYS = "Overlays";
+    static final String DISPLAY = "Display";
+
     /** A state colour entry: a state's value or label, "=" (or ":"), then a #rgb or #rrggbb colour. */
-    private static final Pattern STATE_COLOR = Pattern.compile("^\\s*(.+?)\\s*[=:]\\s*(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})\\s*$");
+    private static final java.util.regex.Pattern STATE_COLOR = java.util.regex.Pattern.compile("^\\s*(.+?)\\s*[=:]\\s*(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})\\s*$");
 
     /** Without state colours (configurations from before they existed). */
     public ChartConfiguration(String databaseConnection, String tablePrefix, String adminRole, List<String> saveRoles,
@@ -74,11 +186,31 @@ public record ChartConfiguration(
         "Administrator", List.of(), List.of(), List.of(), List.of(), DEFAULT_MAX_PENS, DEFAULT_MAX_RANGE_DAYS,
         "", DEFAULT_MAX_EXPORT_POINTS, List.of(), List.of());
 
+    /**
+     * The resource type. Besides the handler it gives the platform what its own resource pages use:
+     * the REST API with the field schema (route delegate), a "status" health check per
+     * configuration (status delegate) and checks before a create, change or copy is stored. The
+     * checks are actions, not a {@code ResourceValidator}: a validator also runs when stored
+     * resources are read, and would drop a configuration with a mistake instead of showing it as
+     * faulted with the reason.
+     */
     public static final ResourceTypeMeta<ChartConfiguration> META =
         ResourceTypeMeta.newBuilder(ChartConfiguration.class)
             .resourceType(RESOURCE_TYPE)
             .categoryName("PowerChart Ultra")
             .defaultConfig(DEFAULT)
+            // The page edits a list as text, one entry per line; files and the API keep arrays.
+            .buildGson(b -> b.registerTypeAdapter(new TypeToken<List<String>>() {}.getType(), new TextListAdapter()))
+            .buildRouteDelegate(r -> r.configSchema(ChartConfiguration.class)
+                .openApiGroupName("PowerChart Ultra")
+                .openApiTagName("PowerChart Ultra Configurations"))
+            .withStatusDelegate(ConfigurationStatus.DELEGATE)
+            .buildActionSet(a -> a
+                .<ChartConfiguration>withValidatingCreate(c -> ConfigurationRules.check(
+                    c.resources().stream().map(r -> r.resource()).toList(), null))
+                .<ChartConfiguration>withValidatingModfy(c -> ConfigurationRules.check(
+                    c.resources().stream().map(r -> r.resource()).toList(), null))
+                .<ChartConfiguration>withValidatingCopy(c -> ConfigurationRules.check(List.of(c.resource()), c.oldName())))
             .build();
 
     /** Missing values (a hand-edited file) fall back to defaults; lists never null. */

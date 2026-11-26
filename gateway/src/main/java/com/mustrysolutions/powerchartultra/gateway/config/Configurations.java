@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.codahale.metrics.health.HealthCheck;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 import com.inductiveautomation.ignition.gateway.config.NamedResourceHandler;
@@ -20,7 +21,9 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 /**
  * The named configurations and what runs for each: its path rules, permissions and, when
  * it has a database connection, its chart store. A change on the gateway page (or a
- * pushed resource) rebuilds the affected configuration at once; no restart.
+ * pushed resource) rebuilds the affected configuration at once; no restart. It also gives
+ * the platform each configuration's status ({@link ConfigurationStatus}) and the stored
+ * configurations to check a new one against ({@link ConfigurationRules}).
  */
 public final class Configurations {
 
@@ -48,11 +51,61 @@ public final class Configurations {
     public void startup() {
         handler.startup();
         apply(handler.getResources());
+        ConfigurationRules.existing(this::resources);
+        ConfigurationStatus.source(this::status);
+        started = true;
+        executor().execute(this::moveLegacyDescriptions);
+    }
+
+    /** Who rewrote a configuration on upgrade, in its last-modification record. */
+    static final String UPGRADE_ACTOR = "PowerChart Ultra upgrade";
+
+    /**
+     * The description a configuration kept as a "description" attribute (written by the module's
+     * earlier gateway page, or by hand), when the resource has none of its own; else empty. The
+     * platform's resource pages and API read only the resource's own description.
+     */
+    static Optional<String> legacyDescription(com.inductiveautomation.ignition.common.resourcecollection.Resource r) {
+        String own = r.getDocumentation();
+        if (own != null && !own.isBlank()) {
+            return Optional.empty();
+        }
+        return r.getAttribute("description")
+            .filter(e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isString())
+            .map(e -> e.getAsString().strip())
+            .filter(d -> !d.isEmpty());
+    }
+
+    /** Moves descriptions kept as an attribute to the resource's own description (once, on upgrade). */
+    private void moveLegacyDescriptions() {
+        for (DecodedResource<ChartConfiguration> r : resources()) {
+            Optional<String> d = legacyDescription(r.resource());
+            if (d.isEmpty()) {
+                continue;
+            }
+            try {
+                handler.modify(r.name(), r.config(), UPGRADE_ACTOR, b -> {
+                    b.setDocumentation(d.get());
+                    b.removeAttribute("description");
+                }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+                log.infof("Configuration '%s': its description now shows on the gateway page.", r.name());
+            } catch (Exception e) {
+                log.warnf("Configuration '%s': its description could not be moved: %s", r.name(), e.getMessage());
+            }
+        }
     }
 
     public void shutdown() {
+        started = false;
+        ConfigurationStatus.source(null);
+        ConfigurationRules.existing(null);
         handler.shutdown();
         active.clear();
+        probes.clear();
+        java.util.concurrent.ExecutorService p = prober;
+        if (p != null) {
+            p.shutdownNow();
+        }
     }
 
     /** The running configuration with this name, ignoring case. */
@@ -69,8 +122,22 @@ public final class Configurations {
         return out;
     }
 
+    /**
+     * Every configuration resource, enabled or not. (The handler hands over only the enabled
+     * ones, but a disabled configuration still owns its chart table.) One that cannot be read
+     * is left out.
+     */
     public List<DecodedResource<ChartConfiguration>> resources() {
-        return handler.getResources();
+        List<DecodedResource<ChartConfiguration>> out = new ArrayList<>();
+        for (com.inductiveautomation.ignition.common.resourcecollection.Resource r
+                : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
+            try {
+                out.add(ChartConfiguration.META.getCodec().decode(r));
+            } catch (Exception e) {
+                log.debugf("Configuration resource %s could not be read: %s", r.getResourceName(), e.getMessage());
+            }
+        }
+        return out;
     }
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
@@ -79,6 +146,9 @@ public final class Configurations {
         // keeps its chart table; a renamed or deleted one hands it on.
         java.util.Set<String> existing = new java.util.HashSet<>();
         for (DecodedResource<ChartConfiguration> r : resources) {
+            existing.add(r.name().toLowerCase(Locale.ROOT));
+        }
+        for (DecodedResource<ChartConfiguration> r : resources()) {
             existing.add(r.name().toLowerCase(Locale.ROOT));
         }
         this.enabledNames = existing;
@@ -123,7 +193,14 @@ public final class Configurations {
         active.putAll(next);
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
+        // (A resource copied in or restored from an older backup can still carry its description
+        // as an attribute.)
+        if (started && resources().stream().anyMatch(r -> legacyDescription(r.resource()).isPresent())) {
+            executor().execute(this::moveLegacyDescriptions);
+        }
     }
+
+    private volatile boolean started;
 
     /** The chart table a configuration stores in: its database connection and table prefix. */
     public static String storageKey(ChartConfiguration c) {
@@ -157,17 +234,115 @@ public final class Configurations {
             return new Active(name, c, null, e.getMessage());
         } catch (Exception e) {
             // Visible on the gateway page and in the chart; retried on the next use.
-            problem = "Database connection '" + db + "': " + e.getMessage();
+            problem = databaseProblem(db, e);
             log.warnf("Configuration '%s': tables could not be checked or created: %s", name, e.getMessage());
         }
         return new Active(name, c, new ChartService(store, c.permissions()), problem);
     }
 
-    /** Outcome of checking a configuration's database (gateway page "Test"). */
+    /** How long a database check stands before the status asks for a new one. */
+    static final long PROBE_MILLIS = 15_000;
+
+    /** The last database check of a configuration, kept with the configuration it checked. */
+    private record Probe(Active of, long at, TestResult result) {}
+
+    private final Map<String, Probe> probes = new ConcurrentHashMap<>();
+    private final java.util.Set<String> probing = ConcurrentHashMap.newKeySet();
+    private volatile java.util.concurrent.ExecutorService prober;
+
+    /**
+     * A configuration's status for the gateway page. The database is checked in the background
+     * (at most every {@link #PROBE_MILLIS}), so listing never waits for a slow database; until a
+     * check has run the status says what the configuration was built with.
+     */
+    HealthCheck.Result status(String name) {
+        Optional<DecodedResource<ChartConfiguration>> r = handler.findResource(name);
+        if (r.isEmpty()) {
+            return null;
+        }
+        if (!r.get().enabled()) {
+            return ConfigurationStatus.healthy("Disabled: charts that name it show why they cannot load.",
+                Map.of(ConfigurationStatus.SAVES_CHARTS, r.get().config().savesCharts()));
+        }
+        Optional<Active> a = find(name);
+        if (a.isEmpty()) {
+            return ConfigurationStatus.healthy("Starting.", Map.of());
+        }
+        Active act = a.get();
+        if (act.charts() == null) {
+            if (act.problem() != null) {
+                return ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, act.config().savesCharts()));
+            }
+            return ConfigurationStatus.healthy("No database connection: charts can be explored and shared as links, "
+                + "not saved.", Map.of(ConfigurationStatus.SAVES_CHARTS, false));
+        }
+        String key = act.name().toLowerCase(Locale.ROOT);
+        Probe p = probes.get(key);
+        if (p != null && p.of() != act) {
+            p = null;
+        }
+        if (p == null || System.currentTimeMillis() - p.at() > PROBE_MILLIS) {
+            probeLater(key);
+        }
+        if (p == null) {
+            return act.problem() != null
+                ? ConfigurationStatus.faulted(act.problem(), Map.of(ConfigurationStatus.SAVES_CHARTS, true))
+                : ConfigurationStatus.healthy("Running.", Map.of(ConfigurationStatus.SAVES_CHARTS, true));
+        }
+        TestResult t = p.result();
+        return t.ok()
+            ? ConfigurationStatus.healthy(t.message(), Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
+            : ConfigurationStatus.faulted(t.message(), Map.of(ConfigurationStatus.SAVES_CHARTS, true));
+    }
+
+    private void probeLater(String key) {
+        if (!probing.add(key)) {
+            return;
+        }
+        try {
+            executor().execute(() -> {
+                try {
+                    probe(key);
+                } finally {
+                    probing.remove(key);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            probing.remove(key);
+        }
+    }
+
+    private void probe(String key) {
+        Active act = active.get(key);
+        if (act == null) {
+            return;
+        }
+        test(act.name());
+    }
+
+    private synchronized java.util.concurrent.ExecutorService executor() {
+        if (prober == null || prober.isShutdown()) {
+            prober = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "powerchart-ultra-config-status");
+                t.setDaemon(true);
+                return t;
+            });
+        }
+        return prober;
+    }
+
+    /** Outcome of checking a configuration's database (the gateway page's Test Connection). */
     public record TestResult(boolean ok, String message, int charts) {}
 
-    /** Checks the tables of a configuration again and counts its saved charts. */
+    /** Checks the tables of a configuration again and counts its saved charts; the status shows the result. */
     public TestResult test(String name) {
+        TestResult r = check(name);
+        find(name).filter(a -> a.charts() != null).ifPresent(now ->
+            probes.put(now.name().toLowerCase(Locale.ROOT), new Probe(now, System.currentTimeMillis(), r)));
+        return r;
+    }
+
+    private TestResult check(String name) {
         Optional<Active> a = find(name);
         if (a.isEmpty()) {
             return new TestResult(false, "No enabled configuration named '" + name + "'.", 0);
@@ -187,9 +362,14 @@ public final class Configurations {
             }
             return new TestResult(true, "Tables are in place. " + n + (n == 1 ? " saved chart." : " saved charts."), n);
         } catch (Exception e) {
-            return new TestResult(false, "Database connection '" + act.config().databaseConnection() + "': "
-                + e.getMessage(), 0);
+            return new TestResult(false, databaseProblem(act.config().databaseConnection(), e), 0);
         }
+    }
+
+    /** What went wrong with a database connection, naming it once. */
+    static String databaseProblem(String db, Exception e) {
+        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return m.contains("'" + db + "'") ? m : "Database connection '" + db + "': " + m;
     }
 
     /** Clears a stored problem after a successful use of the configuration's database. */
