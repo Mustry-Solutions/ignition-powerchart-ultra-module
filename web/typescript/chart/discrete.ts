@@ -25,7 +25,8 @@ export function segments(d: PenData, start: number, end: number, until: number,
         // states say, shows its later rows.)
         const cut = d.heldUntil !== undefined;
         if (cut && a > until) break;
-        const next = i + 1 < n ? d.t[i + 1] : Math.max(a, until);
+        // (The last state is held to `until`; a planned one starting later, to the end.)
+        const next = i + 1 < n ? d.t[i + 1] : a > until ? Math.max(a, end) : until;
         const b = cut ? Math.min(next, Math.max(a, until)) : next;
         if (b < start || a > end) {
             continue;

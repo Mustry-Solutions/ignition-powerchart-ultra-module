@@ -624,7 +624,15 @@ describe('a comparison line cut where its read ends', () => {
         expect(extent(d, 8 * H, 11 * H)).toEqual([20, 455]);
         // Data not held to a time shows its later states (a bound pen's planned batches).
         const planned = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'] };
-        expect(segments(planned, 0, 24 * H, 10 * H)).toHaveLength(2);
+        const plan = segments(planned, 0, 24 * H, 10 * H);
+        expect(plan).toHaveLength(2);
+        expect(plan[1]).toMatchObject({ start: 15 * H, end: 24 * H });
+        // The read ends at the range end (a fixed range) or past it (live): the line's value
+        // at the right edge sizes the axis; a step line holds its last value.
+        expect(extent({ ...d, heldUntil: 9.5 * H }, 8 * H, 9.5 * H)).toEqual([20, 455]);
+        expect(extent({ ...d, heldUntil: 9.6 * H }, 8 * H, 9.5 * H)).toEqual([20, 455]);
+        expect(extent(d, 8 * H, 11 * H, false)).toEqual([20, 20]);
+        expect(extent({ ...d, q: [0, 2] }, 8 * H, 11 * H)).toEqual([20, 20]);
         const lane = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'], heldUntil: 10 * H };
         const segs = segments(lane, 0, 24 * H, 10 * H);
         expect(segs).toHaveLength(1);

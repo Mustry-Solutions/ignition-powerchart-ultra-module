@@ -104,10 +104,10 @@ export function clipPoints(points: Array<[number, number | null]>, at: number, l
     return out;
 }
 
-function bandPoints(d: PenData, start: number, end: number): { lo: Array<[number, number | null]>; span: Array<[number, number | null]> } {
-    let [a, b] = windowOf(d.t, start, end);
+function bandPoints(d: PenData, start: number, end: number, held = Infinity): { lo: Array<[number, number | null]>; span: Array<[number, number | null]> } {
+    let [a, b] = windowOf(d.t, start, Math.min(end, held));
     if (a > 0) a--;
-    if (b < d.t.length) b++;
+    if (b < d.t.length && d.t[b] <= held) b++;
     const lo: Array<[number, number | null]> = [];
     const span: Array<[number, number | null]> = [];
     for (let i = a; i < b; i++) {
@@ -308,7 +308,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {
-            const { lo, span } = bandPoints(pen.data, start, end);
+            // (Not past where its values are held to, as the line.)
+            const { lo, span } = bandPoints(pen.data, start, end, pen.data.heldUntil ?? Infinity);
             const stack = `band:${pen.id}`;
             series.push({ id: `bandlo:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: lo,
                 stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, silent: true, animation: false,
