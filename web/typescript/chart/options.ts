@@ -194,11 +194,12 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
 
     const series: Record<string, unknown>[] = [];
     for (const pen of input.pens) {
-        if (!pen.visible || !pen.data) continue;
+        // (A pen whose data is not here yet can still have its comparison drawn.)
+        if (!pen.visible || (!pen.data && !pen.compare)) continue;
         if (pen.discrete) {
             const lane = layout.lanes.indexOf(pen.id);
             if (lane < 0) continue;
-            const order = distinctStates(pen.data);
+            const order = distinctStates(pen.data ?? pen.compare!);
             // With a comparison the lane splits: the states now on top, the earlier ones
             // below in a lighter strip, so both read at the same x.
             const split = !!pen.compare;
@@ -244,7 +245,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     }
                 };
             };
-            series.push(laneOf(`lane:${pen.id}`, pen.data, 0, split ? 0.62 : 1, 1, pen.name));
+            if (pen.data) series.push(laneOf(`lane:${pen.id}`, pen.data, 0, split ? 0.62 : 1, 1, pen.name));
             if (pen.compare) {
                 series.push(laneOf(`lanecmp:${pen.id}`, pen.compare, 0.62, 1, 0.45,
                     `${pen.name} (${input.compareLabel ?? 'earlier'})`));
@@ -254,6 +255,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
         if (!axis) continue;
         const yi = axisIndex.get(axis.key)!;
+        if (pen.data) {
         const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
         const points = linePoints(pen.data, start, end, held);
         const bad = badPeriods(pen.data, held).filter(([a, b]) => b >= start && a <= end);
@@ -294,6 +296,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 data: bad.map(([a, b]) => [{ xAxis: Math.max(a, start) }, { xAxis: Math.min(b, end) }])
             } : undefined
         });
+        }
         if (pen.compare) {
             series.push({
                 id: `cmp:${pen.id}`,
@@ -301,7 +304,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 type: 'line',
                 xAxisIndex: axis.plot,
                 yAxisIndex: yi,
-                data: linePoints(pen.compare, start, end, end),
+                // Not held past what its binding covers.
+                data: linePoints(pen.compare, start, end, Math.min(end, pen.compare.heldUntil ?? Infinity)),
                 showSymbol: false,
                 step: pen.line === 'step' ? 'end' : false,
                 connectNulls: false,

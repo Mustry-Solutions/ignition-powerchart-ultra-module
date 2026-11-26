@@ -341,6 +341,30 @@ describe('range-bound pens', () => {
     });
 });
 
+describe('comparison of range-bound pens', () => {
+    const layoutFor = (data: any) => layoutAxes([{ id: 'a', unit: 'pH', side: 'auto', visible: true, discrete: false, data }], 0, 100, false, {});
+    const opt = (pen: any, layout: any) => buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 100,
+        until: 100, tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [], compareLabel: '1 day earlier' }) as any;
+    test('a comparison stops where its binding covers', () => {
+        const data = { mode: 'raw' as const, t: [0, 50], v: [1, 2] };
+        const compare = { mode: 'raw' as const, t: [0, 10], v: [3, 4], heldUntil: 20 };
+        const pen = { id: 'a', name: 'A', unit: 'pH', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
+            line: 'linear' as const, data, compare };
+        const cmp = (opt(pen, layoutFor(data)).series as any[]).find((x) => x.id === 'cmp:a').data as Array<[number, number]>;
+        expect(Math.max(...cmp.map((p) => p[0]))).toBeLessThanOrEqual(20);
+    });
+
+    test('a comparison is drawn while the pen has no current data yet', () => {
+        const compare = { mode: 'raw' as const, t: [0, 10], v: [3, 4] };
+        const pen = { id: 'a', name: 'A', unit: 'pH', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
+            line: 'linear' as const, data: undefined, compare };
+        const ids = (opt(pen, layoutAxes([{ id: 'a', unit: 'pH', side: 'auto', visible: true, discrete: false, data: undefined, extra: [compare] }],
+            0, 100, false, {})).series as any[]).map((x) => x.id);
+        expect(ids).toContain('cmp:a');
+        expect(ids).not.toContain('pen:a');
+    });
+});
+
 describe('comparison in step lanes', () => {
     test('a discrete pen with a comparison draws both strips', () => {
         const data = { mode: 'raw' as const, t: [0, 50], v: [0, 1] };

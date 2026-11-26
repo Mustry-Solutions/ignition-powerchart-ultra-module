@@ -1150,7 +1150,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.isDesigner()) return;
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
-        const url = path + window.location.search;
+        // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
+        const url = path + window.location.search + withStateInHash(window.location.hash, null, this.props.props.urlKey);
         if (push) window.history.pushState(window.history.state, '', url);
         else window.history.replaceState(window.history.state, '', url);
     }
@@ -1887,7 +1888,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states)
                 + (q === UNCERTAIN ? ' (uncertain)' : '');
         const { start, end } = this.state.chart;
-        const t = this.state.hoverT ?? this.state.chart.traces.find((x) => x >= start && x <= end) ?? null;
+        const inView = (x: number | null) => x !== null && x >= start && x <= end;
+        const hover = inView(this.state.hoverT) ? this.state.hoverT : null;
+        const t = hover ?? this.state.chart.traces.find((x) => x >= start && x <= end) ?? null;
         if (t !== null) {
             const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
             return s ? show(s.v, s.q) : '';
