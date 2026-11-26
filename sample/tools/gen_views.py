@@ -57,6 +57,7 @@ def header(title):
                 link("restricted", "Restricted", "/restricted"),
                 link("timescale", "Timescale", "/timescale"),
                 link("dashboard", "Dashboard", "/dashboard"),
+                link("batches", "Batches", "/batches"),
                 {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
                  "props": {}},
                 label("user", binding={"type": "expr", "config": {"expression": user_expr}},
@@ -117,6 +118,25 @@ def dashboard():
                      "children": [header("PowerChart Ultra: clean charts on a dashboard"), grid]}}
 
 
+def batches_chart():
+    # The last 6 hours compared with the three batches before: compareTo is bound to their
+    # starts, each at the same point in its batch as the chart's start (pcudemo.earlierBatches).
+    c = chart({
+        "configuration": "default",
+        "chartUrl": "",
+        "newChartUrl": "",
+        "urlKey": "batch",
+        "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
+                             {"path": "[default]PowerChartDemo/Line1/Mode"}],
+                    "span": "6h", "live": False, "stacked": False},
+        "compareTo": [],
+    }, chart_id=False)
+    c["propConfig"]["props.compareTo"] = {"binding": {
+        "type": "property", "config": {"path": "this.props.output"},
+        "transforms": [{"type": "script", "code": "\treturn pcudemo.earlierBatches(value)"}]}}
+    return c
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -146,6 +166,7 @@ views = {
                     "span": "1d", "live": True, "stacked": False},
     }), {"chartId": ""}),
     "Dashboard": dashboard(),
+    "Batches": view("PowerChart Ultra: compared with earlier batches", batches_chart()),
     "Restricted": view("PowerChart Ultra: restricted configuration", chart({
         "configuration": "restricted",
         "chartUrl": "",
@@ -181,6 +202,7 @@ pages = {"pages": {
     "/timescale/:chartId": {"title": "Timescale trend", "viewPath": "Timescale"},
     "/dashboard": {"title": "Dashboard", "viewPath": "Dashboard"},
     "/overview": {"title": "Overview", "viewPath": "Overview"},
+    "/batches": {"title": "Batches", "viewPath": "Batches"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),

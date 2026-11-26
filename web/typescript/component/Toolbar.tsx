@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Actions } from '../chart/actions';
 import { COMPARE_LABEL } from '../chart/compare';
-import { CompareOffset, MarkerMode, PlotMode } from '../chart/state';
+import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
 import { RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
@@ -30,6 +30,11 @@ export interface ToolbarProps {
     /** Plots on screen now. */
     plotCount: number;
     compare: CompareOffset | null;
+    /** What the chip on View says after "vs" (the one comparison, or how many); none: no chip. */
+    compareChip: string | null;
+    /** Comparisons in all, and those from other times (typed or from the view). */
+    compareCount: number;
+    otherCount: number;
     markers: MarkerMode;
     band: boolean;
     alarms: boolean;
@@ -56,6 +61,10 @@ export interface ToolbarProps {
     onPanMode(on: boolean): void;
     onPlots(layout: PlotLayout): void;
     onCompare(c: CompareOffset | null): void;
+    /** Opens the dialog of comparisons from other times. */
+    onOtherTimes(): void;
+    /** Takes every comparison off (the preset and the times typed). */
+    onNoCompare(): void;
     onMarkers(m: MarkerMode): void;
     onBand(on: boolean): void;
     onAlarms(on: boolean): void;
@@ -81,8 +90,6 @@ export interface ToolbarProps {
 interface State {
     menu: 'export' | 'view' | 'plots' | 'chart' | null;
 }
-
-const COMPARE_SHORT: Record<CompareOffset, string> = { day: '1 day', week: '1 week', year: '1 year' };
 
 const VIS_LABEL: Record<string, string> = { private: 'Private', everyone: 'Shared with everyone', roles: 'Shared with roles' };
 
@@ -288,14 +295,23 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const p = this.props;
         return (
             <div className="pcu-menu">
-                {this.button(p.narrow ? ICON.view : <>View{p.compare && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {COMPARE_SHORT[p.compare]}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                {this.button(p.narrow ? ICON.view : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', icon: p.narrow, ariaLabel: 'View', title: 'Comparison, data points, band, notes, alarms' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
                         <div className="pcu-menu__head">Compare with</div>
-                        {([null, 'day', 'week', 'year'] as Array<CompareOffset | null>).map((c) => this.item(
-                            c ? COMPARE_LABEL[c] : 'No comparison', () => p.onCompare(c), { checked: p.compare === c, testId: `pcu-compare-${c ?? 'none'}` }))}
+                        {this.item('No comparison', p.onNoCompare, { checked: p.compareCount === 0, testId: 'pcu-compare-none',
+                            title: p.otherCount && p.compareCount > 0 ? 'Takes off the presets and the times typed' : undefined })}
+                        {(['day', 'week', 'year'] as CompareOffset[]).map((c) => {
+                            // (A fifth comparison does not fit: the preset takes the place of one only if there is one.)
+                            const full = !p.compare && p.compareCount >= MAX_COMPARISONS;
+                            return this.item(COMPARE_LABEL[c], () => p.onCompare(c), { checked: p.compare === c, testId: `pcu-compare-${c}`,
+                                disabled: full, title: full ? `At most ${MAX_COMPARISONS} comparisons: remove one under Other times first` : undefined });
+                        })}
+                        {this.item(<>Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</>, p.onOtherTimes,
+                            { testId: 'pcu-compare-other',
+                                title: 'Compare with periods from earlier starts you give, such as the start of a batch' })}
                         <div className="pcu-menu__head">Data points</div>
                         {(['auto', 'on', 'off'] as MarkerMode[]).map((m) => this.item(
                             m === 'auto' ? 'Markers when sparse' : m === 'on' ? 'Always markers' : 'No markers', () => p.onMarkers(m),

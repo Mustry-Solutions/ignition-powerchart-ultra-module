@@ -374,3 +374,21 @@ def batchNotes(output):
 	return [{"time": system.date.toMillis(r["started_at"]),
 		"endTime": system.date.toMillis(r["ended_at"]) if r["ended_at"] else None,
 		"text": "Batch " + r["batch_id"], "color": "#1baf7a"} for r in rows]
+
+
+def earlierBatches(output, count=3):
+	"""
+	For compareTo: the starts of the batches before the one running at the chart's start,
+	each moved by how far into that batch the chart starts, so every comparison begins at
+	the same point in its batch as the chart does in the current one.
+	"""
+	start = output.get("start") if output else None
+	if not start:
+		return []
+	rows = system.db.runPrepQuery(
+		"SELECT started_at FROM batches WHERE started_at <= ? ORDER BY started_at DESC LIMIT ?",
+		[system.date.fromMillis(long(start)), count + 1], "powerchart")
+	if len(rows) < 2:
+		return []
+	into = long(start) - system.date.toMillis(rows[0]["started_at"])
+	return [system.date.toMillis(r["started_at"]) + into for r in rows[1:]]

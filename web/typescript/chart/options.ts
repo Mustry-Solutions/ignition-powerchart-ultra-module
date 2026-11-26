@@ -4,6 +4,7 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
+import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
 import { badPeriods, PenData, windowOf } from './series';
@@ -23,7 +24,8 @@ export interface RenderPen {
     /** How a numeric pen is drawn. Unset: a line. */
     style?: 'line' | 'area' | 'bar' | 'points';
     data?: PenData;
-    compare?: PenData;
+    /** Its comparison curves, one per comparison that has data for it. */
+    compare?: CompareCurve[];
     states?: Record<string, string>;
     /** Colours set for its states (the binding, the chart and the configuration, merged). */
     stateColors?: Record<string, string>;
@@ -53,7 +55,6 @@ export interface RenderInput {
     band: boolean;
     notes: Note[];
     alarms: AlarmEvent[];
-    compareLabel?: string;
 }
 
 export const INK = { primary: '#0b0b0b', secondary: '#52514e', muted: '#8a8984', grid: '#e6e5e0', surface: '#fcfcfb' };
@@ -261,13 +262,16 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const series: Record<string, unknown>[] = [];
     for (const pen of input.pens) {
         // (A pen whose data is not here yet can still have its comparison drawn.)
-        if (!pen.visible || (!pen.data && !pen.compare)) continue;
+        const curves = pen.compare ?? [];
+        if (!pen.visible || (!pen.data && !curves.length)) continue;
         if (pen.discrete) {
             const lane = layout.lanes.indexOf(pen.id);
             if (lane < 0) continue;
-            // With a comparison the lane splits: the states now on top, the earlier ones
-            // below in a lighter strip, so both read at the same x.
-            const split = !!pen.compare;
+            // With comparisons the lane splits: the states now on top, each earlier period
+            // below in a lighter strip of its own, so all read at the same x. When the strips
+            // would be too thin to see, the lane shows now only and the x-trace the rest.
+            const strips = laneStrips(g.lanes[lane]?.height ?? 0, curves.length);
+            const split = curves.length > 0 && strips !== null;
             const laneOf = (id: string, d: PenData, top: number, bottom: number, opacity: number,
                 name: string) => {
                 const segs = segments(d, start, end, Math.min(input.until, d.heldUntil ?? Infinity), pen.states, pen.format);
@@ -314,10 +318,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     }
                 };
             };
-            if (pen.data) series.push(laneOf(`lane:${pen.id}`, pen.data, 0, split ? 0.62 : 1, 1, pen.name));
-            if (pen.compare) {
-                series.push(laneOf(`lanecmp:${pen.id}`, pen.compare, 0.62, 1, 0.45,
-                    `${pen.name} (${input.compareLabel ?? 'earlier'})`));
+            if (pen.data) series.push(laneOf(`lane:${pen.id}`, pen.data, 0, split ? strips![0][1] : 1, 1, pen.name));
+            if (split) {
+                curves.forEach((c, k) => {
+                    // (The first keeps the id it always had; each one lighter than the one before.)
+                    series.push(laneOf(c.index === 0 ? `lanecmp:${pen.id}` : `lanecmp${c.index}:${pen.id}`, c.data, strips![k + 1][0],
+                        strips![k + 1][1], 0.45 - 0.07 * k, `${pen.name} (${c.label})`));
+                });
             }
             continue;
         }
@@ -381,22 +388,25 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             } : undefined
         });
         }
-        if (pen.compare) {
+        for (const c of curves) {
             series.push({
-                id: `cmp:${pen.id}`,
-                name: `${pen.name} (${input.compareLabel ?? 'earlier'})`,
+                // (The first keeps the id it always had.)
+                id: c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,
+                name: `${pen.name} (${c.label})`,
                 type: 'line',
                 xAxisIndex: axis.plot,
                 yAxisIndex: yi,
                 // Not drawn past what was read (or what its binding covers).
-                data: clipPoints(linePoints(pen.compare, start, end, Math.min(end, pen.compare.heldUntil ?? Infinity)),
-                    pen.compare.heldUntil ?? Infinity, pen.line !== 'step'),
+                data: clipPoints(linePoints(c.data, start, end, Math.min(end, c.data.heldUntil ?? Infinity)),
+                    c.data.heldUntil ?? Infinity, pen.line !== 'step'),
                 showSymbol: false,
                 step: pen.line === 'step' ? 'end' : false,
                 connectNulls: false,
                 animation: false,
                 silent: true,
-                lineStyle: { color: pen.color, width: 1.5, type: [6, 4], opacity: 0.6 },
+                // Each comparison its own dash and a lighter shade of the pen's colour.
+                lineStyle: { color: compareColor(pen.color, c.index), width: 1.5,
+                    type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
                 z: 2
             });
         }

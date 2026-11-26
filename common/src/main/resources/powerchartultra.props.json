@@ -108,6 +108,12 @@
             },
             "default": []
         },
+        "compareTo": {
+            "type": "array",
+            "description": "Earlier starts to compare the chart with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is the chart's span from that time, lined up with the chart's start. At most 4 comparisons in all.",
+            "items": { "description": "Epoch milliseconds or ISO text." },
+            "default": []
+        },
         "panel": {
             "type": "object",
             "description": "The side panel with the tag browser and pen list.",
