@@ -137,6 +137,25 @@ test.describe('trend basics', () => {
     });
 });
 
+test('x-trace values stay on screen on a phone, also near the left edge', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const root = '[default]PowerChartDemo/';
+    await openChart(page, `/trends#pcu=${encodeStateForTest([root + 'Line1/Flow', root + 'Line1/Pressure'])}`);
+    if (await page.getByLabel('Close the side panel').isVisible()) await page.getByLabel('Close the side panel').click();
+    const plot = page.getByTestId('pcu-plot');
+    const width = (await plot.boundingBox())!.width;
+    for (const dx of [0.25, 0.5, 0.92]) {
+        await plot.click({ position: { x: width * dx, y: 120 } });
+        const boxes = page.getByTestId('pcu-trace-box');
+        await expect(boxes.first()).toBeVisible();
+        const rects = await boxes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.right]));
+        for (const [left, right] of rects) {
+            expect(left).toBeGreaterThanOrEqual(0);
+            expect(right).toBeLessThanOrEqual(360);
+        }
+    }
+});
+
 test('a live chart appends values without querying history again', async ({ page }) => {
     const history: number[] = [];
     page.on('websocket', (ws) => ws.on('framesent', (f) => {

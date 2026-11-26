@@ -135,7 +135,14 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const step = chooseStep(end - start, g.plotWidth);
     const tickTimes = ticks(start, end, step, tz);
     const tickLabels = labels(tickTimes, step, tz);
-    const labelOf = new Map(tickTimes.map((t, i) => [t, tickLabels[i]]));
+    // A label is centred on its tick; one that would run off the canvas is left out (its
+    // tick and grid line stay) rather than cut off.
+    const fits = (t: number, text: string) => {
+        const x = g.plotLeft + ((t - start) / (end - start)) * g.plotWidth;
+        const half = (Math.max(...text.split('\n').map((l) => l.length)) * 6.2) / 2 + 2;
+        return x - half >= 0 && x + half <= g.width;
+    };
+    const labelOf = new Map(tickTimes.map((t, i) => [t, fits(t, tickLabels[i]) ? tickLabels[i] : '']));
 
     const rects = [...g.plots, ...g.lanes];
     // Exactly these rectangles: ECharts 6 would otherwise shrink a grid to fit its axis
