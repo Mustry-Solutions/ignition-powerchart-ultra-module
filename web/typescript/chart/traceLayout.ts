@@ -186,15 +186,42 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             }
         }
         if (!pick && isPinned(tr)) {
+            // Still in the chart if there is room anywhere beside the line, higher or lower: with
+            // the pen names, so each value still says whose it is. (Below the chart it was out of view.)
+            const minTop = Math.min(...tops);
+            const maxTop = Math.max(...tops);
+            const shifts: number[] = [];
+            for (let d = lo - minTop; d <= hi - TRACE_BOX_H - maxTop; d += 8) shifts.push(d);
+            shifts.sort((a, b) => Math.abs(a) - Math.abs(b));
+            for (const dy of shifts) {
+                for (const left of sides) {
+                    if (pick) break;
+                    const rs = rects(left, false, dy, room(left));
+                    if (rs && inside(rs) && free(rs)) pick = { left, compact: false, dy, rs, maxWidth: room(left) };
+                }
+                if (pick) break;
+            }
+        }
+        if (!pick && isPinned(tr)) {
             // A readout below the chart and the others: the time, then the values.
             const rows = tr.boxes.length + 1;
             const w = Math.min(width - 16, 300);
             const block = (y: number): R => ({ x0: 8, x1: 8 + w, y0: y, y1: y + rows * READOUT_ROW });
-            let y = hi + 4;
+            // A readout headed by its time, so it may stand apart from its line: in the chart's
+            // top-left corner if it fits there clear of other values, else below the chart.
+            let y = lo + 4;
             for (let k = 0; k < 200; k++) {
                 const blocking = hits(block(y));
                 if (!blocking.length) break;
                 y = Math.max(...blocking.map((p) => p.y1)) + 4;
+            }
+            if (y + rows * READOUT_ROW > hi) {
+                y = hi + 4;
+                for (let k = 0; k < 200; k++) {
+                    const blocking = hits(block(y));
+                    if (!blocking.length) break;
+                    y = Math.max(...blocking.map((p) => p.y1)) + 4;
+                }
             }
             const b = block(y);
             placed.push(b);
