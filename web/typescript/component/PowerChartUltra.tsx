@@ -1707,6 +1707,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return `holds ${val(i - 1)} from ${at(i - 1)}`;
     }
 
+    /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
+    private sampleWhen(sample: number, at: number): string {
+        const day = (x: number) => formatShort(x, this.tz, 'date').slice(0, -9);
+        return day(sample) === day(at) ? formatShort(sample, this.tz, 'none') : formatShort(sample, this.tz, 'date');
+    }
+
     /** The ids of the pens a calculated pen reads. */
     private calcInputs(pen: PenState): string[] {
         if (!pen.expr) return [];
@@ -2413,10 +2419,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A sparse pen read from a stored point near the trace: that point's own time.)
-            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated',
+            const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
                 average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
                 stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
-                heldSince !== undefined && !pending && `held from ${formatShort(heldSince, this.tz, 'none')}`]);
+                heldSince !== undefined && !pending && `held from ${this.sampleWhen(heldSince, t)}`]);
             if (p.discrete) {
                 // (On a phone a lane's box would cover the lane it reads: its state is in the legend.)
                 if (this.state.size.w < 600) continue;
@@ -2451,7 +2457,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
                     add(axis.plot, { id: `${p.id}:cmp`, y: Math.max(r.top, Math.min(r.top + r.height, cy)), height: 20,
                         name: `${tag} · ${p.name}`,
-                        value: typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + (c.q === 1 ? ' (uncertain)' : '')
+                        // (An average says so here too, as the current value does.)
+                        value: typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
+                            p.compare.mode === 'agg' && !c.interpolated && `avg of ${spanWords(Math.round(typicalStep(p.compare) / 1000) * 1000)}`])
                             : 'bad quality', color: p.color, muted: true, tag });
                 }
             }
@@ -2541,12 +2549,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const inView = (x: number | null) => x !== null && x >= start && x <= end;
         // While the pointer is over the chart, the values there (the legend says when); else
         // the latest ones. A pinned trace shows its own values in its boxes.
-        const t = inView(this.state.hoverT) ? this.state.hoverT : null;
+        const t = inView(this.state.hoverT) ? this.state.hoverT : this.pinnedReadAt();
         const read = (at: number, snap = true) => {
             const r = this.readAt(p, at, snap);
             if (r.future) return 'no reading yet';
             if (!r.s) return '';
-            return show(r.s.v, r.s.q, [r.held && 'held', r.estimated && 'interpolated', r.heldSince !== undefined && `held from ${formatShort(r.heldSince, this.tz, 'none')}`]);
+            return show(r.s.v, r.s.q, [r.held && `held from ${this.sampleWhen(r.s.t, at)}`, r.estimated && 'interpolated',
+                r.heldSince !== undefined && `held from ${this.sampleWhen(r.heldSince, at)}`]);
         };
         // (Data from the last query that does not cover this range yet is not a reading for it.)
         if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
@@ -2691,7 +2700,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!p.data) return '';
         // The same read as the value shown: where the pointer is, else the range's end.
         const hovering = h !== null && h >= start && h <= end;
-        const r = this.readAt(p, hovering ? h! : this.restingAt(p), hovering);
+        const pin = this.pinnedReadAt();
+        const r = this.readAt(p, hovering ? h! : pin ?? this.restingAt(p), hovering || pin !== null);
         if (r.future) return '\nNo reading yet at this time';
         if (!r.s) return '';
         // What a point on the line is, point by point: a live value (after the last history read,
@@ -2729,11 +2739,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return loading > 0 && loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
     }
 
-    /** What time the legend's values are from: the pointer's, or the latest. */
+    /**
+     * On a phone, where the trace boxes leave the step lanes to the legend: with a trace pinned
+     * and no pointer, the legend reads the newest pinned trace's time, step states included.
+     */
+    private pinnedReadAt(): number | null {
+        const c = this.state.chart;
+        if (this.state.size.w >= 600 || !c.traces.length) return null;
+        const t = c.traces[c.traces.length - 1];
+        return t >= c.start && t <= c.end ? t : null;
+    }
+
+    /** What time the legend's values are from: the pointer's, a pinned trace's on a phone, or the latest. */
     private legendWhen(): string {
         const { start, end, live } = this.state.chart;
         const h = this.state.hoverT;
         if (h !== null && h >= start && h <= end) return `At ${formatShort(h, this.tz, shortDateParts(start, end, this.tz))}`;
+        const pin = this.pinnedReadAt();
+        if (pin !== null) return `Pinned, at ${formatShort(pin, this.tz, shortDateParts(start, end, this.tz))}`;
         // A dashboard tile names its range instead (it has no time picker to show it).
         if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
         // (A range that ends later than now: the latest values there are, said as such.)

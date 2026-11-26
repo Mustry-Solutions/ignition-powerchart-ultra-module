@@ -582,7 +582,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                         <button type="button" className="pcu-canvas__more" data-testid="pcu-trace-more"
                             style={{ marginTop: (g.plots[0]?.top ?? 0) + 4, marginRight: g.width - g.plotLeft - g.plotWidth + 6 }}
                             onPointerDown={(e) => e.stopPropagation()}
-                            onClick={() => this.viewport?.scrollTo({ top: this.viewport.scrollHeight, behavior: 'smooth' })}>
+                            // (To the first readout below the chart, not past it to the end.)
+                            onClick={() => this.viewport?.scrollTo({ top: Math.max(0, g.timeAxis.top + g.timeAxis.height - 40), behavior: 'smooth' })}>
                             Trace values below ↓</button>
                     </div>
                 )}

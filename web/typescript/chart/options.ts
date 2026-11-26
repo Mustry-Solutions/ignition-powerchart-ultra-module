@@ -424,8 +424,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha('#5b7fa6', 0.11) },
                 label: { show: top && (end - input.until) * pxPerMs > 70, formatter: () => 'not yet read', position: 'insideTop',
                     color: INK.secondary, fontSize: 10, distance: 18 } }, { xAxis: end }]);
+            // ("last read", not "now": the line stays where the data was read until the next read.)
             markLines.push({ xAxis: input.until, lineStyle: { color: INK.secondary, type: 'dashed', width: 1 },
-                label: { show: top, formatter: () => 'now', position: 'end', color: INK.secondary, fontSize: 10 } });
+                label: { show: top && roomFor(input.until, 'last read', 160, true), formatter: () => 'last read', position: 'end',
+                    color: INK.secondary, fontSize: 10 } });
         }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
         const dense = periods > g.plotWidth / 30;

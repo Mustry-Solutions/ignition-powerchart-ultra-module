@@ -167,7 +167,15 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         };
         const sel = (text: string) => {
             const day = (v: string) => v.trim().slice(0, 10);
-            return day(s.from) === text || day(s.to) === text || s.pending === text;
+            // A To at midnight ends the day before: that day was picked, not the next.
+            const toDay = (() => {
+                const v = s.to.trim();
+                if (!/^\d{4}-\d{2}-\d{2} 00:00(:00)?$/.test(v) || day(v) <= day(s.from)) return day(v);
+                const [y, m, d] = day(v).split('-').map(Number);
+                const prev = new Date(Date.UTC(y, m - 1, d - 1));
+                return `${prev.getUTCFullYear()}-${String(prev.getUTCMonth() + 1).padStart(2, '0')}-${String(prev.getUTCDate()).padStart(2, '0')}`;
+            })();
+            return day(s.from) === text || toDay === text || s.pending === text;
         };
         return (
             <div className="pcu-cal" data-testid="pcu-calendar">
