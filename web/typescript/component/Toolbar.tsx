@@ -148,9 +148,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     };
 
     /** On a phone a menu is a sheet: a close button at its top (hidden on wider screens). */
-    private sheetHead() {
+    private sheetHead(title?: string) {
         return (
             <div className="pcu-menu__sheethead">
+                {title && <span className="pcu-menu__sheettitle">{title}</span>}
                 <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-menu-close"
                     onClick={() => this.setState({ menu: null })}>×</button>
             </div>
@@ -205,7 +206,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
-                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead()}{phoneItems}{zoomItems}{copy}</div>}
+                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead('Chart')}{phoneItems}{zoomItems}{copy}</div>}
                 </div>
             );
         }
@@ -230,7 +231,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
-                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead()}{more}</div>}
+                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead('Chart')}{more}</div>}
                 </div>
             </div>
         );

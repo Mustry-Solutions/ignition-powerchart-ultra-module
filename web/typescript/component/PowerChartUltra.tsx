@@ -1668,6 +1668,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
+    /** The ids of the pens a calculated pen reads. */
+    private calcInputs(pen: PenState): string[] {
+        if (!pen.expr) return [];
+        try {
+            return references(parse(pen.expr)).map((ref) => this.resolvePen(this.state.chart.pens, ref)?.id).filter((x): x is string => !!x);
+        } catch {
+            return [];
+        }
+    }
+
+    /** A list that opens takes the focus once, so Escape and Tab work from there (a stable ref: not on every render). */
+    private focusOnOpen = (el: HTMLElement | null) => { el?.focus(); };
+
     /** Points out a pen already on the chart: its legend entry flashes. */
     private revealPen(pen: PenState | undefined) {
         if (!pen) return;
@@ -2328,7 +2341,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const s = p.data ? sampleAt(p.data, t, linear) : null;
             const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-            const quality = s && s.q === 1 ? ' (uncertain)' : '';
+            // (A pen with no sample in the whole range shows the earlier value it holds, and says so.)
+            const held = s !== null && s.v !== null && s.t < chart.start && !!p.data
+                && (() => { const w = windowOf(p.data!.t, chart.start, chart.end); return w[0] === w[1]; })();
+            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '');
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
@@ -2351,7 +2367,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             if (p.data) {
                 add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                    name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null });
+                    name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null || held });
             }
             if (p.compare) {
                 const c = sampleAt(p.compare, t, linear);
@@ -2441,7 +2457,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const c = this.state.chart;
         const items = this.state.alarms.slice().sort((a, b) => b.active - a.active);
         return (
-            <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list">
+            <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list" tabIndex={-1}
+                ref={this.focusOnOpen}>
                 <div className="pcu-alarmlist__head">
                     <span>{plural(items.length, 'alarm period')} in this range</span>
                     <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-alarm-list-close"
@@ -2581,9 +2598,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const d = r?.data;
             const info = pen.kind === 'tag' && pen.path ? s.tagInfo[pen.path.toLowerCase()] : undefined;
             const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
+            // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
+            // holds its last earlier value, and says from when.
+            const fromAgg = pen.kind === 'calc' && this.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
+            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? formatShort(d.t[w[0] - 1], this.tz, 'date').slice(0, -3) : undefined;
             return {
                 pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
-                discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg', reduced: !!d?.reduced, overrun: !!d?.overrun,
+                discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
                 plot: pen.visible && !this.penDiscrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
                 plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ')

@@ -218,6 +218,61 @@ export function references(node: Node): string[] {
     }
 }
 
+/**
+ * The unit of an expression's result, from its pens' units: kept through offsets, scales, sums
+ * and averages of one unit, "/s" or "/h" for a derivative, "Δ" for a delta. Pens in different
+ * units, or pens multiplied together, give no unit (an empty string). Pure.
+ */
+export function unitOf(src: string | Node, unitOfRef: (name: string) => string | undefined): string {
+    const CONST = '\u0000';
+    const walk = (n: Node): string | null => {
+        switch (n.type) {
+            case 'num':
+                return CONST;
+            case 'ref':
+                return unitOfRef(n.name) ?? '';
+            case 'neg':
+                return walk(n.arg);
+            case 'bin': {
+                const a = walk(n.left);
+                const b = walk(n.right);
+                if (a === null || b === null) return null;
+                if (n.op === '+' || n.op === '-') return a === CONST ? b : b === CONST || a === b ? a : null;
+                if (n.op === '^') return a === CONST && b === CONST ? CONST : null;
+                // (A scale by a constant keeps the unit; two pens multiplied or divided have no known unit.)
+                if (n.op === '*') return a === CONST ? b : b === CONST ? a : null;
+                return b === CONST ? a : null;
+            }
+            case 'call': {
+                const args = n.args.map(walk);
+                if (args.some((x) => x === null)) return null;
+                const u = args[0] ?? CONST;
+                switch (n.fn) {
+                    case 'derivative': {
+                        const per = n.args[1]?.type === 'num' ? n.args[1].value : 1;
+                        if (u === CONST || u === '') return '';
+                        return per === 1 ? `${u}/s` : per === 60 ? `${u}/min` : per === 3600 ? `${u}/h` : null;
+                    }
+                    case 'delta':
+                        return u === CONST || u === '' ? '' : `Δ ${u}`;
+                    case 'offset': case 'scale': case 'abs':
+                        return u;
+                    default: {
+                        const units = [...new Set(args.filter((x) => x !== CONST))];
+                        return units.length === 0 ? CONST : units.length === 1 ? units[0] : null;
+                    }
+                }
+            }
+        }
+    };
+    try {
+        const u = walk(typeof src === 'string' ? parse(src) : src);
+        return u === null || u === CONST ? '' : u;
+    } catch {
+        return '';
+    }
+}
+
 /** A numeric series (with the worst quality behind each value), or a constant. */
 type Val = { kind: 'const'; v: number } | { kind: 'series'; t: number[]; v: Array<number | null>; q?: number[] };
 

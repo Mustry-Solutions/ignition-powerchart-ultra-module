@@ -733,3 +733,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-trace__close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
     .pcu-tree__row { min-height: 40px; } }
 @media (max-width: 640px) { .pcu-alarmlist { max-width: none; } }
+@media (max-width: 640px), (pointer: coarse) {
+    // The close buttons of sheets and panels: a 40 px place to tap around a small ×.
+    .pcu-tp__title .pcu-icon, .pcu-menu__sheethead .pcu-icon, .pcu-alarmlist__head .pcu-icon, .pcu-flaglist__head .pcu-icon,
+    .pcu-panel__close, .pcu-panel .pcu-tabs .pcu-icon { position: relative; }
+    .pcu-tp__title .pcu-icon::after, .pcu-menu__sheethead .pcu-icon::after, .pcu-alarmlist__head .pcu-icon::after, .pcu-flaglist__head .pcu-icon::after,
+    .pcu-panel__close::after, .pcu-panel .pcu-tabs .pcu-icon::after {
+        content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
+}
+.pcu-menu__sheettitle { flex: 1 1 auto; align-self: center; padding-left: 10px; font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
+.pcu-alarmlist:focus { outline: none; }

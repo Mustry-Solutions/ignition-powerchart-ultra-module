@@ -422,14 +422,43 @@ System.register(
           var t = React.useState({}); var touched = t[0], setTouched = t[1];
           var sa = React.useState(false); var attempted = sa[0], setAttempted = sa[1];
           var mv = React.useState(null); var move = mv[0], setMove = mv[1];
-          var lv = React.useState(false); var leaving = lv[0], setLeaving = lv[1];
-          // Unsaved changes are guarded however the page is left: Cancel, the breadcrumb, or the browser.
+          // Where the user was going when asked about unsaved changes: a route, or "back" (the browser's Back).
+          var lv = React.useState(null); var leaving = lv[0], setLeaving = lv[1];
+          // Unsaved changes are guarded however the page is left: Cancel, the breadcrumb, a link in the
+          // gateway's menu, the browser's Back, a reload or closing the tab.
           var dirtyRef = React.useRef(false);
+          var guardRef = React.useRef(false);
           React.useEffect(function () {
             var warn = function (e) { if (dirtyRef.current) { e.preventDefault(); e.returnValue = ""; } };
+            // A link anywhere on the page (the gateway's menu too): asked first while there are changes.
+            var click = function (e) {
+              if (!dirtyRef.current || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+              var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+              if (!a || a.target === "_blank" || a.origin !== window.location.origin) { return; }
+              e.preventDefault(); e.stopPropagation();
+              setLeaving(a.pathname.indexOf("/app/") === 0 ? a.pathname.slice(4) + a.search : ROUTE);
+            };
+            // Back: an extra history entry for this page catches it; the dialog then asks.
+            var pop = function () {
+              if (!dirtyRef.current) { return; }
+              window.history.pushState(window.history.state, "", window.location.href);
+              setLeaving("back");
+            };
             window.addEventListener("beforeunload", warn);
-            return function () { window.removeEventListener("beforeunload", warn); };
+            document.addEventListener("click", click, true);
+            window.addEventListener("popstate", pop);
+            return function () {
+              window.removeEventListener("beforeunload", warn);
+              document.removeEventListener("click", click, true);
+              window.removeEventListener("popstate", pop);
+            };
           }, []);
+          React.useEffect(function () {
+            if (dirtyRef.current && !guardRef.current) {
+              guardRef.current = true;
+              window.history.pushState(window.history.state, "", window.location.href);
+            }
+          });
 
           React.useEffect(function () {
             if (!res.data || form) { return; }
@@ -454,7 +483,7 @@ System.register(
           var title = name ? "Edit Configuration" : "Create Configuration";
           var crumbs = h("div", { style: { fontSize: 14, margin: "0 0 16px" } },
             h(Router.Link, { to: ROUTE, style: { color: BLUE, textDecoration: "none" }, "data-testid": "pcu-back-to-list",
-                onClick: function (e) { if (dirtyRef.current) { e.preventDefault(); setLeaving(true); } } },
+                onClick: function (e) { if (dirtyRef.current) { e.preventDefault(); setLeaving(ROUTE); } } },
               "PowerChart Ultra Configurations"),
             h("span", { style: { color: MUTED, margin: "0 8px" } }, "/"),
             h("span", null, name || "New configuration"));
@@ -480,7 +509,7 @@ System.register(
           // (A prefix clash is shown at once, also on a fresh form: it is never the user's typing in progress.)
           var shown = function (key, err) { return err && (touched[key] || attempted || serverField === key || (key === "tablePrefix" && clash)) ? err : null; };
           var leave = function () {
-            if (dirty) { setLeaving(true); return; }
+            if (dirty) { setLeaving(ROUTE); return; }
             navigate(ROUTE);
           };
           var save = function (confirmed) {
@@ -686,9 +715,13 @@ System.register(
                   h(Btn, { key: "s", primary: true, testId: "pcu-confirm-move", onClick: function () { save(true); } }, "Save Changes")] },
               "The charts saved so far are in " + move.from + ". With this change the configuration uses " + move.to
               + ", so those charts no longer show to its users. They stay in the database, and changing it back shows them again.") : null,
-            leaving ? h(Modal, { title: "Leave without saving?", onClose: function () { setLeaving(false); },
-                footer: [h(Btn, { key: "s", onClick: function () { setLeaving(false); }, testId: "pcu-keep-editing" }, "Keep Editing"),
-                  h(Btn, { key: "l", primary: true, testId: "pcu-confirm-leave", onClick: function () { dirtyRef.current = false; navigate(ROUTE); } }, "Discard Changes")] },
+            leaving ? h(Modal, { title: "Leave without saving?", onClose: function () { setLeaving(null); },
+                footer: [h(Btn, { key: "s", onClick: function () { setLeaving(null); }, testId: "pcu-keep-editing" }, "Keep Editing"),
+                  h(Btn, { key: "l", primary: true, testId: "pcu-confirm-leave", onClick: function () {
+                    dirtyRef.current = false;
+                    // (Back past this page's extra history entry, to where the user came from.)
+                    if (leaving === "back") { window.history.go(-2); } else { navigate(leaving); }
+                  } }, "Discard Changes")] },
               "Your changes to this configuration are not saved.") : null);
         }
 

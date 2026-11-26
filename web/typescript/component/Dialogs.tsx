@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { CALC_PRESETS } from '../chart/calc';
+import { CALC_PRESETS, unitOf } from '../chart/calc';
 import { formatInput, fromInputValue } from '../chart/format';
 
 interface ModalProps {
@@ -61,7 +61,10 @@ interface SaveState {
     title: string;
     folder: string;
     visibility: SaveValues['visibility'];
+    /** The chosen roles, shown as chips. */
     roles: string;
+    /** A role being typed, not yet a chip (it counts when saving). */
+    draft: string;
 }
 
 const TITLES: Record<SaveMode, string> = { save: 'Save chart', copy: 'Save a copy', rename: 'Rename chart', share: 'Share chart' };
@@ -73,13 +76,24 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
             title: props.initial.title,
             folder: props.initial.folder,
             visibility: props.initial.visibility,
-            roles: props.initial.roles.join(', ')
+            roles: props.initial.roles.join(', '),
+            draft: ''
         };
     }
 
+    /** The chosen roles plus one still being typed. */
+    private allRoles(): string[] {
+        const split = (x: string) => x.split(',').map((r) => r.trim()).filter(Boolean);
+        return [...new Set([...split(this.state.roles), ...split(this.state.draft)])];
+    }
+
+    /** The typed role becomes a chip (Enter or a comma). */
+    private commitDraft(rest = '') {
+        this.setState({ roles: this.allRoles().join(', '), draft: rest });
+    }
+
     private submit = () => {
-        const roles = this.state.roles.split(',').map((r) => r.trim()).filter(Boolean);
-        this.props.onSubmit({ title: this.state.title, folder: this.state.folder, visibility: this.state.visibility, roles });
+        this.props.onSubmit({ title: this.state.title, folder: this.state.folder, visibility: this.state.visibility, roles: this.allRoles() });
     };
 
     render() {
@@ -87,13 +101,14 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         const s = this.state;
         const showTitle = mode !== 'share';
         const showShare = mode !== 'rename';
-        const invalid = (showTitle && !s.title.trim()) || (s.visibility === 'roles' && !s.roles.trim());
+        const invalid = (showTitle && !s.title.trim()) || (s.visibility === 'roles' && !this.allRoles().length);
+        const sharingChanged = s.visibility !== this.props.initial.visibility || this.allRoles().join(', ') !== this.props.initial.roles.join(', ');
         return (
             <Modal title={TITLES[mode]} onClose={this.props.onClose} testId="pcu-save-dialog" footer={<>
                 {mode === 'share' && this.props.onCopyLink && <button type="button" className="pcu-btn" data-testid="pcu-share-copy-link"
-                    disabled={s.visibility !== this.props.initial.visibility || s.roles.trim() !== this.props.initial.roles.join(', ')}
+                    disabled={sharingChanged}
                     onClick={this.props.onCopyLink}
-                    title={s.visibility !== this.props.initial.visibility || s.roles.trim() !== this.props.initial.roles.join(', ')
+                    title={sharingChanged
                         ? 'Apply the new sharing first: the link opens the chart for whoever may then open it'
                         : 'The link opens the saved chart for everyone it is shared with'}>Copy link</button>}
                 {mode === 'share' && this.props.onCopyLink && <span className="pcu-spacer" />}
@@ -124,8 +139,15 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                             <label className="pcu-check"><input type="radio" name="vis" checked={s.visibility === 'roles'} disabled={!canShare}
                                 data-testid="pcu-vis-roles" onChange={() => this.setState({ visibility: 'roles' })} /> Users with these roles</label>
                             {s.visibility === 'roles' && (
-                                <input className="pcu-input" value={s.roles} placeholder="Engineer, Operator" list="pcu-roles"
-                                    data-testid="pcu-dialog-roles" onChange={(e) => this.setState({ roles: e.target.value })} />
+                                <input className="pcu-input" value={s.draft} placeholder="Add a role, such as Engineer" list="pcu-roles"
+                                    aria-label="Add a role" data-testid="pcu-dialog-roles"
+                                    onChange={(e) => {
+                                        const v = e.target.value;
+                                        if (v.includes(',')) this.setState({ draft: v }, () => this.commitDraft(''));
+                                        else this.setState({ draft: v });
+                                    }}
+                                    onKeyDown={(e) => { if (e.key === 'Enter' && s.draft.trim()) { e.preventDefault(); this.commitDraft(); } }}
+                                    onBlur={() => { if (s.draft.trim()) this.commitDraft(); }} />
                             )}
                             {s.visibility === 'roles' && (() => {
                                 // The user's own roles, one click each; several are separated by commas.
@@ -142,7 +164,7 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                             <button key={r} type="button" className="pcu-chip" data-testid="pcu-role-chip"
                                                 onClick={() => this.setState({ roles: [...chosen, r].join(', ') })}>+ {r}</button>
                                         ))}
-                                        {!chosen.length && <span className="pcu-muted pcu-small" data-testid="pcu-roles-needed">Name at least one role to share with.</span>}
+                                        {!this.allRoles().length && <span className="pcu-muted pcu-small" data-testid="pcu-roles-needed">Name at least one role to share with.</span>}
                                     </div>
                                 );
                             })()}
@@ -234,6 +256,7 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
             <Modal title={this.props.editing ? 'Calculated pen' : 'Add a calculated pen'} onClose={this.props.onClose} testId="pcu-calc-dialog"
                 footer={<>
                     <button type="button" className="pcu-btn" onClick={this.props.onClose}>Cancel</button>
+                    {!error && !s.name.trim() && <span className="pcu-muted pcu-small" data-testid="pcu-calc-name-needed">Name the pen to add it.</span>}
                     <button type="button" className="pcu-btn pcu-btn--primary" disabled={!!error || !s.name.trim()} data-testid="pcu-dialog-ok"
                         onClick={() => this.props.onSubmit({ name: s.name.trim(), unit: s.unit.trim(), expr: s.expr.trim() })}>
                         {this.props.editing ? 'Apply' : 'Add'}</button>
@@ -252,7 +275,14 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                 <label className="pcu-form__row">Expression
                     <textarea className="pcu-input pcu-mono" rows={3} value={s.expr} data-testid="pcu-calc-expr"
                         // (A name made from a preset no longer fits a changed expression.)
-                        onChange={(e) => this.setState({ expr: e.target.value, autoName: null, name: this.state.autoName ? '' : this.state.name })} /></label>
+                        onChange={(e) => {
+                            // A typed expression's unit follows from its pens, unless a unit was typed.
+                            const expr = e.target.value;
+                            const auto = this.state.autoUnit || !this.state.unit.trim();
+                            this.setState({ expr, autoName: null, name: this.state.autoName ? '' : this.state.name,
+                                unit: auto ? unitOf(expr, (ref) => (this.props.pens.find((x) => x.id === ref) ?? this.props.pens.find((x) => x.name === ref))?.unit)
+                                    : this.state.unit, autoUnit: auto });
+                        }} /></label>
                 <p className="pcu-muted pcu-small">Pens in braces by id, such as {'{p1}'}. Operators + - * / ^ and derivative(x), derivative(x, 3600),
                     delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
@@ -268,7 +298,7 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                         average, minimum or maximum of them has no single unit.</div>;
                 })()}
                 <div className="pcu-row">
-                    <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>
+                    <label>Name <input className="pcu-input" value={s.name} placeholder="Name the pen" data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>
                     <label>Unit <input className="pcu-input" value={s.unit} data-testid="pcu-calc-unit" onChange={(e) => this.setState({ unit: e.target.value, autoUnit: false })} /></label>
                 </div>
             </Modal>
