@@ -255,7 +255,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.loadedNow = frozen;
                 this.setState({ loaded: frozen });
             }
-            if (this.inFlight) this.inFlight = { ...this.inFlight, live: false };
+            if (this.inFlight) this.inFlight = { ...this.inFlight, live: false, coveredUntil: this.frozenEnd };
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
             this.scheduleQuery(false);
@@ -651,9 +651,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const end = chart.live ? now : Math.min(chart.end, now);
         const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
         const seq = this.nextSeq();
-        const keep = new Set(pens.map((p) => p.id));
+        // Data on screen stays only for the same pen on the same tag (a removed pen's id can be
+        // given to a new pen for another tag).
+        const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
         const data: Record<string, PenResult> = {};
         Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
+        this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path!]));
         this.pendingAgg = false;
         this.received = new Set();
         if (!pens.length) {
@@ -775,6 +778,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private pendingAgg = false;
+    /** The tag each pen's data on screen belongs to. */
+    private dataPath: Record<string, string> = {};
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
     private prevQueryEnd = -Infinity;
@@ -782,7 +787,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private lastReadEnd = -Infinity;
     /** Whether the current history read was made while live. */
     private queryLive = false;
-    private inFlight: { start: number; end: number; aggregated: boolean; width: number; live?: boolean } | null = null;
+    private inFlight: Loaded | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
     private received = new Set<string>();
@@ -821,8 +826,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState((s) => {
             let result = r;
             const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
-            // A read made while live keeps the live tail even if live was switched off since.
-            if (r.data && (s.chart.live || this.queryLive)) {
+            // A read made while live keeps the live tail even if live was switched off since;
+            // and any read that says what the historian holds keeps the live values beyond it
+            // (a paused chart zoomed in before the historian caught up).
+            if (r.data && (s.chart.live || this.queryLive || r.data.storedUntil !== undefined)) {
                 // Live values already on screen beyond what this read covered stay.
                 let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
                 // Values that came in while the read ran follow the same rule: after an
