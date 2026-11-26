@@ -1,4 +1,4 @@
-import { base64urlDecode, base64urlEncode, decodeState, encodeState, parseHash, withStateInHash } from '../chart/urlState';
+import { base64urlDecode, base64urlEncode, decodeState, encodeState, parseHash, stateOf, withStateInHash } from '../chart/urlState';
 import { defaultState, normalizeState } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -67,5 +67,10 @@ describe('URL state', () => {
         const h = withStateInHash('#top&line2=1.abc', '1.xyz', 'line1');
         expect(h).toBe('#top&line2=1.abc&line1=1.xyz');
         expect(withStateInHash(h, null, 'line1')).toBe('#top&line2=1.abc');
+    });
+
+    test('a bare part named like the key is no state', () => {
+        expect(stateOf('#pcu', 'pcu')).toBeUndefined();
+        expect(stateOf('#pcu=1.abc&x', 'pcu')).toBe('1.abc');
     });
 });
