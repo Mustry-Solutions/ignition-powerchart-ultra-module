@@ -126,15 +126,22 @@ function bandPoints(d: PenData, start: number, end: number, held = Infinity): { 
     return { lo, span };
 }
 
-/** Decimals that tell ticks apart over a range shown with about five ticks. */
-export function axisDecimals(range: number): number {
+/**
+ * Decimals for an axis's labels: those of the tick step the axis picks (a 1, 2, 3 or 5 times a
+ * power of ten over the range split in about `splits`), the same for every label.
+ */
+export function axisDecimals(range: number, splits = 5): number {
     if (!(range > 0)) return 0;
-    const step = range / 5;
-    return Math.max(0, Math.min(8, Math.ceil(-Math.log10(step)) + 1));
+    const raw = range / splits;
+    const e = Math.floor(Math.log10(raw));
+    const f = raw / 10 ** e;
+    const exp = f < 7 ? e : e + 1;
+    return Math.max(0, Math.min(8, -exp));
 }
 
+/** An axis label with exactly `decimals` decimals, so the labels of one axis line up. */
 export function formatAxis(v: number, decimals: number): string {
-    const s = v.toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+    const s = v.toFixed(decimals);
     const [i, f] = s.split('.');
     const neg = i.startsWith('-');
     const body = (neg ? i.slice(1) : i).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -210,7 +217,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const axisId = (a: { plot: number; key: string }) => `${a.plot}\u0000${a.key}`;
     layout.axes.forEach((a) => {
         axisIndex.set(axisId(a), yAxis.length);
-        const decimals = axisDecimals(a.max - a.min);
+        const splits = Math.max(2, Math.min(6, Math.floor((g.plots[a.plot]?.height ?? 200) / 32)));
+        const decimals = axisDecimals(a.max - a.min, splits);
         yAxis.push({
             type: 'value',
             gridIndex: a.plot,
@@ -220,7 +228,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             max: a.max,
             scale: true,
             // About one label per 32 px of plot height: a short plot on a phone gets two or three, not seven.
-            splitNumber: Math.max(2, Math.min(6, Math.floor((g.plots[a.plot]?.height ?? 200) / 32))),
+            splitNumber: splits,
             // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
             name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
@@ -392,9 +400,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // Note labels sit above the plot, alarm labels inside it: each row keeps its own room.
         const lastLabelX: Record<'note' | 'alarm', number> = { note: -Infinity, alarm: -Infinity };
         // A range's label starts at its start; a line's label is centred on the line.
-        const roomFor = (t: number, text: string, width: number, centred = false, row: 'note' | 'alarm' = 'note'): boolean => {
-            // (A narrow band still shows its text, cut short, down to 40 px.)
-            const needed = Math.min(160, text.length * 6.5 + 8, Math.max(40, width));
+        const roomFor = (t: number, text: string, width: number, centred = false, row: 'note' | 'alarm' = 'note', whole = false): boolean => {
+            // (A narrow band still shows its text, cut short, down to 40 px; a note's label only whole.)
+            const needed = whole ? Math.min(160, text.length * 6.5 + 8) : Math.min(160, text.length * 6.5 + 8, Math.max(40, width));
             const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
             if (width < needed || x < lastLabelX[row]) return false;
             lastLabelX[row] = x + needed;
@@ -416,6 +424,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (n.penId !== undefined && rectOf(n.penId) >= 0 && rectOf(n.penId) !== i) continue;
             const color = n.color ?? INK.secondary;
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
+                // A period of the whole chart (a batch from the view) is drawn on the plots, not
+                // across the step lanes, where it would hide the states.
+                if (n.penId === undefined && i >= g.plots.length) continue;
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
                 // A short period's label may run on past its end, up to the next note or the plot's edge.
                 const next = notes.slice(k + 1).find((x) => x.t > n.t);
@@ -423,12 +434,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 // A note's period is neutral grey with a dashed edge: colour is for pens and red for
                 // alarms (its flag carries the pen's colour).
                 // (A bound annotation's own colour stays on the band's edge and its flag.)
+                // (A chart-wide period is a light band without a border: its flag marks where it starts.)
                 const band = dense ? { color: alpha(INK.secondary, 0.045), borderWidth: 0 }
                     : n.penId !== undefined
                         ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
-                        : { color: alpha(INK.secondary, 0.06), borderColor: alpha(color, 0.7), borderWidth: 1 };
+                        : { color: alpha(INK.secondary, 0.06), borderWidth: 0 };
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
-                    label: { show: top && !dense && roomFor(n.t, n.text, room, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
+                    label: { show: top && !dense && roomFor(n.t, n.text, room, false, 'alarm', true), formatter: () => n.text, position: 'insideTopLeft',
                         color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, room - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {

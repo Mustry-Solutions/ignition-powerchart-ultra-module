@@ -159,7 +159,16 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     }
 
     private toggle(menu: State['menu']) {
-        this.setState({ menu: this.state.menu === menu ? null : menu });
+        const opening = this.state.menu !== menu;
+        // (Opened from the keyboard, Enter or Space, which clicks with no pointer: the focus goes to
+        // the ticked item, else the first, as a menu does.)
+        const byKeyboard = opening && (window.event as MouseEvent | undefined)?.detail === 0;
+        this.setState({ menu: opening ? menu : null }, () => {
+            if (!byKeyboard || !this.root.current) return;
+            const list = this.root.current.querySelector('.pcu-menu__list');
+            const items = Array.from(list?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []).filter((b) => b.offsetParent !== null);
+            (items.find((b) => b.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+        });
     }
 
     private button(label: React.ReactNode, onClick: () => void, opts: { active?: boolean; disabled?: boolean; title?: string;

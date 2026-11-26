@@ -148,7 +148,8 @@ System.register(
           var ref = React.useRef(null);
           React.useEffect(function () {
             var el = ref.current && ref.current.querySelector("input:not([type=hidden]):not([aria-hidden=true]), textarea, [role=combobox]");
-            if (el) { el.setAttribute("aria-label", props.label); }
+            // (Not a checkbox: in a group each one keeps its own label, such as a historian's name.)
+            if (el && el.type !== "checkbox") { el.setAttribute("aria-label", props.label); }
           });
           return h("div", { style: { margin: "18px 0" }, "data-field": props.name, ref: ref },
             h("label", { style: { display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6 } },
@@ -685,7 +686,10 @@ System.register(
           };
           // On a narrow screen the form takes the whole width: the categories are a row of buttons above it.
           var sectionBar = width >= 900 ? null : h("div", { "data-testid": "pcu-section-bar",
-              style: { display: "flex", gap: 8, overflowX: "auto", padding: "0 0 12px", margin: "0 0 4px" } },
+              // (A fade at the right edge says the row goes on.)
+              style: { display: "flex", gap: 8, overflowX: "auto", padding: "0 0 12px", margin: "0 0 4px",
+                maskImage: "linear-gradient(to right, #000 calc(100% - 32px), transparent)",
+                WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 32px), transparent)" } },
             SECTIONS.map(function (s) {
               return h("button", { key: s.id, type: "button", onClick: function () { jump(s.id); },
                 style: { flex: "0 0 auto", minHeight: 40, padding: "0 14px", border: "1px solid " + BORDER, borderRadius: 20,
