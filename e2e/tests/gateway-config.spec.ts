@@ -1,95 +1,173 @@
-import { Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { expect, gatewayLogin, test } from './helpers';
 
+// Services > PowerChart Ultra: the platform's resource grid, create wizard, edit drawer and
+// generated form on the configuration resource type.
 const LIST = '/app/services/powerchart-ultra';
+const TYPE = 'com.mustrysolutions.powerchartultra/configuration';
 
-/** Picks an option in one of the platform's select inputs. */
-async function pick(page: Page, testId: string, label: string) {
-    await page.locator(`[data-testid=${testId}] [role=combobox]`).click();
-    await page.getByRole('option', { name: label, exact: true }).click();
+const row = (page: Page, name: string): Locator =>
+    page.locator('[data-table-type=row]').filter({ has: page.getByText(name, { exact: true }) });
+
+/** A field of the open create wizard or edit drawer, by its name in the form. */
+const field = (page: Page, name: string): Locator => page.locator(`[name="${name}"]:visible`);
+
+/** Closes the toasts, which stay on screen and can cover the rows' menu buttons. */
+async function closeToasts(page: Page): Promise<void> {
+    for (const close of await page.getByRole('button', { name: 'close-toast-button' }).all()) {
+        await close.click({ timeout: 2000 }).catch(() => undefined);
+    }
 }
 
-const field = (page: Page, testId: string) => page.locator(`[data-testid=${testId}] input, textarea[data-testid=${testId}]`).first();
+async function menu(page: Page, name: string, item: string): Promise<void> {
+    await closeToasts(page);
+    await row(page, name).locator('button[data-label=show-more-button]').click();
+    await page.getByText(item, { exact: true }).click();
+}
 
-test('gateway page: list, create and edit on their own URLs, test, refuse a bad prefix, delete', async ({ page }) => {
+/** The newest toast (the platform keeps earlier ones on screen for a while). */
+const toast = (page: Page): Locator => page.locator('[role=alert]').last();
+
+/** A call to the platform's resource API with the session's CSRF token. */
+async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+    return page.evaluate(async ({ method, path, body }) => {
+        const session = await fetch('/data/app/session').then((r) => r.json());
+        const r = await fetch(path, {
+            method,
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+            body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        return { status: r.status, json: await r.json().catch(() => null) };
+    }, { method, path, body });
+}
+
+test('gateway page: the platform list with status, descriptions kept on upgrade, and a row menu over the table', async ({ page }) => {
+    await gatewayLogin(page);
+    await page.goto(LIST);
+    await expect(page.getByText('Configurations', { exact: true }).first()).toBeVisible();
+    // The seeded configurations carry their description as an attribute, as the module's
+    // earlier page wrote it: on start it moves to the resource's own description.
+    await expect(row(page, 'default')).toContainText('Sample project trends');
+    await expect(row(page, 'restricted')).toContainText('pcr_');
+    await expect(row(page, 'timescale')).toContainText('powerchart');
+    await expect(row(page, 'default')).toContainText('RUNNING');
+    // The database check runs in the background; then the list shows the saved chart count.
+    await expect(async () => {
+        await page.reload();
+        await expect(row(page, 'default').locator('[data-column-id=saved-charts]')).toHaveText(/^\d+$/, { timeout: 2000 });
+    }).toPass({ timeout: 60_000 });
+
+    // The row menu is the platform's: it opens outside the table, below the last row too.
+    await row(page, 'timescale').locator('button[data-label=show-more-button]').click();
+    const testItem = page.getByText('Test Connection', { exact: true });
+    await expect(testItem).toBeVisible();
+    const table = await page.locator('[data-table-type=table]').boundingBox();
+    const item = await page.getByText('Delete', { exact: true }).boundingBox();
+    expect(item!.y + item!.height).toBeGreaterThan(table!.y + table!.height);
+    await testItem.click();
+    await expect(toast(page)).toContainText('Tables are in place');
+});
+
+test('gateway page: create, refuse mistakes, edit lists as lines, refuse a sharing copy, delete', async ({ page }) => {
     const name = `e2e-${Date.now().toString(36)}`;
     // Its own tables each run (a run that failed halfway leaves its configuration behind).
     const prefix = `e2e${Date.now().toString(36).slice(-6)}_`;
     await gatewayLogin(page);
     await page.goto(LIST);
-    await expect(page.locator('[data-testid=pcu-config-row][data-name=default]')).toBeVisible();
-    await expect(page.locator('[data-testid=pcu-config-row][data-name=restricted]')).toContainText('[default]PowerChartDemo/Line1');
-    await expect(page.locator('[data-testid=pcu-config-row][data-name=timescale]')).toContainText('Timescale');
+    await expect(row(page, 'default')).toBeVisible();
 
-    // Create: its own page, with the fields in sections.
-    await page.getByTestId('pcu-create').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
-    // An empty form shows no errors before anything is typed.
-    await expect(page.locator('[data-field=name] [role=alert]')).toHaveCount(0);
-    await field(page, 'pcu-f-name').fill(name);
-    await field(page, 'pcu-f-description').fill('Made by the e2e test');
-    await pick(page, 'pcu-f-db', 'powerchart');
-    await field(page, 'pcu-f-prefix').fill('bad prefix;');
-    await expect(page.locator('[data-field=tablePrefix] [role=alert]')).toContainText('Letters, digits and underscores');
-    // Save with a mistake marked stays on the form.
-    await page.getByTestId('pcu-f-save').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
-    // The default configuration's table: refused, two configurations never share charts.
-    await field(page, 'pcu-f-prefix').fill('pcu_');
-    await expect(page.locator('[data-field=tablePrefix] [role=alert]')).toContainText("is used by configuration 'default'");
-    await page.getByTestId('pcu-f-save').click();
-    await expect(page.getByTestId('pcu-footer-error')).toContainText('correct the marked fields');
-    await field(page, 'pcu-f-prefix').fill(prefix);
-    await field(page, 'pcu-f-roots').fill('[default]PowerChartDemo/Tank');
-    await field(page, 'pcu-f-max-pens').fill('4');
-    await pick(page, 'pcu-f-journal', 'Journal');
-    await page.getByTestId('pcu-f-save').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
-    const row = page.locator(`[data-testid=pcu-config-row][data-name="${name}"]`);
-    await expect(row).toContainText(`Tables ${prefix}*`);
-    await expect(row).toContainText('Made by the e2e test');
-    await expect(row).toContainText('[default]PowerChartDemo/Tank');
+    await page.getByRole('button', { name: 'Create Configuration' }).first().click();
+    const create = page.getByRole('button', { name: 'Create Configuration' }).last();
+    await field(page, 'name').fill(name);
+    await field(page, 'description').fill('Made by the e2e test');
+    await page.locator('#database-connection-input').click();
+    await page.getByRole('option', { name: 'powerchart', exact: true }).click();
+    // The form checks what the annotations say: the prefix pattern, then the limits.
+    await field(page, 'config.tablePrefix').fill('bad prefix;');
+    await field(page, 'config.adminRole').click();
+    await expect(page.getByText('Letters, digits and underscores, starting with a letter (at most 20).')).toBeVisible();
+    await page.getByRole('button', { name: 'Show Advanced' }).click();
+    await field(page, 'config.maxPens').fill('500');
+    await field(page, 'config.adminRole').click();
+    await expect(page.getByText('Maximum Pens must be from 1 to 100.')).toBeVisible();
+    await field(page, 'config.maxPens').fill('4');
+    // The gateway refuses the default configuration's tables: two configurations never share charts.
+    await field(page, 'config.tablePrefix').fill('pcu_');
+    await create.click();
+    await expect(toast(page)).toContainText("Table prefix pcu_ is used by configuration 'default'");
+    await field(page, 'config.tablePrefix').fill(prefix);
+    // And a state colour that is not one.
+    await field(page, 'config.stateColors').fill('Auto = #2e7d32\nCleaning blue');
+    await create.click();
+    await expect(toast(page)).toContainText('State colour "Cleaning blue" is not a state and a colour');
+    await field(page, 'config.stateColors').fill('Auto = #2e7d32\nCleaning = #2f6fb0');
+    await field(page, 'config.browseRoots').fill('[default]PowerChartDemo/Tank');
+    await page.locator('#alarm-journal-input').click();
+    await page.getByRole('option', { name: 'Journal', exact: true }).click();
+    await create.click();
+    await expect(toast(page)).toContainText('Configuration created');
+    await expect(row(page, name)).toContainText(prefix);
+    await expect(row(page, name)).toContainText('Made by the e2e test');
+    await expect(row(page, name)).toContainText('RUNNING');
 
-    await row.getByTestId('pcu-row-menu').click();
-    await row.getByTestId('pcu-test').click();
-    await expect(page.getByText(/Tables are in place/).first()).toBeVisible();
+    // Stored as the resource API and files keep it: lists as arrays.
+    const stored = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
+    expect(stored.json.config.browseRoots).toEqual(['[default]PowerChartDemo/Tank']);
+    expect(stored.json.config.stateColors).toEqual(['Auto = #2e7d32', 'Cleaning = #2f6fb0']);
+    expect(stored.json.config.maxPens).toBe(4);
 
-    // Edit: a link to its own URL; Back returns to the list.
-    await row.getByTestId('pcu-config-link').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
-    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('4');
-    await expect(page.getByTestId('pcu-f-save')).toBeDisabled();
-    await field(page, 'pcu-f-max-pens').fill('6');
-    await field(page, 'pcu-f-save-roles').fill('Engineer');
-    await page.getByTestId('pcu-f-save').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
-    await expect(row).toContainText('Save: Engineer');
-    await page.goto(`${LIST}/edit/${name}`);
-    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('6');
-    // Unsaved changes: the breadcrumb asks first, with Keep Editing focused; Escape keeps editing.
-    await field(page, 'pcu-f-max-pens').fill('7');
-    await page.getByTestId('pcu-back-to-list').click();
-    await expect(page.getByTestId('pcu-keep-editing')).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('pcu-confirm-leave')).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
-    // The browser's Back asks too, and keeps the edit.
-    await page.goBack();
-    await expect(page.getByTestId('pcu-confirm-leave')).toBeVisible();
-    await page.getByTestId('pcu-keep-editing').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
-    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('7');
-    await field(page, 'pcu-f-max-pens').fill('6');
-    await page.getByTestId('pcu-back-to-list').click();
-    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
+    // Edit: the platform's drawer, lists one per line.
+    await menu(page, name, 'Edit');
+    await expect(field(page, 'config.maxPens')).toHaveValue('4');
+    await expect(field(page, 'config.stateColors')).toHaveValue('Auto = #2e7d32\nCleaning = #2f6fb0');
+    await field(page, 'config.saveRoles').fill('Engineer\nLead');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(toast(page)).toContainText('Changes saved');
+    expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`)).json.config.saveRoles)
+        .toEqual(['Engineer', 'Lead']);
+    // Unsaved changes: the drawer asks before it closes.
+    await menu(page, name, 'Edit');
+    await expect(field(page, 'config.saveRoles')).toHaveValue('Engineer\nLead');
+    await field(page, 'config.adminRole').fill('Somebody');
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    await expect(page.getByText('Discard Unsaved Changes?')).toBeVisible();
+    await page.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(page.getByText('Discard Unsaved Changes?')).toHaveCount(0);
 
-    // A configuration that does not exist says so.
-    await page.goto(`${LIST}/edit/no-such-${name}`);
-    await expect(page.getByText(`There is no configuration named 'no-such-${name}'.`)).toBeVisible();
+    // A copy would share the chart table: refused, with what to do instead.
+    await menu(page, name, 'Duplicate');
+    await page.locator('input:visible').last().fill(`${name} copy`);
+    await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+    await expect(toast(page)).toContainText(`A copy of '${name}' would store its charts in the same tables`);
+    await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
 
+    await menu(page, name, 'Delete');
+    await page.getByRole('button', { name: /^delete$/i }).last().click();
+    await expect(toast(page)).toContainText('Configuration deleted');
+    await expect(row(page, name)).toHaveCount(0);
+});
+
+test('gateway page: a configuration whose database is missing is faulted, with the reason', async ({ page }) => {
+    const name = `e2e-faulted-${Date.now().toString(36)}`;
+    await gatewayLogin(page);
     await page.goto(LIST);
-    await row.getByTestId('pcu-row-menu').click();
-    await row.getByTestId('pcu-delete-config').click();
-    await page.getByTestId('pcu-confirm-delete').click();
-    await expect(row).toHaveCount(0);
+    await expect(row(page, 'default')).toBeVisible();
+    const created = await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{
+        name, enabled: true, description: 'No such database',
+        config: { databaseConnection: 'no-such-db', tablePrefix: 'pcf_' }
+    }]);
+    expect(created.status).toBe(200);
+    await page.reload();
+    await expect(row(page, name)).toContainText('FAULTED');
+    await row(page, name).getByText(/FAULTED$/).click();
+    await expect(page.getByText("Database connection 'no-such-db' does not exist").first()).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Disabled: no longer faulted.
+    await menu(page, name, 'Disable');
+    await page.getByRole('button', { name: /^disable$/i }).last().click();
+    await expect(row(page, name)).toContainText('DISABLED');
+    await menu(page, name, 'Delete');
+    await page.getByRole('button', { name: /^delete$/i }).last().click();
+    await expect(row(page, name)).toHaveCount(0);
 });

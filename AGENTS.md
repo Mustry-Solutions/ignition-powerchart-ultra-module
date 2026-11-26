@@ -105,8 +105,9 @@ A change applies without a gateway restart.
 - **Notes are historian annotations** on a pen's tag (`system.historian`
   interop), so they work with every historian that keeps annotations.
 - **Clean display** (`display: "clean"`) for dashboards: only the chart.
-- **Gateway page** reads like a native 8.3 page (as the TimescaleDB historian's
-  config): a list with status, and create and edit on their own URLs.
+- **Gateway page** is native (Jasper, 2026-11-26: "a normal config from Ignition,
+  like we have for RabbitMQ"): the platform's own resource list, create wizard,
+  edit drawer and generated form, not an imitation of them.
 - The dev stack runs two historians: Core and the Mustry TimescaleDB historian,
   each with its own configuration.
 - UI/UX is reviewed by two independent reviewers until both score it 9/10.
@@ -117,11 +118,19 @@ A change applies without a gateway restart.
   (React class components, strict TypeScript, Webpack, Jest, Playwright,
   props schema in `common/src/main/resources/*.props.json`, component id in
   four places) and for its `ops/` scripts and release workflow.
-- Gateway config page: a hand-written SystemJS page built from the platform's
-  design system (`@inductiveautomation/ignition-web-ui`: PageHeader, Card,
-  TextInput, SelectInput, Checkbox, StatusBadge, useToasts) and its
-  `react-router-dom`, mounted on one splat route under Services, with the list,
-  `/create` and `/edit/<name>` routed by the page itself.
+- Gateway config page: the platform renders native pages only for its own
+  categories, so a small hand-written SystemJS page (no build) puts the
+  platform's components from `@inductiveautomation/ignition-gateway-lib` on the
+  configuration resource type, as IA's modules do for theirs (Alarm Rosters):
+  `PageHeader`, `Content`, `ResourceModeDataGrid` (list, row menu, create
+  wizard, edit drawer, all through `/data/api/v1/resources`) and
+  `GeneratedForm`. It draws nothing itself. The form's fields come from the
+  annotations on `ChartConfiguration` (`@FormCategory`, `@Label`, `@FormField`,
+  `@Description`, `@DefaultValue`, `@Minimum`, `@Maximum`, `@Pattern`,
+  `@ListType`) through `SchemaUtil.fromType`, converted by
+  `web/ConfigurationForm`: add a setting there, not in the page. Checks before
+  a configuration is stored are validating actions (`ConfigurationRules`), and
+  its status is a health check (`ConfigurationStatus`).
   Read `docs/ignition-notes.md` in `Mustry-Solutions/ignition-modules`
   (PR #11) before writing gateway code.
 - Credentials are Ignition secrets only. Failures are visible. A fresh install
@@ -163,14 +172,17 @@ Perspective session.
   also in `web/typescript/component/PowerChartUltra.tsx`), props schema
   `common/src/main/resources/powerchartultra.props.json`.
 - `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
-  at once) and DBTableSchema setup; `charts/` the saved-chart store, service and
+  at once; the resource type with its route delegate, status delegate and
+  validating actions; text lists; the description move on upgrade) and
+  DBTableSchema setup; `charts/` the saved-chart store, service and
   permissions (pure, unit tested); `history/` path rules, history queries through
   `TagHistoryManager`, downsampling, live feed; `tags/` browse and tag info;
   `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
   annotations (`TagHistoryManager.queryAnnotations`/`storeAnnotations`);
   `perspective/PowerChartDelegate` the component's gateway end;
-  `web/ConfigRoutes` and `resources/mounted/configurations-page.js` the gateway
-  page (Services > PowerChart Ultra, `/app/services/powerchart-ultra`).
+  `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
+  `resources/mounted/configurations-page.js` the gateway page (Services >
+  PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `web/typescript/chart/`: pure logic (state, URL state, time model, the time
   picker's expressions and quick ranges, aggregation sizing, series and live
   appends, bound pens, calculated pens, formats, time axis, axes and plot
@@ -186,10 +198,42 @@ configuration's roots and historians.
 
 ## Ignition 8.3 facts learned here
 
-- A gateway web UI page mounted at `/path/*` gets every route below it (the app's
-  router uses the mount URL as is). The design system, `react-router-dom` and
-  `react-hook-form` are in the app's SystemJS import map; MUI selects are
-  comboboxes (click, then the option), not native selects.
+- The gateway web UI only renders native pages for platform categories: its
+  router maps a nav mount to `PLATFORM_COMPONENTS` (ServicesConnectionsPage and
+  so on, each bound to its own resource type, given only `baseApi`). A category
+  `mount(path, new ExtensionPointResourceForm(...))` gets no route at all (Page
+  Not Found: the router only routes a category mount with a `componentId`); as a
+  page mount it shows "Web UI Component type not found". That form is a step of
+  the extension point wizard, not a page. Tried on 8.3.6.
+- What IA's modules do instead, and this module now does: a SystemJS page that
+  uses `@inductiveautomation/ignition-gateway-lib` (in the import map, with
+  `@hookform/resolvers/yup`). The gateway serves its own app and the modules'
+  bundles with source maps (`/res/<alias>/js/web-ui/*.js.map`), and
+  `gateway-api-web-8.3.6.jar` holds the library's; read them for props.
+- A resource type gets the platform's REST API (`/data/api/v1/resources/list/<module>/<type>`,
+  create, modify, rename, copy, delete) only when its `ResourceTypeMeta` has a
+  route delegate and is registered with
+  `context.getConfigurationManager().getResourceTypeMetaRegistry().register(META)`.
+  The list returns each item's `healthchecks.<alias>.result` (`healthy`,
+  `message`, `details`) from the type's `ResourceStatusDelegate`.
+- `SchemaUtil.fromType` leaves out a `List<String>` component unless it has
+  `@ListType(String.class)`. `GeneratedForm` has no list input and validates no
+  arrays: edit a list as text (a Gson adapter reads text or an array).
+- A `ResourceValidator` (`buildValidator`) also runs when a stored resource is
+  read: one that fails is dropped from the handler. Check before storing with
+  `buildActionSet(a -> a.withValidatingCreate(...).withValidatingModfy(...))`
+  instead; the message comes back as the page's error toast.
+- `NamedResourceHandler.getResources()` hands over only enabled resources;
+  `context.getConfigurationManager().getResources(type)` lists them all.
+- The platform keeps a resource's description in `resource.json`'s own
+  `description` (`ResourceBuilder.setDocumentation`), not in an attribute.
+- The edit drawer fetches the resource again and syncs its form with it
+  (`useForm({values})`), after the form's own defaults: convert values in the
+  form once that has arrived.
+- The design system's `SelectInput` shows an empty value as a grey "Select";
+  its selects are comboboxes (click, then the option), not native selects.
+- A gateway web UI page mounted at `/path/*` gets every route below it (the
+  app's router uses the mount URL as is).
 - `system.historian.storeAnnotations(paths, starts, ends, types, data)` returns
   one QualityCode, not a list. The Core historian stores annotations through
   store and forward, so a read right after the write can miss it for a moment.
