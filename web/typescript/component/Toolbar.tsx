@@ -18,6 +18,8 @@ export interface ToolbarProps {
     live: boolean;
     spanLock: boolean;
     stacked: boolean;
+    /** Stacked by the chart itself: too narrow for its unit axes side by side. */
+    autoStacked?: boolean;
     compare: CompareOffset | null;
     markers: MarkerMode;
     band: boolean;
@@ -130,7 +132,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         </div>
                     )}
                     <div className="pcu-spacer" />
-                    {this.button('Stack', () => p.onStacked(!p.stacked), { active: p.stacked, title: 'Each unit in its own plot', testId: 'pcu-stack' })}
+                    {this.button('Stack', () => p.onStacked(!p.stacked), p.autoStacked
+                        ? { active: true, disabled: true, title: 'Stacked: the chart is too narrow for its unit axes side by side', testId: 'pcu-stack' }
+                        : { active: p.stacked, title: 'Each unit in its own plot', testId: 'pcu-stack' })}
                     {!p.readOnly && this.button('Note', () => p.onNoteMode(!p.noteMode), { active: p.noteMode,
                         title: p.noteMode ? 'Click the chart where the note goes' : 'Add a note to the chart', testId: 'pcu-note' })}
                     <div className="pcu-menu">

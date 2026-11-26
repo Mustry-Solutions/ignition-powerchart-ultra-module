@@ -2024,7 +2024,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onKeyDown={(e) => { if (e.key === 'Escape' && s.noteMode) this.setState({ noteMode: false }); }}>
                 <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}
-                    start={chart.start} end={chart.end} live={chart.live} spanLock={chart.spanLock} stacked={chart.stacked}
+                    start={chart.start} end={chart.end} live={chart.live} spanLock={chart.spanLock} stacked={chart.stacked} autoStacked={!chart.stacked && !!layout && layout.plots > 1}
                     compare={chart.compare} markers={chart.markers} band={chart.band} alarms={chart.alarms}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode} canBack={s.history.stack.length > 0}
                     tz={this.tz} presets={presetsWithin(this.maxRange)} loading={s.loading > 0} panelOpen={s.panelOpen}
