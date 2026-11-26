@@ -125,7 +125,7 @@ export function newPenId(pens: PenState[], prefix = 'p'): string {
     pens.forEach((p) => {
         take(p.id);
         used.add(p.id);
-        if (p.expr) for (const m of p.expr.matchAll(/\{\s*([a-z]+\d+)\s*\}/gi)) { take(m[1]); used.add(m[1]); }
+        if (p.expr) for (const m of p.expr.matchAll(/\{\s*#?([a-z]+\d+)\s*\}/gi)) { take(m[1]); used.add(m[1]); }
     });
     // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
     // still steps past any id in use.)
