@@ -208,6 +208,12 @@ describe('aggregation sizing', () => {
         expect(r.t).toEqual([0, 400, 950, 980]);
     });
 
+    test('no sample past the time a pen is held to', () => {
+        const d: PenData = { mode: 'raw', t: [0, 10], v: [1, 2], heldUntil: 15 };
+        expect(sampleAt(d, 12, false)?.v).toBe(2);
+        expect(sampleAt(d, 20, false)).toBeNull();
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);

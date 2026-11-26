@@ -62,4 +62,10 @@ describe('chart state', () => {
         const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({p3})' }] as never[];
         expect(newPenId(left)).toBe('p4');
     });
+
+    test('a bare id in a saved calculation becomes an id reference', () => {
+        const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A' },
+            { id: 'c2', kind: 'calc', expr: 'scale({p1}, 2) + {Other name}' }] }, 1e12);
+        expect(st.pens[1].expr).toBe('scale({#p1}, 2) + {Other name}');
+    });
 });
