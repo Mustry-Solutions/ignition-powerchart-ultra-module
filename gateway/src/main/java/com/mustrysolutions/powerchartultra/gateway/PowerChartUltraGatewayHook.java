@@ -30,6 +30,7 @@ import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.perspective.PowerChartDelegate;
 import com.mustrysolutions.powerchartultra.gateway.perspective.Services;
 import com.mustrysolutions.powerchartultra.gateway.web.ConfigRoutes;
+import com.mustrysolutions.powerchartultra.gateway.web.ConfigurationForm;
 
 /**
  * Gateway hook: registers the component and its model delegate, runs the named
@@ -42,7 +43,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
     private GatewayContext context;
     private Configurations configurations;
-    /** The gateway page, under /app; the list, /create and /edit/<name> sit below it. */
+    /** The gateway page, under /app. */
     static final String PAGE_PATH = "/services/powerchart-ultra";
 
     private ComponentRegistry componentRegistry;
@@ -55,13 +56,23 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     public void setup(GatewayContext context) {
         this.context = context;
         this.configurations = new Configurations(context);
+        // Registered, the type gets the platform's resource REST API (/data/api/v1/resources/...),
+        // which the gateway page's resource grid and form use.
+        try {
+            context.getConfigurationManager().getResourceTypeMetaRegistry().register(ChartConfiguration.META);
+        } catch (RuntimeException e) {
+            log.warn("The configuration resource type could not be registered; the gateway page cannot list "
+                + "configurations until the gateway restarts: " + e.getMessage());
+        }
         var nav = context.getWebResourceManager().getNavigationModel();
-        // Services > PowerChart Ultra, next to Historians. One splat route: the page routes the
-        // list (/), /create and /edit/<name> itself, so each has its own URL like native pages.
+        // Services > PowerChart Ultra, next to Historians. The platform only renders pages of its
+        // own categories by itself, so the page is a small module that puts the platform's resource
+        // grid, create wizard, edit drawer and generated form on our resource type, as IA's own
+        // modules do for theirs (Alarm Rosters, Historians).
         nav.getServices().addCategory("powerchart-ultra", category -> category
             .label("PowerChart Ultra")
             .addAssociatedResourceType(ChartConfiguration.RESOURCE_TYPE)
-            .mount(PAGE_PATH + "/*", "ConfigurationsPage",
+            .mount(PAGE_PATH, "ConfigurationsPage",
                 new SystemJsModule("com.mustrysolutions.powerchartultra.ConfigurationsPage",
                     "/res/" + URL_ALIAS + "/configurations-page.js")));
     }
@@ -107,39 +118,21 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
     @Override
     public void mountRouteHandlers(RouteGroup routes) {
-        new ConfigRoutes(configurations, () -> new ConfigRoutes.Pickers() {
-            @Override
-            public List<String> connections() {
-                return context.getDatasourceManager().getDatasources().stream()
-                    .map(Datasource::getName).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            }
+        new ConfigRoutes(configurations, () -> new ConfigurationForm.Choices(
+            names(() -> context.getDatasourceManager().getDatasources().stream().map(Datasource::getName).toList()),
+            names(() -> List.copyOf(context.getAlarmManager().getAvailableJournalProfiles())),
+            names(() -> List.copyOf(context.getTagHistoryManager().getTagHistoryProviders())),
+            names(() -> List.copyOf(context.getTagManager().getTagProviderNames())),
+            configurations.resources().stream().map(r -> r.config()).toList())).mount(routes);
+    }
 
-            @Override
-            public List<String> journals() {
-                try {
-                    return context.getAlarmManager().getAvailableJournalProfiles().stream()
-                        .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-                } catch (RuntimeException e) {
-                    return List.of();
-                }
-            }
-
-            @Override
-            public List<String> historians() {
-                try {
-                    return context.getTagHistoryManager().getTagHistoryProviders().stream()
-                        .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-                } catch (RuntimeException e) {
-                    return List.of();
-                }
-            }
-
-            @Override
-            public List<String> tagProviders() {
-                return context.getTagManager().getTagProviderNames().stream()
-                    .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            }
-        }).mount(routes);
+    /** Sorted names for a picker; none when the service is not available. */
+    private static List<String> names(java.util.function.Supplier<List<String>> source) {
+        try {
+            return source.get().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
     }
 
     @Override

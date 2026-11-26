@@ -124,17 +124,38 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
-| Maximum pens, range (days), export points | Limits per chart. |
+| Maximum pens, range (days), export points | Limits per chart: 1 to 100 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
-The page lists the configurations with their status, like the platform's own
-pages; each has its own URL to create (`/app/services/powerchart-ultra/create`)
-and edit (`/app/services/powerchart-ultra/edit/<name>`), with the settings in
-sections. A change applies at once, without a gateway restart. **Test
-connection** checks the database and counts the saved charts. Configurations are ordinary 8.3 config
-resources (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
-so they can be kept in Git and deployed like any other resource.
+The page is built from the platform's own resource components, as Ignition's
+built-in pages are: the list with each configuration's status, a create wizard and an
+edit drawer with the settings in sections (Limits and Display behind **Show
+Advanced** on a new configuration), and a row menu with Edit, Rename,
+Duplicate, Test Connection, Disable and Delete. A change applies at once,
+without a gateway restart.
+
+- **Status**: RUNNING (with the saved chart count, checked in the background
+  about every 15 seconds), NO DATABASE (charts can be explored, not saved),
+  DISABLED, or FAULTED; click FAULTED for the reason, such as a database
+  connection that does not exist or a setting with a mistake.
+- **Test Connection** checks the tables now and counts the saved charts.
+- **Checked before saving**, on the page and for every other way in: a valid
+  name, table prefix, tag browser roots and state colours, limits within their
+  range, and chart tables of its own (a table prefix another configuration uses
+  on the same database is refused, and so is a **Duplicate** of a configuration
+  that saves charts, as the copy would share its tables). The refusal says why.
+- Lists (roles, historians, roots, state colours) are typed one per line.
+
+Configurations are ordinary 8.3 config resources
+(`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
+so they can be kept in Git and deployed like any other resource, and they have
+the platform's REST API at
+`/data/api/v1/resources/com.mustrysolutions.powerchartultra/configuration`
+(lists as JSON arrays, or as text with one entry per line). A configuration
+stored with a mistake still loads, and shows as faulted with the reason.
+An upgrade keeps every configuration; a description that the earlier page
+kept as an attribute moves to the resource's own description on start.
 
 The component's `configuration` prop names the configuration it uses. The gateway
 ignores writes to it from the browser, but it trusts bindings: bind it only to
