@@ -45,6 +45,16 @@ describe('aggregation sizing', () => {
         expect(needsQuery({ ...loaded, aggregated: false }, 7 * H, 15 * H, 800, true)).toBe(false);
     });
 
+    test('pausing a long-running live chart reads nothing and keeps its resolution', () => {
+        const H = 3_600_000;
+        // Read 8 h aggregated, live for 7 h since, then paused: shown up to 15 h.
+        const loaded = { start: 0, end: 8 * H, aggregated: true, width: 800, live: false,
+            droppedBefore: 6.6 * H, coveredUntil: 15 * H };
+        expect(needsQuery(loaded, 7 * H, 15 * H, 800, false)).toBe(false);
+        // A zoom into it still reads raw (the read was 8 h, not 15 h).
+        expect(needsQuery(loaded, 14 * H, 15 * H, 800, false)).toBe(true);
+    });
+
     test('going live from a past or paused range reads the gap', () => {
         const past = { start: 0, end: 1000, aggregated: false, width: 800 };
         expect(needsQuery(past, 100_000, 101_000, 800, true)).toBe(true);
@@ -172,6 +182,22 @@ describe('aggregation sizing', () => {
         // Once it holds them, history wins.
         const caught: PenData = { mode: 'raw', t: [0, 950, 980], v: [5, 98, 7], storedUntil: 980 };
         expect(withLiveTail(caught, r2, 1200, 1100).v).toEqual([5, 98, 7]);
+    });
+
+    test('a tag with nothing stored yet keeps its live values through refreshes', () => {
+        const empty: PenData = { mode: 'raw', t: [], v: [], storedUntil: 0 };
+        const live: PenData = { mode: 'raw', t: [500, 600], v: [1, 2], storedUntil: 0 };
+        expect(withLiveTail(empty, live, 1000, 900).t).toEqual([500, 600]);
+    });
+
+    test('a closed live slice that straddles what the historian holds is kept', () => {
+        const fold = { sliceMs: 60, rawBudget: 0 };
+        let cur = appendLive({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] },
+            { mode: 'raw', t: [30, 55, 70], v: [5, 99, 6] }, 0, fold);
+        // The slice 0-60 is closed (its point at 55); the historian holds up to 35.
+        const hist: PenData = { mode: 'raw', t: [0, 30], v: [5, 5], storedUntil: 35 };
+        const r = withLiveTail(hist, cur, 100, 0);
+        expect(r.max!.some((x) => x === 99)).toBe(true);
     });
 
     test('exact digits follow their live points', () => {
