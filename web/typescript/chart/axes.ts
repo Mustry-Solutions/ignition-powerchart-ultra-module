@@ -15,6 +15,8 @@ export interface AxisPen {
     data?: PenData;
     /** Comparison data drawn on the same axis. */
     extra?: PenData[];
+    /** Drawn as a line (not steps): a cut line ends on an interpolated value. */
+    linear?: boolean;
 }
 
 export interface Axis {
@@ -41,7 +43,7 @@ export interface AxisLayout {
 }
 
 /** Min and max of a pen's numeric values in [start, end], band included. */
-export function extent(d: PenData, start: number, end: number): [number, number] | null {
+export function extent(d: PenData, start: number, end: number, linear = true): [number, number] | null {
     // Not past where its values are held to (a comparison's read, a binding's cover): the
     // line is cut there, so a row after it does not size the axis.
     const held = d.heldUntil ?? Infinity;
@@ -65,13 +67,16 @@ export function extent(d: PenData, start: number, end: number): [number, number]
         if (typeof mn === 'number') lo = Math.min(lo, mn);
         if (typeof mx === 'number') hi = Math.max(hi, mx);
     }
-    // A line cut at heldUntil ends between its last row and the next: that end counts too.
-    if (Number.isFinite(held) && b > 0 && b < d.t.length && held < end && held >= start) {
+    // A line cut at heldUntil ends between its last row and the next (which is left out
+    // above): its value at the cut, or at the right edge when the cut lies beyond it, counts
+    // too. (A step line holds its last value, already counted.)
+    const at = Math.min(held, end);
+    if (linear && Number.isFinite(held) && b > 0 && b < d.t.length && d.t[b] > held && at >= start && d.t[b - 1] <= at) {
         const v0 = d.v[b - 1];
         const v1 = d.v[b];
         const good = (k: number) => !d.q || d.q[k] !== 2;
         if (typeof v0 === 'number' && typeof v1 === 'number' && good(b - 1) && good(b) && d.t[b] > d.t[b - 1]) {
-            const v = v0 + ((v1 - v0) * (held - d.t[b - 1])) / (d.t[b] - d.t[b - 1]);
+            const v = v0 + ((v1 - v0) * (at - d.t[b - 1])) / (d.t[b] - d.t[b - 1]);
             lo = Math.min(lo, v);
             hi = Math.max(hi, v);
         }
@@ -130,7 +135,7 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
         let hi = -Infinity;
         for (const p of visible) {
             for (const d of [p.data, ...(p.extra ?? [])]) {
-                const e = d ? extent(d, start, end) : null;
+                const e = d ? extent(d, start, end, p.linear !== false) : null;
                 if (e) {
                     lo = Math.min(lo, e[0]);
                     hi = Math.max(hi, e[1]);

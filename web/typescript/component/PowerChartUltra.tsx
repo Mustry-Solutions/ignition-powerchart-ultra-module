@@ -1950,7 +1950,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const end = chart.end;
         const axisPens = pens.map((p) => ({
             id: p.id, unit: p.unit, side: chart.pens.find((x) => x.id === p.id)!.axis, visible: p.visible, discrete: p.discrete,
-            data: p.data, extra: p.compare ? [p.compare] : undefined
+            data: p.data, extra: p.compare ? [p.compare] : undefined, linear: p.line !== 'step'
         }));
         const { layout, geometry: g } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
             this.state.size.h);
