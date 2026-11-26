@@ -359,6 +359,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-trace__box { max-width: 260px; }
 .pcu-trace__box--compact { padding: 0 4px; gap: 4px; }
+.pcu-trace__tag { flex: 0 0 auto; color: var(--pcu-ink-2); }
 .pcu-trace__readout {
     position: absolute;
     height: 20px;

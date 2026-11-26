@@ -16,6 +16,13 @@ export const COMPARE_LABEL: Record<CompareOffset, string> = {
     year: '1 year earlier'
 };
 
+/** The period in a few characters, for x-trace values short of room. */
+export const COMPARE_TAG: Record<CompareOffset, string> = {
+    day: '1d ago',
+    week: '1w ago',
+    year: '1y ago'
+};
+
 function daysIn(year: number, month: number): number {
     return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }

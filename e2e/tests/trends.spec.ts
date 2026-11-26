@@ -214,6 +214,16 @@ test('pinned x-traces close together keep every value readable', async ({ page }
     await plot.click({ position: { x: width * 0.5 + 60, y: 150 }, modifiers: ['Alt'] });
     await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
     await checkTraces(page, (await page.getByTestId('pcu-canvas').boundingBox())!.width + (await page.getByTestId('pcu-canvas').boundingBox())!.x);
+    // Moving the pointer over the chart leaves the pinned values where they are.
+    const pinnedBoxes = () => page.locator('.pcu-trace--pinned .pcu-trace__box').evaluateAll((els) =>
+        els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
+    await page.mouse.move(1, 1);
+    const still = await pinnedBoxes();
+    const pb = (await plot.boundingBox())!;
+    for (let f = 0.1; f < 0.95; f += 0.05) {
+        await page.mouse.move(pb.x + pb.width * f, pb.y + 200);
+        expect(await pinnedBoxes()).toEqual(still);
+    }
 
     // On a phone: three spread out, then four close together.
     await page.setViewportSize({ width: 390, height: 800 });

@@ -14,8 +14,12 @@ export interface TraceView {
     t: number;
     x: number;
     header: string;
+    /** The time in fewer characters, for badges that crowd. */
+    short?: string;
     pinned: boolean;
-    boxes: Array<{ id: string; top: number; y: number; name: string; value: string; color: string; muted?: boolean }>;
+    boxes: Array<{ id: string; top: number; y: number; name: string; value: string; color: string; muted?: boolean;
+        /** A short mark shown in place of the name when room is short (the comparison's period). */
+        tag?: string }>;
 }
 
 export interface CanvasHandlers {
@@ -60,9 +64,12 @@ const CLICK_PX = 5;
 /** Height of one row of x-trace time badges. */
 const BADGE_ROW = 20;
 
-/** Top of a time badge row: row 0 just below the time axis line, further rows above it. */
+/**
+ * Top of a time badge row: rows 0 and 1 in the strip below the time axis line, further rows
+ * (many traces close together) above it.
+ */
 function badgeTop(axisTop: number, row: number): number {
-    return axisTop + 1 - row * BADGE_ROW;
+    return row <= 1 ? axisTop + 1 + row * BADGE_ROW : axisTop + 1 - (row - 1) * BADGE_ROW;
 }
 
 /**
@@ -297,7 +304,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         return this.props.panMode ? 'grab' : 'crosshair';
     }
 
-    private renderTrace(tr: TraceView, key: string, place: TracePlacement, badge: { x: number; row: number }) {
+    private renderTrace(tr: TraceView, key: string, place: TracePlacement, badge: { x: number; row: number }, label: string) {
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
         const right = place.left;
@@ -313,7 +320,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     </div>
                 )}
                 <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row) }}>
-                    <span className="pcu-trace__label">{tr.header}</span>
+                    <span className="pcu-trace__label" title={tr.header}>{label}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
                             onPointerDown={(e) => e.stopPropagation()}
@@ -327,6 +334,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                             : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
                         title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
+                        {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
                         {!place.compact && <span className="pcu-trace__name">{b.name}</span>}
                     </div>
@@ -347,19 +355,31 @@ export class ChartCanvas extends React.Component<Props, State> {
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         // Time badges centred on their lines, moved apart (on further rows when crowded) and
         // kept inside the canvas, with their remove buttons; the value boxes keep off them.
-        const widths = all.map((tr) => tr.header.length * 6.4 + 14 + (tr.pinned ? 18 : 0));
-        const badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
+        // Badges with the full time; when they crowd onto a second row, all with the short one.
+        const widthsOf = (texts: string[]) => texts.map((t, i) => t.length * 6.4 + 14 + (all[i].pinned ? 18 : 0));
+        let labels = all.map((tr) => tr.header);
+        let widths = widthsOf(labels);
+        let badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
+        if (badges.some((b, i) => b.row > 0 && all[i].pinned)) {
+            labels = all.map((tr) => tr.short ?? tr.header);
+            widths = widthsOf(labels);
+            badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
+        }
         const badgeRects = badges.map((b, i) => ({ x0: b.x - widths[i] / 2, x1: b.x + widths[i] / 2,
-            y0: badgeTop(g.timeAxis.top, b.row), y1: badgeTop(g.timeAxis.top, b.row) + BADGE_ROW }));
+            y0: badgeTop(g.timeAxis.top, b.row), y1: badgeTop(g.timeAxis.top, b.row) + BADGE_ROW, pinned: all[i].pinned }));
+        // The time labels: a readout below the chart starts under them.
+        badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length, valueChars: b.value.length })) })),
+            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length,
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {
             if (!tr.pinned) return;
             bottom = Math.max(bottom, places[i].bottom + 4);
         });
-        return { nodes: all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i])), bottom };
+        return { nodes: all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i], labels[i])),
+            bottom };
     }
 
     render() {
