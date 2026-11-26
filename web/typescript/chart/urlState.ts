@@ -136,7 +136,6 @@ export function decodeState(text: string, now: number): DecodeResult {
     return { ok: true, state: normalizeState(r, now) };
 }
 
-/** Reads "#a=1&pcu=..." into a map. */
 /** The value of a fragment part without "=". */
 const BARE = '\u0000';
 
@@ -148,6 +147,13 @@ function safeDecode(x: string): string {
     }
 }
 
+/** The chart state entry of the fragment under this key; a bare part (#pcu) is none. */
+export function stateOf(hash: string, key = HASH_KEY): string | undefined {
+    const v = parseHash(hash).get(key);
+    return v === undefined || v === BARE || v === '' ? undefined : v;
+}
+
+/** Reads "#a=1&pcu=..." into a map. */
 export function parseHash(hash: string): Map<string, string> {
     const out = new Map<string, string>();
     const h = hash.startsWith('#') ? hash.slice(1) : hash;

@@ -21,7 +21,7 @@ import {
     setEnd, setLive, setRange, setStart, tick, zoom
 } from '../chart/timeModel';
 import { layoutLabels } from '../chart/traceLayout';
-import { decodeState, encodeState, parseHash, withStateInHash } from '../chart/urlState';
+import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
 import { ChartCanvas, TraceView } from './ChartCanvas';
 import { CalcDialog, CalcValues, ConfirmDialog, NoteDialog, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { ExportTooLarge, runExport } from './exporter';
@@ -179,7 +179,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner()) return;
         const id = this.chartIdOfPath(window.location.pathname);
         if (id === undefined) return; // not an address of this project
-        const encoded = this.props.props.urlState ? parseHash(window.location.hash).get(this.props.props.urlKey) : undefined;
+        const encoded = this.props.props.urlState ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
         const shown = this.state.saved?.id ?? this.routeId ?? null;
         // Nothing to do when the address shows what is on screen already.
         if (id === shown && (encoded ?? null) === this.lastHash) return;
@@ -224,7 +224,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A link pasted into the same tab only changes the hash: apply its chart. */
     private onHashChange = () => {
         if (!this.mounted || this.state.phase !== 'ready' || !this.props.props.urlState || this.isDesigner()) return;
-        const encoded = parseHash(window.location.hash).get(this.props.props.urlKey);
+        const encoded = stateOf(window.location.hash, this.props.props.urlKey);
         if (!encoded || encoded === this.lastHash) return;
         const d = decodeState(encoded, Date.now());
         if (!d.ok) {
@@ -394,7 +394,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen).
         let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
         let notice = this.state.notice;
-        const hash = this.props.props.urlState && !this.isDesigner() ? parseHash(window.location.hash).get(this.props.props.urlKey) : undefined;
+        const hash = this.props.props.urlState && !this.isDesigner() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
         let fromUrl: ChartState | null = null;
         if (hash) {
             const d = decodeState(hash, now);
