@@ -34,3 +34,14 @@ test('after New on a missing chart, a pasted link opens as an unsaved chart', as
     await expect(page).toHaveURL(/#pcu=/);
     await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
 });
+
+test('browser Back after New shows the chart of the address again', async ({ page }) => {
+    await openChart(page, '/trends/doesNotExist1234');
+    await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link');
+    await page.getByTestId('pcu-new').click();
+    await expect(page).toHaveURL(/\/trends(#.*)?$/);
+    await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/trends\/doesNotExist1234/);
+    await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link');
+});

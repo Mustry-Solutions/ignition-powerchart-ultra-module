@@ -137,6 +137,9 @@ export function decodeState(text: string, now: number): DecodeResult {
 }
 
 /** Reads "#a=1&pcu=..." into a map. */
+/** The value of a fragment part without "=". */
+const BARE = '\u0000';
+
 function safeDecode(x: string): string {
     try {
         return decodeURIComponent(x);
@@ -154,7 +157,8 @@ export function parseHash(hash: string): Map<string, string> {
         // A damaged escape keeps its raw text: the state then fails to decode and the
         // chart says the link could not be read, instead of throwing.
         const k = safeDecode(i < 0 ? part : part.slice(0, i));
-        const v = i < 0 ? '' : safeDecode(part.slice(i + 1));
+        // (A bare anchor such as #top keeps having no value when the fragment is written back.)
+        const v = i < 0 ? BARE : safeDecode(part.slice(i + 1));
         out.set(k, v);
     }
     return out;
@@ -169,6 +173,6 @@ export function withStateInHash(hash: string, encoded: string | null, key = HASH
         map.set(key, encoded);
     }
     const parts: string[] = [];
-    map.forEach((v, k) => parts.push(`${encodeURIComponent(k)}=${k === key ? v : encodeURIComponent(v)}`));
+    map.forEach((v, k) => parts.push(v === BARE ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${k === key ? v : encodeURIComponent(v)}`));
     return parts.length ? `#${parts.join('&')}` : '';
 }

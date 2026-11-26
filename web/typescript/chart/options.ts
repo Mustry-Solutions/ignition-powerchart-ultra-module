@@ -199,7 +199,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (pen.discrete) {
             const lane = layout.lanes.indexOf(pen.id);
             if (lane < 0) continue;
-            const order = distinctStates(pen.data ?? pen.compare!);
+            // Colours from the states of both periods, so an earlier-only state has its own.
+            const order = distinctStates(pen.data && pen.compare
+                ? { mode: 'raw', t: [...pen.data.t, ...pen.compare.t], v: [...pen.data.v, ...pen.compare.v] }
+                : pen.data ?? pen.compare!);
             // With a comparison the lane splits: the states now on top, the earlier ones
             // below in a lighter strip, so both read at the same x.
             const split = !!pen.compare;
