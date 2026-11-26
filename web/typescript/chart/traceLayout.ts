@@ -83,7 +83,7 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
 export interface TraceIn {
     x: number;
     /** chars: value and name; valueChars: the value alone (a box short of room shows only that). */
-    boxes: Array<{ top: number; chars: number; valueChars?: number }>;
+    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number] }>;
     /** A pinned trace is placed before the hover trace, which moves around them. */
     pinned?: boolean;
 }
@@ -159,6 +159,11 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const lo = Math.min(minY, ...tops);
         const hi = Math.max(maxY, ...tops.map((t) => t + TRACE_BOX_H));
         const inside = (rs: R[]) => rs.every((r) => r.y0 >= lo && r.y1 <= hi);
+        // Value-only boxes only where each sits beside its own plot or lane.
+        const atHome = (dy: number) => tr.boxes.every((b) => {
+            const c = b.top + dy + TRACE_BOX_H / 2;
+            return !b.home || (c >= b.home[0] - 2 && c <= b.home[1] + 2);
+        });
         // Right of the line, unless the left has more room near the right edge, or another
         // pinned line is close on the right (each trace then uses the room on its left, so
         // a row of close traces shares the room between them).
@@ -174,7 +179,7 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
                 for (const left of sides) {
                     if (pick) continue;
                     const rs = rects(left, compact, dy, room(left));
-                    if (rs && inside(rs) && free(rs)) pick = { left, compact, dy, rs, maxWidth: room(left) };
+                    if (rs && inside(rs) && free(rs) && (!compact || atHome(dy))) pick = { left, compact, dy, rs, maxWidth: room(left) };
                 }
             }
         }
@@ -209,9 +214,9 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
 /**
  * The traces' time badges (given widths): pinned ones first, from the left, each centred on
  * its line where it can be and moved along its row by at most half its width, else on the
- * next row; the hover badge last, so moving the pointer never moves a pinned badge. Row 0
- * is below the time axis, further rows stack upward above it, so every badge stays in view.
- * Always inside [0, width]. Returned in input order.
+ * next row; the hover badge last, so moving the pointer never moves a pinned badge. (The
+ * canvas puts rows 0 and 1 below the time axis and further rows above it, so every badge
+ * stays in view.) Always inside [0, width]. Returned in input order.
  */
 export function placeBadges(items: Array<{ x: number; w: number; pinned?: boolean }>, width: number,
     gap = 4): Array<{ x: number; row: number }> {

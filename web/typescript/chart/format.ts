@@ -278,10 +278,22 @@ export function formatLong(t: number, tz: string, withMs = false): string {
         + (withMs ? `.${pad(w.ms, 3)}` : '') + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
 }
 
-/** The short form for crowded x-traces: 14:03:07, or 25 Nov 14:03:07 on a range of days. */
-export function formatShort(t: number, tz: string, withDate: boolean, withMs = false): string {
+/**
+ * What the short time of a range needs: nothing more within one calendar day, the date on a
+ * range of days, and the year too on a range across years.
+ */
+export function shortDateParts(start: number, end: number, tz: string): 'none' | 'date' | 'year' {
+    const a = wallTime(start, tz);
+    const b = wallTime(end, tz);
+    if (a.year !== b.year || end - start > 300 * 86_400_000) return 'year';
+    return a.month !== b.month || a.day !== b.day ? 'date' : 'none';
+}
+
+/** The short form for crowded x-traces: 14:03:07, 25 Nov 14:03:07, or 25 Nov 2026 14:03:07. */
+export function formatShort(t: number, tz: string, parts: 'none' | 'date' | 'year', withMs = false): string {
     const w = wallTime(t, tz);
-    return (withDate ? `${w.day} ${MONTHS[w.month - 1]} ` : '') + `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
+    const date = parts === 'none' ? '' : `${w.day} ${MONTHS[w.month - 1]}${parts === 'year' ? ` ${w.year}` : ''} `;
+    return date + `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
         + (withMs ? `.${pad(w.ms, 3)}` : '') + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
 }
 

@@ -1,4 +1,4 @@
-import { autoFormat, formatDateTime, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt, toInputValue,
+import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt, toInputValue,
     wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
@@ -415,6 +415,19 @@ describe('x-trace boxes of several traces', () => {
     });
 });
 
+describe('value-only x-trace boxes', () => {
+    test('are used only where each box sits beside its own plot or lane', () => {
+        // Room for value-only boxes but not full ones; the second box was pushed off its lane.
+        const boxes = [{ top: 100, chars: 30, valueChars: 6, home: [90, 130] as [number, number] },
+            { top: 300, chars: 30, valueChars: 6, home: [340, 364] as [number, number] }];
+        const [p] = placeTraces([{ x: 200, boxes }, { x: 300, boxes }], 400, 390, 30, 380);
+        expect(p.compact).toBe(false);
+        const home = boxes.map((b) => ({ ...b, home: [b.top - 5, b.top + 25] as [number, number] }));
+        const [q] = placeTraces([{ x: 200, boxes: home }, { x: 300, boxes: home }], 400, 390, 30, 380);
+        expect(q.compact).toBe(true);
+    });
+});
+
 describe('x-traces and the pointer', () => {
     test('a pinned trace keeps its place wherever the hover trace and its badge are', () => {
         const lanes = [{ top: 330, chars: 20, valueChars: 6 }, { top: 358, chars: 24, valueChars: 4 }];
@@ -427,6 +440,20 @@ describe('x-traces and the pointer', () => {
                 { x0: hx - 70, x1: hx + 70, y0: 361, y1: 381, pinned: false }])[0];
             expect(withHover).toEqual(alone);
         }
+    });
+});
+
+describe('short trace times', () => {
+    test('carry the date on a range of days and the year on a range of a year', () => {
+        const day = 86_400_000;
+        const end = Date.UTC(2026, 10, 26, 12);
+        expect(shortDateParts(end - 3_600_000, end, 'UTC')).toBe('none');
+        expect(shortDateParts(end - 7 * day, end, 'UTC')).toBe('date');
+        // The 1y preset: the same day and month a year apart.
+        expect(shortDateParts(end - 365 * day, end, 'UTC')).toBe('year');
+        expect(formatShort(end, 'UTC', 'none')).toBe('12:00:00');
+        expect(formatShort(end, 'UTC', 'date')).toBe('26 Nov 12:00:00');
+        expect(formatShort(end, 'UTC', 'year')).toBe('26 Nov 2026 12:00:00');
     });
 });
 
