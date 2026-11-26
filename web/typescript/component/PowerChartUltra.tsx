@@ -21,7 +21,7 @@ import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
     shiftHalf, tick, zoom, zoomOut
 } from '../chart/timeModel';
-import { parseTime as parseTimeExpr, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { parseTime as parseTimeExpr, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
@@ -2415,6 +2415,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
                 heldSince !== undefined && !pending && `held from ${formatShort(heldSince, this.tz, 'none')}`]);
             if (p.discrete) {
+                // (On a phone a lane's box would cover the lane it reads: its state is in the legend.)
+                if (this.state.size.w < 600) continue;
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
                 // (Its swatch is the state's own colour in the lane.)
@@ -2665,12 +2667,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private restingAt(p: RenderPen): number {
         const c = this.state.chart;
-        const until = Math.min(c.end, Date.now(), c.live ? Infinity : this.state.loaded?.asOf ?? Infinity);
+        // (Live: up to now, not the range's end, which a wide live chart moves only now and then:
+        // its newest point is often past it.)
         if (c.live && p.data && p.data.t.length) {
-            const [, b] = windowOf(p.data.t, c.start, until);
+            const [, b] = windowOf(p.data.t, c.start, Date.now() + 1000);
             if (b > 0) return p.data.t[b - 1];
         }
-        return until;
+        return Math.min(c.end, Date.now(), c.live ? Infinity : this.state.loaded?.asOf ?? Infinity);
     }
 
     /** Where the legend's value comes from, for its tooltip: the same read as the value itself. */
@@ -2686,8 +2689,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // What a point on the line is, point by point: a live value (after the last history read,
         // whatever came before), a bucket's average (aggregated data) or a stored value.
         const agg = p.data.mode === 'agg';
-        const what = (t: number, many: boolean) => t > this.lastReadEnd && this.state.chart.live ? (many ? 'live values' : 'a live value')
-            : agg ? (many ? 'bucket averages' : 'the average of the bucket') : (many ? 'stored values' : 'a stored value');
+        // (An aggregated point is the average of a span, said with the span's length.)
+        const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
+        const what = (t: number, many: boolean) => t > this.lastReadEnd && this.state.chart.live
+            ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
+            : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
         if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {
             return `\nRead off the line between ${what(r.s.between[0], false)} at ${formatLong(r.s.between[0], this.tz)} and ${what(r.s.between[1], false)} at ${formatLong(r.s.between[1], this.tz)}`;
         }
@@ -2695,7 +2701,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return `\nRead off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
         }
         const v = what(r.s.t, false);
-        return `\n${v[0].toUpperCase()}${v.slice(1)} at ${formatLong(r.s.t, this.tz)}`;
+        return `\n${v[0].toUpperCase()}${v.slice(1)}${v.endsWith('up to') ? '' : ' at'} ${formatLong(r.s.t, this.tz)}`;
     }
 
     /**

@@ -810,3 +810,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-cal__day { min-height: 36px; }
     .pcu-cal__head .pcu-icon, .pcu-cal__head button { min-width: 36px; min-height: 36px; }
 }
+// (Above `.pcu button { color: inherit }`: days of another month grey, the picked ones white.)
+.pcu .pcu-cal__day--out { color: var(--pcu-ink-3); }
+.pcu .pcu-cal__day--on, .pcu .pcu-cal__day--on:hover { color: #fff; }
+@media (max-width: 640px) {
+    .pcu .pcu-cal__day { min-height: 36px; }
+    .pcu .pcu-cal__head .pcu-icon { min-width: 36px; min-height: 36px; }
+}

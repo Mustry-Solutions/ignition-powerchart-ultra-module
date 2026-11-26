@@ -417,6 +417,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         };
         // Many periods in view (under 30 px each on average): a faint fill with no edges or labels, so
         // the trend stays readable; zoomed in, each period gets its edges and text back.
+        // A range ending later than now: a thin line at now and a light tint after it, where
+        // nothing has been read yet.
+        if (input.until < end - 1000 && input.until > start) {
+            markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha(INK.secondary, 0.05) }, label: { show: false } }, { xAxis: end }]);
+            markLines.push({ xAxis: input.until, lineStyle: { color: INK.secondary, type: 'dashed', width: 1 },
+                label: { show: top, formatter: () => 'now', position: 'end', color: INK.secondary, fontSize: 10 } });
+        }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
         const dense = periods > g.plotWidth / 30;
         for (const n of notes) {
