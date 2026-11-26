@@ -57,6 +57,8 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
+    /** The chart follows now: the keyboard reading starts at its newest edge. */
+    live?: boolean;
     /** A small flag per note at the top of its plot: its text on hover, opened on click. */
     flags?: NoteFlag[];
     onFlag?(id: string): void;
@@ -86,7 +88,9 @@ const BADGE_ROW = 20;
  * (many traces close together) above it.
  */
 function badgeTop(axisTop: number, row: number, under = 0): number {
-    return row <= 1 ? axisTop + 1 + under + row * BADGE_ROW : axisTop + 1 - (row - 1) * BADGE_ROW;
+    // (Only the first row fits under the time labels: the next ones go up, just above the axis,
+    // never below the chart where they would be cut off.)
+    return row === 0 ? axisTop + 1 + under : axisTop + 1 - row * BADGE_ROW;
 }
 
 /** The first badge row goes under the time labels, so a trace never hides them. */
@@ -373,7 +377,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (e.target !== e.currentTarget || this.keyT !== null) return;
         // (Focus from a click is the pointer's business; from Tab, the reading starts mid-range.)
         if (!e.currentTarget.matches(':focus-visible')) return;
-        this.keyT = this.props.start + (this.props.end - this.props.start) / 2;
+        // (On a live chart at its newest edge, where the eye is; else mid-range.)
+        this.keyT = this.props.live ? this.props.end : this.props.start + (this.props.end - this.props.start) / 2;
         this.props.onHover(this.keyT);
     };
 
@@ -390,7 +395,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();
             const step = span / (e.shiftKey ? 10 : 100);
-            const from = this.keyT ?? start + span / 2;
+            const from = this.keyT ?? (this.props.live ? end : start + span / 2);
             this.keyT = Math.max(start, Math.min(end, from + (e.key === 'ArrowLeft' ? -step : step)));
             this.props.onHover(this.keyT);
         } else if (e.key === 'Home' || e.key === 'End') {

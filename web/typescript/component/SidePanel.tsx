@@ -514,7 +514,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
                                 {/* (The reason in words, not a tooltip a finger cannot open.) */}
                                 {(n.readOnly || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
-                                    {n.readOnly ? 'From the view: change it where the binding reads it' : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
+                                    {n.readOnly ? 'Change it where the binding reads it' : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
                             </button>
                             {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
                         </li>
