@@ -1,6 +1,6 @@
 import * as React from 'react';
 import * as echarts from 'echarts/core';
-import { CustomChart, LineChart } from 'echarts/charts';
+import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
@@ -10,7 +10,7 @@ import { Geometry, hit, timeAt } from '../chart/layout';
 export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 
-echarts.use([LineChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
+echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     CanvasRenderer]);
 
 /** A vertical trace with one value box per pen. */

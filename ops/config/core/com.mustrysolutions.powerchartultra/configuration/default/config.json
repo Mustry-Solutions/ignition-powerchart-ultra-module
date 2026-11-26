@@ -14,5 +14,10 @@
   "maxRangeDays": 366,
   "alarmJournal": "Journal",
   "maxExportPoints": 2000000,
-  "noteRoles": []
+  "noteRoles": [],
+  "stateColors": [
+    "Auto = #2e7d32",
+    "Cleaning = #2f6fb0",
+    "Manual = #b26a00"
+  ]
 }

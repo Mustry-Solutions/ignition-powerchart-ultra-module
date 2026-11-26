@@ -823,3 +823,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // Trace times above every trace line, so a line never runs through a time.
 .pcu-trace__time { z-index: 3; }
 .pcu .pcu-trace__label--pick { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; pointer-events: auto; }
+// A step lane's state colours in the pen's settings.
+.pcu-states { border: 1px solid var(--pcu-line); border-radius: 6px; padding: 4px 8px 6px; margin: 2px 0;
+    legend { color: var(--pcu-ink-2); font-size: 12px; padding: 0 4px; } }
+.pcu-states__row { display: flex; align-items: center; gap: 8px; min-height: 28px;
+    input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--pcu-line); border-radius: 4px; background: none; cursor: pointer; } }
+.pcu-states__name { flex: 1 1 auto; font-size: 13px; }

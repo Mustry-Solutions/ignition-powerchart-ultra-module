@@ -330,6 +330,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.addProperty("maxExportPoints", cfg.maxExportPoints());
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
             c.addProperty("restrictedRoots", !cfg.browseRoots().isEmpty());
+            // ("Cleaning = #2f6fb0" lines: the component reads them as it reads them on the gateway page.)
+            c.add("stateColors", Json.array(cfg.stateColors()));
             u.addProperty("canSave", a.charts() != null && p.canSave(user));
             u.addProperty("canShare", a.charts() != null && p.canShare(user));
             u.addProperty("isAdmin", p.isAdmin(user));

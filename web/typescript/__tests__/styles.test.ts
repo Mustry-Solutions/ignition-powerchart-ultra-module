@@ -1,0 +1,78 @@
+import { colorFor, parseStateColors, stateColor, STATE_PALETTE } from '../chart/discrete';
+import { normalizeState } from '../chart/state';
+import { compact } from '../chart/urlState';
+import { parseBoundPens } from '../chart/boundPens';
+import { layoutAxes } from '../chart/axes';
+import { geometry } from '../chart/layout';
+import { buildOption, RenderPen } from '../chart/options';
+import { showAsPatch } from '../chart/showAs';
+
+describe('state colours', () => {
+    test('are read from the gateway page, one per line, bad lines left out', () => {
+        expect(parseStateColors('Auto = #2E7D32\nCleaning: #2f6fb0\nnot a colour\nFault = #c00')).toEqual({
+            Auto: '#2e7d32', Cleaning: '#2f6fb0', Fault: '#cc0000' });
+    });
+
+    test('match a state by value or label, any case, booleans by their words', () => {
+        const colors = { cleaning: '#2f6fb0', '3': '#111111', True: '#00aa00' };
+        expect(colorFor('Cleaning', undefined, colors)).toBe('#2f6fb0');
+        expect(colorFor(2, { 2: 'Cleaning' }, colors)).toBe('#2f6fb0');
+        expect(colorFor(3, undefined, colors)).toBe('#111111');
+        expect(colorFor(1, undefined, colors)).toBe('#00aa00');
+        expect(colorFor('Auto', undefined, colors)).toBeUndefined();
+    });
+
+    test('a set colour wins over the automatic one; a state without one keeps its automatic colour', () => {
+        expect(stateColor('Cleaning', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' })).toBe('#2f6fb0');
+        expect(stateColor('Auto', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' }))
+            .toBe(stateColor('Auto', '#2a78d6', undefined, STATE_PALETTE));
+    });
+
+    test('a binding sets colours in its states map, beside the labels', () => {
+        const [pen] = parseBoundPens([{ id: 'mode', states: { 1: 'Auto', 2: { label: 'Cleaning', color: '#2F6FB0' }, 3: { label: 'Fault', color: '#c00' } },
+            data: [{ t: 0, v: 1 }, { t: 10, v: 2 }] }]);
+        expect(pen.states).toEqual({ 1: 'Auto', 2: 'Cleaning', 3: 'Fault' });
+        expect(pen.stateColors).toEqual({ 2: '#2f6fb0', 3: '#cc0000' });
+    });
+});
+
+describe('ways to show a pen', () => {
+    test('style and state colours are kept with the chart and in links; nonsense is left out', () => {
+        const s = normalizeState({ pens: [
+            { id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6', style: 'bar', stateColors: { Auto: '#2E7D32', Bad: 'red' } },
+            { id: 'b', kind: 'tag', path: '[default]B', color: '#2a78d6', style: 'pie' }
+        ] }, 1000);
+        expect(s.pens[0].style).toBe('bar');
+        expect(s.pens[0].stateColors).toEqual({ Auto: '#2e7d32' });
+        expect(s.pens[1].style).toBeUndefined();
+        const pens = (compact(s).pens as Array<Record<string, unknown>>);
+        expect(pens[0].style).toBe('bar');
+        expect(pens[1].style).toBeUndefined();
+    });
+
+    test('the "Show as" choice sets the pen settings that draw it so', () => {
+        expect(showAsPatch('lane')).toEqual({ discrete: true });
+        expect(showAsPatch('step')).toEqual({ discrete: false, style: undefined, line: 'step' });
+        expect(showAsPatch('area')).toEqual({ discrete: false, style: 'area', line: 'linear' });
+    });
+
+    test('an area fills, bars are bars of the stored points only, points are points', () => {
+        const data = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 3, 2] };
+        const seriesOf = (style: RenderPen['style']) => {
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', style, data };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+            return (option.series as any[]).find((x) => x.id === 'pen:a');
+        };
+        expect(seriesOf(undefined).type).toBe('line');
+        expect(seriesOf(undefined).areaStyle).toBeUndefined();
+        expect(seriesOf('area').areaStyle).toBeDefined();
+        const bars = seriesOf('bar');
+        expect(bars.type).toBe('bar');
+        // (Not the line's last value held on to the end of the range: three stored points, three bars.)
+        expect(bars.data).toEqual([[0, 1], [10, 3], [20, 2]]);
+        expect(seriesOf('points').type).toBe('scatter');
+    });
+});

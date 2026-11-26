@@ -63,7 +63,11 @@ export function distinctStates(d: PenData): Value[] {
  * on/true/1 the pen colour, a state named in the pen's states its place in that list,
  * other numbers their value and other text a hash of it, each into the palette.
  */
-export function stateColor(v: Value, penColor: string, states: Record<string, string> | undefined, palette: string[]): string {
+export function stateColor(v: Value, penColor: string, states: Record<string, string> | undefined, palette: string[],
+    colors?: Record<string, string>): string {
+    // A colour set for the state (by its value or its label) comes first.
+    const set = colorFor(v, states, colors);
+    if (set) return set;
     if (v === 0 || v === '0' || v === false as unknown as Value || (typeof v === 'string' && /^(false|off)$/i.test(v))) {
         return '#c8c7c1';
     }
@@ -71,6 +75,45 @@ export function stateColor(v: Value, penColor: string, states: Record<string, st
         return shade(penColor, 0.2);
     }
     return palette[stateIndex(v, states) % palette.length];
+}
+
+/**
+ * The colour set for a state, if any: looked up by the state's value ("2", "Cleaning") and
+ * by its label from the states map, without regard to case or surrounding spaces.
+ */
+export function colorFor(v: Value, states: Record<string, string> | undefined, colors: Record<string, string> | undefined): string | undefined {
+    if (!colors || v === null) return undefined;
+    const want = [String(v), states?.[String(v)]].filter((x): x is string => x !== undefined).map((x) => x.trim().toLowerCase());
+    // (Booleans also by the words a lane shows for them.)
+    if (v === true as unknown as Value || v === 1 || v === '1') want.push('true', 'on');
+    if (v === false as unknown as Value || v === 0 || v === '0') want.push('false', 'off');
+    for (const [k, c] of Object.entries(colors)) {
+        if (want.includes(k.trim().toLowerCase())) return c;
+    }
+    return undefined;
+}
+
+/** A colour as "#rrggbb" (a "#rgb" is widened), or undefined when it is none. */
+export function hexColor(text: unknown): string | undefined {
+    if (typeof text !== 'string') return undefined;
+    const t = text.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(t)) return t.toLowerCase();
+    const m = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(t);
+    return m ? `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`.toLowerCase() : undefined;
+}
+
+/**
+ * State colours as written on the gateway page, one per line: "Auto = #2e7d32". Lines that
+ * do not read so are left out. Later lines win.
+ */
+export function parseStateColors(text: string | undefined): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const line of (text ?? '').split(/\r?\n/)) {
+        const m = /^\s*(.+?)\s*[=:]\s*(#[0-9a-fA-F]{3,6})\s*$/.exec(line);
+        const c = m ? hexColor(m[2]) : undefined;
+        if (m && c) out[m[1]] = c;
+    }
+    return out;
 }
 
 /**

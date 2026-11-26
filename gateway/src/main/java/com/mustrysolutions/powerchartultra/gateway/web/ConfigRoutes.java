@@ -244,6 +244,7 @@ public final class ConfigRoutes {
         o.addProperty("alarmJournal", c.alarmJournal());
         o.addProperty("maxExportPoints", c.maxExportPoints());
         o.add("noteRoles", array(c.noteRoles()));
+        o.add("stateColors", array(c.stateColors()));
         return o;
     }
 
@@ -251,7 +252,7 @@ public final class ConfigRoutes {
         return new ChartConfiguration(str(o, "databaseConnection"), str(o, "tablePrefix"), str(o, "adminRole"),
             strings(o, "saveRoles"), strings(o, "shareRoles"), strings(o, "historianProviders"),
             strings(o, "browseRoots"), integer(o, "maxPens"), integer(o, "maxRangeDays"), str(o, "alarmJournal"),
-            integer(o, "maxExportPoints"), strings(o, "noteRoles"));
+            integer(o, "maxExportPoints"), strings(o, "noteRoles"), strings(o, "stateColors"));
     }
 
     private static String str(JsonObject o, String key) {

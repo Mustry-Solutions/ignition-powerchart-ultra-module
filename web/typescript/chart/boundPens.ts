@@ -21,6 +21,10 @@ export interface BoundPenDef {
     color?: string;
     discrete: boolean;
     states: Record<string, string>;
+    /** Colours the binding sets per state: `states: {"2": {"label": "Cleaning", "color": "#2f6fb0"}}`. */
+    stateColors: Record<string, string>;
+    /** How the binding asks for it to be drawn: "line", "area", "bar" or "points". */
+    style?: 'line' | 'area' | 'bar' | 'points';
     visible: boolean;
     data: PenData;
     /** Rows that could not be read. */
@@ -260,9 +264,19 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         }
         ids.add(id);
         const states: Record<string, string> = {};
+        const stateColors: Record<string, string> = {};
         if (typeof o.states === 'object' && o.states !== null) {
             for (const [k, v] of Object.entries(o.states as Record<string, unknown>)) {
-                states[k] = s(v);
+                // A state is a label, or an object with a label and a colour.
+                if (typeof v === 'object' && v !== null) {
+                    const sv = v as Record<string, unknown>;
+                    states[k] = s(sv.label ?? sv.text ?? k);
+                    const c = typeof sv.color === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(sv.color.trim())
+                        ? sv.color.trim().toLowerCase() : undefined;
+                    if (c) stateColors[k] = c.length === 4 ? `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}` : c;
+                } else {
+                    states[k] = s(v);
+                }
             }
         }
         // An explicitly discrete pen keeps its values as written ("001" and "01" are two
@@ -286,6 +300,8 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             color: typeof o.color === 'string' && o.color ? o.color : undefined,
             discrete: o.discrete === true || Object.keys(states).length > 0 || textValues,
             states,
+            stateColors,
+            style: o.style === 'area' || o.style === 'bar' || o.style === 'points' || o.style === 'line' ? o.style : undefined,
             visible: o.visible !== false,
             data,
             skipped,
