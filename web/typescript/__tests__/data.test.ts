@@ -147,6 +147,23 @@ describe('aggregation sizing', () => {
         }
     });
 
+    test('what the historian has not stored yet stays through resume and a second read', () => {
+        // Aggregated history whose last stored value is at 900; live samples at 950 (a spike)
+        // and 980 are not in it, though the read ran to 1000.
+        const agg: PenData = { mode: 'agg', t: [0, 500], v: [5, 6], min: [5, 6], max: [5, 6], storedUntil: 900 };
+        const current: PenData = { mode: 'raw', t: [100, 950, 980], v: [5, 99, 7], storedUntil: 100 };
+        const r = withLiveTail(agg, current, 1000);
+        expect(r.t).toEqual([0, 500, 950, 980]);
+        expect(r.storedUntil).toBe(900);
+        // A second (raw) read before the historian catches up keeps them too.
+        const raw: PenData = { mode: 'raw', t: [0, 400, 900], v: [5, 6, 6], storedUntil: 900 };
+        const r2 = withLiveTail(raw, r, 1100, 1000);
+        expect(r2.t).toEqual([0, 400, 900, 950, 980]);
+        // Once it holds them, history wins.
+        const caught: PenData = { mode: 'raw', t: [0, 950, 980], v: [5, 98, 7], storedUntil: 980 };
+        expect(withLiveTail(caught, r2, 1200, 1100).v).toEqual([5, 98, 7]);
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);
