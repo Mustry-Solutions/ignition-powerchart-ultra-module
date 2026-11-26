@@ -26,6 +26,11 @@ export interface PenData {
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;
     /**
+     * The last value is not held past this time (a range-bound pen whose binding has not
+     * answered for later time yet): the line ends here instead of running on.
+     */
+    heldUntil?: number;
+    /**
      * The last value the historian held when this data was read (from the gateway): live
      * values after it are not in the history yet.
      */

@@ -403,14 +403,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private penDataCache: { key: unknown[]; value: Record<string, PenResult> } = { key: [], value: {} };
+    /** Which range-bound pens are behind the range (part of the calculation cache key). */
+    private boundBehind = '';
 
     /** Data per pen id: tag pens from the gateway, bound pens from props, calculated here. */
     private penData(): Record<string, PenResult> {
         const chart = this.state.chart;
         // Whether each range-bound pen is behind the visible range is part of what is shown.
-        const shownEnd = chart.live ? Date.now() : chart.end;
+        const wanted = this.coverWanted(chart) - 1000;
         const behind = this.boundPens().map((b) => (!b.covers ? 0 : b.covers.start > chart.start + 1000 || b.covers.end < chart.start ? 1
-            : b.covers.end < shownEnd ? 2 : 0)).join('');
+            : b.covers.end < wanted ? 2 : 0)).join('');
+        this.boundBehind = behind;
         const key = [chart.pens, this.state.data, this.boundPens(), behind];
         if (key.every((k, i) => k === this.penDataCache.key[i])) {
             return this.penDataCache.value;
@@ -439,7 +442,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const calcs = chart.pens.filter((p) => p.kind === 'calc');
         if (!calcs.length) return out;
-        const key = [chart.pens, this.state.data, bound, JSON.stringify(Object.keys(out).filter((k) => !out[k].data && !out[k].error))];
+        const key = [chart.pens, this.state.data, bound, this.boundBehind];
         if (key.every((k, i) => k === this.calcCache.key[i])) {
             return { ...out, ...this.calcCache.result };
         }
@@ -496,10 +499,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * is not held across time the binding has not answered for yet.
      */
     private withinCover(d: PenData, coverEnd: number, chart: ChartState): PenData {
-        const shownEnd = chart.live ? Date.now() : chart.end;
-        if (coverEnd >= shownEnd || !d.t.length) return d;
-        const kept = sliceData(d, -Infinity, coverEnd, true);
-        return mergePoints(kept, { mode: 'raw', t: [coverEnd + 1], v: [null] });
+        if (coverEnd >= this.coverWanted(chart) - 1000 || !d.t.length) return d;
+        return { ...sliceData(d, -Infinity, coverEnd, true), heldUntil: coverEnd };
+    }
+
+    /**
+     * The end a range-bound pen should cover now: the end the chart last asked for (a live
+     * chart tells its bindings only every twentieth of its span, so "now" would always look
+     * uncovered), or a fixed range's end.
+     */
+    private coverWanted(chart: ChartState): number {
+        return chart.live ? (this.lastOutput?.end ?? chart.end) : chart.end;
     }
 
     private evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult> {
@@ -1817,7 +1827,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             if (!p.visible || !p.data) continue;
             const linear = p.line === 'linear' && !p.discrete;
-            const s = sampleAt(p.data, t, linear);
+            const s = p.data.heldUntil !== undefined && t > p.data.heldUntil ? null : sampleAt(p.data, t, linear);
             const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             const quality = s && s.q === 1 ? ' (uncertain)' : '';

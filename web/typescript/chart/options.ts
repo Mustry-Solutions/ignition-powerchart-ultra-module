@@ -204,7 +204,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const split = !!pen.compare;
             const laneOf = (id: string, d: PenData, top: number, bottom: number, opacity: number,
                 name: string) => {
-                const segs = segments(d, start, end, input.until, pen.states, pen.format);
+                const segs = segments(d, start, end, Math.min(input.until, d.heldUntil ?? Infinity), pen.states, pen.format);
                 return {
                     id,
                     name,
@@ -254,8 +254,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
         if (!axis) continue;
         const yi = axisIndex.get(axis.key)!;
-        const points = linePoints(pen.data, start, end, input.until);
-        const bad = badPeriods(pen.data, input.until).filter(([a, b]) => b >= start && a <= end);
+        const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
+        const points = linePoints(pen.data, start, end, held);
+        const bad = badPeriods(pen.data, held).filter(([a, b]) => b >= start && a <= end);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {
             const { lo, span } = bandPoints(pen.data, start, end);
