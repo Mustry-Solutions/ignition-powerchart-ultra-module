@@ -276,7 +276,10 @@ both with the rows) when exports and comparisons must know.
 
 **+ Calculated pen** in the side panel adds a pen computed from others. Pick a
 preset or write an expression. Pens are referred to in braces by their id
-(`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`).
+(`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
+is added, names become the ids of the pens they name then (`{#p1}`), so renaming
+or removing a pen never makes the calculation use another one: a removed input is
+reported. A name two pens share is refused.
 
 | Expression | Result |
 |---|---|

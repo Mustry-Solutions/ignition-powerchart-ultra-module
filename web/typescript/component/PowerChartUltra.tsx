@@ -408,7 +408,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private penData(): Record<string, PenResult> {
         const chart = this.state.chart;
         // Whether each range-bound pen is behind the visible range is part of what is shown.
-        const behind = this.boundPens().map((b) => (b.covers && (b.covers.start > chart.start + 1000 || b.covers.end < chart.start) ? 1 : 0)).join('');
+        const shownEnd = chart.live ? Date.now() : chart.end;
+        const behind = this.boundPens().map((b) => (!b.covers ? 0 : b.covers.start > chart.start + 1000 || b.covers.end < chart.start ? 1
+            : b.covers.end < shownEnd ? 2 : 0)).join('');
         const key = [chart.pens, this.state.data, this.boundPens(), behind];
         if (key.every((k, i) => k === this.penDataCache.key[i])) {
             return this.penDataCache.value;
@@ -432,7 +434,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // a move yet) shows nothing for now rather than old readings.
                 const behind = b?.covers && (b.covers.start > chart.start + 1000 || b.covers.end < chart.start);
                 out[p.id] = !b ? { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } }
-                    : behind ? {} : { data: b.data };
+                    : behind ? {} : { data: b.covers ? this.withinCover(b.data, b.covers.end, chart) : b.data };
             }
         }
         const calcs = chart.pens.filter((p) => p.kind === 'calc');
@@ -489,6 +491,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return value;
     }
 
+    /**
+     * A range-bound pen's rows up to the end its binding covers, then a blank: its last value
+     * is not held across time the binding has not answered for yet.
+     */
+    private withinCover(d: PenData, coverEnd: number, chart: ChartState): PenData {
+        const shownEnd = chart.live ? Date.now() : chart.end;
+        if (coverEnd >= shownEnd || !d.t.length) return d;
+        const kept = sliceData(d, -Infinity, coverEnd, true);
+        return mergePoints(kept, { mode: 'raw', t: [coverEnd + 1], v: [null] });
+    }
+
     private evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult> {
         const result: Record<string, PenResult> = {};
         const calcs = pens.filter((p) => p.kind === 'calc');
@@ -511,7 +524,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (!target) {
                         const many = pens.filter((p) => this.penName(p).toLowerCase() === ref.toLowerCase()).length > 1;
                         throw new CalcError(many ? `{${ref}} names more than one pen: use its id, such as {${pens.find((p) => this.penName(p).toLowerCase() === ref.toLowerCase())!.id}}.`
-                            : `No pen {${ref}} on this chart.`);
+                            : ref.startsWith('#') ? `The pen it used ({${ref.slice(1)}}) is no longer on this chart.`
+                                : `No pen {${ref}} on this chart.`);
                     }
                     const r = result[target.id] ?? inputs[target.id];
                     if (!r || !r.data) throw new CalcError(r?.error ? `{${ref}}: ${r.error.message}` : `{${ref}} has no data yet.`);
@@ -1273,8 +1287,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const refs = references(parse(expr));
             const pens = this.state.chart.pens;
             for (const r of refs) {
-                if (!pens.some((p) => p.id === r || this.penName(p).toLowerCase() === r.toLowerCase())) {
-                    return `No pen {${r}} on this chart.`;
+                if (!this.resolvePen(pens, r)) {
+                    const many = pens.filter((p) => this.penName(p).toLowerCase() === r.toLowerCase());
+                    return many.length > 1 ? `{${r}} names more than one pen: use its id, such as {${many[0].id}}.`
+                        : `No pen {${r}} on this chart.`;
                 }
             }
             if (!refs.length) return 'The expression needs at least one pen.';
@@ -1620,6 +1636,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The pen a calculation refers to: by id first, else by name (the one rule everywhere). */
     private resolvePen(pens: PenState[], ref: string): PenState | undefined {
+        // {#p1} is a stored id reference: that pen or none (never a pen that happens to be
+        // named like it).
+        if (ref.startsWith('#')) return pens.find((p) => p.id === ref.slice(1));
         const byId = pens.find((p) => p.id === ref);
         if (byId) return byId;
         // A name two pens share refers to neither: the calculation says so instead of
@@ -1632,7 +1651,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private exprWithIds(expr: string, pens: PenState[]): string {
         return expr.replace(/\{\s*([^{}]+?)\s*\}/g, (all, ref: string) => {
             const p = this.resolvePen(pens, ref);
-            return p ? `{${p.id}}` : all;
+            return p ? `{#${p.id}}` : all;
         });
     }
 
