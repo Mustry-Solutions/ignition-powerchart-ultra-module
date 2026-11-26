@@ -68,13 +68,14 @@ public final class AlarmOverlay {
         // separate rows: they are grouped by event id first, and only the assembled period
         // is tested against the range.
         List<Row> rows = new ArrayList<>();
-        boolean truncated = rows(alarms.queryJournal(journal, journalFilter), tags, rows);
+        Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>();
+        boolean truncated = rows(alarms.queryJournal(journal, journalFilter), tags, rows, null, sourceOf);
         AlarmFilter statusFilter = new AlarmFilter();
         statusFilter.and(AlarmFilter.SOURCE, sources);
         Set<String> activeNow = null;
         try {
             List<Row> status = new ArrayList<>();
-            truncated |= rows(alarms.queryStatus(statusFilter), tags, status);
+            truncated |= rows(alarms.queryStatus(statusFilter), tags, status, null, sourceOf);
             activeNow = new HashSet<>();
             for (Row r : status) {
                 if (r.clear() <= 0) {
@@ -84,6 +85,27 @@ public final class AlarmOverlay {
             rows.addAll(status);
         } catch (RuntimeException e) {
             // The journal alone still answers; the status adds only long-running alarms.
+        }
+        // An event read without its clear that is no longer active cleared after the window
+        // read (an alarm active across the range that cleared more than a week after it):
+        // its later transitions are read for those alarms only, up to now.
+        long now = System.currentTimeMillis();
+        Set<String> open = unclosed(rows, activeNow, end);
+        if (!open.isEmpty() && until < now) {
+            PathCondition<QualifiedPath> later = new PathCondition<>();
+            Set<QualifiedPath> added = new HashSet<>();
+            for (String id : open) {
+                QualifiedPath src = sourceOf.get(id);
+                if (src != null && added.add(src)) {
+                    later.addPath(src);
+                }
+            }
+            if (!added.isEmpty()) {
+                AlarmFilter laterFilter = new AlarmFilter();
+                laterFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(until), new Date(now)));
+                laterFilter.and(AlarmFilter.SOURCE, later);
+                truncated |= rows(alarms.queryJournal(journal, laterFilter), tags, rows, open, sourceOf);
+            }
         }
         List<Period> periods = assemble(rows, activeNow, start, end);
         if (periods.size() > MAX_EVENTS) {
@@ -181,18 +203,50 @@ public final class AlarmOverlay {
         return out;
     }
 
-    /** The rows of the pens' alarms; true when MAX_ROWS was reached. */
-    private static boolean rows(Iterable<AlarmEvent> result, List<TagRef> tags, List<Row> out) {
+    /**
+     * Events that went active by the end of the range, carry no clear time in the rows read,
+     * and are not active now (or the status is unknown): their clear came later.
+     */
+    static Set<String> unclosed(List<Row> rows, Set<String> activeNow, long end) {
+        Set<String> started = new HashSet<>();
+        Set<String> cleared = new HashSet<>();
+        for (Row r : rows) {
+            if (r.active() > 0 && r.active() <= end) {
+                started.add(r.id());
+            }
+            if (r.clear() > 0) {
+                cleared.add(r.id());
+            }
+        }
+        Set<String> out = new java.util.LinkedHashSet<>();
+        for (String id : started) {
+            if (!cleared.contains(id) && (activeNow == null || !activeNow.contains(id))) {
+                out.add(id);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The rows of the pens' alarms (only the events in {@code only}, when given), noting each
+     * event's source; true when MAX_ROWS was reached.
+     */
+    private static boolean rows(Iterable<AlarmEvent> result, List<TagRef> tags, List<Row> out, Set<String> only,
+            Map<String, QualifiedPath> sourceOf) {
         for (AlarmEvent e : result) {
             TagRef tag = match(e.getSource(), tags);
             if (tag == null) {
                 continue;
             }
+            long active = stamp(e.getActiveData());
+            String id = e.getId() == null ? tag.full() + "@" + e.getName() + "@" + active : e.getId().toString();
+            if (only != null && !only.contains(id)) {
+                continue;
+            }
             if (out.size() >= MAX_ROWS) {
                 return true;
             }
-            long active = stamp(e.getActiveData());
-            String id = e.getId() == null ? tag.full() + "@" + e.getName() + "@" + active : e.getId().toString();
+            sourceOf.putIfAbsent(id, e.getSource());
             out.add(new Row(id, tag, e.getName(),
                 e.getLabel() == null || e.getLabel().isBlank() ? e.getName() : e.getLabel(),
                 String.valueOf(e.getPriority()), e.getPriority() == null ? 0 : e.getPriority().ordinal(),

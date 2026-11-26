@@ -56,6 +56,14 @@ class AlarmOverlayTest {
     }
 
     @Test
+    void eventsWithoutAClearThatAreNoLongerActiveAreLookedUpLater() {
+        var rows = List.of(row("spans", 80, 0, 0), row("done", 90, 0, 0), row("done", 0, 0, 300), row("now", 95, 0, 0),
+            row("after", 700, 0, 0));
+        assertEquals(Set.of("spans"), AlarmOverlay.unclosed(rows, Set.of("now"), 600));
+        assertEquals(Set.of("spans", "now"), AlarmOverlay.unclosed(rows, null, 600));
+    }
+
+    @Test
     void anAlarmSpanningAPastRangeIsShownWithItsLaterClear() {
         // Active at 80, cleared at 1200 (after the range's end): active through the range.
         var p = AlarmOverlay.assemble(List.of(row("e1", 80, 0, 0), row("e1", 0, 0, 1200)), Set.of(), 100, 600);
