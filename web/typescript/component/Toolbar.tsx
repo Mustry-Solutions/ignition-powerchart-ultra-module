@@ -61,6 +61,8 @@ export interface ToolbarProps {
     onExport(kind: 'csv' | 'xlsx'): void;
     onPanel(): void;
     onCopyLink(): void;
+    /** Says why an action is not available (a toast). */
+    onHint(text: string): void;
     onNew(): void;
     onSave(): void;
     onSaveCopy(): void;
@@ -193,8 +195,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         ].filter(Boolean);
         return (
             <div className="pcu-group" role="group" aria-label="Chart">
-                {(a.save || !p.saved) && this.button('Save', p.onSave, { disabled: !a.save, primary: a.save,
-                    title: a.save ? 'Save the chart' : a.saveHint || 'Nothing to save', testId: 'pcu-save' })}
+                {(a.save || !p.saved) && this.button('Save', a.save ? p.onSave : () => { if (a.saveHint) p.onHint(a.saveHint); },
+                    // (Not allowed to save: still clickable, it says why; a tooltip never shows on a touch screen.)
+                    { disabled: !a.save && !a.saveHint, primary: a.save, ariaLabel: a.save ? 'Save' : `Save: ${a.saveHint || 'nothing to save'}`,
+                        title: a.save ? 'Save the chart' : a.saveHint || 'Nothing to save', testId: 'pcu-save' })}
                 {p.saved && a.share && !p.narrow && this.button('Share', p.onShare, { testId: 'pcu-share', title: 'Who may open this chart' })}
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',

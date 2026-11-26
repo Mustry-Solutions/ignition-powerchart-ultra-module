@@ -34,7 +34,7 @@ export async function openChart(page: Page, route = '/trends'): Promise<Locator>
 
 /** Signs in through the gateway's identity provider from the sample project's header. */
 export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD): Promise<void> {
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL(/\/idp\//, { timeout: 30_000 });
     await page.locator('input').first().fill(user);
     await page.getByText(/^continue$/i).first().click();

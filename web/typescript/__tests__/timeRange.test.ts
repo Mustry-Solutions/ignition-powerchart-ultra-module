@@ -113,7 +113,9 @@ describe('ranges kept as expressions', () => {
         const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
         expect(y.ok && rangeLabel(y.start, y.end, false, TZ, NOW, y.expr)).toBe('Yesterday');
         const odd = resolveRange('now-6h', 'now-1h', TZ, NOW);
-        expect(odd.ok && rangeLabel(odd.start, odd.end, false, TZ, NOW, odd.expr)).toBe('now-6h to now-1h');
+        expect(odd.ok && rangeLabel(odd.start, odd.end, false, TZ, NOW, odd.expr)).toBe('26 Nov, 08:37:12 to 13:37:12');
+        expect(formatInput(parseTime('now-1d/d+6h', TZ, NOW)!, TZ)).toBe('2026-11-25 06:00:00');
+        expect(formatInput(parseTime('now-1d/d+6h', TZ, NOW, true)!, TZ)).toBe('2026-11-25 06:00:00');
         expect(odd.ok && rangeText(odd.start, odd.end, false, TZ, odd.expr)).toEqual({ from: 'now-6h', to: 'now-1h' });
         // Absolute times keep nothing.
         expect(resolveRange('2026-11-20 08:00', '2026-11-20 16:00', TZ, NOW)).not.toHaveProperty('expr');

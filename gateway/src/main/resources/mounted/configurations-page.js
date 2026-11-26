@@ -245,6 +245,8 @@ System.register(
           var t = React.useState({}); var tests = t[0], setTests = t[1];
 
           var header = h(ui.PageHeader, { pageTitle: "PowerChart Ultra Configurations" });
+          // A phone: a one-line summary and a card per configuration instead of cards and a wide table.
+          var narrow = window.innerWidth < 700;
           if (!res.data) {
             return h("div", null, header, h("div", { style: { padding: 24 } }, res.error
               ? h(ui.Alert, { state: "error", isDismissible: false, title: res.error }) : "Loading…"));
@@ -317,8 +319,12 @@ System.register(
                 "A configuration sets where a PowerChart Ultra stores its saved charts, who may save, share and add notes, "
                 + "and which tags and historians it may show. The chart component's configuration prop names one. "
                 + "Changes apply at once, without a restart."),
-              h("h2", { style: { fontSize: 18, fontWeight: 600, margin: "0 0 12px" } }, "Status"),
-              h("div", { style: { display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 28 } },
+              narrow ? h("p", { style: { margin: "0 0 16px", fontSize: 14 }, "data-testid": "pcu-stat-running" },
+                h("b", null, running + " / " + items.length), " running \u00b7 ",
+                h("b", { style: { color: faulted ? RED : "inherit" } }, String(faulted)), " faulted \u00b7 ",
+                h("b", null, String(saving)), " saving charts") : null,
+              narrow ? null : h("h2", { style: { fontSize: 18, fontWeight: 600, margin: "0 0 12px" } }, "Status"),
+              narrow ? null : h("div", { style: { display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 28 } },
                 h(StatCard, { title: "Running configurations", value: running + " / " + items.length, color: BLUE,
                   testId: "pcu-stat-running" }),
                 h(StatCard, { title: "Faulted configurations", value: String(faulted), color: faulted ? RED : MUTED }),
@@ -326,16 +332,33 @@ System.register(
               h("h2", { style: { fontSize: 18, fontWeight: 600, margin: "0 0 12px" } }, "Configurations"),
               h("div", { style: { display: "flex", alignItems: "center", gap: 12, padding: 8, background: "#f4f5f6",
                   border: "1px solid " + BORDER, borderBottom: 0 } },
-                h("div", { style: { width: 300 } }, h(ui.TextInput, { value: filter, placeholder: "Filter configurations…",
+                h("div", { style: narrow ? { flex: 1, minWidth: 0 } : { width: 300 } }, h(ui.TextInput, { value: filter, placeholder: "Filter configurations…",
                   onChange: function (ev) { setFilter(ev.target.value); } })),
-                h("div", { style: { flex: 1 } }),
+                narrow ? null : h("div", { style: { flex: 1 } }),
                 h(Btn, { primary: true, testId: "pcu-create", onClick: function () { navigate(ROUTE + "/create"); } },
-                  "Create Configuration", h("span", { "aria-hidden": true, style: { fontSize: 20, lineHeight: "16px" } }, "+"))),
+                  narrow ? "Create" : "Create Configuration", h("span", { "aria-hidden": true, style: { fontSize: 20, lineHeight: "16px" } }, "+"))),
               h("div", { style: { border: "1px solid " + BORDER, borderTop: 0, background: "#fff", overflowX: "auto" } },
                 items.length === 0
                   ? h("div", { style: { padding: 32, textAlign: "center", color: MUTED } },
                       h("div", { style: { fontSize: 16, color: "#21272a", marginBottom: 6 } }, "No configurations yet"),
                       "Create one named 'default' so charts can start.")
+                  : narrow ? h("div", null, shown.map(function (it) {
+                      var s = status(it);
+                      return h("div", { key: it.name, "data-testid": "pcu-config-row", "data-name": it.name,
+                          style: { display: "flex", alignItems: "flex-start", gap: 8, padding: "10px 12px", borderBottom: "1px solid #e4e6e8" } },
+                        h("div", { style: { flex: 1, minWidth: 0 } },
+                          h(Router.Link, { to: ROUTE + "/edit/" + encodeURIComponent(it.name), "data-testid": "pcu-config-link",
+                            style: { color: BLUE, fontWeight: 600, textDecoration: "none" } }, it.name),
+                          h("div", { style: { fontSize: 12, color: MUTED, marginTop: 2 } },
+                            (it.config.databaseConnection || "No database") + " \u00b7 " + (it.config.historianProviders.join(", ") || "All historians")),
+                          it.description ? h("div", { style: { fontSize: 12, color: MUTED } }, it.description) : null,
+                          h("div", { style: { marginTop: 6 } }, h(Badge, { status: s }))),
+                        h(RowMenu, { name: it.name,
+                          onEdit: function () { navigate(ROUTE + "/edit/" + encodeURIComponent(it.name)); },
+                          onTest: function () { test(it.name); },
+                          onDuplicate: function () { navigate(ROUTE + "/create?from=" + encodeURIComponent(it.name)); },
+                          onDelete: function () { setConfirm(it.name); } }));
+                    }))
                   : h("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 900 } },
                       h("thead", null, h("tr", null, th("Name"), th("Database"), th("Historians and tags"),
                         th("Admin role"), th("Status"), th(""))),
@@ -491,6 +514,14 @@ System.register(
           var prefixError = /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
             : "Letters, digits and underscores, starting with a letter (at most 20).";
           if (!prefixError && serverField === "tablePrefix") { prefixError = error; }
+          // Another configuration's tables (same database and prefix): said at the field, before Save.
+          var clash = form.databaseConnection && res.data.items.filter(function (x) {
+            return x.name !== (form.originalName || "") && x.config.databaseConnection === form.databaseConnection
+              && x.config.tablePrefix.toLowerCase() === form.tablePrefix.trim().toLowerCase();
+          })[0];
+          if (!prefixError && clash) {
+            prefixError = form.tablePrefix.trim() + " is used by configuration '" + clash.name + "' on this database: pick another prefix.";
+          }
           if (!nameError && serverField === "name") { nameError = error; }
           // Whole numbers within what the gateway keeps (it clamps silently otherwise).
           var numberError = function (v, min, max) {

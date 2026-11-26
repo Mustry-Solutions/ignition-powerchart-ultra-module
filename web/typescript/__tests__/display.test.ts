@@ -494,8 +494,16 @@ describe('many unit axes on a narrow chart', () => {
         const phone = arrange(pens, 0, 100, false, {}, 360, 700);
         expect(phone.layout.plots).toBe(6);
         expect(phone.geometry.plotWidth).toBeGreaterThan(200);
-        const wide = arrange(pens, 0, 100, false, {}, 1400, 700);
-        expect(wide.layout.plots).toBe(1);
+        // Six scales in one plot are too many anywhere: a plot per unit; four still fit side by side.
+        expect(arrange(pens, 0, 100, false, {}, 1400, 700).layout.plots).toBe(6);
+        expect(arrange(pens.slice(0, 4), 0, 100, false, {}, 1400, 700).layout.plots).toBe(1);
+    });
+
+    test('a unit keeps its side when another unit is hidden', () => {
+        const three = pens.slice(0, 3);
+        const before = arrange(three, 0, 100, false, {}, 1400, 700).layout.axes.find((a) => a.unit === '°C')!.side;
+        const hidden = three.map((p, i) => (i === 1 ? { ...p, visible: false } : p));
+        expect(arrange(hidden, 0, 100, false, {}, 1400, 700).layout.axes.find((a) => a.unit === '°C')!.side).toBe(before);
     });
 });
 

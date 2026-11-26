@@ -635,3 +635,45 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend__item--flash { animation: pcu-flash 1.4s ease-out; }
 @keyframes pcu-flash { 0%, 40% { background: #fff1b8; box-shadow: 0 0 0 2px #f0c75e; } 100% { background: transparent; box-shadow: none; } }
 .pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(11,11,11,0.7); color: #fff; pointer-events: auto; }
+@media (max-width: 640px) {
+    // The alarm count first (always in view), its list a sheet within the screen, a card per alarm.
+    .pcu-alarms-wrap { order: -1; position: static; }
+    .pcu-alarmlist { position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 60vh; border-radius: 12px 12px 0 0;
+        thead { display: none; }
+        tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 6px 4px; border-bottom: 1px solid var(--pcu-line); }
+        td { border: 0; padding: 0 4px; white-space: normal; }
+        td:nth-child(2) { color: var(--pcu-ink-2); }
+        td:nth-child(4)::before { content: 'Active '; color: var(--pcu-ink-3); }
+        td:nth-child(5)::before { content: 'Cleared '; color: var(--pcu-ink-3); } }
+}
+.pcu-legend__states { display: inline-flex; gap: 6px; font-size: 11px; color: var(--pcu-ink-2); }
+.pcu-legend__state { display: inline-flex; align-items: center; gap: 3px; }
+.pcu-legend__state i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.pcu-trace__name--short { color: var(--pcu-ink-2); }
+@media (max-width: 600px) {
+    // The legend as a grid of name and value: every pen readable at once, nothing to scroll.
+    .pcu-legend:not(.pcu-legend--clean) { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; padding: 4px 8px 0;
+        overflow: visible; mask-image: none; }
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { min-width: 0; }
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { max-width: none; }
+    .pcu-legend__when { grid-column: 1 / -1; justify-self: start; }
+}
+@media (pointer: coarse) {
+    // Fingers: at least 40 px to hit.
+    .pcu-btn { height: 40px; min-width: 40px; }
+    .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 40px; }
+    .pcu-icon { min-width: 40px; min-height: 40px; }
+    .pcu-pen__row input[type="checkbox"] { width: 22px; height: 22px; }
+    .pcu-flag { width: 18px; height: 20px; }
+    .pcu-flag--many { width: 24px; height: 22px; font-size: 11px; line-height: 16px; }
+    .pcu-legend__item { min-height: 32px; }
+}
+.pcu-tp__resolved { padding: 0; font-variant-numeric: tabular-nums; }
+.pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
+.pcu-btn[aria-label^="Save: "] { color: var(--pcu-ink-3); }
+.pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: #0b0b0b; }
+@media (max-width: 600px) {
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { display: flex; overflow: hidden; }
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .pcu-legend__value { white-space: nowrap; flex: 0 0 auto; }
+}

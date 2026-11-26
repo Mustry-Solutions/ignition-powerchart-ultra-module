@@ -4,8 +4,11 @@ test.describe.configure({ mode: 'serial' });
 
 test('anonymous sessions explore but cannot save', async ({ browser }) => {
     const { context, page } = await sessionAs(browser, null);
-    await expect(page.getByTestId('pcu-save')).toBeDisabled();
+    // Save says why it does not save, also on a touch screen (no tooltip there).
     await expect(page.getByTestId('pcu-save')).toHaveAttribute('title', /Sign in to save/);
+    await page.getByTestId('pcu-save').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Sign in to save');
+    await expect(page.getByTestId('pcu-save-dialog')).toHaveCount(0);
     await context.close();
 });
 

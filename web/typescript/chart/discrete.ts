@@ -77,7 +77,7 @@ export function stateColor(v: Value, penColor: string, states: Record<string, st
  * State colours: muted hues no pen uses (pens take the bright categorical palette), none red
  * (red reads as an alarm), so a lane's colours never look like another pen.
  */
-export const STATE_PALETTE = ['#5b7c99', '#b07d48', '#6f8f4f', '#8d6fae', '#3f8f8a', '#a8676f', '#8a7d55', '#6b6f8f'];
+export const STATE_PALETTE = ['#5b7c99', '#b07d48', '#8d6fae', '#3f8f8a', '#a8676f', '#8a7d55', '#6b6f8f'];
 
 /** A colour made darker by a fraction (0..1), for "on" in a pen's lane. */
 export function shade(color: string, by: number): string {

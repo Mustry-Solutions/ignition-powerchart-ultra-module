@@ -39,7 +39,7 @@ export const LANE_GAP = 4;
 /** Room above each lane for its pen's name. */
 export const LANE_LABEL = 13;
 /** Tallest lane, when a chart has only lanes and room to spare. */
-export const MAX_LANE = 44;
+export const MAX_LANE = 60;
 export const PLOT_GAP = 14;
 export const TOP = 26;
 export const BOTTOM = 40;
@@ -63,7 +63,8 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
     const plotHeight = analog ? Math.max(MIN_PLOT, Math.floor(avail / analog)) : 0;
     const plots: Rect[] = [];
-    let y = TOP;
+    // Lanes only: the block of lanes in the middle of the height, not stuck at the top.
+    let y = analog || !layout.lanes.length ? TOP : TOP + Math.max(0, Math.floor((height - TOP - BOTTOM - lanesHeight) / 2));
     for (let i = 0; i < analog; i++) {
         plots.push({ left, top: y, width: plotWidth, height: plotHeight });
         y += plotHeight + PLOT_GAP;
@@ -128,7 +129,9 @@ export function arrange(pens: AxisPen[], start: number, end: number, stacked: bo
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
     // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
-    if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2))) {
+    // (And more than two axes a side anywhere: a plot per unit reads better than six scales.)
+    if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2)
+        || layout.axes.length > 4)) {
         layout = layoutAxes(pens, start, end, true, manual);
         g = geometry(width, height, layout, laneLabel);
     }

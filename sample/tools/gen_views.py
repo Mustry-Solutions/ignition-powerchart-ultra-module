@@ -44,11 +44,12 @@ def link(name, text, url):
 def header(title):
     user_expr = ("if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName},"
                  " 'Not signed in')")
+    # Wraps on a phone: the links go to a second line instead of off the screen.
     return {"type": "ia.container.flex", "version": 0, "meta": {"name": "header"},
-            "position": {"shrink": 0, "basis": "44px"},
-            "props": {"direction": "row", "alignItems": "center",
-                      "style": {"padding": "0 12px", "borderBottom": "1px solid #e0dfd9", "gap": "10px",
-                                "backgroundColor": "#ffffff", "overflowX": "auto", "overflowY": "hidden"}},
+            "position": {"shrink": 0, "basis": "auto"},
+            "props": {"direction": "row", "alignItems": "center", "wrap": "wrap",
+                      "style": {"padding": "6px 12px", "borderBottom": "1px solid #e0dfd9", "gap": "4px 12px",
+                                "backgroundColor": "#ffffff", "minHeight": "44px"}},
             "children": [
                 label("title", title, style={"fontSize": "16px", "fontWeight": "600"}),
                 link("trends", "Trends", "/trends"),

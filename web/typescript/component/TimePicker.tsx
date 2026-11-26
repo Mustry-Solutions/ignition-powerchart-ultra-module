@@ -215,6 +215,12 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     </button>
                 </span>
                 {s.error && s.error.field === f && <span className="pcu-error pcu-small" role="alert">{s.error.text}</span>}
+                {!(s.error && s.error.field === f) && (() => {
+                    // What the text stands for now, so an expression is never a guess.
+                    const t = parseTime(s[f], p.tz, now, f === 'to');
+                    return t === null ? null : <span className="pcu-muted pcu-small pcu-tp__resolved" data-testid={`pcu-tp-${f}-resolved`}>
+                        {/^now$/i.test(s[f].trim()) ? 'Now, following the clock' : formatLong(t, p.tz)}</span>;
+                })()}
             </label>
         );
         return (

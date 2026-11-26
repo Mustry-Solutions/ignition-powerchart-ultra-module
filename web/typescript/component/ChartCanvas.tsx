@@ -83,9 +83,24 @@ const BADGE_ROW = 20;
  * Top of a time badge row: rows 0 and 1 in the strip below the time axis line, further rows
  * (many traces close together) above it.
  */
-function badgeTop(axisTop: number, row: number): number {
-    return row <= 1 ? axisTop + 1 + row * BADGE_ROW : axisTop + 1 - (row - 1) * BADGE_ROW;
+function badgeTop(axisTop: number, row: number, under = 0): number {
+    return row <= 1 ? axisTop + 1 + under + row * BADGE_ROW : axisTop + 1 - (row - 1) * BADGE_ROW;
 }
+
+/**
+ * A pen's name in a word or two for a box short of room: its last word ("Line 1 outlet flow"
+ * is "flow"), or the last two when the last is short ("Line 2 PH" is "2 PH").
+ */
+export function shortName(name: string): string {
+    const words = name.replace(/\(.*?\)/g, '').trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return '';
+    const last = words[words.length - 1];
+    const s = last.length < 4 && words.length > 1 ? `${words[words.length - 2]} ${last}` : last;
+    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+}
+
+/** The first badge row goes under the time labels, so a trace never hides them. */
+const UNDER_LABELS = 15;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -346,7 +361,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         {tr.header}
                     </div>
                 )}
-                <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row) }}>
+                <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS) }}>
                     <span className="pcu-trace__label" title={tr.header}>{label}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
@@ -364,6 +379,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
                         {!place.compact && <span className="pcu-trace__name">{b.name}</span>}
+                        {place.compact && <span className="pcu-trace__name pcu-trace__name--short">{shortName(b.name)}</span>}
                     </div>
                 ))}
             </div>
@@ -382,11 +398,20 @@ export class ChartCanvas extends React.Component<Props, State> {
         // Pinned traces outside the range: a chip at that edge says they are still there.
         const outside = (side: 'left' | 'right') => this.props.traces.filter((tr) => side === 'left' ? tr.x < g.plotLeft - 1 : tr.x > g.plotLeft + g.plotWidth + 1);
         const edgeChips = (['left', 'right'] as const).filter((side) => outside(side).length).map((side) => (
-            <span key={`edge-${side}`} className={`pcu-trace-edge pcu-trace-edge--${side}`} data-testid="pcu-trace-edge"
+            <button type="button" key={`edge-${side}`} className={`pcu-trace-edge pcu-trace-edge--${side}`} data-testid="pcu-trace-edge"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                    // To the nearest of them, keeping the span.
+                    e.stopPropagation();
+                    const ts = outside(side).map((tr) => tr.t);
+                    const t = side === 'left' ? Math.max(...ts) : Math.min(...ts);
+                    const span = this.props.end - this.props.start;
+                    this.props.onBoxZoom(t - span / 2, t + span / 2);
+                }}
                 style={side === 'left' ? { left: g.plotLeft + 4, top: (g.plots[0]?.top ?? 0) + 4 } : { right: g.width - g.plotLeft - g.plotWidth + 4, top: (g.plots[0]?.top ?? 0) + 4 }}
                 title={`${outside(side).length === 1 ? 'A pinned trace is' : `${outside(side).length} pinned traces are`} ${side === 'left' ? 'before' : 'after'} this range: ${outside(side).map((tr) => tr.header).join(', ')}`}>
                 {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? 'pinned trace' : `${outside(side).length} pinned traces`}{side === 'right' ? ' ▸' : ''}
-            </span>
+            </button>
         ));
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         // Time badges centred on their lines, moved apart (on further rows when crowded) and
@@ -402,17 +427,20 @@ export class ChartCanvas extends React.Component<Props, State> {
             badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
         }
         const badgeRects = badges.map((b, i) => ({ x0: b.x - widths[i] / 2, x1: b.x + widths[i] / 2,
-            y0: badgeTop(g.timeAxis.top, b.row), y1: badgeTop(g.timeAxis.top, b.row) + BADGE_ROW, pinned: all[i].pinned }));
+            y0: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS),
+            y1: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS) + BADGE_ROW, pinned: all[i].pinned }));
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
             boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length,
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0), home: b.home })) })),
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + shortName(b.name).length + 1, home: b.home })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {
             if (!tr.pinned) return;
             bottom = Math.max(bottom, places[i].bottom + 4);
+            // (A badge under the time labels can reach below the chart: the canvas grows for it.)
+            if (badges[i].row <= 1) bottom = Math.max(bottom, badgeTop(g.timeAxis.top, badges[i].row, UNDER_LABELS) + BADGE_ROW + 2);
         });
         return { nodes: [...edgeChips, ...all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i], labels[i]))],
             bottom };
@@ -461,11 +489,13 @@ export class ChartCanvas extends React.Component<Props, State> {
                                     onPointerDown={(e) => e.stopPropagation()}
                                     onClick={(e) => {
                                         e.stopPropagation();
-                                        if (many) this.setState({ flagList: this.state.flagList === key ? null : key });
-                                        else if (f.open) this.props.onFlag?.(f.id);
+                                        // Several, or one that cannot be changed: its text in a list (a tap has no hover).
+                                        if (many || !f.open) this.setState({ flagList: this.state.flagList === key ? null : key });
+                                        else this.props.onFlag?.(f.id);
                                     }}>{many ? c.length : null}</button>
-                                {many && this.state.flagList === key && (
-                                    <div className="pcu-flaglist" role="menu" data-testid="pcu-note-list" style={{ left: Math.max(4, f.x - 120), top: f.y + 18 }}
+                                {this.state.flagList === key && g && (
+                                    <div className="pcu-flaglist" role="menu" data-testid="pcu-note-list"
+                                        style={{ width: Math.min(260, g.width - 8), left: Math.max(4, Math.min(g.width - 4 - Math.min(260, g.width - 8), f.x - 120)), top: f.y + 18 }}
                                         onPointerDown={(e) => e.stopPropagation()}>
                                         {c.map((x) => (
                                             <button key={x.id} type="button" role="menuitem" disabled={!x.open}
