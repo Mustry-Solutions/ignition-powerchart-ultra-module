@@ -303,7 +303,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const points = pen.data.heldUntil !== undefined
             ? clipPoints(linePoints(pen.data, start, end, held), pen.data.heldUntil, pen.line !== 'step')
             : linePoints(pen.data, start, end, held);
-        const bad = badPeriods(pen.data, held).filter(([a, b]) => b >= start && a <= end);
+        // (Bad periods end where the values are held to, as the line does.)
+        const bad = badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
+            .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {
             const { lo, span } = bandPoints(pen.data, start, end);
