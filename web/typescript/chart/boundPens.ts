@@ -63,7 +63,7 @@ export function parseTime(x: unknown): number | null {
     return null;
 }
 
-export function parseValue(x: unknown, keepText: boolean | ((text: string) => boolean) = false): Value {
+export function parseValue(x: unknown, keepText: boolean | ((text: string) => string | undefined) = false): Value {
     if (x === null || x === undefined) {
         return null;
     }
@@ -76,8 +76,11 @@ export function parseValue(x: unknown, keepText: boolean | ((text: string) => bo
     if (typeof x === 'string') {
         const s = x.trim();
         // Text of a discrete pen stays text: "001" and "1" are different states.
-        const keep = typeof keepText === 'function' ? keepText(x) : keepText;
-        if (!keep && s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
+        if (typeof keepText === 'function') {
+            const code = keepText(x);
+            if (code !== undefined) return code;
+        }
+        if (keepText !== true && s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
             return parseFloat(s);
         }
         return x;
@@ -194,9 +197,9 @@ function toRows(data: unknown): Row[] {
 
 /**
  * Rows to pen data, sorted by time; rows without a readable time are skipped. With
- * keepText, numeric-looking strings stay strings (an explicitly discrete pen), or those it accepts.
+ * keepText, numeric-looking strings stay strings (an explicitly discrete pen), or become the code it returns.
  */
-export function parseRows(data: unknown, keepText: boolean | ((text: string) => boolean) = false): { data: PenData; skipped: number } {
+export function parseRows(data: unknown, keepText: boolean | ((text: string) => string | undefined) = false): { data: PenData; skipped: number } {
     const rows = toRows(data);
     const parsed: Array<{ t: number; v: Value; q: number; min: number | null; max: number | null }> = [];
     let skipped = 0;
@@ -266,11 +269,10 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // states, also when a states map names them). A pen that is discrete through its
         // states map keeps a code the map names in a form a number would lose ("001");
         // other numeric text stays a number, so "1" is state 1.
-        // (Fixed-width text from SQL, such as "001 ", is that code too.)
-        const keepCode = (x: string) => {
-            const c = x.trim();
-            return Object.prototype.hasOwnProperty.call(states, c) && String(parseFloat(c)) !== c;
-        };
+        // A key as written first, then the trimmed text (fixed-width SQL text such as "001 "
+        // is code "001").
+        const named = (c: string) => Object.prototype.hasOwnProperty.call(states, c) && String(parseFloat(c)) !== c;
+        const keepCode = (x: string) => (named(x) ? x : named(x.trim()) ? x.trim() : undefined);
         const { data, skipped } = parseRows(o.data, o.discrete === true || keepCode);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({

@@ -342,6 +342,11 @@ describe('bound pens, discrete text', () => {
         const [q] = parseBoundPens([{ id: 'r', states: { '001': 'Recipe A', '01': 'Recipe B' },
             data: [{ t: 1, v: '001 ' }, { t: 2, v: '01  ' }] }]);
         expect(q.data.v.map((v) => formatValue(v, undefined, undefined, q.states))).toEqual(['Recipe A', 'Recipe B']);
+        // Padded and unpadded text are one state; a padded key as written wins over a number.
+        const [u] = parseBoundPens([{ id: 'u', states: { '001': 'Recipe A' }, data: [{ t: 1, v: '001 ' }, { t: 2, v: '001' }] }]);
+        expect(u.data.v).toEqual(['001', '001']);
+        const [e] = parseBoundPens([{ id: 'e', states: { '001 ': 'Recipe A', '1': 'Recipe B' }, data: [{ t: 1, v: '001 ' }] }]);
+        expect(formatValue(e.data.v[0], undefined, undefined, e.states)).toBe('Recipe A');
     });
 
     test('a text code is looked up as written, then as its number; only own keys', () => {
