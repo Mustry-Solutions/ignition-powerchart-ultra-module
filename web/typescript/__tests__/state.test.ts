@@ -58,5 +58,8 @@ describe('chart state', () => {
         const pens = [{ id: 'p1' }, { id: 'c2' }] as never[];
         expect(newPenId(pens)).toBe('p3');
         expect(newPenId(pens, 'c')).toBe('c3');
+        // An id a calculation still refers to is not given out again.
+        const left = [{ id: 'p1' }, { id: 'c2', kind: 'calc', expr: 'derivative({p3})' }] as never[];
+        expect(newPenId(left)).toBe('p4');
     });
 });

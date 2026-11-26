@@ -289,8 +289,21 @@ export function mergePoints(base: PenData, add: PenData): PenData {
  * last seconds yet.
  */
 export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity,
-    liveFrom = -Infinity): PenData {
+    liveFrom = -Infinity, liveOnly?: { from: number; to: number }): PenData {
     if (!current) return history;
+    // Only values that came in live (from `from`), and up to `to`: the rest of what is on
+    // screen came from earlier reads, which this one replaces.
+    if (liveOnly) {
+        const [a, b] = windowOf(current.t, liveOnly.from, liveOnly.to);
+        const only: PenData = { ...current, t: current.t.slice(a, b), v: current.v.slice(a, b),
+            q: current.q?.slice(a, b), min: current.min?.slice(a, b), max: current.max?.slice(a, b), exact: undefined };
+        if (current.exact) {
+            const ex = Object.entries(current.exact).filter(([k]) => +k >= a && +k < b);
+            if (ex.length) only.exact = Object.fromEntries(ex.map(([k, x]) => [+k - a, x]));
+        }
+        if (current.open && b < current.t.length) delete only.open;
+        current = only;
+    }
     // What the historian holds: the gateway says up to when (its last stored value), else
     // the history's last point within the read.
     let stored = -Infinity;
@@ -308,7 +321,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     // A bad or uncertain one is kept whenever the history's own points do not reach it: the
     // historian may not have stored it yet, and a fault must not vanish (an earlier read's
     // end proves nothing about it).
-    const isNotGood = (i: number) => current.q !== undefined && current.q[i] !== GOOD;
+    const cq = current.q;
+    const isNotGood = (i: number) => cq !== undefined && cq[i] !== GOOD;
     const from = current.t.findIndex((x, i) => x > goodFrom || (x > stored && isNotGood(i)));
     if (from < 0) return current.overrun && !history.overrun ? { ...history, overrun: true } : history;
     const tail: PenData = {

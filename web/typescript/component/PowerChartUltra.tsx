@@ -654,6 +654,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // Data on screen stays only for the same pen on the same tag (a removed pen's id can be
         // given to a new pen for another tag).
         const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
+        for (const id of Object.keys(this.liveSince)) if (!keep.has(id)) delete this.liveSince[id];
         const data: Record<string, PenResult> = {};
         Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
         this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path!]));
@@ -780,6 +781,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private pendingAgg = false;
     /** The tag each pen's data on screen belongs to. */
     private dataPath: Record<string, string> = {};
+    /** Per pen, the time of the first value that came in live (for this chart and tag). */
+    private liveSince: Record<string, number> = {};
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
     private prevQueryEnd = -Infinity;
@@ -830,8 +833,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // and any read that says what the historian holds keeps the live values beyond it
             // (a paused chart zoomed in before the historian caught up).
             if (r.data && (s.chart.live || this.queryLive || r.data.storedUntil !== undefined)) {
-                // Live values already on screen beyond what this read covered stay.
-                let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
+                // Live values already on screen beyond what this read covered stay: only values
+                // that came in live, and (on a fixed range) only up to its end.
+                const since = this.liveSince[key];
+                const liveRead = s.chart.live || this.queryLive;
+                let d = since === undefined ? r.data
+                    : withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom, { from: since, to: liveRead ? Infinity : readEnd });
                 // Values that came in while the read ran follow the same rule: after an
                 // aggregated read, those before its end are inside its slices already.
                 // The same rule as values already on screen (a bad one and what follows it
@@ -882,12 +889,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     }
                     // History not here yet: keep the values for when it comes (the last few
                     // hundred batches: a pen whose history never comes does not grow forever).
+                    if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
                     const held = (this.liveBuffer[key] ||= []);
                     held.push(d);
                     if (held.length > 500) held.splice(0, held.length - 500);
                     continue;
                 }
                 // A history error (refused, say) stays shown while live values draw.
+                if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
                 data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
             }
             for (const key of refused) {
@@ -1416,6 +1425,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private afterChartChange(chart: ChartState, url = true) {
         this.lastReadEnd = -Infinity;
+        this.liveSince = {};
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.nextSeq();
         this.nextCompareSeq();

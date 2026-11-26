@@ -110,13 +110,22 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
 }
 
 /** A pen id not used on the chart yet, with the prefix of its kind (p for tags, c for calculations). */
+/**
+ * An id no pen has, and none a calculation still refers to: a removed pen's id is never
+ * given to another, so a calculation that used it reports the missing input instead of
+ * quietly using a different tag.
+ */
 export function newPenId(pens: PenState[], prefix = 'p'): string {
-    let n = pens.length + 1;
-    const ids = new Set(pens.map((p) => p.id));
-    while (ids.has(`${prefix}${n}`)) {
-        n++;
-    }
-    return `${prefix}${n}`;
+    let max = pens.length;
+    const take = (id: string) => {
+        const m = /^([a-z]+)(\d+)$/i.exec(id);
+        if (m && m[1] === prefix) max = Math.max(max, +m[2]);
+    };
+    pens.forEach((p) => {
+        take(p.id);
+        if (p.expr) for (const m of p.expr.matchAll(/\{\s*([a-z]+\d+)\s*\}/gi)) take(m[1]);
+    });
+    return `${prefix}${max + 1}`;
 }
 
 /** Largest time a JavaScript Date holds, in ms. */
