@@ -299,7 +299,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const yi = axisIndex.get(axis.key)!;
         if (pen.data) {
         const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
-        const points = linePoints(pen.data, start, end, held);
+        // (Cut where its values are held to, such as a calculation over a comparison.)
+        const points = pen.data.heldUntil !== undefined
+            ? clipPoints(linePoints(pen.data, start, end, held), pen.data.heldUntil, pen.line !== 'step')
+            : linePoints(pen.data, start, end, held);
         const bad = badPeriods(pen.data, held).filter(([a, b]) => b >= start && a <= end);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
         if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {

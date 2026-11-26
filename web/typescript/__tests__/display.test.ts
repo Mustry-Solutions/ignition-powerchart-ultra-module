@@ -613,5 +613,16 @@ describe('a comparison line cut where its read ends', () => {
         expect(clipPoints(pts, 9.5 * H, false)).toEqual([[8 * H, 20], [9.5 * H, 20]]);
         expect(clipPoints([[8 * H, 20], [10 * H, null]], 9.5 * H, true)).toEqual([[8 * H, 20]]);
         expect(clipPoints(pts, 11 * H, true)).toBe(pts);
+        expect(clipPoints([[8 * H, 20], [10 * H, null]], 9.5 * H, false)).toEqual([[8 * H, 20], [9.5 * H, 20]]);
+        expect(clipPoints(pts, 7 * H, true)).toEqual([]);
+    });
+
+    test('a row past it neither sizes the axis nor stretches a step lane', () => {
+        const d = { mode: 'raw' as const, t: [8 * H, 10 * H], v: [20, 600], heldUntil: 9.5 * H };
+        expect(extent(d, 8 * H, 11 * H)).toEqual([20, 20]);
+        const lane = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'] };
+        const segs = segments(lane, 0, 24 * H, 10 * H);
+        expect(segs).toHaveLength(1);
+        expect(segs[0].end).toBe(10 * H);
     });
 });

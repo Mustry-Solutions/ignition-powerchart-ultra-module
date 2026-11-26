@@ -607,7 +607,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (r.data.heldUntil !== undefined) cut = Math.min(cut, r.data.heldUntil);
                     return r.data;
                 });
-                const data = Number.isFinite(cut) ? { ...sliceData(raw, -Infinity, cut, true), heldUntil: cut } : raw;
+                // (The row after the cut stays, for the value up to it; reading and drawing
+                // stop at the cut.)
+                const data = Number.isFinite(cut) ? { ...sliceBracketed(raw, -Infinity, cut), heldUntil: cut } : raw;
                 result[id] = { data };
             } catch (e) {
                 result[id] = { error: { code: 'invalid', message: errorText(e) } };
@@ -1093,7 +1095,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // A refusal (too many pens, no configuration) says why and is not retried;
                 // a lost connection or a gateway error is.
                 const code = e instanceof GatewayError ? e.code : 'error';
-                if (['error', 'offline', 'timeout'].includes(code)) this.liveFailed(pens.map((p) => p.id));
+                if (['error', 'offline', 'timeout', 'busy'].includes(code)) this.liveFailed(pens.map((p) => p.id));
                 else this.toast(`Live values are off: ${errorText(e)}`);
             });
     }
