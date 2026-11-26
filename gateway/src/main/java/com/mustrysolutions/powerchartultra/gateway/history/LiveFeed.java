@@ -48,6 +48,7 @@ public final class LiveFeed {
     private final Map<String, Subscription> subs = new LinkedHashMap<>();
     private final Map<String, Series> pending = new LinkedHashMap<>();
     private final List<String> refused = new ArrayList<>();
+    private final List<String> failed = new ArrayList<>();
     private ScheduledFuture<?> flusher;
     private long flushEvery;
     private long generation = Long.MIN_VALUE;
@@ -88,8 +89,10 @@ public final class LiveFeed {
         // A new generation starts clean: nothing buffered for the previous set goes out.
         pending.clear();
         refused.clear();
+        failed.clear();
         List<TagPath> paths = new ArrayList<>();
         List<TagChangeListener> listeners = new ArrayList<>();
+        List<Subscription> added = new ArrayList<>();
         for (Map.Entry<String, TagRef> e : pens.entrySet()) {
             if (subs.containsKey(e.getKey())) {
                 continue;
@@ -100,6 +103,7 @@ public final class LiveFeed {
                 TagChangeListener l = event -> offer(holder[0], event.getValue());
                 holder[0] = new Subscription(e.getKey(), e.getValue(), path, l);
                 subs.put(e.getKey(), holder[0]);
+                added.add(holder[0]);
                 paths.add(path);
                 listeners.add(l);
             } catch (Exception ex) {
@@ -109,6 +113,7 @@ public final class LiveFeed {
         if (!paths.isEmpty()) {
             tags.subscribeAsync(paths, listeners).exceptionally(ex -> {
                 log.warnf("Live: subscribing to %d tag(s) failed: %s", paths.size(), ex.getMessage());
+                failed(added);
                 return null;
             });
         }
@@ -122,6 +127,31 @@ public final class LiveFeed {
             flusher = scheduler.scheduleWithFixedDelay(this::flush, every, every, TimeUnit.MILLISECONDS);
         }
         return true;
+    }
+
+    /**
+     * Subscriptions that could not be made: dropped (so the browser's next request makes
+     * them again) and reported with the next batch, which goes out at once.
+     */
+    private void failed(List<Subscription> list) {
+        boolean any = false;
+        synchronized (this) {
+            for (Subscription s : list) {
+                if (!stopped && subs.get(s.key()) == s) {
+                    subs.remove(s.key());
+                    pending.remove(s.key());
+                    failed.add(s.key());
+                    any = true;
+                }
+            }
+        }
+        if (any) {
+            try {
+                scheduler.execute(this::flush);
+            } catch (RuntimeException e) {
+                log.debugf("Live: cannot report failed subscriptions: %s", e.getMessage());
+            }
+        }
     }
 
     private synchronized void offer(Subscription sub, QualifiedValue qv) {
@@ -140,6 +170,7 @@ public final class LiveFeed {
     void flush() {
         JsonObject series = new JsonObject();
         JsonArray stoppedKeys = new JsonArray();
+        JsonArray failedKeys = new JsonArray();
         long gen;
         synchronized (this) {
             if (stopped) {
@@ -168,15 +199,17 @@ public final class LiveFeed {
                     refused.add(s.key());
                 }
             }
-            if (pending.isEmpty() && refused.isEmpty()) {
+            if (pending.isEmpty() && refused.isEmpty() && failed.isEmpty()) {
                 return;
             }
             for (Map.Entry<String, Series> e : pending.entrySet()) {
                 series.add(e.getKey(), e.getValue().toJson());
             }
             refused.forEach(stoppedKeys::add);
+            failed.forEach(failedKeys::add);
             pending.clear();
             refused.clear();
+            failed.clear();
             gen = generation;
             if (subs.isEmpty()) {
                 stopFlusher();
@@ -187,6 +220,9 @@ public final class LiveFeed {
         msg.add("series", series);
         if (stoppedKeys.size() > 0) {
             msg.add("refused", stoppedKeys);
+        }
+        if (failedKeys.size() > 0) {
+            msg.add("failed", failedKeys);
         }
         try {
             send.accept(msg);

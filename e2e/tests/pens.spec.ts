@@ -82,11 +82,14 @@ test('a sparse bound pen reads the same with a comparison on or off', async ({ p
     await page.mouse.move(1, 1);
     await page.waitForTimeout(1500);
     const off = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
+    expect(off).not.toBe('none');
     await page.getByTestId('pcu-view').click();
     await page.getByTestId('pcu-compare-day').click();
     await page.keyboard.press('Escape');
     await page.mouse.move(1, 1);
-    await page.waitForTimeout(3000);
+    // Once the binding has read the earlier day too (its comparison value shows).
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'earlier' })
+        .filter({ hasText: 'Lab pH' })).toHaveCount(1, { timeout: 15_000 });
     const on = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
     expect(on).toBe(off);
 });

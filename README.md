@@ -247,10 +247,16 @@ sample project):
 def transform(self, value, quality, timestamp):
     start = value.get("dataStart") or system.date.toMillis(system.date.addDays(system.date.now(), -30))
     end = value.get("end") or system.date.toMillis(system.date.now())
-    rows = system.db.runPrepQuery(
-        "SELECT sampled_at, value, approved FROM lab_samples "
-        "WHERE parameter = 'pH' AND sampled_at BETWEEN ? AND ? ORDER BY sampled_at",
-        [system.date.fromMillis(start), system.date.fromMillis(end)], "powerchart")
+    a, b = system.date.fromMillis(start), system.date.fromMillis(end)
+    # The rows in the range, with the last one before it and the first one after it.
+    rows = list(system.db.runPrepQuery(
+        "(SELECT sampled_at, value, approved FROM lab_samples "
+        " WHERE parameter = 'pH' AND sampled_at < ? ORDER BY sampled_at DESC LIMIT 1) "
+        "UNION ALL (SELECT sampled_at, value, approved FROM lab_samples "
+        " WHERE parameter = 'pH' AND sampled_at BETWEEN ? AND ?) "
+        "UNION ALL (SELECT sampled_at, value, approved FROM lab_samples "
+        " WHERE parameter = 'pH' AND sampled_at > ? ORDER BY sampled_at LIMIT 1) "
+        "ORDER BY sampled_at", [a, a, b, b], "powerchart"))
     return [{
         "id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00",
         "start": start, "end": end,
@@ -265,10 +271,18 @@ Set the pen's fields in the view and bind only its data. With a named query
 `Lab/Samples` (parameters `start` and `end`, DateTime):
 
 ```sql
-SELECT sampled_at AS t, value AS v FROM lab_samples
-WHERE parameter = 'pH' AND sampled_at BETWEEN :start AND :end
-ORDER BY sampled_at
+(SELECT sampled_at AS t, value AS v FROM lab_samples
+ WHERE parameter = 'pH' AND sampled_at < :start ORDER BY sampled_at DESC LIMIT 1)
+UNION ALL
+(SELECT sampled_at AS t, value AS v FROM lab_samples
+ WHERE parameter = 'pH' AND sampled_at BETWEEN :start AND :end)
+UNION ALL
+(SELECT sampled_at AS t, value AS v FROM lab_samples
+ WHERE parameter = 'pH' AND sampled_at > :end ORDER BY sampled_at LIMIT 1)
+ORDER BY t
 ```
+
+(PostgreSQL and MySQL syntax; on SQL Server use `TOP 1`.)
 
 1. Set `props.boundPens` to `[{"id": "lab-ph", "name": "Lab pH", "unit": "pH"}]`.
 2. Add a query binding on `props.boundPens[0].data`: the named query, return

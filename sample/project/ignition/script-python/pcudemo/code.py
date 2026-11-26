@@ -212,10 +212,9 @@ def _range(output):
 	# The range comes from the browser: keep it to what a chart here may show (366 days).
 	if end - start > 366 * 86400000:
 		start = end - 366 * 86400000
-	# A little past the end, for the line to the right edge; the value at the start comes
-	# from the last row before it (see labPens), the same with or without a comparison.
-	visible = end - (output.get("start") or start)
-	return start, end + max(0, visible) / 10
+	# The values at the edges come from the last row before the range and the first after it
+	# (see labPens), the same with or without a comparison.
+	return start, end
 
 
 def labPens(output):
@@ -230,6 +229,11 @@ def labPens(output):
 		"SELECT sampled_at, parameter, value, approved FROM lab_samples "
 		"WHERE sampled_at BETWEEN ? AND ? ORDER BY sampled_at",
 		[system.date.fromMillis(long(start)), system.date.fromMillis(long(end))], "powerchart"))
+	# And the first after it: the line runs to the right edge towards it.
+	rows += list(system.db.runPrepQuery(
+		"SELECT DISTINCT ON (parameter) sampled_at, parameter, value, approved FROM lab_samples "
+		"WHERE sampled_at > ? ORDER BY parameter, sampled_at",
+		[system.date.fromMillis(long(end))], "powerchart"))
 	pens = {"pH": [], "Turbidity": []}
 	for r in rows:
 		pens.setdefault(r["parameter"], []).append({

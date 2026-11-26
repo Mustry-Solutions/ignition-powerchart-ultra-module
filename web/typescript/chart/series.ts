@@ -435,6 +435,35 @@ export function sliceBracketed(d: PenData, start: number, end: number): PenData 
     return out;
 }
 
+/**
+ * The data up to `at`: rows after it dropped, with a point at `at` in their place (the
+ * value interpolated on a line, held on steps), so a line ends where its read ends with
+ * the value a reading at that time gives.
+ */
+export function clipAt(d: PenData, at: number, linear: boolean): PenData {
+    const b = indexAtOrBefore(d.t, at) + 1;
+    if (b >= d.t.length) return d;
+    const cut = <T>(xs: T[]) => xs.slice(0, b);
+    const out: PenData = { ...d, t: cut(d.t), v: cut(d.v) };
+    if (d.min && d.max) { out.min = cut(d.min); out.max = cut(d.max); }
+    if (d.q) out.q = cut(d.q);
+    const i = b - 1;
+    if (i >= 0 && d.t[i] < at) {
+        const v = d.v[i];
+        const v2 = d.v[b];
+        const good = (k: number) => !d.q || d.q[k] !== BAD;
+        const f = (at - d.t[i]) / (d.t[b] - d.t[i]);
+        const lerp = (x: number | null | undefined, y: number | null | undefined) =>
+            (linear && typeof x === 'number' && typeof y === 'number' ? x + (y - x) * f : x ?? null);
+        const ok = linear && typeof v === 'number' && typeof v2 === 'number' && good(i) && good(b);
+        out.t.push(at);
+        out.v.push(ok ? lerp(v as number, v2 as number) : v);
+        if (out.min && out.max) { out.min.push(ok ? lerp(d.min![i], d.min![b]) : d.min![i]); out.max.push(ok ? lerp(d.max![i], d.max![b]) : d.max![i]); }
+        if (out.q) out.q.push(d.q![i]);
+    }
+    return out;
+}
+
 export function windowOf(t: number[], start: number, end: number): [number, number] {
     let a = indexAtOrBefore(t, start - 1) + 1;
     const b = indexAtOrBefore(t, end) + 1;

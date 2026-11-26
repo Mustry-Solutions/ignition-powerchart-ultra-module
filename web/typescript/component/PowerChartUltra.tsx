@@ -11,7 +11,7 @@ import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart
 import { browserTimeZone, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, clipAt, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -164,7 +164,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
-            this.unsubscribe.push(d.onLive((s, g, r) => this.onLive(s, g, r)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
+            this.unsubscribe.push(d.onLive((s, g, r, f) => this.onLive(s, g, r, f)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
         }
         window.addEventListener('hashchange', this.onHashChange);
         window.addEventListener('popstate', this.onPopState);
@@ -270,6 +270,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearTimeout(this.outputTimer);
         window.clearInterval(this.ticker);
         window.clearInterval(this.alarmTicker);
+        if (this.liveRetry) clearTimeout(this.liveRetry);
         if (this.liveKey) {
             this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
         }
@@ -719,12 +720,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const loadedNow = this.loadedNow ?? this.state.loaded;
         this.loadedNow = null;
         // A range ending in the future is read up to now, and counts as read until now has
-        // moved on by a fiftieth of its span (at least half a minute), not on every change.
+        // moved on by a fiftieth of its span (half a minute to five minutes), not on every change.
         const now = Date.now();
         let end = chart.live ? now : Math.min(chart.end, now);
-        if (!chart.live && chart.end > now && loadedNow && loadedNow.end < now
-            && now - loadedNow.end < Math.max(30_000, (chart.end - chart.start) / 50)) {
-            end = loadedNow.end;
+        // (Also while its first read is on its way.)
+        const readTo = Math.max(loadedNow?.end ?? -Infinity, this.inFlight?.end ?? -Infinity);
+        if (!chart.live && chart.end > now && readTo < now
+            && now - readTo < Math.max(30_000, Math.min((chart.end - chart.start) / 50, 300_000))) {
+            end = readTo;
         }
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
@@ -873,8 +876,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // Drawn and read only as far as it was read: no row past it (a bounding value
                 // the historian adds), and no last value held past it.
                 for (const [k, d] of Object.entries(this.compareBuffer)) {
-                    this.compareBuffer[k] = { ...d, ...sliceData(d, -Infinity, cover.end, true),
-                        heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
+                    const pen = pens.find((x) => x.id === k);
+                    const linear = !!pen && pen.line === 'linear' && !this.penDiscrete(pen);
+                    this.compareBuffer[k] = { ...clipAt(d, cover.end, linear), heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
                 }
             }
             const buffer = this.compareBuffer;
@@ -1009,8 +1013,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
-    private onLive(series: Record<string, unknown>, gen: number, refused: string[]) {
+    private onLive(series: Record<string, unknown>, gen: number, refused: string[], failed: string[] = []) {
         if (!this.mounted || !this.state.chart.live || gen !== this.liveGen) return;
+        // Tags whose subscription failed (a tag provider down, say): say so, and subscribe
+        // again a little later.
+        if (failed.length) this.liveFailed(failed);
         const keepFrom = this.state.chart.start - (this.state.chart.end - this.state.chart.start) * 0.05;
         const incoming: Record<string, PenData> = {};
         for (const [key, raw] of Object.entries(series)) {
@@ -1044,7 +1051,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (held.length > 500) held.splice(0, held.length - 500);
                     continue;
                 }
-                // A history error (refused, say) stays shown while live values draw.
+                // A history error (refused, say) stays shown while live values draw; a failed
+                // subscription's notice goes once values come again.
+                if (data[key]?.error?.code === 'liveFailed') data[key] = { ...data[key], error: undefined };
                 if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
                 data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
             }
@@ -1077,8 +1086,36 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.liveBufferKey = bufferKey;
         }
         this.liveGen = this.nextLiveGen();
-        this.request('live', { gen: this.liveGen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
-            .catch(() => undefined);
+        const gen = this.liveGen;
+        this.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
+            .then(() => { if (gen === this.liveGen) this.liveRetries = 0; })
+            .catch(() => { if (gen === this.liveGen) this.liveFailed(pens.map((p) => p.id)); });
+    }
+
+    private liveRetries = 0;
+    private liveRetry: ReturnType<typeof setTimeout> | null = null;
+
+    /** Live values for these pens could not be subscribed: shown on the pens, tried again (10 s, then up to a minute). */
+    private liveFailed(keys: string[]) {
+        if (!this.mounted) return;
+        this.setState((s) => {
+            const data = { ...s.data };
+            for (const key of keys) {
+                if (!data[key]?.error) {
+                    data[key] = { ...data[key], error: { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' } };
+                }
+            }
+            return { data };
+        });
+        if (this.liveRetry) return;
+        const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.liveRetries, 3));
+        this.liveRetries++;
+        this.liveRetry = setTimeout(() => {
+            this.liveRetry = null;
+            if (!this.mounted) return;
+            this.liveKey = '';
+            this.syncLive();
+        }, wait);
     }
 
     private nextLiveGen(): number {

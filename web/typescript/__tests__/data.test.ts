@@ -1,6 +1,6 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, badPeriods, PenData, readSeries, clipAt, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -469,3 +469,18 @@ describe('comparison resolution and edges', () => {
     });
 });
 
+
+describe('a comparison cut where its read ends', () => {
+    test('keeps the value a reading there gives', () => {
+        const H = 3_600_000;
+        // 20 at 08:00 and 60 at 10:00; the read covers up to 09:30.
+        const d: PenData = { mode: 'raw', t: [8 * H, 10 * H], v: [20, 60] };
+        const line = clipAt(d, 9.5 * H, true);
+        expect(line.t).toEqual([8 * H, 9.5 * H]);
+        expect(line.v[1]).toBeCloseTo(50);
+        expect(sampleAt({ ...line, heldUntil: 9.5 * H }, 9 * H, true)?.v).toBeCloseTo(40);
+        expect(sampleAt({ ...line, heldUntil: 9.5 * H }, 9.75 * H, true)).toBeNull();
+        expect(clipAt(d, 9.5 * H, false).v).toEqual([20, 20]);
+        expect(clipAt(d, 11 * H, true)).toBe(d);
+    });
+});

@@ -56,6 +56,17 @@ class AlarmOverlayTest {
     }
 
     @Test
+    void anAlarmActiveFromBeforeTheJournalReadIsKeptWithItsClear() {
+        // Active two weeks before the range: only its clear (inside the range) was read.
+        var p = AlarmOverlay.assemble(List.of(row("old", 0, 0, 550), row("old", 0, 560, 0)), Set.of(), 500, 600, 100);
+        assertEquals(1, p.size());
+        assertEquals(100, p.get(0).active);
+        assertEquals(550, p.get(0).clear);
+        // Cleared before the range: not shown.
+        assertTrue(AlarmOverlay.assemble(List.of(row("old", 0, 0, 450)), Set.of(), 500, 600, 100).isEmpty());
+    }
+
+    @Test
     void eventsWithoutAClearThatAreNoLongerActiveAreLookedUpLater() {
         var rows = List.of(row("spans", 80, 0, 0), row("done", 90, 0, 0), row("done", 0, 0, 300), row("now", 95, 0, 0),
             row("after", 700, 0, 0));
