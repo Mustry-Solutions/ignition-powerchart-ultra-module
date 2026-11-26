@@ -111,7 +111,7 @@ public final class AlarmOverlay {
                 truncated |= rows(alarms.queryJournal(journal, laterFilter), tags, rows, open, sourceOf);
             }
         }
-        List<Period> periods = assemble(rows, activeNow, start, end);
+        List<Period> periods = assemble(rows, activeNow, start, end, start - LOOKBACK_MS);
         if (periods.size() > MAX_EVENTS) {
             periods = periods.subList(0, MAX_EVENTS);
             truncated = true;
@@ -175,6 +175,15 @@ public final class AlarmOverlay {
      * since a gateway restart can leave such an event without one.
      */
     static List<Period> assemble(List<Row> rows, Set<String> activeNow, long start, long end) {
+        return assemble(rows, activeNow, start, end, start);
+    }
+
+    /**
+     * As above; an event read without its activation but with a later transition (it went
+     * active before {@code readFrom}, where the journal was read from, and cleared or was
+     * acknowledged since) counts as active from {@code readFrom}: drawn from there, not lost.
+     */
+    static List<Period> assemble(List<Row> rows, Set<String> activeNow, long start, long end, long readFrom) {
         Map<String, Period> byId = new LinkedHashMap<>();
         for (Row r : rows) {
             Period p = byId.computeIfAbsent(r.id(), k -> new Period());
@@ -198,6 +207,9 @@ public final class AlarmOverlay {
         List<Period> out = new ArrayList<>();
         for (Map.Entry<String, Period> e : byId.entrySet()) {
             Period p = e.getValue();
+            if (p.active <= 0 && (p.clear > 0 || p.ack > 0)) {
+                p.active = readFrom;
+            }
             if (!overlaps(p.active, p.clear, start, end)) {
                 continue;
             }
