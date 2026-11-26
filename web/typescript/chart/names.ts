@@ -28,6 +28,8 @@ export function shortNames(names: string[]): string[] {
         const k = w.findIndex((x, idx) => others.some((o) => o[idx] !== x));
         if (k < 0) return base[i];
         const mark = `${k > 0 && /^\d/.test(w[k]) ? w[k - 1][0] : ''}${w[k]}`;
+        // (A mark the short name already has tells nothing apart: "Lab Lab pH".)
+        if (base[i].split(' ').includes(mark)) return base[i];
         return `${mark.length > 6 ? mark.slice(0, 6) : mark} ${base[i]}`;
     });
 }
