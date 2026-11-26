@@ -802,3 +802,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 @media (max-width: 640px) {
     .pcu-tree__row { min-height: 36px; }
 }
+.pcu-notebar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 8px 0; padding: 4px 4px 4px 10px;
+    border-radius: 6px; background: var(--pcu-ink); color: #fff; font-size: 12px;
+    .pcu-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, 0.5); } }
+@media (max-width: 640px) {
+    // The calendar's days and month arrows as places to tap, like the rest of the picker.
+    .pcu-cal__day { min-height: 36px; }
+    .pcu-cal__head .pcu-icon, .pcu-cal__head button { min-width: 36px; min-height: 36px; }
+}

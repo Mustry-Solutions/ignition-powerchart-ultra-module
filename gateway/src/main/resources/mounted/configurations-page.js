@@ -630,7 +630,22 @@ System.register(
                 help: "Saved charts are stored in this Ignition database connection. Tables are created and extended automatically. None: charts can be explored and shared as links, not saved." },
                 h(Select, { value: form.databaseConnection, testId: "pcu-f-db",
                   options: withMissing(data.connections, form.databaseConnection, "None"),
-                  onChange: function (v) { set("databaseConnection", v); } })),
+                  onChange: function (v) {
+                    // A prefix not typed yet that another configuration uses on this database: the
+                    // first free one is suggested instead (pcu_, pcu2_, ...), so the form starts right.
+                    var next = Object.assign({}, form, { databaseConnection: v });
+                    var used = function (pfx) {
+                      return res.data.items.some(function (x) {
+                        return x.name !== (form.originalName || "") && x.config.databaseConnection === v
+                          && x.config.tablePrefix.toLowerCase() === pfx.toLowerCase();
+                      });
+                    };
+                    if (v && !touched.tablePrefix && used(next.tablePrefix.trim() || "pcu_")) {
+                      for (var k = 2; k < 100; k++) { if (!used("pcu" + k + "_")) { next.tablePrefix = "pcu" + k + "_"; break; } }
+                    }
+                    setForm(next); setError(null);
+                    if (!touched.databaseConnection) { var tt = Object.assign({}, touched); tt.databaseConnection = true; setTouched(tt); }
+                  } })),
               // (No database, no tables: the prefix shows once a database is picked.)
               form.databaseConnection ? h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: shown("tablePrefix", prefixError),
                 help: "Put in front of every table name, such as pcu_ for pcu_chart. Two configurations on one database need different prefixes." },

@@ -87,10 +87,11 @@ const BADGE_ROW = 20;
  * Top of a time badge row: rows 0 and 1 in the strip below the time axis line, further rows
  * (many traces close together) above it.
  */
-function badgeTop(axisTop: number, row: number, under = 0): number {
+function badgeTop(axisTop: number, row: number, under = 0, upper = axisTop): number {
     // (Only the first row fits under the time labels: the next ones go up, just above the axis,
     // never below the chart where they would be cut off.)
-    return row === 0 ? axisTop + 1 + under : axisTop + 1 - row * BADGE_ROW;
+    // (Above the step lanes when there are some: on a lane a time would hide its states.)
+    return row === 0 ? axisTop + 1 + under : upper + 1 - row * BADGE_ROW;
 }
 
 /** The first badge row goes under the time labels, so a trace never hides them. */
@@ -404,8 +405,13 @@ export class ChartCanvas extends React.Component<Props, State> {
             this.props.onHover(this.keyT);
         } else if (e.key === 'Enter' && this.keyT !== null) {
             e.preventDefault();
+            // (Once per time: Enter again on a pinned time adds no second trace.)
+            const t = Math.round(this.keyT);
+            const g = this.props.geometry;
+            const near = g ? (end - start) / Math.max(1, g.plotWidth) : 0;
+            if (this.props.traces.some((tr) => tr.pinned && Math.abs(tr.t - t) <= near)) return;
             this.props.onClickTime(this.keyT, true, 0);
-            this.keyPins.push(Math.round(this.keyT));
+            this.keyPins.push(t);
         } else if (e.key === 'Escape' && (this.keyT !== null || this.keyPins.length)) {
             // The last trace pinned from the keyboard goes first, then the reading itself.
             const pin = this.keyPins.pop();
@@ -448,7 +454,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         {tr.header}
                     </div>
                 )}
-                <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS) }}>
+                <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS, g.lanes[0]?.top ?? bottom) }}>
                     <span className="pcu-trace__label" title={tr.header}>{label}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
@@ -522,8 +528,8 @@ export class ChartCanvas extends React.Component<Props, State> {
             badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
         }
         const badgeRects = badges.map((b, i) => ({ x0: b.x - widths[i] / 2, x1: b.x + widths[i] / 2,
-            y0: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS),
-            y1: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS) + BADGE_ROW, pinned: all[i].pinned }));
+            y0: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS, g.lanes[0]?.top ?? g.timeAxis.top),
+            y1: badgeTop(g.timeAxis.top, b.row, UNDER_LABELS, g.lanes[0]?.top ?? g.timeAxis.top) + BADGE_ROW, pinned: all[i].pinned }));
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,

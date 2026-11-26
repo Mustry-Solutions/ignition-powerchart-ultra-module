@@ -921,11 +921,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const now = Date.now();
-        const end = chart.live ? now : Math.min(chart.end, now);
+        const shift = compareShift(chart.start, chart.compare, this.tz);
+        // (A range that ends later than now, such as Today: the earlier period is read to its own
+        // end, which has happened already, so the rest of yesterday's shift is there to compare.)
+        const end = chart.live ? now : Math.min(chart.end, now + shift - 1000);
         // A live chart reads a little ahead, so the comparison need not be read every tick;
         // never past the longest range the configuration allows, and never past now in
         // the earlier period (history that does not exist yet would count as read).
-        const shift = compareShift(chart.start, chart.compare, this.tz);
         const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
             this.maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
         const [a, b] = [chart.start - shift, end + ahead - shift];
@@ -2400,7 +2402,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
-            const { s, held: held0, estimated: est0, stored, future } = this.readAt(p, t);
+            const { s, held: held0, estimated: est0, stored, future, heldSince } = this.readAt(p, t);
             const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
             // (A point read from aggregated data is a bucket's average, and says so.)
             const average = !pending && !!s && !s.interpolated && p.data?.mode === 'agg' && s.t <= this.lastReadEnd;
@@ -2410,7 +2412,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A sparse pen read from a stored point near the trace: that point's own time.)
             const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated', average && 'bucket average',
-                stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`]);
+                stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
+                heldSince !== undefined && !pending && `held from ${formatShort(heldSince, this.tz, 'none')}`]);
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
@@ -2473,12 +2476,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * estimate: within 6 px of a stored point it is that point, further away it is "interpolated".
      * A pen with no sample in the whole range shows the earlier value it holds ("held").
      */
-    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null; future?: boolean } {
+    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null; future?: boolean; heldSince?: number } {
         if (!p.data) return { s: null, held: false, estimated: false, stored: null };
         const chart = this.state.chart;
-        // Later than now (a range ending in the future): nothing has been read there yet, and the
-        // last value is no reading of that time. (Bound pens may hold planned values: they read on.)
-        if (t > Date.now() + 1000 && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') {
+        // Later than now, or than the read of a range that is not live: nothing has been read
+        // there yet, and the last value is no reading of that time. (Bound pens may hold planned
+        // values: they read on.)
+        const readUntil = chart.live ? Date.now() : Math.min(Date.now(), this.state.loaded?.asOf ?? Date.now());
+        if (t > readUntil + 1000 && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') {
             return { s: null, held: false, estimated: false, stored: null, future: true };
         }
         let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
@@ -2506,7 +2511,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const w = windowOf(p.data.t, chart.start, chart.end);
         // (A step lane keeps its state by nature: "held" is said of line pens only.)
         const held = !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < chart.start && w[0] === w[1];
-        return { s, held, estimated, stored };
+        // A line pen past its last stored point by more than its usual spacing: the value is held
+        // from that point, which is said with its time. (A step lane holds by nature.)
+        let heldSince: number | undefined;
+        if (!held && !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < t) {
+            const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
+            if (t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx)) heldSince = s.t;
+        }
+        return { s, held, estimated, stored, heldSince };
     }
 
     private legendValue(p: RenderPen): string {
@@ -2524,7 +2536,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const r = this.readAt(p, at, snap);
             if (r.future) return 'no reading yet';
             if (!r.s) return '';
-            return show(r.s.v, r.s.q, [r.held && 'held', r.estimated && 'interpolated']);
+            return show(r.s.v, r.s.q, [r.held && 'held', r.estimated && 'interpolated', r.heldSince !== undefined && `held from ${formatShort(r.heldSince, this.tz, 'none')}`]);
         };
         // (Data from the last query that does not cover this range yet is not a reading for it.)
         if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
@@ -2927,6 +2939,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             )}
                             {s.notesError && s.showNotes && !clean && <span className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>}
                         </div>}
+                        {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}
+                        {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
+                            <span>Tap or click the chart where the note goes.</span>
+                            <button type="button" className="pcu-btn" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
                         <div ref={this.setWrap} className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
                             onDragOver={(e) => {
                                 if (clean || p.readOnly || !e.dataTransfer.types.includes('application/x-pcu-tag')) return;
@@ -2960,8 +2976,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
                             )}
                             {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
-                            {s.noteMode && <div className="pcu-hint pcu-hint--note" data-testid="pcu-note-hint">Tap or click the chart where the note goes.
-                                <button type="button" className="pcu-hint__cancel" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
                         </div>
                     </div>
                 </div>
