@@ -142,6 +142,8 @@ interface State {
     flashPen: string | null;
     /** On a phone, every pen in the legend (else the first three and a count). */
     legendAll: boolean;
+    /** On a phone, the pinned trace the legend reads (else the newest). */
+    legendPin?: number;
     /** A click adds a trace instead of moving it (the View menu; Alt-click does it at any time). */
     multiPin: boolean;
 }
@@ -2384,7 +2386,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const notes = [...chart.notes, ...this.boundNotes(), ...this.historianNotes()];
         const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, this.state.hnotes,
             this.state.showNotes,
-            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz];
+            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz, this.state.loaded];
         if (key.every((k, i) => k === this.optionCache.key[i])) {
             return this.optionCache;
         }
@@ -2399,7 +2401,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
             this.state.size.h, chart.plotMode ?? 'unit');
         const option = buildOption({
-            pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now()), tz: this.tz,
+            // (Drawn up to the time the data was read, the same cutoff the readings use, not the
+            // clock at drawing: else "last read" moved whenever anything redrew.)
+            pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now(), this.state.loaded?.asOf ?? Infinity), tz: this.tz,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms,
             compareLabel: chart.compare ? COMPARE_LABEL[chart.compare] : undefined
         });
@@ -2528,9 +2532,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A tag's history mixes rates (a deadband, a backfill once a minute next to live values
             // every second): only a gap of a quarter of an hour or more is worth a mark there.)
             const sparse = b - a > 12 * perPx && (bound || (b - a > 3 * typicalStep(p.data) && b - a >= 15 * 60_000));
-            // (A later point is read only right at it: a sample taken after the time pointed at is no
-            // reading of that time.)
-            const near = t - a <= 6 * perPx || b - t > 2 * perPx ? a : b;
+            // (Only an earlier point: a sample taken after the time pointed at is no reading of it.)
+            const near = a;
             // Near a stored point the trace reads that point, if it lies in the range on screen
             // (a sample after the range's end is not a reading of this range).
             if (snap && Math.abs(t - near) <= 6 * perPx && near >= chart.start && near <= chart.end) {
@@ -2549,7 +2552,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!held && !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < t) {
             const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
             const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
-            if (t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx, bound ? 0 : 15 * 60_000)) heldSince = s.t;
+            // (A bound pen past its last row carries that row forward from the first instant: a lab
+            // value two hours old is no reading of now.)
+            const last = p.data.t[p.data.t.length - 1] === s.t;
+            if (bound ? last && t - s.t > perPx : t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx, 15 * 60_000)) heldSince = s.t;
         }
         return { s, held, estimated, stored, heldSince };
     }
@@ -2763,7 +2769,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private pinnedReadAt(): number | null {
         const c = this.state.chart;
         if (this.state.size.w >= 600 || !c.traces.length) return null;
-        const t = c.traces[c.traces.length - 1];
+        const picked = this.state.legendPin;
+        const t = picked !== undefined && c.traces.includes(picked) ? picked : c.traces[c.traces.length - 1];
         return t >= c.start && t <= c.end ? t : null;
     }
 
@@ -3008,7 +3015,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live} penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
+                                traces={traces} hover={hover} locked={clean} live={chart.live}
+                                onSelectTrace={s.size.w < 600 ? (t) => this.setState({ legendPin: t }) : undefined} penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
                                     // A phone opens on the chart: the panel, which would cover it, starts closed.
