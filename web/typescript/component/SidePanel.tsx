@@ -497,9 +497,6 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <div className="pcu-section" data-testid="pcu-notes">
                 <h4 className="pcu-h">Notes in this range</h4>
                 {p.notesError && <div className="pcu-error pcu-small">{p.notesError}</div>}
-                {!p.canNote && p.notes.some((n) => n.historian && !n.readOnly) && (
-                    <p className="pcu-muted pcu-small" data-testid="pcu-notes-readonly">You may read these notes here, not change them.</p>
-                )}
                 <ul className="pcu-notes">
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
@@ -511,6 +508,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
                                 <span className="pcu-notes__text">{n.text}</span>
                                 <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
+                                {/* (The reason in words, not a tooltip a finger cannot open.) */}
+                                {(n.readOnly || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
+                                    {n.readOnly ? 'From the view: change it where the binding reads it' : 'From the historian: your role may not change it here'}</span>}
                             </button>
                             {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
                         </li>

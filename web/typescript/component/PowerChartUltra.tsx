@@ -2383,8 +2383,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
-            const { s, held, estimated } = this.readAt(p, t);
-            const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
+            const { s, held: held0, estimated: est0 } = this.readAt(p, t);
+            const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
+            const held = held0 && !pending;
+            const estimated = est0 && !pending;
+            const valueText = pending ? 'loading…' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '');
             if (p.discrete) {
@@ -2489,13 +2492,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const v = show(r.s.v, r.s.q);
             return v && r.s.q !== BAD ? v + (r.held ? ' (held)' : '') + (r.estimated ? ' (interpolated)' : '') : v;
         };
+        // (Data from the last query that does not cover this range yet is not a reading for it.)
+        if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
         if (t !== null) return read(t);
         if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
-        const [a, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
-        // (No sample in the range: what the line shows at its end, held or interpolated, said as such.)
-        if (a === b) return read(Math.min(this.state.chart.end, Date.now()));
-        const i = b - 1;
-        return show(p.data.v[i], p.data.q ? p.data.q[i] : 0);
+        // Every pen at one time, the range's end (now when live): the value its line shows there.
+        return read(Math.min(this.state.chart.end, Date.now()));
     }
 
     /** Flags for the notes on screen, at the top of the plot of each note's pen. */
@@ -2518,9 +2520,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
             const editable = n.id.startsWith('h:') && this.canNote();
             out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
-                text: `${n.text}\n${when}${pen ? `\nOn ${this.penName(pen)}` : ''}${editable ? '\nClick to change or delete' : ''}`, open: editable });
+                text: `${n.text}\n${when}${pen ? `\nOn ${this.penName(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${this.noteSource(n.id)}`}`, open: editable });
         }
         return out;
+    }
+
+    /** Where a note that cannot be changed here comes from, and so where to change it. */
+    private noteSource(id: string): string {
+        if (id.startsWith('bound')) return 'From the view (a binding): change it where the binding reads it.';
+        if (id.startsWith('h:')) return 'From the historian: your role may not change notes here.';
+        return 'Kept with this chart.';
     }
 
     private openNoteById = (id: string) => {
@@ -2612,12 +2621,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** What time the legend's values are from: the pointer's, or the latest. */
+    /**
+     * Whether a history read for the range on screen is still on its way and the data at hand does
+     * not cover it (another range, or far coarser): values read now would be the old range's.
+     */
+    private pendingRead(): boolean {
+        const { loading, loaded, chart } = this.state;
+        if (loading <= 0) return false;
+        if (!loaded) return true;
+        if (chart.start < loaded.start || (!chart.live && chart.end > loaded.end)) return true;
+        return loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
+    }
+
     private legendWhen(): string {
         const { start, end, live } = this.state.chart;
         const h = this.state.hoverT;
         if (h !== null && h >= start && h <= end) return `At ${formatShort(h, this.tz, shortDateParts(start, end, this.tz))}`;
-        // (Each pen's last stored value: its own time is in its tooltip, not one time for all.)
-        if (!live && this.props.props.display !== 'clean') return 'Last values in range';
         // A dashboard tile names its range instead (it has no time picker to show it).
         if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
         return live ? 'Latest' : `At ${formatShort(Math.min(end, Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;

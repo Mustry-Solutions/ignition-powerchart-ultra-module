@@ -435,6 +435,8 @@ System.register(
               if (!dirtyRef.current || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
               var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
               if (!a || a.target === "_blank" || a.origin !== window.location.origin) { return; }
+              // (A link within this page, such as a category, leaves nothing.)
+              if (a.pathname === window.location.pathname && a.hash) { return; }
               e.preventDefault(); e.stopPropagation();
               setLeaving(a.pathname.indexOf("/app/") === 0 ? a.pathname.slice(4) + a.search : ROUTE);
             };
@@ -677,7 +679,18 @@ System.register(
                   onChange: function (v) { set("alarmJournal", v); } }))])
           ];
 
-          // (On a narrow screen the form takes the whole width; the categories are left out.)
+          var jump = function (id) {
+            var el = document.getElementById("pcu-sec-" + id);
+            if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
+          };
+          // On a narrow screen the form takes the whole width: the categories are a row of buttons above it.
+          var sectionBar = width >= 900 ? null : h("div", { "data-testid": "pcu-section-bar",
+              style: { display: "flex", gap: 8, overflowX: "auto", padding: "0 0 12px", margin: "0 0 4px" } },
+            SECTIONS.map(function (s) {
+              return h("button", { key: s.id, type: "button", onClick: function () { jump(s.id); },
+                style: { flex: "0 0 auto", minHeight: 40, padding: "0 14px", border: "1px solid " + BORDER, borderRadius: 20,
+                  background: "#fff", color: "#21272a", fontSize: 14, fontFamily: "inherit", cursor: "pointer" } }, s.title);
+            }));
           var nav = width < 900 ? null : h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
             h("div", { style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, "CATEGORIES"),
             SECTIONS.map(function (s) {
@@ -694,6 +707,7 @@ System.register(
             h("div", { style: { padding: "20px 24px 0" } }, crumbs),
             h("div", { style: { display: "flex", justifyContent: "center", gap: 32, padding: "0 24px 24px" } },
               h("div", { style: { width: 640, maxWidth: "100%" }, "data-testid": "pcu-config-form" },
+                sectionBar,
                 error ? h("div", { style: { marginBottom: 16 }, "data-testid": "pcu-form-error" },
                   h(ui.Alert, { state: "error", isDismissible: false, title: error })) : null,
                 form1),
