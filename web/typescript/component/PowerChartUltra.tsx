@@ -142,6 +142,8 @@ interface State {
     flashPen: string | null;
     /** On a phone, every pen in the legend (else the first three and a count). */
     legendAll: boolean;
+    /** A click adds a trace instead of moving it (the View menu; Alt-click does it at any time). */
+    multiPin: boolean;
 }
 
 const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
@@ -190,7 +192,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, legendAll: false
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, legendAll: false, multiPin: false
         };
     }
 
@@ -1910,7 +1912,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const c = this.state.chart;
-        const traces = add ? [...c.traces, t].slice(-10) : [t];
+        const traces = add || this.state.multiPin ? [...c.traces, t].slice(-10) : [t];
         this.setState({ chart: { ...c, traces } });
     };
 
@@ -2411,7 +2413,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A sparse pen read from a stored point near the trace: that point's own time.)
-            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated', average && 'bucket average',
+            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated',
+                average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
                 stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
                 heldSince !== undefined && !pending && `held from ${formatShort(heldSince, this.tz, 'none')}`]);
             if (p.discrete) {
@@ -2502,7 +2505,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A tag's history mixes rates (a deadband, a backfill once a minute next to live values
             // every second): only a gap of a quarter of an hour or more is worth a mark there.)
             const sparse = b - a > 12 * perPx && (bound || (b - a > 3 * typicalStep(p.data) && b - a >= 15 * 60_000));
-            const near = t - a <= b - t ? a : b;
+            // (A later point is read only right at it: a sample taken after the time pointed at is no
+            // reading of that time.)
+            const near = t - a <= 6 * perPx || b - t > 2 * perPx ? a : b;
             // Near a stored point the trace reads that point, if it lies in the range on screen
             // (a sample after the range's end is not a reading of this range).
             if (snap && Math.abs(t - near) <= 6 * perPx && near >= chart.start && near <= chart.end) {
@@ -2842,6 +2847,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onMarkers={(m: MarkerMode) => this.setState({ chart: { ...chart, markers: m } })}
                     onBand={(on) => this.setState({ chart: { ...chart, band: on } })}
                     onAlarms={(on) => this.setState({ chart: { ...chart, alarms: on } })}
+                    multiPin={s.multiPin} onMultiPin={(on) => this.setState({ multiPin: on })}
                     onNotes={(on) => this.setState({ showNotes: on }, () => { this.notesTried = null; this.refreshNotes(); this.syncNotesTicker(); })}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
                     onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
@@ -2962,7 +2968,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
+                                traces={traces} hover={hover} locked={clean} live={chart.live} penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
                                     // A phone opens on the chart: the panel, which would cover it, starts closed.
