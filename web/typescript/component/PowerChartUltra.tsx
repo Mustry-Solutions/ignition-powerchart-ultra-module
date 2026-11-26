@@ -873,8 +873,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
                         continue;
                     }
-                    // History not here yet: keep the values for when it comes.
-                    (this.liveBuffer[key] ||= []).push(d);
+                    // History not here yet: keep the values for when it comes (the last few
+                    // hundred batches: a pen whose history never comes does not grow forever).
+                    const held = (this.liveBuffer[key] ||= []);
+                    held.push(d);
+                    if (held.length > 500) held.splice(0, held.length - 500);
                     continue;
                 }
                 // A history error (refused, say) stays shown while live values draw.
