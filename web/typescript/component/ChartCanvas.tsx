@@ -90,7 +90,7 @@ function badgeTop(axisTop: number, row: number, under = 0): number {
 }
 
 /** The first badge row goes under the time labels, so a trace never hides them. */
-const UNDER_LABELS = 30;
+const UNDER_LABELS = 35;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,

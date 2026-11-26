@@ -609,7 +609,7 @@ System.register(
             || numberError(form.maxExportPoints, 1000, 20000000));
 
           var card = function (id, title, kids) {
-            return h("div", { key: id, id: "pcu-sec-" + id, style: { marginBottom: 24, scrollMarginTop: 16 } },
+            return h("div", { key: id, id: "pcu-sec-" + id, style: { marginBottom: 24, scrollMarginTop: width < 900 ? 72 : 16 } },
               h(ui.Card, { title: title.toUpperCase() }, h("div", { style: { padding: "4px 16px 12px" } }, kids)));
           };
 
@@ -687,7 +687,9 @@ System.register(
           // On a narrow screen the form takes the whole width: the categories are a row of buttons above it.
           var sectionBar = width >= 900 ? null : h("div", { "data-testid": "pcu-section-bar",
               // (A fade at the right edge says the row goes on.)
-              style: { display: "flex", gap: 8, overflowX: "auto", padding: "0 0 12px", margin: "0 0 4px",
+              // (It stays at the top while the form scrolls, so a lower section is one tap away.)
+              style: { display: "flex", gap: 8, overflowX: "auto", padding: "8px 0 12px", margin: "0 0 4px",
+                position: "sticky", top: 0, zIndex: 5, background: "#fff",
                 maskImage: "linear-gradient(to right, #000 calc(100% - 32px), transparent)",
                 WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 32px), transparent)" } },
             SECTIONS.map(function (s) {

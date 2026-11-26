@@ -196,6 +196,8 @@ export function spanWords(ms: number): string {
     const units: Array<[number, Unit]> = [[365 * DAY, 'y'], [7 * DAY, 'w'], [DAY, 'd'], [HOUR, 'h'], [60_000, 'm'], [1000, 's']];
     for (const [size, u] of units) {
         if (ms < size) continue;
+        // (Not "19275 seconds" or "321 minutes": a long span is said in larger parts below.)
+        if ((u === 's' && ms >= 60_000) || (u === 'm' && ms >= 2 * HOUR)) continue;
         const n = ms / size;
         if (Math.abs(n - Math.round(n)) < 1e-9) {
             const k = Math.round(n);
@@ -206,6 +208,15 @@ export function spanWords(ms: number): string {
         if (u !== 'w' && Math.abs(n * 10 - Math.round(n * 10)) < 1e-9) {
             return `${n.toFixed(1)} ${UNIT_WORDS[u][1]}`;
         }
+    }
+    // An uneven span: its two largest parts ("5 hours 21 minutes"), never thousands of seconds.
+    if (ms >= 60_000) {
+        const parts: Array<[number, string, string]> = [[DAY, 'day', 'days'], [HOUR, 'hour', 'hours'], [60_000, 'minute', 'minutes']];
+        const i = parts.findIndex(([size]) => ms >= size);
+        const [big, one, many] = parts[i];
+        const k = Math.floor(ms / big);
+        const rest = parts[i + 1] ? Math.round((ms - k * big) / parts[i + 1][0]) : 0;
+        return `${k} ${k === 1 ? one : many}${rest ? ` ${rest} ${rest === 1 ? parts[i + 1][1] : parts[i + 1][2]}` : ''}`;
     }
     return `${Math.max(1, Math.round(ms / 1000))} seconds`;
 }
@@ -233,6 +244,13 @@ export function rangeLabel(start: number, end: number, live: boolean, tz: string
     if (expr) {
         const q = QUICK_RANGES.find((x) => x.from === expr.from && x.to === expr.to);
         if (q) return q.label;
+        // A fixed start up to now: since that time, not a count of seconds.
+        if (expr.to === 'now' && !/now/i.test(expr.from)) {
+            const a = wallTime(start, tz);
+            const today = wallTime(now, tz);
+            const sameDay = a.year === today.year && a.month === today.month && a.day === today.day;
+            return `Since ${sameDay ? '' : `${a.day} ${MONTHS[a.month - 1]} `}${pad(a.hour)}:${pad(a.minute)}`;
+        }
         if (expr.to === 'now' && !expr.from.includes('/')) return `Last ${spanWords(end - start)}`;
         // Otherwise the times it stands for now, in words like any range (the expressions are
         // in the picker and the tooltip).

@@ -2064,7 +2064,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try { id = window.sessionStorage.getItem('pcu-focus-share'); } catch { return; }
         if (!id || this.state.saved?.id !== id) return;
         const root = this.wrapEl?.closest('.pcu');
-        const el = root?.querySelector<HTMLElement>('[data-testid="pcu-share"], [data-testid="pcu-save"]');
+        // Share; on a phone, where Share is first in the chart menu, that menu's button.
+        const el = ['pcu-share', 'pcu-chart-menu'].map((id) => root?.querySelector<HTMLButtonElement>(`button[data-testid="${id}"]`))
+            .find((b) => b && !b.disabled && b.offsetParent !== null);
         if (!el) return;
         try { window.sessionStorage.removeItem('pcu-focus-share'); } catch { /* private mode */ }
         // (Unless the user has already moved on to a field of their own.)
@@ -2383,13 +2385,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
-            const { s, held: held0, estimated: est0 } = this.readAt(p, t);
+            const { s, held: held0, estimated: est0, stored } = this.readAt(p, t);
             const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
             const held = held0 && !pending;
             const estimated = est0 && !pending;
             const valueText = pending ? 'loading…' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '');
+            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '')
+                // (A sparse pen read from a stored point near the trace: that point's own time.)
+                + (stored !== null && !pending ? ` (stored ${formatShort(stored, this.tz, 'none').slice(0, 5)})` : '');
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
@@ -2451,28 +2455,35 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * estimate: within 6 px of a stored point it is that point, further away it is "interpolated".
      * A pen with no sample in the whole range shows the earlier value it holds ("held").
      */
-    private readAt(p: RenderPen, t: number): { s: Sample | null; held: boolean; estimated: boolean } {
-        if (!p.data) return { s: null, held: false, estimated: false };
+    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null } {
+        if (!p.data) return { s: null, held: false, estimated: false, stored: null };
         const chart = this.state.chart;
         let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
         let estimated = false;
+        // The stored point a sparse pen's value was read from, when the trace snapped to it.
+        let stored: number | null = null;
         if (s?.interpolated && s.between) {
             const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
             const [a, b] = s.between;
-            const near = t - a <= b - t ? a : b;
-            if (Math.abs(t - near) <= 6 * perPx) s = sampleAt(p.data, near, false);
             // (Only a gap well beyond the pen's usual spacing: a tag logged every minute and seen
-            // zoomed in is not an estimate worth a mark.)
-            // A bound pen (lab samples, SQL rows) is a set of separate readings: any long stretch is an estimate.
-            else {
-                const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
-                estimated = b - a > 12 * perPx && (bound || b - a > 3 * typicalStep(p.data));
+            // zoomed in is not an estimate worth a mark. A bound pen (lab samples, SQL rows) is a
+            // set of separate readings: any long stretch is an estimate.)
+            const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
+            const sparse = b - a > 12 * perPx && (bound || b - a > 3 * typicalStep(p.data));
+            const near = t - a <= b - t ? a : b;
+            // Near a stored point the trace reads that point, if it lies in the range on screen
+            // (a sample after the range's end is not a reading of this range).
+            if (snap && Math.abs(t - near) <= 6 * perPx && near >= chart.start && near <= chart.end) {
+                s = sampleAt(p.data, near, false);
+                if (sparse) stored = near;
+            } else {
+                estimated = sparse;
             }
         }
         const w = windowOf(p.data.t, chart.start, chart.end);
         // (A step lane keeps its state by nature: "held" is said of line pens only.)
         const held = !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < chart.start && w[0] === w[1];
-        return { s, held, estimated };
+        return { s, held, estimated, stored };
     }
 
     private legendValue(p: RenderPen): string {
@@ -2486,8 +2497,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // While the pointer is over the chart, the values there (the legend says when); else
         // the latest ones. A pinned trace shows its own values in its boxes.
         const t = inView(this.state.hoverT) ? this.state.hoverT : null;
-        const read = (at: number) => {
-            const r = this.readAt(p, at);
+        const read = (at: number, snap = true) => {
+            const r = this.readAt(p, at, snap);
             if (!r.s) return '';
             const v = show(r.s.v, r.s.q);
             return v && r.s.q !== BAD ? v + (r.held ? ' (held)' : '') + (r.estimated ? ' (interpolated)' : '') : v;
@@ -2497,7 +2508,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (t !== null) return read(t);
         if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
         // Every pen at one time, the range's end (now when live): the value its line shows there.
-        return read(Math.min(this.state.chart.end, Date.now()));
+        return read(Math.min(this.state.chart.end, Date.now()), false);
     }
 
     /** Flags for the notes on screen, at the top of the plot of each note's pen. */
@@ -2612,12 +2623,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** When the legend's value of a pen was stored (not hovering): for its tooltip. */
+    /** Where the legend's resting value comes from: the same read as the value itself. */
     private legendSampleTime(p: RenderPen): string {
         const h = this.state.hoverT;
         const { start, end } = this.state.chart;
         if (!p.data || (h !== null && h >= start && h <= end)) return '';
-        const [, b] = windowOf(p.data.t, start, end);
-        return b > 0 ? `\nValue stored at ${formatLong(p.data.t[b - 1], this.tz)}` : '';
+        const r = this.readAt(p, Math.min(end, Date.now()), false);
+        if (!r.s) return '';
+        if (r.s.interpolated && r.s.between) {
+            return `\nRead off the line between values stored at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
+        }
+        return `\nValue stored at ${formatLong(r.s.t, this.tz)}`;
     }
 
     /**
@@ -2641,6 +2657,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (h !== null && h >= start && h <= end) return `At ${formatShort(h, this.tz, shortDateParts(start, end, this.tz))}`;
         // A dashboard tile names its range instead (it has no time picker to show it).
         if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
+        // (A range that ends later than now: the latest values there are, said as such.)
+        if (!live && end > Date.now()) return `Latest, at ${formatShort(Date.now(), this.tz, shortDateParts(start, end, this.tz))}`;
         return live ? 'Latest' : `At ${formatShort(Math.min(end, Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
     }
 

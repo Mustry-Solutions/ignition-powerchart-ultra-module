@@ -43,7 +43,7 @@ export const MAX_LANE = 96;
 export const PLOT_GAP = 14;
 export const TOP = 26;
 /** The time axis strip: tick labels, the date under them, and a row for pinned trace times. */
-export const BOTTOM = 52;
+export const BOTTOM = 56;
 export const SIDE_PAD = 10;
 /** Smallest analog plot; with more plots and lanes than fit, the chart grows and scrolls. */
 export const MIN_PLOT = 60;
