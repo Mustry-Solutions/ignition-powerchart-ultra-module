@@ -87,27 +87,36 @@ export interface TraceIn {
     pinned?: boolean;
 }
 
-/** Where a trace's boxes go: left of the line or right, how wide at most, moved down by dy. */
+/**
+ * Where a trace's boxes go: left of the line or right, dx further away from it, moved down
+ * by dy (up when negative), how wide at most; bottom is the lowest box edge.
+ */
 export interface TracePlacement {
     left: boolean;
     maxWidth: number;
+    dx: number;
     dy: number;
+    bottom: number;
 }
 
 export const TRACE_BOX_H = 20;
 
 /**
  * Places the boxes of all traces together so no two traces' boxes overlap: each trace's
- * boxes go right of its line (left near the right edge, when there is room), on the other
- * side when that side is taken, and lower down when both are. A box is never wider than
- * the room on its side. Traces are placed in the given order (pinned ones first).
+ * boxes go right of its line (left near the right edge, or when another pinned trace is
+ * close on its right), on the other side when that side is taken, then a little up or down
+ * within [minY, maxY], then further out sideways. A pinned trace that still does not fit
+ * goes below the others (the canvas grows to show it); the hover trace then just overlaps.
+ * A box is never wider than the room on its side. Pinned traces go first, from the left.
  */
-export function placeTraces(traces: TraceIn[], width: number, plotRight: number, boxW = 240): TracePlacement[] {
+export function placeTraces(traces: TraceIn[], width: number, plotRight: number, minY = -Infinity, maxY = Infinity,
+    boxW = 240, obstacles: Array<{ x0: number; x1: number; y0: number; y1: number }> = []): TracePlacement[] {
     type R = { x0: number; x1: number; y0: number; y1: number };
-    const placed: R[] = [];
+    // (Obstacles: the time badges, which boxes moved below the plot must not cover.)
+    const placed: R[] = [...obstacles];
     const hits = (r: R) => placed.filter((p) => r.x0 < p.x1 && p.x0 < r.x1 && r.y0 < p.y1 && p.y0 < r.y1);
+    const free = (rs: R[]) => rs.every((r) => hits(r).length === 0);
     const widest = (tr: TraceIn) => Math.max(0, ...tr.boxes.map((b) => b.chars * 6.6 + 34));
-    // Pinned traces from left to right, then the hover trace.
     const order = traces.map((_, i) => i).sort((a, b) => (traces[a].pinned === false ? 1 : 0) - (traces[b].pinned === false ? 1 : 0)
         || (traces[a].pinned === false ? 0 : traces[a].x - traces[b].x));
     const out: TracePlacement[] = new Array(traces.length);
@@ -115,57 +124,90 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const tr = traces[i];
         const roomRight = width - tr.x - 12;
         const roomLeft = tr.x - 12;
-        // A pinned trace with another pinned trace close on its right shows its values on the
-        // left (when they fit there), so the two read on either side of the pair.
+        const room = (left: boolean) => (left ? roomLeft : roomRight);
         const crowded = tr.pinned !== false && traces.some((o) => o !== tr && o.pinned !== false && o.x >= tr.x
             && o.x - tr.x < Math.min(widest(tr), 260) + 16 && (o.x > tr.x || traces.indexOf(o) > i));
         const preferLeft = (crowded && roomLeft >= Math.min(widest(tr), 120))
             || (tr.x + boxW + 12 > plotRight && (roomLeft >= boxW || roomLeft > roomRight));
-        const sides = [preferLeft, !preferLeft].filter((l, i) => i === 0 || (l ? roomLeft : roomRight) >= 60);
-        const rects = (left: boolean, dy: number): R[] => {
-            const max = Math.max(40, Math.min(260, left ? roomLeft : roomRight));
+        const sides = [preferLeft, !preferLeft].filter((l, k) => k === 0 || room(l) >= 60);
+        const rects = (left: boolean, dx: number, dy: number): R[] => {
+            const max = Math.max(40, Math.min(260, room(left) - dx));
             return tr.boxes.map((b) => {
                 const w = Math.min(max, b.chars * 6.6 + 34);
-                const x0 = left ? tr.x - 8 - w : tr.x + 8;
+                const x0 = left ? tr.x - 8 - dx - w : tr.x + 8 + dx;
                 return { x0, x1: x0 + w, y0: b.top + dy, y1: b.top + dy + TRACE_BOX_H };
             });
         };
-        let left = sides[0];
-        let dy = 0;
-        const free = sides.find((l) => rects(l, 0).every((r) => hits(r).length === 0));
-        if (free !== undefined) {
-            left = free;
-        } else {
-            // Both sides taken: below the boxes in the way.
-            for (let i = 0; i < 100; i++) {
-                const blocking = rects(left, dy).flatMap((r) => hits(r).map((p) => p.y1 + 2 - r.y0));
-                if (!blocking.length) break;
-                dy += Math.max(...blocking);
+        const base = rects(sides[0], 0, 0);
+        const lo = Math.min(minY, ...base.map((r) => r.y0));
+        const hi = Math.max(maxY, ...base.map((r) => r.y1));
+        const inside = (rs: R[]) => rs.every((r) => r.y0 >= lo && r.y1 <= hi);
+        let pick: { left: boolean; dx: number; dy: number } | undefined;
+        // 1. Either side as they are.
+        for (const l of sides) if (!pick && free(rects(l, 0, 0))) pick = { left: l, dx: 0, dy: 0 };
+        // 2. A little up or down, inside the plot.
+        for (let k = 1; !pick && k * 11 <= hi - lo; k++) {
+            for (const dy of [k * 11, -k * 11]) {
+                for (const l of sides) {
+                    if (!pick && inside(rects(l, 0, dy)) && free(rects(l, 0, dy))) pick = { left: l, dx: 0, dy };
+                }
             }
         }
-        placed.push(...rects(left, dy));
-        out[i] = { left, maxWidth: Math.max(40, Math.min(260, left ? roomLeft : roomRight)), dy };
+        // 3. Further out sideways, past the boxes in the way.
+        for (const l of sides) {
+            let dx = 0;
+            for (let k = 0; !pick && k < 20 && room(l) - dx >= 60; k++) {
+                const rs = rects(l, dx, 0);
+                const block = rs.flatMap(hits);
+                if (!block.length) {
+                    pick = { left: l, dx, dy: 0 };
+                    break;
+                }
+                dx = (l ? tr.x - 8 - Math.min(...block.map((p) => p.x0)) : Math.max(...block.map((p) => p.x1)) - tr.x - 8) + 4;
+            }
+        }
+        // 4. Below the others (pinned), or over them (hover, which moves on).
+        if (!pick) {
+            let dy = 0;
+            if (tr.pinned !== false) {
+                for (let k = 0; k < 100; k++) {
+                    const blocking = rects(sides[0], 0, dy).flatMap((r) => hits(r).map((p) => p.y1 + 2 - r.y0));
+                    if (!blocking.length) break;
+                    dy += Math.max(...blocking);
+                }
+            }
+            pick = { left: sides[0], dx: 0, dy };
+        }
+        const rs = rects(pick.left, pick.dx, pick.dy);
+        placed.push(...rs);
+        out[i] = { ...pick, maxWidth: Math.max(40, Math.min(260, room(pick.left) - pick.dx)),
+            bottom: Math.max(-Infinity, ...rs.map((r) => r.y1)) };
     }
     return out;
 }
 
 /**
- * Centres of the traces' time badges (given widths), each as close to its line as it can
- * be without overlapping another badge or leaving [0, width]. Returned in input order.
+ * The traces' time badges (given widths): each centred on its line where it can be, moved
+ * along its row by at most half its width, else on the next row down, always inside
+ * [0, width]. Returned in input order.
  */
-export function placeBadges(items: Array<{ x: number; w: number }>, width: number, gap = 4): number[] {
+export function placeBadges(items: Array<{ x: number; w: number }>, width: number, gap = 4): Array<{ x: number; row: number }> {
     const order = items.map((_, i) => i).sort((a, b) => items[a].x - items[b].x);
-    const left: number[] = new Array(items.length);
-    let prev = 2 - gap;
+    const rows: number[] = [];
+    const out: Array<{ x: number; row: number }> = new Array(items.length);
     for (const i of order) {
-        left[i] = Math.max(items[i].x - items[i].w / 2, prev + gap);
-        prev = left[i] + items[i].w;
+        const { x, w } = items[i];
+        const ideal = Math.max(2, Math.min(width - 2 - w, x - w / 2));
+        let row = 0;
+        let left = ideal;
+        for (;; row++) {
+            const end = rows[row] ?? -Infinity;
+            left = Math.max(ideal, end + gap);
+            if (left - ideal <= w / 2 && left + w <= width - 2) break;
+            if (rows[row] === undefined) { left = ideal; break; }
+        }
+        rows[row] = left + w;
+        out[i] = { x: left + w / 2, row };
     }
-    let limit = width - 2;
-    for (let k = order.length - 1; k >= 0; k--) {
-        const i = order[k];
-        if (left[i] + items[i].w > limit) left[i] = limit - items[i].w;
-        limit = left[i] - gap;
-    }
-    return items.map((it, i) => left[i] + it.w / 2);
+    return out;
 }

@@ -156,6 +156,51 @@ test('x-trace values stay on screen on a phone, also near the left edge', async 
     }
 });
 
+/** Every pinned trace's values and time badge: inside the canvas width, reachable, not overlapping another trace's. */
+async function checkTraces(page: import('@playwright/test').Page, width: number) {
+    await page.mouse.move(1, 1);
+    const traces = await page.locator('.pcu-trace--pinned').evaluateAll((els) => {
+        const inner = document.querySelector('.pcu-canvas__inner')!.getBoundingClientRect();
+        return els.map((el) => [...el.querySelectorAll('.pcu-trace__box, .pcu-trace__time')].map((b) => {
+            const r = b.getBoundingClientRect();
+            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, innerBottom: inner.bottom };
+        }));
+    });
+    expect(traces.length).toBeGreaterThan(1);
+    traces.forEach((boxes, i) => boxes.forEach((r) => {
+        expect(r.left).toBeGreaterThanOrEqual(-0.5);
+        expect(r.right).toBeLessThanOrEqual(width + 0.5);
+        expect(r.bottom).toBeLessThanOrEqual(r.innerBottom + 0.5);
+        traces.forEach((other, j) => {
+            if (j === i) return;
+            for (const q of other) expect(r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5).toBe(false);
+        });
+    }));
+}
+
+test('pinned x-traces close together keep every value readable', async ({ page }) => {
+    const root = '[default]PowerChartDemo/';
+    const six = ['Line1/Flow', 'Line1/Pressure', 'Line1/Temperature', 'Tank/Level', 'Line1/Mode', 'Line1/PumpRunning'].map((p) => root + p);
+    await openChart(page, `/trends#pcu=${encodeStateForTest(six)}`);
+    const plot = page.getByTestId('pcu-plot');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    const width = (await plot.boundingBox())!.width;
+    await plot.click({ position: { x: width * 0.5, y: 150 } });
+    await plot.click({ position: { x: width * 0.5 + 30, y: 150 }, modifiers: ['Alt'] });
+    await plot.click({ position: { x: width * 0.5 + 60, y: 150 }, modifiers: ['Alt'] });
+    await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
+    await checkTraces(page, (await page.getByTestId('pcu-canvas').boundingBox())!.width + (await page.getByTestId('pcu-canvas').boundingBox())!.x);
+
+    // Four on a phone.
+    await page.setViewportSize({ width: 360, height: 740 });
+    if (await page.getByLabel('Close the side panel').isVisible()) await page.getByLabel('Close the side panel').click();
+    const w2 = (await plot.boundingBox())!.width;
+    await plot.click({ position: { x: w2 * 0.3, y: 120 } });
+    for (const f of [0.45, 0.6, 0.75]) await plot.click({ position: { x: w2 * f, y: 120 }, modifiers: ['Alt'] });
+    await expect(page.locator('.pcu-trace--pinned')).toHaveCount(4);
+    await checkTraces(page, 360);
+});
+
 test('a live chart appends values without querying history again', async ({ page }) => {
     const history: number[] = [];
     page.on('websocket', (ws) => ws.on('framesent', (f) => {
