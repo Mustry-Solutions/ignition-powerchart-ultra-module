@@ -198,6 +198,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentDidMount(): void {
         this.mounted = true;
+        // A range that ends later than now (Today, This week) is read again every 30 seconds, so
+        // its latest values grow with the day without following the clock as Live does.
+        this.futureTicker = window.setInterval(() => {
+            const c = this.state.chart;
+            if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
+            if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
+        }, 5_000);
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
@@ -309,6 +316,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.ticker);
         window.clearInterval(this.alarmTicker);
         window.clearInterval(this.notesTicker);
+        window.clearInterval(this.futureTicker);
         if (this.liveRetry) clearTimeout(this.liveRetry);
         if (this.liveKey) {
             this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
@@ -1285,6 +1293,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private notesTried: { key: string; start: number; end: number } | null = null;
     private notesReadAt = 0;
     private notesTicker = 0;
+    private futureTicker = 0;
 
     private notePaths(chart: ChartState): string[] {
         // (Hidden pens too: hiding a pen's line does not hide what was noted on it.)
@@ -2414,7 +2423,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const was = c === null ? 'no data' : c.v === null ? 'bad quality'
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     add(1000 + lane, { id: `${p.id}:cmp`, y: r.top + r.height / 2 + 1, height: 20,
-                        name: `${tag} · ${p.name}`, value: was, color: p.color, muted: true, tag });
+                        // (In the state's colour, as its lane and the current box are.)
+                        name: `${tag} · ${p.name}`, value: was, color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE) : p.color, muted: true, tag });
                 }
                 continue;
             }
@@ -2520,8 +2530,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
         if (t !== null) return read(t);
         if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
-        // Every pen at one time, the range's end (now when live): the value its line shows there.
-        return read(Math.min(this.state.chart.end, Date.now()), false);
+        // Every pen at one time, the range's end (now when live, the read's time for a range ending
+        // later): the value its line shows there.
+        return read(this.restingAt(p), false);
     }
 
     /** Flags for the notes on screen, at the top of the plot of each note's pen. */
@@ -2635,15 +2646,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { borderColor: 'transparent', background: `linear-gradient(to right, ${stops})`, height: 8, borderTopWidth: 0 };
     }
 
-    /** When the legend's value of a pen was stored (not hovering): for its tooltip. */
-    /** Where the legend's resting value comes from: the same read as the value itself. */
+    /**
+     * The time a pen's resting legend value is read at: live, its newest point (a value that was
+     * there, not one read off the line); else the range's end, or the read's time for a range
+     * ending later than now.
+     */
+    private restingAt(p: RenderPen): number {
+        const c = this.state.chart;
+        const until = Math.min(c.end, Date.now(), c.live ? Infinity : this.state.loaded?.asOf ?? Infinity);
+        if (c.live && p.data && p.data.t.length) {
+            const [, b] = windowOf(p.data.t, c.start, until);
+            if (b > 0) return p.data.t[b - 1];
+        }
+        return until;
+    }
+
+    /** Where the legend's value comes from, for its tooltip: the same read as the value itself. */
     private legendSampleTime(p: RenderPen): string {
         const h = this.state.hoverT;
         const { start, end } = this.state.chart;
         if (!p.data) return '';
         // The same read as the value shown: where the pointer is, else the range's end.
         const hovering = h !== null && h >= start && h <= end;
-        const r = this.readAt(p, hovering ? h! : Math.min(end, Date.now()), hovering);
+        const r = this.readAt(p, hovering ? h! : this.restingAt(p), hovering);
         if (r.future) return '\nNo reading yet at this time';
         if (!r.s) return '';
         // What a point on the line is, point by point: a live value (after the last history read,
@@ -2686,7 +2711,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // A dashboard tile names its range instead (it has no time picker to show it).
         if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
         // (A range that ends later than now: the latest values there are, said as such.)
-        if (!live && end > Date.now()) return `Latest, at ${formatShort(Date.now(), this.tz, shortDateParts(start, end, this.tz))}`;
+        // (The time the values were read, not the clock: they do not change until the next read.)
+        if (!live && end > Date.now()) return `Latest, at ${formatShort(Math.min(Date.now(), this.state.loaded?.asOf ?? Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
         return live ? 'Latest' : `At ${formatShort(Math.min(end, Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
     }
 
@@ -2911,7 +2937,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
+                                traces={traces} hover={hover} locked={clean} live={chart.live} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
                                     // A phone opens on the chart: the panel, which would cover it, starts closed.
