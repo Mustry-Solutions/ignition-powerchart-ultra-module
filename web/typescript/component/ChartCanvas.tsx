@@ -366,6 +366,8 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     /** The time the keyboard reading is at, while the plot has the focus. */
     private keyT: number | null = null;
+    /** Traces pinned with Enter, for Escape to take back. */
+    private keyPins: number[] = [];
 
     private onPlotFocus = (e: React.FocusEvent<HTMLDivElement>) => {
         if (e.target !== e.currentTarget || this.keyT !== null) return;
@@ -398,7 +400,14 @@ export class ChartCanvas extends React.Component<Props, State> {
         } else if (e.key === 'Enter' && this.keyT !== null) {
             e.preventDefault();
             this.props.onClickTime(this.keyT, true, 0);
-        } else if (e.key === 'Escape' && this.keyT !== null) {
+            this.keyPins.push(Math.round(this.keyT));
+        } else if (e.key === 'Escape' && (this.keyT !== null || this.keyPins.length)) {
+            // The last trace pinned from the keyboard goes first, then the reading itself.
+            const pin = this.keyPins.pop();
+            if (pin !== undefined) {
+                this.props.onRemoveTrace(pin);
+                return;
+            }
             this.keyT = null;
             this.props.onHover(null);
         }
@@ -546,7 +555,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
                     // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
                     tabIndex={0} role="application" aria-roledescription="trend chart"
-                    aria-label="Trend chart: Left and Right move the reading (Shift for larger steps), Enter pins a trace, Escape clears it"
+                    aria-label="Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading"
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-testid="pcu-plot">
                     {g && g.axes.map((a) => (

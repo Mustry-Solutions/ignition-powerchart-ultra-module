@@ -2391,14 +2391,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
-            const { s, held: held0, estimated: est0, stored } = this.readAt(p, t);
+            const { s, held: held0, estimated: est0, stored, future } = this.readAt(p, t);
             const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
+            // (A point read from aggregated data is a bucket's average, and says so.)
+            const average = !pending && !!s && !s.interpolated && p.data?.mode === 'agg' && s.t <= this.lastReadEnd;
             const held = held0 && !pending;
             const estimated = est0 && !pending;
-            const valueText = pending ? 'loading…' : s === null ? 'no data' : s.v === null ? 'bad quality'
+            const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A sparse pen read from a stored point near the trace: that point's own time.)
-            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated',
+            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated', average && 'bucket average',
                 stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`]);
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
@@ -2461,9 +2463,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * estimate: within 6 px of a stored point it is that point, further away it is "interpolated".
      * A pen with no sample in the whole range shows the earlier value it holds ("held").
      */
-    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null } {
+    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null; future?: boolean } {
         if (!p.data) return { s: null, held: false, estimated: false, stored: null };
         const chart = this.state.chart;
+        // Later than now (a range ending in the future): nothing has been read there yet, and the
+        // last value is no reading of that time. (Bound pens may hold planned values: they read on.)
+        if (t > Date.now() + 1000 && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') {
+            return { s: null, held: false, estimated: false, stored: null, future: true };
+        }
         let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
         let estimated = false;
         // The stored point a sparse pen's value was read from, when the trace snapped to it.
@@ -2505,6 +2512,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const t = inView(this.state.hoverT) ? this.state.hoverT : null;
         const read = (at: number, snap = true) => {
             const r = this.readAt(p, at, snap);
+            if (r.future) return 'no reading yet';
             if (!r.s) return '';
             return show(r.s.v, r.s.q, [r.held && 'held', r.estimated && 'interpolated']);
         };
@@ -2632,14 +2640,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private legendSampleTime(p: RenderPen): string {
         const h = this.state.hoverT;
         const { start, end } = this.state.chart;
-        if (!p.data || (h !== null && h >= start && h <= end)) return '';
-        const r = this.readAt(p, Math.min(end, Date.now()), false);
+        if (!p.data) return '';
+        // The same read as the value shown: where the pointer is, else the range's end.
+        const hovering = h !== null && h >= start && h <= end;
+        const r = this.readAt(p, hovering ? h! : Math.min(end, Date.now()), hovering);
+        if (r.future) return '\nNo reading yet at this time';
         if (!r.s) return '';
-        // What a point on the line is: a bucket's average (aggregated data), a live value (after the
-        // last history read) or a value stored in the historian.
+        // What a point on the line is, point by point: a live value (after the last history read,
+        // whatever came before), a bucket's average (aggregated data) or a stored value.
         const agg = p.data.mode === 'agg';
-        const what = (t: number, many: boolean) => agg ? (many ? 'bucket averages' : 'the average of the bucket')
-            : t > this.lastReadEnd && this.state.chart.live ? (many ? 'live values' : 'a live value') : (many ? 'stored values' : 'a stored value');
+        const what = (t: number, many: boolean) => t > this.lastReadEnd && this.state.chart.live ? (many ? 'live values' : 'a live value')
+            : agg ? (many ? 'bucket averages' : 'the average of the bucket') : (many ? 'stored values' : 'a stored value');
+        if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {
+            return `\nRead off the line between ${what(r.s.between[0], false)} at ${formatLong(r.s.between[0], this.tz)} and ${what(r.s.between[1], false)} at ${formatLong(r.s.between[1], this.tz)}`;
+        }
         if (r.s.interpolated && r.s.between) {
             return `\nRead off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
         }
@@ -2920,7 +2934,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
                             )}
                             {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
-                            {s.noteMode && <div className="pcu-hint">Click the chart where the note goes. Esc cancels.</div>}
+                            {s.noteMode && <div className="pcu-hint pcu-hint--note" data-testid="pcu-note-hint">Tap or click the chart where the note goes.
+                                <button type="button" className="pcu-hint__cancel" data-testid="pcu-note-cancel" onClick={() => this.setState({ noteMode: false })}>Cancel</button></div>}
                         </div>
                     </div>
                 </div>

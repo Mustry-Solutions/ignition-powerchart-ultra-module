@@ -587,7 +587,7 @@ System.register(
               ? "There is already a configuration named '" + form.name.trim() + "'." : null;
           var serverField = error ? fieldOf(error) : null;
           // (Without a database there are no tables: the prefix is asked for only with one.)
-          var prefixError = !form.databaseConnection && !form.tablePrefix.trim() ? null
+          var prefixError = !form.databaseConnection ? null
             : /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
             : "Letters, digits and underscores, starting with a letter (at most 20).";
           if (!prefixError && serverField === "tablePrefix") { prefixError = error; }
@@ -631,9 +631,10 @@ System.register(
                 h(Select, { value: form.databaseConnection, testId: "pcu-f-db",
                   options: withMissing(data.connections, form.databaseConnection, "None"),
                   onChange: function (v) { set("databaseConnection", v); } })),
-              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: !!form.databaseConnection, error: shown("tablePrefix", prefixError),
+              // (No database, no tables: the prefix shows once a database is picked.)
+              form.databaseConnection ? h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: shown("tablePrefix", prefixError),
                 help: "Put in front of every table name, such as pcu_ for pcu_chart. Two configurations on one database need different prefixes." },
-                h(Input, { value: form.tablePrefix, testId: "pcu-f-prefix", onChange: function (v) { set("tablePrefix", v); } }))]),
+                h(Input, { value: form.tablePrefix, testId: "pcu-f-prefix", onChange: function (v) { set("tablePrefix", v); } })) : null]),
             card("access", "Permissions", [
               h(Field, { key: "a", name: "adminRole", label: "Admin Role",
                 help: "Users with this role manage every saved chart and every note." },
