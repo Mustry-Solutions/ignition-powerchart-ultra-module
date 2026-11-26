@@ -159,6 +159,24 @@
             }
           },
           {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "batches"
+            },
+            "props": {
+              "text": "Batches",
+              "url": "/batches",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
             "type": "ia.container.flex",
             "version": 0,
             "meta": {

@@ -55,7 +55,7 @@ test('zooming into an aggregated comparison reads it again at the finer resoluti
     const compares: string[] = [];
     page.on('websocket', (ws) => ws.on('framesent', (f) => {
         const text = String(f.payload);
-        if (text.includes('"stream":"compare"')) compares.push(text);
+        if (text.includes('"stream":"compare')) compares.push(text);
     }));
     await openChart(page);
     await preset(page, '30d');

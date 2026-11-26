@@ -75,12 +75,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     static final int MAX_BUCKETS = 5_000;
 
     private final Services services;
-    /** Newest history request per stream (the chart, its comparison): older ones are dropped. */
+    /** Newest history request per stream (the chart, each of its comparisons): older ones are dropped. */
     private final Map<String, AtomicLong> latestHistory = new java.util.concurrent.ConcurrentHashMap<>();
 
     private AtomicLong latest(JsonObject req) {
-        String stream = "compare".equals(str(req, "stream", "")) ? "compare" : "chart";
-        return latestHistory.computeIfAbsent(stream, k -> new AtomicLong());
+        return latestHistory.computeIfAbsent(historyStream(str(req, "stream", "")), k -> new AtomicLong());
+    }
+
+    /** The stream a history request belongs to: "compare0" to "compare3" (or "compare"), else the chart's own. */
+    static String historyStream(String requested) {
+        return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
     }
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;

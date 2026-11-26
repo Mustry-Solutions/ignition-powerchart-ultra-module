@@ -5,6 +5,21 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Comparisons with times of your own
+
+- Up to four comparisons at once, the preset counting as one: View > Compare
+  with > Other times… adds earlier start times (typed as in the time picker or
+  picked on a calendar), each the chart's span from there, lined up with the
+  chart's start. Kept as offsets from the start, so a live chart keeps comparing
+  with the same stretch; saved charts and links keep them, older ones open as
+  before. A time that is not before the chart's start is refused.
+- The `compareTo` prop takes earlier starts from a binding (epoch ms or ISO
+  text), such as the starts of earlier batches. The sample project has a Batches
+  page that does this.
+- Each comparison has its own dash and a lighter shade of the pen's colour, a
+  legend entry and its own x-trace values; step lanes split into a strip per
+  comparison while they fit. The View chip counts them ("vs 3 periods").
+
 ### Ways to show a pen, and state colours
 
 - Each pen has a "Show as" choice in the Pens tab: line, step line, area, bars,

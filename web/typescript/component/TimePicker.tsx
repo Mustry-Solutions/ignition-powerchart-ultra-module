@@ -67,6 +67,47 @@ function offsetLabel(t: number, tz: string): string {
     return `UTC${off < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
 }
 
+export interface CalendarDay {
+    year: number;
+    month: number;
+    day: number;
+}
+
+/** A month of days to pick from (weeks from Monday), with the month before and after a click away. */
+export function MonthCalendar(props: { month: { year: number; month: number }; tz: string; selected(text: string): boolean;
+    onMonth(month: { year: number; month: number }): void; onPick(d: CalendarDay): void; hint?: string }) {
+    const { year, month } = props.month;
+    const today = wallTime(Date.now(), props.tz);
+    const step = (n: number) => {
+        const d = new Date(Date.UTC(year, month - 1 + n, 1));
+        props.onMonth({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 });
+    };
+    return (
+        <div className="pcu-cal" data-testid="pcu-calendar">
+            <div className="pcu-cal__head">
+                <button type="button" className="pcu-icon" aria-label="Previous month" onClick={() => step(-1)}>‹</button>
+                <span>{MONTHS[month - 1]} {year}</span>
+                <button type="button" className="pcu-icon" aria-label="Next month" onClick={() => step(1)}>›</button>
+            </div>
+            <div className="pcu-cal__grid" role="grid">
+                {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-cal__dow">{d}</span>)}
+                {monthGrid(year, month).flat().map((d) => {
+                    const text = `${d.year}-${pad(d.month)}-${pad(d.day)}`;
+                    const isToday = d.year === today.year && d.month === today.month && d.day === today.day;
+                    const on = props.selected(text);
+                    return (
+                        <button key={text} type="button" data-day={text}
+                            className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${on ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
+                            aria-pressed={on} aria-label={`${d.day} ${MONTHS[d.month - 1]} ${d.year}`}
+                            onClick={() => props.onPick(d)}>{d.day}</button>
+                    );
+                })}
+            </div>
+            {props.hint && <p className="pcu-muted pcu-small">{props.hint}</p>}
+        </div>
+    );
+}
+
 /**
  * The time range control, after Grafana's: arrows to move the range back and forward by half
  * its span, a button showing the range ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00")
@@ -159,12 +200,6 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     private renderCalendar() {
         const s = this.state;
-        const { year, month } = s.month;
-        const today = wallTime(Date.now(), this.props.tz);
-        const step = (n: number) => {
-            const d = new Date(Date.UTC(year, month - 1 + n, 1));
-            this.setState({ month: { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 } });
-        };
         const sel = (text: string) => {
             const day = (v: string) => v.trim().slice(0, 10);
             // A To at midnight ends the day before: that day was picked, not the next.
@@ -177,30 +212,9 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             })();
             return day(s.from) === text || toDay === text || s.pending === text;
         };
-        return (
-            <div className="pcu-cal" data-testid="pcu-calendar">
-                <div className="pcu-cal__head">
-                    <button type="button" className="pcu-icon" aria-label="Previous month" onClick={() => step(-1)}>‹</button>
-                    <span>{MONTHS[month - 1]} {year}</span>
-                    <button type="button" className="pcu-icon" aria-label="Next month" onClick={() => step(1)}>›</button>
-                </div>
-                <div className="pcu-cal__grid" role="grid">
-                    {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <span key={d} className="pcu-cal__dow">{d}</span>)}
-                    {monthGrid(year, month).flat().map((d) => {
-                        const text = `${d.year}-${pad(d.month)}-${pad(d.day)}`;
-                        const isToday = d.year === today.year && d.month === today.month && d.day === today.day;
-                        return (
-                            <button key={text} type="button" data-day={text}
-                                className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${sel(text) ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
-                                aria-pressed={sel(text)} aria-label={`${d.day} ${MONTHS[d.month - 1]} ${d.year}`}
-                                onClick={() => this.pickDay(d)}>{d.day}</button>
-                        );
-                    })}
-                </div>
-                <p className="pcu-muted pcu-small">{s.pending ? 'Now pick the last day.' : s.calendar === 'from'
-                    ? 'Pick the first day, then the last.' : 'Pick the last day.'}</p>
-            </div>
-        );
+        return <MonthCalendar month={s.month} tz={this.props.tz} selected={sel} onMonth={(month) => this.setState({ month })}
+            onPick={(d) => this.pickDay(d)} hint={s.pending ? 'Now pick the last day.' : s.calendar === 'from'
+                ? 'Pick the first day, then the last.' : 'Pick the last day.'} />;
     }
 
     private renderPanel() {

@@ -90,6 +90,7 @@ export function compact(state: ChartState): Record<string, unknown> {
             out[k] = state[k];
         }
     }
+    if (state.compareShifts?.length) out.compareShifts = state.compareShifts;
     if (state.plotMode && state.plotMode !== 'unit') out.plotMode = state.plotMode;
     if (state.expr) out.expr = state.expr;
     if (Object.keys(state.axes).length) out.axes = state.axes;
