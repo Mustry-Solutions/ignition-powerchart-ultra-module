@@ -58,7 +58,7 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await alice.page.getByTestId('pcu-vis-roles').check();
     await alice.page.getByTestId('pcu-dialog-roles').fill('Engineer');
     await alice.page.getByTestId('pcu-dialog-ok').click();
-    await expect(alice.page.getByTestId('pcu-title')).toContainText('Shared with roles');
+    await expect(alice.page.getByTestId('pcu-title')).toContainText('Shared with Engineer');
     await bob.page.reload();
     await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
     await expect(bob.page.getByTestId('pcu-title')).toContainText('Alice');
