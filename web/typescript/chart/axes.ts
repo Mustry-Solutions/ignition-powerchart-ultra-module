@@ -42,10 +42,13 @@ export interface AxisLayout {
 
 /** Min and max of a pen's numeric values in [start, end], band included. */
 export function extent(d: PenData, start: number, end: number): [number, number] | null {
-    let [a, b] = windowOf(d.t, start, end);
+    // Not past where its values are held to (a comparison's read, a binding's cover): the
+    // line is cut there, so a row after it does not size the axis.
+    const held = d.heldUntil ?? Infinity;
+    let [a, b] = windowOf(d.t, start, Math.min(end, held));
     // The point before the window draws the line into it, so it counts too.
     if (a > 0) a--;
-    if (b < d.t.length) b++;
+    if (b < d.t.length && d.t[b] <= held) b++;
     let lo = Infinity;
     let hi = -Infinity;
     for (let i = a; i < b; i++) {

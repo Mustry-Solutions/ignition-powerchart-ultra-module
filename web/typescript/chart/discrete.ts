@@ -20,7 +20,10 @@ export function segments(d: PenData, start: number, end: number, until: number,
     const n = d.t.length;
     for (let i = 0; i < n; i++) {
         const a = d.t[i];
-        const b = i + 1 < n ? d.t[i + 1] : Math.max(a, until);
+        // (Never past `until`: a row after it, such as a historian's bounding value past a
+        // comparison's read, does not stretch the state beyond it.)
+        if (a > until) break;
+        const b = Math.min(i + 1 < n ? d.t[i + 1] : until, Math.max(a, until));
         if (b < start || a > end) {
             continue;
         }
