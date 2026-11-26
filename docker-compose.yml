@@ -23,7 +23,7 @@ services:
   db:
     # Plain PostgreSQL 16 plus the TimescaleDB extension, for the second demo historian.
     image: timescale/timescaledb:2.24.0-pg16
-    # (PCU_STACK names a second stack beside this one, with its own ports, from a .env.)
+    # (PCU_STACK names a second stack beside this one, with its own ports, from a .env.local.)
     container_name: ${PCU_STACK:-pcu}-db
     environment:
       POSTGRES_DB: powerchart
