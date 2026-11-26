@@ -132,7 +132,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             return;
         }
         if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !list) return;
-        const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')).filter((b) => b.offsetParent !== null);
         if (!items.length) return;
         e.preventDefault();
         const i = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -146,6 +146,16 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             if (!Array.from(menus).some((m) => m.contains(e.target as Node))) this.setState({ menu: null });
         }
     };
+
+    /** On a phone a menu is a sheet: a close button at its top (hidden on wider screens). */
+    private sheetHead() {
+        return (
+            <div className="pcu-menu__sheethead">
+                <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-menu-close"
+                    onClick={() => this.setState({ menu: null })}>×</button>
+            </div>
+        );
+    }
 
     private toggle(menu: State['menu']) {
         this.setState({ menu: this.state.menu === menu ? null : menu });
@@ -195,7 +205,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
-                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{phoneItems}{zoomItems}{copy}</div>}
+                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead()}{phoneItems}{zoomItems}{copy}</div>}
                 </div>
             );
         }
@@ -220,7 +230,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
-                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{more}</div>}
+                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{this.sheetHead()}{more}</div>}
                 </div>
             </div>
         );
@@ -238,6 +248,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         title: `${PLOT_LABEL[shown]}${p.autoStacked ? ` (${AUTO_REASON[p.autoStacked]})` : ''}` })}
                 {this.state.menu === 'plots' && (
                     <div className="pcu-menu__list" role="menu">
+                        {this.sheetHead()}
                         <div className="pcu-menu__head">Arrange the pens</div>
                         {options.map((o) => this.item(<>{ICON[o]} {PLOT_LABEL[o]}</>, () => p.onPlots(o),
                             // (One plot cannot be shown while the chart has stacked itself: said in the note below.)
@@ -258,6 +269,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', icon: p.narrow, ariaLabel: 'View', title: 'Comparison, data points, band, notes, alarms' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
+                        {this.sheetHead()}
                         <div className="pcu-menu__head">Compare with</div>
                         {([null, 'day', 'week', 'year'] as Array<CompareOffset | null>).map((c) => this.item(
                             c ? COMPARE_LABEL[c] : 'No comparison', () => p.onCompare(c), { checked: p.compare === c, testId: `pcu-compare-${c ?? 'none'}` }))}
@@ -285,6 +297,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         expanded: this.state.menu === 'export', icon: p.narrow, ariaLabel: 'Export' })}
                 {this.state.menu === 'export' && (
                     <div className="pcu-menu__list" role="menu">
+                        {this.sheetHead()}
                         {this.item('CSV (.csv)', () => p.onExport('csv'), { testId: 'pcu-export-csv' })}
                         {this.item('Excel (.xlsx)', () => p.onExport('xlsx'), { testId: 'pcu-export-xlsx' })}
                     </div>

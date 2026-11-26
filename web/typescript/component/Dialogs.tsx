@@ -133,6 +133,11 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                 const left = this.props.roleSuggestions.filter((r) => !chosen.includes(r));
                                 return (
                                     <div className="pcu-chips">
+                                        {chosen.map((r) => (
+                                            // (A chosen role shows as a chip too; its × takes it off.)
+                                            <button key={`on-${r}`} type="button" className="pcu-chip pcu-chip--on" data-testid="pcu-role-chosen"
+                                                aria-label={`Remove ${r}`} onClick={() => this.setState({ roles: chosen.filter((x) => x !== r).join(', ') })}>{r} ×</button>
+                                        ))}
                                         {left.map((r) => (
                                             <button key={r} type="button" className="pcu-chip" data-testid="pcu-role-chip"
                                                 onClick={() => this.setState({ roles: [...chosen, r].join(', ') })}>+ {r}</button>
@@ -374,7 +379,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                             onChange={(e) => this.setState({ penId: e.target.value || null })}>
                             {p.pens.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
                         </select>
-                        <span className="pcu-muted pcu-small">
+                        <span className="pcu-muted pcu-small" hidden={!pen}>
                             {pen ? `Stored in the historian of ${pen.path}: every chart and script that reads its annotations sees it.`
                                 : ''}</span>
                     </label>
@@ -385,7 +390,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                             <input type="color" value={s.color} onChange={(e) => this.setState({ color: e.target.value })} /></label>
                     </>
                 )}
-                <p className="pcu-muted pcu-small">{p.tz}, 24-hour clock.</p>
+                <p className="pcu-muted pcu-small pcu-flush">{p.tz}, 24-hour clock.</p>
                 {problem && <div className="pcu-error" role="alert">{problem}</div>}
                 {p.error && <div className="pcu-error" role="alert" data-testid="pcu-note-error">{p.error}</div>}
             </Modal>

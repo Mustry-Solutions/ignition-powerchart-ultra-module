@@ -405,6 +405,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (lane >= 0) return g.plots.length + lane;
             return layout.axes.find((a) => a.penIds.includes(penId))?.plot ?? -1;
         };
+        // Many periods in view (under 30 px each on average): a faint fill with no edges or labels, so
+        // the trend stays readable; zoomed in, each period gets its edges and text back.
+        const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
+        const dense = periods > g.plotWidth / 30;
         for (const n of notes) {
             // A note on a pen is drawn on that pen's plot only (its flag shows its text there).
             if (n.penId !== undefined && rectOf(n.penId) >= 0 && rectOf(n.penId) !== i) continue;
@@ -414,11 +418,12 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 // A note's period is neutral grey with a dashed edge: colour is for pens and red for
                 // alarms (its flag carries the pen's colour).
                 // (A bound annotation's own colour stays on the band's edge and its flag.)
-                const band = n.penId !== undefined
-                    ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
-                    : { color: alpha(INK.secondary, 0.06), borderColor: alpha(color, 0.7), borderWidth: 1 };
+                const band = dense ? { color: alpha(INK.secondary, 0.045), borderWidth: 0 }
+                    : n.penId !== undefined
+                        ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
+                        : { color: alpha(INK.secondary, 0.06), borderColor: alpha(color, 0.7), borderWidth: 1 };
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
-                    label: { show: top && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
+                    label: { show: top && !dense && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
                         color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
