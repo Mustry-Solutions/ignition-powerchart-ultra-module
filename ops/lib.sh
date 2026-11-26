@@ -40,9 +40,14 @@ if [[ -f "${PROJECT_ROOT}/.env" ]]; then
   # shellcheck disable=SC1091
   set -a; source "${PROJECT_ROOT}/.env"; set +a
 fi
+# A second checkout's own stack: PCU_STACK, GATEWAY_HTTP_PORT and DB_PORT in .env.local (not
+# tracked), read after .env, here and by docker compose.
+if [[ -f "${PROJECT_ROOT}/.env.local" ]]; then
+  # shellcheck disable=SC1091
+  set -a; source "${PROJECT_ROOT}/.env.local"; set +a
+fi
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-9188}"
-# (Named after PCU_STACK, so a second checkout can run its own stack: set it, GATEWAY_HTTP_PORT and
-# DB_PORT in that checkout's .env.)
+# (Named after PCU_STACK, so a second checkout can run its own stack from its .env.local.)
 CONTAINER_NAME="${PCU_STACK:-pcu}-ignition"
 GATEWAY_URL="http://localhost:${GATEWAY_HTTP_PORT}"
 ADMIN_USER="admin"
@@ -50,6 +55,9 @@ ADMIN_PASS="password"
 
 # docker compose invocation, always pointed at this project's compose file.
 COMPOSE=(docker compose -f "${PROJECT_ROOT}/docker-compose.yml")
+if [[ -f "${PROJECT_ROOT}/.env.local" ]]; then
+  COMPOSE+=(--env-file "${PROJECT_ROOT}/.env" --env-file "${PROJECT_ROOT}/.env.local")
+fi
 
 # --- pretty logging -------------------------------------------------------
 if [[ -t 1 ]]; then
