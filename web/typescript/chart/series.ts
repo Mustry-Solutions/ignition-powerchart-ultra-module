@@ -338,12 +338,10 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
             lo = Math.min(...vals);
             hi = Math.max(...vals);
             qi = Math.max(...keep.map(([, , q]) => q));
-        } else if (!keepAll && current.foldMs && current.mode === 'agg' && current.min && current.max
-            && current.min[i] !== current.max[i] && Math.floor(current.t[i] / current.foldMs) * current.foldMs <= last) {
-            // A closed slice that began before the history's last point holds samples the
-            // history has too: its mean would count them twice, so it is left out.
-            continue;
         }
+        // (A closed live slice that began before what the historian holds is kept as it is:
+        // its later samples, a spike say, are not stored yet; its mean may repeat a few
+        // stored ones, which is the smaller harm.)
         tail.t.push(current.t[i]);
         tail.v.push(v);
         const x = current.exact?.[i];

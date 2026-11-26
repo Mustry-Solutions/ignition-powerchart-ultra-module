@@ -248,8 +248,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // again reads the gap.
             this.liveBreaks++;
             const l = this.state.loaded;
+            this.frozenEnd = Math.min(chart.end, Date.now());
             if (l) {
-                const frozen = { ...l, live: false, end: Math.max(l.end, Math.min(chart.end, Date.now())) };
+                const frozen = { ...l, live: false, coveredUntil: Math.max(l.coveredUntil ?? l.end, this.frozenEnd) };
                 // Seen by the query check below at once, before the state update lands.
                 this.loadedNow = frozen;
                 this.setState({ loaded: frozen });
@@ -684,9 +685,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 const next = { ...s.data };
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
                 // Live switched off while it ran: what is shown reaches the frozen end.
-                const shownEnd = liveBreaks !== this.liveBreaks ? Math.max(end, s.loaded?.end ?? end) : end;
-                return { data: next, loaded: { start, end: shownEnd, aggregated: this.pendingAgg, width,
-                    live: chart.live && liveBreaks === this.liveBreaks } };
+                const paused = liveBreaks !== this.liveBreaks;
+                return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width,
+                    live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined } };
             });
             this.queryCompare();
             this.refreshAlarms();
@@ -831,7 +832,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (buffered?.length) {
                     let buf = emptyData();
                     for (const b of buffered) buf = appendLive(buf, b, -Infinity);
-                    d = appendLive(withLiveTail(d, buf, readEnd, liveFrom), emptyData(), keepFrom);
+                    // (All of them came in live, for this read: no earlier read is a cutoff.)
+                    d = appendLive(withLiveTail(d, buf, readEnd, -Infinity), emptyData(), keepFrom);
                 }
                 result = { data: d };
             } else if (!r.data && buffered && (s.chart.live || this.queryLive)) {
@@ -1023,6 +1025,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private alarmTicker = 0;
     /** A loaded range set in this update, before the state update lands. */
     private loadedNow: Loaded | null = null;
+    /** Where the chart stood when live was last switched off. */
+    private frozenEnd = -Infinity;
 
     // ----- URL and outputs -----
 

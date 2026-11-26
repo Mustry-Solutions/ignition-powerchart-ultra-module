@@ -41,6 +41,11 @@ export interface Loaded {
      * longer on screen (its resolution, start to end, still is what was read).
      */
     droppedBefore?: number;
+    /**
+     * Shown up to here although read only to end: live values reached it before a pause.
+     * Used for coverage only, so the read's resolution (start to end) stays as it was.
+     */
+    coveredUntil?: number;
 }
 
 /**
@@ -57,7 +62,8 @@ export function needsQuery(loaded: Loaded | null, start: number, end: number, wi
     // them: only moving its start back, or zooming into aggregated data, needs the
     // historian. Going (back) to live from a past or paused range reads again.
     const from = Math.max(loaded.start, loaded.droppedBefore ?? -Infinity);
-    if (start < from - 1 || (!(live && loaded.live) && end > loaded.end + 1)) {
+    const to = Math.max(loaded.end, loaded.coveredUntil ?? -Infinity);
+    if (start < from - 1 || (!(live && loaded.live) && end > to + 1)) {
         return true;
     }
     if (loaded.aggregated) {
