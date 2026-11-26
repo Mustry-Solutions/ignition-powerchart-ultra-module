@@ -102,7 +102,6 @@ export function formatNumber(v: number, pattern?: string): string {
     return (neg && !isZero ? '-' : '') + p.prefix + body + p.suffix;
 }
 
-/** A value as shown in the x-trace and legend: number with unit, or the text of a state. */
 const NUMERIC = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 
 /** The name a states map gives a key; only its own keys ("constructor" is no state). */
@@ -110,6 +109,7 @@ export function stateName(states: Record<string, string> | undefined, key: strin
     return states && Object.prototype.hasOwnProperty.call(states, key) ? states[key] : undefined;
 }
 
+/** A value as shown in the x-trace and legend: number with unit, or the text of a state. */
 export function formatValue(v: number | string | null, pattern?: string, unit?: string,
     states?: Record<string, string>): string {
     if (v === null || v === undefined) {

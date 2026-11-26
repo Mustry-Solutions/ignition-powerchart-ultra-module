@@ -338,6 +338,10 @@ describe('bound pens, discrete text', () => {
         expect(p.discrete).toBe(true);
         expect(p.data.v).toEqual(['001', '01', 2, 2]);
         expect(p.data.v.map((v) => formatValue(v, undefined, undefined, p.states))).toEqual(['Recipe A', 'Recipe B', 'Recipe C', 'Recipe C']);
+        // Fixed-width text from SQL.
+        const [q] = parseBoundPens([{ id: 'r', states: { '001': 'Recipe A', '01': 'Recipe B' },
+            data: [{ t: 1, v: '001 ' }, { t: 2, v: '01  ' }] }]);
+        expect(q.data.v.map((v) => formatValue(v, undefined, undefined, q.states))).toEqual(['Recipe A', 'Recipe B']);
     });
 
     test('a text code is looked up as written, then as its number; only own keys', () => {

@@ -59,7 +59,7 @@ export function stateColor(v: Value, penColor: string, order: Value[], palette: 
     if (v === 0 || v === '0' || v === false as unknown as Value || (typeof v === 'string' && /^(false|off)$/i.test(v))) {
         return '#c8c7c1';
     }
-    if (v === 1 || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
+    if (v === 1 || v === '1' || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
         return penColor;
     }
     const i = order.indexOf(v);
