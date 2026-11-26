@@ -156,26 +156,50 @@ test('x-trace values stay on screen on a phone, also near the left edge', async 
     }
 });
 
-/** Every pinned trace's values and time badge: inside the canvas width, reachable, not overlapping another trace's. */
+/**
+ * Every pinned trace's values and time badge: inside the canvas width, not overlapping
+ * another trace's, values not cut, boxes in the plot not beside another trace's line, and
+ * every time badge (with its remove button) in view.
+ */
 async function checkTraces(page: import('@playwright/test').Page, width: number) {
     await page.mouse.move(1, 1);
+    // (A chart taller than the screen scrolls: its time axis at the end.)
+    await page.getByTestId('pcu-canvas').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     const traces = await page.locator('.pcu-trace--pinned').evaluateAll((els) => {
-        const inner = document.querySelector('.pcu-canvas__inner')!.getBoundingClientRect();
-        return els.map((el) => [...el.querySelectorAll('.pcu-trace__box, .pcu-trace__time')].map((b) => {
-            const r = b.getBoundingClientRect();
-            return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, innerBottom: inner.bottom };
+        const canvas = document.querySelector('.pcu-canvas')!.getBoundingClientRect();
+        const lines = els.map((el) => el.querySelector('.pcu-trace__line')!.getBoundingClientRect().left);
+        return els.map((el, i) => ({
+            line: lines[i],
+            others: lines.filter((_, j) => j !== i),
+            canvasBottom: canvas.bottom,
+            axisTop: el.querySelector('.pcu-trace__line')!.getBoundingClientRect().top
+                + Math.min(...els.map((e) => e.querySelector('.pcu-trace__line')!.getBoundingClientRect().height)),
+            badge: el.querySelector('.pcu-trace__time')!.getBoundingClientRect().toJSON(),
+            boxes: [...el.querySelectorAll('.pcu-trace__box')].map((b) => {
+                const v = b.querySelector('.pcu-trace__value') as HTMLElement;
+                return { ...b.getBoundingClientRect().toJSON(), cut: v.scrollWidth > v.clientWidth + 1 };
+            })
         }));
     });
     expect(traces.length).toBeGreaterThan(1);
-    traces.forEach((boxes, i) => boxes.forEach((r) => {
-        expect(r.left).toBeGreaterThanOrEqual(-0.5);
-        expect(r.right).toBeLessThanOrEqual(width + 0.5);
-        expect(r.bottom).toBeLessThanOrEqual(r.innerBottom + 0.5);
-        traces.forEach((other, j) => {
+    const rects = (t: typeof traces[number]) => [t.badge, ...t.boxes];
+    traces.forEach((t, i) => {
+        expect(t.badge.bottom).toBeLessThanOrEqual(t.canvasBottom + 0.5);
+        for (const r of rects(t)) {
+            expect(r.left).toBeGreaterThanOrEqual(-0.5);
+            expect(r.right).toBeLessThanOrEqual(width + 0.5);
+        }
+        for (const b of t.boxes) {
+            expect(b.cut).toBe(false);
+            if (b.bottom <= t.axisTop) for (const x of t.others) expect(x > b.left + 0.5 && x < b.right - 0.5).toBe(false);
+        }
+        traces.forEach((o, j) => {
             if (j === i) return;
-            for (const q of other) expect(r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5).toBe(false);
+            for (const r of rects(t)) for (const q of rects(o)) {
+                expect(r.left < q.right - 0.5 && q.left < r.right - 0.5 && r.top < q.bottom - 0.5 && q.top < r.bottom - 0.5).toBe(false);
+            }
         });
-    }));
+    });
 }
 
 test('pinned x-traces close together keep every value readable', async ({ page }) => {
@@ -191,12 +215,18 @@ test('pinned x-traces close together keep every value readable', async ({ page }
     await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
     await checkTraces(page, (await page.getByTestId('pcu-canvas').boundingBox())!.width + (await page.getByTestId('pcu-canvas').boundingBox())!.x);
 
-    // Four on a phone.
-    await page.setViewportSize({ width: 360, height: 740 });
+    // On a phone: three spread out, then four close together.
+    await page.setViewportSize({ width: 390, height: 800 });
     if (await page.getByLabel('Close the side panel').isVisible()) await page.getByLabel('Close the side panel').click();
     const w2 = (await plot.boundingBox())!.width;
-    await plot.click({ position: { x: w2 * 0.3, y: 120 } });
-    for (const f of [0.45, 0.6, 0.75]) await plot.click({ position: { x: w2 * f, y: 120 }, modifiers: ['Alt'] });
+    await plot.click({ position: { x: w2 * 0.2, y: 120 } });
+    for (const f of [0.5, 0.8]) await plot.click({ position: { x: w2 * f, y: 120 }, modifiers: ['Alt'] });
+    await expect(page.locator('.pcu-trace--pinned')).toHaveCount(3);
+    await checkTraces(page, 390);
+    await page.setViewportSize({ width: 360, height: 740 });
+    const w3 = (await plot.boundingBox())!.width;
+    await plot.click({ position: { x: w3 * 0.3, y: 120 } });
+    for (const f of [0.45, 0.6, 0.75]) await plot.click({ position: { x: w3 * f, y: 120 }, modifiers: ['Alt'] });
     await expect(page.locator('.pcu-trace--pinned')).toHaveCount(4);
     await checkTraces(page, 360);
 });

@@ -358,8 +358,23 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &--muted { color: var(--pcu-ink-2); }
 }
 .pcu-trace__box { max-width: 260px; }
+.pcu-trace__box--compact { padding: 0 4px; gap: 4px; }
+.pcu-trace__readout {
+    position: absolute;
+    height: 20px;
+    line-height: 20px;
+    padding: 0 6px;
+    background: var(--pcu-ink);
+    color: #fff;
+    font-size: 11px;
+    border-radius: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .pcu-trace__swatch { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 2px; }
-.pcu-trace__value { flex: 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pcu-trace__value { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pcu-trace__name { flex: 0 100 auto; min-width: 0; }
 .pcu-trace__name { overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
 .pcu-trace__box--muted .pcu-trace__value { font-weight: 400; color: var(--pcu-ink-2); }
 
