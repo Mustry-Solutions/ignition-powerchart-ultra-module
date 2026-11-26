@@ -66,6 +66,12 @@ public final class HistoryService {
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
             // is not cut off (and the read not stopped).
             if (readRaw(tag, start, end, rawLimit + 2, raw)) {
+                for (int i = raw.size() - 1; i >= 0; i--) {
+                    if (raw.time(i) <= end) {
+                        raw.storedUntil(raw.time(i));
+                        break;
+                    }
+                }
                 return withPrior(tag, start, raw);
             }
         }
@@ -73,7 +79,10 @@ public final class HistoryService {
             try {
                 Series agg = readAggregated(tag, start, end, buckets);
                 if (agg.size() > 0) {
-                    endOnBad(tag, start, end, agg);
+                    // The last value the historian holds: its slices cover up to there only.
+                    Point last = lastBefore(tag, end + 1);
+                    endOnBad(start, agg, last);
+                    agg.storedUntil(last == null ? null : last.t());
                     return withPrior(tag, start, agg);
                 }
             } catch (Exception e) {
@@ -88,7 +97,10 @@ public final class HistoryService {
         }
         BucketWriter w = new BucketWriter(slices);
         run(rawParams(tag, start, end, false), w);
-        return slices.result();
+        Series out = slices.result();
+        Point last = lastBefore(tag, end + 1);
+        out.storedUntil(last == null ? null : last.t());
+        return out;
     }
 
     /**
@@ -101,12 +113,11 @@ public final class HistoryService {
      * A range that ends while a bad value is held: its last slice is only partly bad, so
      * nothing later would start the gap. The last stored value before the end decides.
      */
-    void endOnBad(TagRef tag, long start, long end, Series agg) throws Exception {
+    static void endOnBad(long start, Series agg, Point last) {
         int k = agg.size() - 1;
         if (agg.quality(k) == Series.BAD) {
             return;
         }
-        Point last = lastBefore(tag, end + 1);
         if (last != null && last.q() == Series.BAD && last.t() >= start) {
             agg.add(Math.max(last.t(), agg.time(k) + 1), null, null, null, Series.BAD);
         }
@@ -172,6 +183,10 @@ public final class HistoryService {
         if (data.truncated()) {
             out.markTruncated();
         }
+        if (data.reduced()) {
+            out.markReduced();
+        }
+        out.storedUntil(data.storedUntil());
         return out;
     }
 

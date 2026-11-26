@@ -29,6 +29,8 @@ public final class Series {
     private boolean anyNotGood;
     private boolean truncated;
     private boolean reduced;
+    /** Time of the last value the historian holds up to the read's end, when known. */
+    private Long storedUntil;
 
     public Series(Mode mode) {
         this.mode = mode;
@@ -90,6 +92,18 @@ public final class Series {
 
     public void markTruncated() {
         truncated = true;
+    }
+
+    /**
+     * The last stored value up to the read's end: a browser merging live values keeps those
+     * after it (the historian has not returned them yet) and drops those it covers.
+     */
+    public void storedUntil(Long t) {
+        storedUntil = t;
+    }
+
+    public Long storedUntil() {
+        return storedUntil;
     }
 
     /** A discrete pen with more changes than the chart can show, kept per slice. */
@@ -169,6 +183,9 @@ public final class Series {
         }
         if (reduced) {
             o.addProperty("reduced", true);
+        }
+        if (storedUntil != null) {
+            o.addProperty("stored", storedUntil);
         }
         return o;
     }
