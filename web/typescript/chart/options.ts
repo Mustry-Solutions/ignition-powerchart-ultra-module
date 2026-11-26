@@ -134,15 +134,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
     const step = chooseStep(end - start, g.plotWidth);
     const tickTimes = ticks(start, end, step, tz);
-    const tickLabels = labels(tickTimes, step, tz);
     // A label is centred on its tick; one that would run off the canvas is left out (its
-    // tick and grid line stay) rather than cut off.
+    // tick and grid line stay) rather than cut off. The labels are made for the ticks that
+    // keep one, so the first label shown carries the date.
     const fits = (t: number, text: string) => {
         const x = g.plotLeft + ((t - start) / (end - start)) * g.plotWidth;
         const half = (Math.max(...text.split('\n').map((l) => l.length)) * 6.2) / 2 + 2;
         return x - half >= 0 && x + half <= g.width;
     };
-    const labelOf = new Map(tickTimes.map((t, i) => [t, fits(t, tickLabels[i]) ? tickLabels[i] : '']));
+    let labelled = tickTimes;
+    let tickLabels = labels(labelled, step, tz);
+    for (let i = 0; i < 3; i++) {
+        const keep = labelled.filter((t, j) => fits(t, tickLabels[j]));
+        if (keep.length === labelled.length) break;
+        labelled = keep;
+        tickLabels = labels(labelled, step, tz);
+    }
+    const labelOf = new Map<number, string>(labelled.map((t, i) => [t, fits(t, tickLabels[i]) ? tickLabels[i] : '']));
 
     const rects = [...g.plots, ...g.lanes];
     // Exactly these rectangles: ECharts 6 would otherwise shrink a grid to fit its axis
