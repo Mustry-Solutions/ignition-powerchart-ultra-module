@@ -1,0 +1,153 @@
+import { COMPARE_DASHES, compareChip, compareColor, comparisonsOf, compareShift, laneStrips, parseCompareTimes, shiftTo } from '../chart/compare';
+import { canonical, compareShiftsOf, defaultState, DAY, HOUR, MAX_COMPARISONS, normalizeState } from '../chart/state';
+import { base64urlEncode, decodeState, encodeState } from '../chart/urlState';
+import { layoutAxes } from '../chart/axes';
+import { geometry } from '../chart/layout';
+import { buildOption } from '../chart/options';
+
+const BXL = 'Europe/Brussels';
+// Thu 26 Nov 2026 06:00 in Brussels (UTC+1).
+const START = Date.UTC(2026, 10, 26, 5);
+const END = START + 8 * HOUR;
+// The batches started at 20 Nov 08:00 and 23 Nov 14:30.
+const B1 = Date.UTC(2026, 10, 20, 7);
+const B2 = Date.UTC(2026, 10, 23, 13, 30);
+
+describe('comparisons from other times', () => {
+    test('a time is kept as its offset from the chart\'s start, and refused when it is not earlier', () => {
+        expect(shiftTo(B1, START, BXL)).toEqual({ ok: true, shift: START - B1 });
+        const late = shiftTo(START + HOUR, START, BXL);
+        expect(late.ok).toBe(false);
+        expect(!late.ok && late.error).toMatch(/26 Nov 07:00 is not before the chart's start \(26 Nov 06:00\)/);
+        expect(shiftTo(START, START, BXL).ok).toBe(false);
+    });
+
+    test('the preset first, then the times typed nearest first, then the view\'s; labels and tags', () => {
+        const list = comparisonsOf({ start: START, compare: 'week', compareShifts: [START - B2, START - B1] }, BXL, [START - Date.UTC(2026, 10, 10, 7)]);
+        expect(list.map((c) => [c.label, c.tag, c.index, c.source])).toEqual([
+            ['1 week earlier', '1w ago', 0, 'preset'],
+            ['From 23 Nov 14:30', '23 Nov 14:30', 1, 'custom'],
+            ['From 20 Nov 08:00', '20 Nov 08:00', 2, 'custom'],
+            ['From 10 Nov 08:00', '10 Nov 08:00', 3, 'binding']
+        ]);
+        expect(list[0].shift).toBe(compareShift(START, 'week', BXL));
+        // A live chart's comparison moves with it: the same offset, a later "from".
+        const later = comparisonsOf({ start: START + HOUR, compare: null, compareShifts: [START - B1] }, BXL);
+        expect(later[0].label).toBe('From 20 Nov 09:00');
+        expect(later[0].key).toBe(comparisonsOf({ start: START, compare: null, compareShifts: [START - B1] }, BXL)[0].key);
+    });
+
+    test('at most four, one period only once, the year when it is not the chart\'s', () => {
+        const week = compareShift(START, 'week', BXL);
+        const list = comparisonsOf({ start: START, compare: 'week', compareShifts: [week, DAY, 2 * DAY, 3 * DAY, 4 * DAY] }, BXL, [5 * DAY]);
+        expect(list).toHaveLength(MAX_COMPARISONS);
+        expect(list.map((c) => c.shift)).toEqual([week, DAY, 2 * DAY, 3 * DAY]);
+        const old = comparisonsOf({ start: START, compare: null, compareShifts: [START - Date.UTC(2025, 11, 31, 23, 0, 30)] }, BXL);
+        expect(old[0].label).toBe('From 1 Jan 00:00:30');
+        const lastYear = comparisonsOf({ start: START, compare: null, compareShifts: [START - Date.UTC(2025, 10, 20, 7)] }, BXL);
+        expect(lastYear[0].tag).toBe('20 Nov 2025 08:00');
+    });
+
+    test('the compareTo prop: epoch ms or ISO text, junk left out, at most four', () => {
+        expect(parseCompareTimes([B1, '2026-11-23T14:30:00+01:00', 'nonsense', null, String(B1 - 1)])).toEqual([B1, B2, B1 - 1]);
+        expect(parseCompareTimes(B1)).toEqual([B1]);
+        expect(parseCompareTimes(undefined)).toEqual([]);
+        expect(parseCompareTimes([1, 2, 3, 4, 5, 6])).toHaveLength(4);
+    });
+
+    test('the toolbar chip names one comparison and counts several', () => {
+        expect(compareChip([])).toBeNull();
+        expect(compareChip(comparisonsOf({ start: START, compare: 'day' }, BXL))).toBe('1 day');
+        expect(compareChip(comparisonsOf({ start: START, compare: null, compareShifts: [START - B1] }, BXL))).toBe('20 Nov 08:00');
+        expect(compareChip(comparisonsOf({ start: START, compare: 'week', compareShifts: [START - B1, START - B2] }, BXL))).toBe('3 periods');
+    });
+
+    test('each comparison a lighter shade and its own dash', () => {
+        expect(compareColor('#2a78d6', 0)).not.toBe('#2a78d6');
+        const shades = [0, 1, 2, 3].map((i) => compareColor('#2a78d6', i));
+        expect(new Set(shades).size).toBe(4);
+        // Lighter each time: more of every channel.
+        const red = shades.map((c) => parseInt(c.slice(1, 3), 16));
+        expect([...red].sort((a, b) => a - b)).toEqual(red);
+        expect(compareColor('red', 1)).toBe('red');
+        expect(new Set(COMPARE_DASHES.map((d) => d.join()))).toHaveProperty('size', 4);
+    });
+
+    test('a step lane splits into strips while they are thick enough', () => {
+        expect(laneStrips(24, 0)).toEqual([[0, 1]]);
+        expect(laneStrips(24, 1)).toEqual([[0, 0.62], [0.62, 1]]);
+        const two = laneStrips(24, 2)!;
+        expect(two.map(([a, b]) => [+a.toFixed(2), +b.toFixed(2)])).toEqual([[0, 0.56], [0.56, 0.78], [0.78, 1]]);
+        // The states now keep room for their text (10 px).
+        expect(20 * two[0][1] - 1).toBeGreaterThanOrEqual(10);
+        // Too thin on a low lane: the earlier states are in the x-trace only.
+        expect(laneStrips(24, 3)).toBeNull();
+        expect(laneStrips(60, 4)).toHaveLength(5);
+    });
+});
+
+describe('comparisons in the chart state', () => {
+    test('offsets are whole positive milliseconds, once each, nearest first, four with the preset', () => {
+        expect(compareShiftsOf([3 * DAY, DAY, DAY + 10, -5, 'x', NaN, 0.4 * DAY], 4)).toEqual([0.4 * DAY, DAY, 3 * DAY]);
+        expect(compareShiftsOf('x', 4)).toEqual([]);
+        const s = normalizeState({ compare: 'week', compareShifts: [1 * DAY, 2 * DAY, 3 * DAY, 4 * DAY] }, END);
+        expect(s.compareShifts).toEqual([DAY, 2 * DAY, 3 * DAY]);
+        expect(normalizeState({ compareShifts: [] }, END).compareShifts).toBeUndefined();
+    });
+
+    test('saved charts and links keep them; old ones with only a preset open as before', () => {
+        const s = normalizeState({ start: START, end: END, compare: 'week', compareShifts: [START - B2, START - B1] }, END);
+        const d = decodeState(encodeState(s), END);
+        expect(d.ok && d.state).toEqual(s);
+        // A link made before custom comparisons: only compare.
+        const old = '1.' + base64urlEncode(new TextEncoder().encode(JSON.stringify({ pens: [], start: START, end: END, compare: 'day' })));
+        const o = decodeState(old, END);
+        expect(o.ok && o.state.compare).toBe('day');
+        expect(o.ok && o.state.compareShifts).toBeUndefined();
+        // A saved chart from before is not marked changed by the new field.
+        const saved = normalizeState({ ...defaultState(END), compare: 'day' }, END);
+        expect(canonical(saved)).toBe(canonical({ ...saved, compareShifts: undefined }));
+        expect(canonical(saved)).not.toBe(canonical({ ...saved, compareShifts: [DAY] }));
+    });
+});
+
+describe('drawing two comparisons', () => {
+    const data = { mode: 'raw' as const, t: [0, 50, 100], v: [10, 20, 30] };
+    const c1 = { mode: 'raw' as const, t: [0, 100], v: [5, 6] };
+    const c2 = { mode: 'raw' as const, t: [0, 100], v: [40, 90] };
+    const curves = [{ index: 0, label: '1 week earlier', tag: '1w ago', data: c1 }, { index: 1, label: 'From 20 Nov 08:00', tag: '20 Nov 08:00', data: c2 }];
+    const pen = { id: 'a', name: 'Flow', unit: 'm³/h', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
+        line: 'linear' as const, data, compare: curves };
+    const layout = layoutAxes([{ id: 'a', unit: 'm³/h', side: 'auto', visible: true, discrete: false, data, extra: [c1, c2] }], 0, 100, false, {});
+
+    test('the axis takes in every comparison', () => {
+        const axis = layout.axes[0];
+        expect(axis.min).toBeLessThanOrEqual(5);
+        expect(axis.max).toBeGreaterThanOrEqual(90);
+    });
+
+    test('each its own line, dash and shade, named after its period', () => {
+        const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 100, until: 100,
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+        const lines = (option.series as any[]).filter((x) => /^cmp\d?:a$/.test(x.id));
+        expect(lines.map((x) => x.id)).toEqual(['cmp:a', 'cmp1:a']);
+        expect(lines.map((x) => x.name)).toEqual(['Flow (1 week earlier)', 'Flow (From 20 Nov 08:00)']);
+        expect(lines[0].lineStyle.type).not.toEqual(lines[1].lineStyle.type);
+        expect(lines[0].lineStyle.color).toBe(compareColor('#2a78d6', 0));
+        expect(lines[1].lineStyle.color).toBe(compareColor('#2a78d6', 1));
+        expect(lines[1].data[lines[1].data.length - 1]).toEqual([100, 90]);
+    });
+
+    test('a step lane gets a strip per comparison, or none when they do not fit', () => {
+        const states = { mode: 'raw' as const, t: [0, 50], v: [0, 1] };
+        const lanePen = (n: number) => ({ id: 'm', name: 'Mode', unit: '', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: true,
+            line: 'step' as const, data: states, compare: [0, 1, 2].slice(0, n).map((i) => ({ index: i, label: `c${i}`, tag: `t${i}`, data: states })) });
+        const lanes = layoutAxes([{ id: 'x', unit: 'u', side: 'auto', visible: true, discrete: false, data },
+            { id: 'm', unit: '', side: 'auto', visible: true, discrete: true, data: states }], 0, 100, false, {});
+        const ids = (n: number) => ((buildOption({ pens: [lanePen(n)], layout: lanes, geometry: geometry(800, 300, lanes), start: 0, end: 100,
+            until: 100, tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any).series as any[]).map((x) => x.id)
+            .filter((id: string) => id.startsWith('lane'));
+        expect(ids(2)).toEqual(['lane:m', 'lanecmp:m', 'lanecmp1:m']);
+        expect(ids(3)).toEqual(['lane:m']);
+    });
+});
