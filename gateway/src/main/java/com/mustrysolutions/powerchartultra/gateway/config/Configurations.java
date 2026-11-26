@@ -185,7 +185,7 @@ public final class Configurations {
                 active.replace(act.name().toLowerCase(Locale.ROOT), act,
                     new Active(act.name(), act.config(), act.charts(), null));
             }
-            return new TestResult(true, "Tables are in place. " + n + " saved chart(s).", n);
+            return new TestResult(true, "Tables are in place. " + n + (n == 1 ? " saved chart." : " saved charts."), n);
         } catch (Exception e) {
             return new TestResult(false, "Database connection '" + act.config().databaseConnection() + "': "
                 + e.getMessage(), 0);

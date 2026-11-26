@@ -103,6 +103,8 @@ export interface TracePlacement {
      * time at `dy`, then its values one under the other, from the left edge.
      */
     below?: boolean;
+    /** The hover trace with no free room: its boxes are not drawn (the legend has its values). */
+    hidden?: boolean;
 }
 
 /** Height of one line of a readout below the chart (a box and its gap). */
@@ -119,7 +121,7 @@ const SHIFTS = [0, 11, -11, 22, -22, 33, -33, 44, -44];
  * right of the line, else left; moved up or down by at most two box heights; else as values
  * without the pen names. A pinned trace that still does not fit gets its boxes below the
  * chart (the canvas grows to show them, its line reaches down to them); the hover trace then
- * just overlaps. Obstacles (the time badges) are kept clear. Pinned traces go first.
+ * shows no boxes (the legend has its values). Obstacles (the time badges) are kept clear. Pinned traces go first.
  */
 export function placeTraces(traces: TraceIn[], width: number, plotRight: number, minY = -Infinity, maxY = Infinity,
     obstacles: Array<{ x0: number; x1: number; y0: number; y1: number; pinned?: boolean }> = []): TracePlacement[] {
@@ -200,9 +202,10 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             continue;
         }
         if (!pick) {
-            // The hover trace moves on: over the others for now.
-            const rs = rects(preferLeft, false, 0, Infinity)!;
-            pick = { left: preferLeft, compact: false, dy: 0, rs, maxWidth: preferLeft ? tr.x - 10 : width - tr.x - 10 };
+            // The hover trace never covers a pinned trace's values: it shows none (the legend
+            // has them, with its time).
+            out[i] = { left: preferLeft, compact: false, dy: 0, maxWidth: 40, bottom: -Infinity, hidden: true };
+            continue;
         }
         placed.push(...pick.rs);
         out[i] = { left: pick.left, compact: pick.compact, dy: pick.dy, maxWidth: Math.max(40, Math.min(260, pick.maxWidth)),

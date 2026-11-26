@@ -157,14 +157,21 @@
     border-right: 1px solid var(--pcu-line);
     background: #fff;
 }
+// On a phone the panel is a bottom sheet: the chart stays visible above it, so what a tag
+// or a pen change does shows at once.
 .pcu-main--narrow .pcu-panel {
     position: absolute;
     z-index: 20;
-    top: 0;
+    top: auto;
     bottom: 0;
     left: 0;
+    right: 0;
+    width: auto !important;
+    height: 58%;
     max-width: 100%;
-    box-shadow: 4px 0 18px rgba(0, 0, 0, 0.18);
+    border-radius: 12px 12px 0 0;
+    border-top: 1px solid var(--pcu-line);
+    box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.16);
 }
 .pcu-tabs { display: flex; align-items: center; border-bottom: 1px solid var(--pcu-line); padding: 0 4px; }
 .pcu-tab {
@@ -396,7 +403,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-hint {
     position: absolute;
-    top: 8px;
+    bottom: 48px;
     left: 50%;
     transform: translateX(-50%);
     padding: 4px 10px;
@@ -588,7 +595,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-toolbar--narrow .pcu-title__meta { display: none; }
 @media (pointer: coarse) { .pcu-tree__check { width: 20px; height: 20px; } .pcu-tree__row { min-height: 36px; } }
 .pcu-link { border: 0; background: transparent; color: var(--pcu-accent); padding: 2px 0 6px; cursor: pointer; text-align: left; &:hover { text-decoration: underline; } }
-.pcu-axis-auto { position: absolute; top: -18px; left: 50%; transform: translateX(-50%); z-index: 6; font-size: 10px; line-height: 14px;
+.pcu-axis-auto { position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); z-index: 6; font-size: 10px; line-height: 14px;
     padding: 0 6px; border-radius: 8px; border: 1px solid #86b6ef; background: #e6effb; color: #184f95; cursor: pointer; white-space: nowrap; }
 .pcu-flag { position: absolute; z-index: 5; width: 10px; height: 12px; padding: 0; border: 0; cursor: pointer; background: currentColor;
     clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%); opacity: 0.9;
@@ -599,3 +606,32 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tab:focus:not(:focus-visible), .pcu-btn:focus:not(:focus-visible), .pcu-tree__row:focus:not(:focus-visible) { outline: none; }
 .pcu-tp__quick .pcu-input { height: 30px; flex: 0 0 auto; }
 .pcu-tp__dur { font-size: 11px; color: var(--pcu-ink-2); background: var(--pcu-surface-2); border-radius: 8px; padding: 0 6px; flex: 0 0 auto; }
+
+@media (max-width: 640px) {
+    // More legend entries than fit: a fade at the right edge says it scrolls.
+    .pcu-legend:not(.pcu-legend--clean) { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+}
+.pcu-badge--dot { width: 9px; height: 9px; padding: 0; border-radius: 50%; align-self: center; }
+.pcu-flag--many { width: 16px; height: 15px; font-size: 9px; font-weight: 700; line-height: 11px; color: inherit;
+    clip-path: none; border-radius: 8px; background: currentColor; }
+.pcu-flag--many { color: #fff !important; background: var(--pcu-ink-2); }
+.pcu-flaglist { position: absolute; z-index: 30; width: 260px; max-height: 220px; overflow: auto; background: #fff; border: 1px solid var(--pcu-line);
+    border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 4px;
+    button { display: flex; gap: 6px; align-items: flex-start; width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px;
+        border-radius: 5px; cursor: pointer; font-size: 12px; white-space: pre-line; &:hover:not(:disabled) { background: var(--pcu-surface-2); }
+        &:disabled { cursor: default; color: var(--pcu-ink); } } }
+.pcu-flaglist__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
+.pcu-alarms-wrap { position: relative; display: inline-flex; align-items: center; }
+.pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
+.pcu-alarmlist { position: absolute; top: 22px; right: 0; z-index: 30; width: min(560px, 92vw); max-height: 300px; overflow: auto; background: #fff;
+    border: 1px solid var(--pcu-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 4px;
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; color: var(--pcu-ink-3); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--pcu-line); }
+    td { padding: 5px 6px; border-bottom: 1px solid var(--pcu-surface-2); white-space: nowrap; }
+    tbody tr { cursor: pointer; &:hover, &:focus-visible { background: var(--pcu-surface-2); outline: none; } } }
+.pcu-alarmlist__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+
+.pcu-btn--primary:disabled { background: #a9c4e8; border-color: #a9c4e8; color: #fff; }
+.pcu-legend__item--flash { animation: pcu-flash 1.4s ease-out; }
+@keyframes pcu-flash { 0%, 40% { background: #fff1b8; box-shadow: 0 0 0 2px #f0c75e; } 100% { background: transparent; box-shadow: none; } }
+.pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(11,11,11,0.7); color: #fff; pointer-events: auto; }

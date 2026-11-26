@@ -221,7 +221,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             <div className="pcu-tp__panel" role="dialog" aria-label="Time range" data-testid="pcu-tp-panel"
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); this.setState({ open: false }); } }}>
                 <div className="pcu-tp__abs">
-                    <h4 className="pcu-h">Absolute time range</h4>
+                    <h4 className="pcu-h">Time range</h4>
                     {field('from', 'From', this.fromInput)}
                     {field('to', 'To')}
                     {s.error && s.error.field === 'range' && <div className="pcu-error pcu-small" role="alert">{s.error.text}</div>}
@@ -241,7 +241,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                                     return (
                                         <li key={`${r.from}|${r.to}`}>
                                             <button type="button" onClick={() => this.apply(r.from, r.to)}>
-                                                {rangeLabel(res.start, res.end, res.live, p.tz, now)}
+                                                {rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr)}
                                             </button>
                                         </li>
                                     );
@@ -294,7 +294,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         onClick={() => (this.state.open ? this.setState({ open: false }) : this.open())}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
                         <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>
-                        {/^\d/.test(label) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
+                        {/^(\d|now)/.test(label) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
                         {p.spanLock && <svg className="pcu-tp__lock" viewBox="0 0 16 16" width="12" height="12" aria-label="span locked" data-testid="pcu-span-locked"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>}
                         <span aria-hidden="true" className="pcu-caret">▾</span>
                     </button>

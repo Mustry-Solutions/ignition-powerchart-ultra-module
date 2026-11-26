@@ -334,6 +334,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             u.addProperty("canShare", a.charts() != null && p.canShare(user));
             u.addProperty("isAdmin", p.isAdmin(user));
             u.addProperty("canNote", p.canNote(user));
+            u.add("saveRoles", Json.array(cfg.saveRoles()));
+            u.add("sourceRoles", Json.array(sourceRoles(user)));
         } else {
             c.addProperty("problem", "No PowerChart Ultra configuration named '" + name
                 + "'. Create it on the gateway under Services > PowerChart Ultra.");
@@ -344,6 +346,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         out.add("configuration", c);
         return out;
+    }
+
+    /**
+     * The roles of the user's own user source, to share with by name instead of by typing
+     * (empty for an anonymous session, or when the source cannot list them).
+     */
+    private List<String> sourceRoles(ChartUser user) {
+        if (!user.authenticated() || user.source() == null || user.source().isBlank()) {
+            return List.of();
+        }
+        try {
+            var profile = services.context().getUserSourceManager().getProfile(user.source());
+            if (profile == null) {
+                return List.of();
+            }
+            return profile.getRoles().stream().map(r -> r.getName()).filter(n -> n != null && !n.isBlank())
+                .distinct().sorted().limit(200).toList();
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     // ----- tags -----

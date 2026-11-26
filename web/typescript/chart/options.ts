@@ -4,10 +4,10 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { segments, stateColor } from './discrete';
+import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
 import { badPeriods, PenData, windowOf } from './series';
-import { MarkerMode, Note, PALETTE } from './state';
+import { MarkerMode, Note } from './state';
 import { chooseStep, labels, ticks } from './timeAxis';
 
 export interface RenderPen {
@@ -126,11 +126,6 @@ function bandPoints(d: PenData, start: number, end: number, held = Infinity): { 
     return { lo, span };
 }
 
-/** Room a step lane's name takes at its left end (its text, at most 180 px). */
-function laneNameWidth(name: string): number {
-    return Math.min(180, Math.round(name.length * 6) + 12);
-}
-
 /** Decimals that tell ticks apart over a range shown with about five ticks. */
 export function axisDecimals(range: number): number {
     if (!(range > 0)) return 0;
@@ -155,7 +150,8 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
 
 export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
-    const step = chooseStep(end - start, g.plotWidth);
+    // (A narrow chart keeps at least three time labels: closer together, they still fit.)
+    const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(48, Math.min(90, g.plotWidth / 4)) : 90);
     const tickTimes = ticks(start, end, step, tz);
     // A label is centred on its tick; one that would run off the canvas is left out (its
     // tick and grid line stay) rather than cut off. The labels are made for the ticks that
@@ -275,7 +271,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     dimensions: ['from', 'to', 'y', { name: 'text', type: 'ordinal' }, { name: 'fill', type: 'ordinal' }, 'bad'],
                     encode: { x: [0, 1], y: 2 },
                     data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.color,
-                        pen.states, PALETTE), sg.bad ? 1 : 0]),
+                        pen.states, STATE_PALETTE), sg.bad ? 1 : 0]),
                     renderItem: (_params: unknown, api: any) => {
                         const x0 = api.coord([api.value(0), 0])[0];
                         const x1 = api.coord([api.value(1), 0])[0];
@@ -292,9 +288,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
                                 lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity }
                         }];
-                        // The lane's name sits at its left end: a state's text starts after it.
-                        const nameEnd = r.left + laneNameWidth(pen.name) + 4;
-                        const tx = x0 < nameEnd && top === 0 ? nameEnd : x0 + 4;
+                        const tx = x0 + 4;
                         if (h >= 10 && x1 - tx > text.length * 6.5 + 4) {
                             children.push({
                                 type: 'text',
@@ -397,7 +391,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const lastLabelX: Record<'note' | 'alarm', number> = { note: -Infinity, alarm: -Infinity };
         // A range's label starts at its start; a line's label is centred on the line.
         const roomFor = (t: number, text: string, width: number, centred = false, row: 'note' | 'alarm' = 'note'): boolean => {
-            const needed = Math.min(160, text.length * 6.5 + 8);
+            // (A narrow band still shows its text, cut short, down to 40 px.)
+            const needed = Math.min(160, text.length * 6.5 + 8, Math.max(40, width));
             const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
             if (width < needed || x < lastLabelX[row]) return false;
             lastLabelX[row] = x + needed;
@@ -417,8 +412,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: { color: alpha(color, 0.1) },
-                    label: { show: top && roomFor(n.t, n.text, w), formatter: () => n.text, position: 'insideTopLeft',
-                        color: INK.primary, fontSize: 11, distance: -16, offset: [6, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
+                    label: { show: top && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
+                        color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
                 // Near an edge the label runs inwards, so it is never cut off.
@@ -430,7 +425,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             }
         }
         for (const a of input.alarms.slice().sort((x, y) => x.active - y.active)) {
-            const until = a.clear ?? input.until;
+            // A very short alarm is still a visible band (3 px at least).
+            const until = Math.max(a.clear ?? input.until, a.active + 3 / Math.max(1e-12, pxPerMs));
             if (!inRange(a.active, until)) continue;
             const c = alarmColor(a.priorityLevel);
             const aw = (Math.min(until, end) - Math.max(a.active, start)) * pxPerMs;
@@ -461,10 +457,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const pen = input.pens.find((p) => p.id === id);
         const r = g.lanes[i];
         if (!pen || !r) return null;
+        // Above the lane, so it never hides a state.
         return {
-            type: 'text', silent: true, z: 100, left: r.left + 3, top: r.top + 3,
-            style: { text: pen.name, fill: INK.primary, font: '600 10px sans-serif', backgroundColor: 'rgba(255,255,255,0.9)',
-                padding: [2, 4], borderRadius: 3, width: laneNameWidth(pen.name) - 8, overflow: 'truncate' }
+            type: 'text', silent: true, z: 100, left: r.left, top: r.top - 13,
+            style: { text: pen.name, fill: INK.secondary, font: '600 10px sans-serif', width: r.width, overflow: 'truncate' }
         };
     }).filter(Boolean);
     return {

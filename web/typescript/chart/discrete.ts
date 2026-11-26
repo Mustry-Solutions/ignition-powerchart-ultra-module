@@ -68,11 +68,24 @@ export function stateColor(v: Value, penColor: string, states: Record<string, st
         return '#c8c7c1';
     }
     if (v === 1 || v === '1' || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
-        return penColor;
+        return shade(penColor, 0.2);
     }
-    // (Red reads as an alarm: states use the other palette colours.)
-    const calm = palette.filter((c) => c.toLowerCase() !== '#e34948' && c.toLowerCase() !== penColor.toLowerCase());
-    return calm[stateIndex(v, states) % calm.length];
+    return palette[stateIndex(v, states) % palette.length];
+}
+
+/**
+ * State colours: muted hues no pen uses (pens take the bright categorical palette), none red
+ * (red reads as an alarm), so a lane's colours never look like another pen.
+ */
+export const STATE_PALETTE = ['#5b7c99', '#b07d48', '#6f8f4f', '#8d6fae', '#3f8f8a', '#a8676f', '#8a7d55', '#6b6f8f'];
+
+/** A colour made darker by a fraction (0..1), for "on" in a pen's lane. */
+export function shade(color: string, by: number): string {
+    const m = /^#([0-9a-f]{6})$/i.exec(color.trim());
+    if (!m) return color;
+    const n = parseInt(m[1], 16);
+    const f = (c: number) => Math.round(c * (1 - by)).toString(16).padStart(2, '0');
+    return `#${f((n >> 16) & 255)}${f((n >> 8) & 255)}${f(n & 255)}`;
 }
 
 function stateIndex(v: Value, states: Record<string, string> | undefined): number {

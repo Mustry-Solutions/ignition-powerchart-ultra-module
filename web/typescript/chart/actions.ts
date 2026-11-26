@@ -5,6 +5,8 @@
 
 export interface UserInfo {
     authenticated: boolean;
+    /** The roles that may save here, to say what is missing (empty: any signed-in user). */
+    saveRoles?: string[];
     canSave: boolean;
     canShare: boolean;
     isAdmin: boolean;
@@ -32,7 +34,8 @@ export function chartActions(user: UserInfo, chart: OpenChart | null, changed: b
         return { save: false, saveCopy: false, rename: false, share: false, revert: false, remove: false, saveHint: '' };
     }
     const saveHint = !user.authenticated ? 'Sign in to save charts.'
-        : !user.canSave ? 'You may not save charts here.' : '';
+        : !user.canSave ? (user.saveRoles && user.saveRoles.length
+            ? `Saving here needs the role ${user.saveRoles.join(' or ')}.` : 'You may not save charts here.') : '';
     if (!chart) {
         return { save: user.canSave, saveCopy: false, rename: false, share: false, revert: false, remove: false,
             saveHint };

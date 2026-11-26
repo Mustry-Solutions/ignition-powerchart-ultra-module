@@ -48,7 +48,7 @@ def header(title):
             "position": {"shrink": 0, "basis": "44px"},
             "props": {"direction": "row", "alignItems": "center",
                       "style": {"padding": "0 12px", "borderBottom": "1px solid #e0dfd9", "gap": "10px",
-                                "backgroundColor": "#ffffff"}},
+                                "backgroundColor": "#ffffff", "overflowX": "auto", "overflowY": "hidden"}},
             "children": [
                 label("title", title, style={"fontSize": "16px", "fontWeight": "600"}),
                 link("trends", "Trends", "/trends"),
