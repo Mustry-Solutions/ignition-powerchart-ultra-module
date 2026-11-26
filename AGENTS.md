@@ -176,7 +176,11 @@ Perspective session.
   picker's expressions and quick ranges, aggregation sizing, series and live
   appends, bound pens, calculated pens, formats, time axis, axes and plot
   layouts, trace layout, lanes, export, zip, ECharts option), all Jest tested.
-  `web/typescript/component/`: the React class component and its parts.
+  `web/typescript/component/`: the React class component and its parts, and
+  `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
+  descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
+  `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a
+  chart's `range` prop follows.
 
 Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
 answers with `response` `{rid, ok, data|error}`, streams history per pen as

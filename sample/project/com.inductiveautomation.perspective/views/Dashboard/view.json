@@ -266,6 +266,58 @@
         "type": "ia.container.flex",
         "version": 0,
         "meta": {
+          "name": "bar"
+        },
+        "position": {
+          "shrink": 0
+        },
+        "props": {
+          "direction": "row",
+          "justify": "flex-end",
+          "alignItems": "center",
+          "style": {
+            "padding": "8px 12px 0 12px",
+            "gap": "8px"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "rangeLabel"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e"
+              },
+              "text": "Time range"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.timerange",
+            "version": 0,
+            "meta": {
+              "name": "timeRange"
+            },
+            "position": {
+              "shrink": 0
+            },
+            "props": {
+              "from": "now-8h",
+              "to": "now"
+            }
+          }
+        ]
+      },
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
           "name": "grid"
         },
         "position": {
@@ -324,7 +376,16 @@
                 "minHeight": "240px"
               }
             },
-            "propConfig": {}
+            "propConfig": {
+              "props.range": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "/root/bar/timeRange.props.value"
+                  }
+                }
+              }
+            }
           },
           {
             "type": "mustrysolutions.powerchartultra.chart",
@@ -364,7 +425,16 @@
                 "minHeight": "240px"
               }
             },
-            "propConfig": {}
+            "propConfig": {
+              "props.range": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "/root/bar/timeRange.props.value"
+                  }
+                }
+              }
+            }
           },
           {
             "type": "mustrysolutions.powerchartultra.chart",
@@ -407,7 +477,16 @@
                 "minHeight": "240px"
               }
             },
-            "propConfig": {}
+            "propConfig": {
+              "props.range": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "/root/bar/timeRange.props.value"
+                  }
+                }
+              }
+            }
           },
           {
             "type": "mustrysolutions.powerchartultra.chart",
@@ -450,7 +529,16 @@
                 "minHeight": "240px"
               }
             },
-            "propConfig": {}
+            "propConfig": {
+              "props.range": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "/root/bar/timeRange.props.value"
+                  }
+                }
+              }
+            }
           }
         ]
       }

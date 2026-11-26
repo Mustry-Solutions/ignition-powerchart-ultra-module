@@ -356,6 +356,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
+        this.followRange();
         if (this.state.phase !== 'ready') return;
         const chart = this.state.chart;
         if (prevState.chart.compare !== chart.compare && Object.keys(this.state.compare).length) {
@@ -1825,6 +1826,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     // ----- time model handlers -----
 
     private now = () => Date.now();
+
+    /** The range prop last followed, so each change of it moves the chart once. */
+    private followed = '';
+
+    /**
+     * A bound range (a Time Range component's value): each change moves the chart there. From and
+     * To are kept as expressions, so a range such as now-8h to now follows the clock.
+     */
+    private followRange() {
+        if (this.state.phase !== 'ready') return;
+        const r = this.props.props.range;
+        const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
+        if (key === this.followed) return;
+        this.followed = key;
+        const now = this.now();
+        if (r.from || r.to) {
+            const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', this.tz, now, this.maxRange);
+            if (res.ok) this.onRange(res.start, res.end, res.live, res.expr);
+        } else if (r.start !== undefined && r.end !== undefined && r.end > r.start) {
+            this.onRange(r.start, Math.min(r.end, now), r.end >= now - 1000);
+        }
+    }
 
     private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr) =>
         this.setChart({ ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr }, { keepExpr: true });
