@@ -174,7 +174,7 @@ export interface CalcValues {
 }
 
 interface CalcProps {
-    pens: Array<{ id: string; name: string; unit?: string }>;
+    pens: Array<{ id: string; name: string; unit?: string; discrete?: boolean }>;
     initial: CalcValues;
     editing: boolean;
     validate(expr: string): string | null;
@@ -219,7 +219,7 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
         const error = s.expr.trim() ? this.props.validate(s.expr) : 'Write an expression or pick one below.';
         const select = (value: string, onChange: (v: string) => void, label: string) => (
             <label>{label} <select className="pcu-input" value={value} onChange={(e) => onChange(e.target.value)}>
-                {this.props.pens.map((p) => <option key={p.id} value={p.id}>{p.name} {'{'}{p.id}{'}'}</option>)}
+                {this.props.pens.map((p) => <option key={p.id} value={p.id}>{p.name}{p.discrete ? ' (step lane)' : ''} {'{'}{p.id}{'}'}</option>)}
             </select></label>
         );
         return (
@@ -247,6 +247,15 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                 <p className="pcu-muted pcu-small">Pens in braces by id, such as {'{p1}'}. Operators + - * / ^ and derivative(x), derivative(x, 3600),
                     delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
+                {(() => {
+                    // Adding or subtracting pens of different units gives a number with no unit.
+                    const a = this.props.pens.find((x) => x.id === s.a);
+                    const b = this.props.pens.find((x) => x.id === s.b);
+                    const both = new RegExp(`\\{#?${s.a}\\}`).test(s.expr) && new RegExp(`\\{#?${s.b}\\}`).test(s.expr) && s.a !== s.b;
+                    if (!a || !b || !both || (a.unit ?? '') === (b.unit ?? '') || !/sum\(|[+-]/.test(s.expr)) return null;
+                    return <div className="pcu-warning pcu-small" role="status" data-testid="pcu-calc-units">
+                        {a.name} is in {a.unit || 'no unit'} and {b.name} in {b.unit || 'no unit'}: their sum or difference has no single unit.</div>;
+                })()}
                 <div className="pcu-row">
                     <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>
                     <label>Unit <input className="pcu-input" value={s.unit} data-testid="pcu-calc-unit" onChange={(e) => this.setState({ unit: e.target.value, autoUnit: false })} /></label>

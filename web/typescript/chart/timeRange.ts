@@ -61,17 +61,22 @@ export function add(t: number, n: number, unit: Unit, tz: string): number {
 export function parseTime(text: string, tz: string, now: number, roundUp = false): number | null {
     const s = text.trim();
     if (!s) return null;
-    const rel = /^now((?:\s*[+-]\s*\d+\s*[smhdwMy])*)\s*(?:\/\s*([smhdwMy]))?$/.exec(s);
+    // now, offsets, a rounding, and offsets after it: "now-1d/d+6h" is yesterday 06:00 (a shift start).
+    const rel = /^now((?:\s*[+-]\s*\d+\s*[smhdwMy])*)\s*(?:\/\s*([smhdwMy])((?:\s*[+-]\s*\d+\s*[smhdwMy])*))?$/.exec(s);
     if (rel) {
         let t = now;
-        const steps = rel[1].matchAll(/([+-])\s*(\d+)\s*([smhdwMy])/g);
-        for (const m of steps) {
-            t = add(t, (m[1] === '-' ? -1 : 1) * parseInt(m[2], 10), m[3] as Unit, tz);
-        }
+        const shift = (text: string) => {
+            for (const m of text.matchAll(/([+-])\s*(\d+)\s*([smhdwMy])/g)) {
+                t = add(t, (m[1] === '-' ? -1 : 1) * parseInt(m[2], 10), m[3] as Unit, tz);
+            }
+        };
+        shift(rel[1]);
         if (rel[2]) {
             const u = rel[2] as Unit;
             t = startOf(t, u, tz);
-            if (roundUp) t = add(t, 1, u, tz);
+            // (Rounded up only when nothing follows: "now/d" as To is midnight tonight.)
+            if (roundUp && !rel[3]?.trim()) t = add(t, 1, u, tz);
+            shift(rel[3] ?? '');
         }
         return t;
     }
@@ -229,7 +234,8 @@ export function rangeLabel(start: number, end: number, live: boolean, tz: string
         const q = QUICK_RANGES.find((x) => x.from === expr.from && x.to === expr.to);
         if (q) return q.label;
         if (expr.to === 'now' && !expr.from.includes('/')) return `Last ${spanWords(end - start)}`;
-        return `${expr.from} to ${expr.to}`;
+        // Otherwise the times it stands for now, in words like any range (the expressions are
+        // in the picker and the tooltip).
     }
     if (live) {
         // The quick range's own name when the span is one ("Last 24 hours", not "Last 1 day").

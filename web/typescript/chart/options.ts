@@ -151,7 +151,7 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
 export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
     // (A narrow chart keeps at least three time labels: closer together, they still fit.)
-    const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(48, Math.min(90, g.plotWidth / 4)) : 90);
+    const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(44, Math.min(90, g.plotWidth / 5)) : 90);
     const tickTimes = ticks(start, end, step, tz);
     // A label is centred on its tick; one that would run off the canvas is left out (its
     // tick and grid line stay) rather than cut off. The labels are made for the ticks that
@@ -411,7 +411,12 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const color = n.color ?? INK.secondary;
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
-                markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: { color: alpha(color, 0.1) },
+                // A note's period is neutral grey with a dashed edge: colour is for pens and red for
+                // alarms (its flag carries the pen's colour). Bound annotations keep their own colour.
+                const band = n.penId !== undefined
+                    ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
+                    : { color: alpha(color, 0.1) };
+                markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
                     label: { show: top && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
                         color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);

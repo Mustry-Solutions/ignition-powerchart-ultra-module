@@ -1724,8 +1724,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.changePen(d.editId, { expr, name: v.name, unit: v.unit || undefined });
         } else {
             if (this.atPenLimit()) return;
+            // The number format of the first pen it is made of (a delta of 0.0 m³/h reads the same way).
+            const first = /\{#?([A-Za-z0-9_-]+)\}/.exec(expr)?.[1];
+            const src = first ? this.state.chart.pens.find((p) => p.id === first) : undefined;
+            // (Not for a rate: a derivative is far smaller than its pen and needs its own decimals.)
+            const format = src && !this.penDiscrete(src) && !/derivative\(/.test(expr) ? this.penFormat(src) || undefined : undefined;
             this.updatePens((pens) => [...pens, {
-                id: newPenId(pens, 'c'), kind: 'calc', expr, name: v.name, unit: v.unit || undefined,
+                id: newPenId(pens, 'c'), kind: 'calc', expr, name: v.name, unit: v.unit || undefined, format,
                 color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
             }]);
         }
@@ -2437,8 +2442,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             return (
                                 <tr key={`${a.path}${a.active}${i}`} data-testid="pcu-alarm-row" tabIndex={0}
                                     title="Show this period on the chart"
-                                    onClick={() => this.showPeriod(a.active, a.clear ?? Date.now())}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now()); }}>
+                                    onClick={() => this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined); }}>
                                     <td><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
                                     <td>{pen ? this.penName(pen) : a.path}</td>
                                     <td>{a.priority}</td>
@@ -2453,11 +2458,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         );
     }
 
-    /** Zooms to a period with some room on both sides. */
-    private showPeriod(a: number, b: number) {
+    /** Zooms to a period with some room on both sides; one still going stays live to now. */
+    private showPeriod(a: number, b: number, active = false) {
         const pad = Math.max(60_000, (b - a) * 0.5);
         this.setState({ alarmList: false });
+        if (active) {
+            this.setChart(pickRange(this.state.chart, a - pad, this.now(), true, this.now(), this.maxRange));
+            return;
+        }
         this.setChart(setRange(this.state.chart, a - pad, b + pad, this.now(), this.maxRange));
+    }
+
+    /** On a dashboard tile: a step lane's states and their colours, for short ones with no text. */
+    private stateKey(pen: RenderPen) {
+        if (!pen.data) return null;
+        const states = distinctStates(pen.data).slice(0, 5);
+        if (states.length < 2) return null;
+        return (
+            <span className="pcu-legend__states" data-testid="pcu-state-key">
+                {states.map((v) => (
+                    <span key={String(v)} className="pcu-legend__state">
+                        <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE) }} />
+                        {formatValue(v, pen.format, undefined, pen.states)}
+                    </span>
+                ))}
+            </span>
+        );
     }
 
     /** A legend swatch: the pen's line, or for a step lane the colours of its states. */
@@ -2589,7 +2615,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onAlarms={(on) => this.setState({ chart: { ...chart, alarms: on } })}
                     onNotes={(on) => this.setState({ showNotes: on }, () => { this.notesTried = null; this.refreshNotes(); this.syncNotesTicker(); })}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
-                    onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink}
+                    onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
                     onNew={() => this.newChart(true)} onSave={this.onSave}
                     onSaveCopy={() => this.setState({ dialog: { kind: 'save', mode: 'copy' }, dialogError: null })}
                     onRename={() => this.setState({ dialog: { kind: 'save', mode: 'rename' }, dialogError: null })}
@@ -2647,6 +2673,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                             <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />
                                             <span className="pcu-legend__name">{pen.name}</span>
                                             {v && <span className="pcu-legend__value">{v}</span>}
+                                            {pen.discrete && this.stateKey(pen)}
                                             {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
                                         </span>
                                     );
@@ -2756,7 +2783,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
         }
         if (d.kind === 'calc') {
-            const pens = s.chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p) }));
+            const pens = s.chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p),
+                discrete: this.penDiscrete(p) }));
             const edit = d.editId ? s.chart.pens.find((p) => p.id === d.editId) : undefined;
             return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close}
                 initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;

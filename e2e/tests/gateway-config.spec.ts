@@ -36,8 +36,9 @@ test('gateway page: list, create and edit on their own URLs, test, refuse a bad 
     await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
     // The default configuration's table: refused, two configurations never share charts.
     await field(page, 'pcu-f-prefix').fill('pcu_');
+    await expect(page.locator('[data-field=tablePrefix] [role=alert]')).toContainText("is used by configuration 'default'");
     await page.getByTestId('pcu-f-save').click();
-    await expect(page.getByTestId('pcu-form-error')).toContainText(/already stores its charts in database 'powerchart' with table prefix 'pcu_'/);
+    await expect(page.getByTestId('pcu-footer-error')).toContainText('correct the marked fields');
     await field(page, 'pcu-f-prefix').fill(prefix);
     await field(page, 'pcu-f-roots').fill('[default]PowerChartDemo/Tank');
     await field(page, 'pcu-f-max-pens').fill('4');

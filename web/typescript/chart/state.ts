@@ -175,7 +175,7 @@ function color(x: unknown, dflt: string): string {
 
 export const MAX_PENS_IN_STATE = 200;
 
-const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy])?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
+const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
 
 /** A kept From and To, when both read as time expressions. */
 function exprOf(x: unknown): { from: string; to: string } | undefined {

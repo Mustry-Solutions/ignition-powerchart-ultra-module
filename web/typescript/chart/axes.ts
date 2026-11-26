@@ -146,15 +146,15 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
         const slots = new Map<string, number>();
         let inPlot = 0;
         for (const [key, group] of units) {
+            // A unit keeps the side it got when it was added: hiding another unit's pens never
+            // moves it (units count in order, hidden or not).
+            const n = inPlot++;
             const visible = group.filter((p) => p.visible);
             if (visible.length === 0) {
                 continue; // A unit with only hidden pens takes no axis.
             }
             const pinned = group.find((p) => p.side !== 'auto')?.side as 'left' | 'right' | undefined;
-            // Not stacked, units alternate over the whole chart; stacked, within each plot.
-            const n = stacked ? inPlot : axes.length;
             const side = pinned ?? (n % 2 === 0 ? 'left' : 'right');
-            inPlot++;
             const slotKey = `${plot}:${side}`;
             const slot = slots.get(slotKey) ?? 0;
             slots.set(slotKey, slot + 1);
