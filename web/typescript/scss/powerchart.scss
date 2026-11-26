@@ -829,3 +829,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-states__row { display: flex; align-items: center; gap: 8px; min-height: 28px;
     input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--pcu-line); border-radius: 4px; background: none; cursor: pointer; } }
 .pcu-states__name { flex: 1 1 auto; font-size: 13px; }
+// The clean legend in cells of a fixed width: what changes while hovering (the time, a value) never
+// changes how the legend wraps, so the chart below it keeps its height and does not flicker.
+.pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 10px; align-items: center; }
+.pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
+.pcu-legend--clean .pcu-legend__name { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-legend--clean .pcu-legend__value { flex: 0 0 auto; white-space: nowrap; }

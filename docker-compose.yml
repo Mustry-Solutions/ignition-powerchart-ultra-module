@@ -23,7 +23,8 @@ services:
   db:
     # Plain PostgreSQL 16 plus the TimescaleDB extension, for the second demo historian.
     image: timescale/timescaledb:2.24.0-pg16
-    container_name: pcu-db
+    # (PCU_STACK names a second stack beside this one, with its own ports, from a .env.)
+    container_name: ${PCU_STACK:-pcu}-db
     environment:
       POSTGRES_DB: powerchart
       POSTGRES_USER: powerchart
@@ -43,7 +44,7 @@ services:
 
   gateway:
     image: inductiveautomation/ignition:8.3.6
-    container_name: pcu-ignition
+    container_name: ${PCU_STACK:-pcu}-ignition
     depends_on:
       init:
         condition: service_completed_successfully
