@@ -3,7 +3,7 @@ import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { clusterFlags, NoteFlag } from '../chart/flags';
+import { clusterFlags, flagX, NoteFlag } from '../chart/flags';
 import { shortNames } from '../chart/names';
 import { Geometry, hit, timeAt } from '../chart/layout';
 
@@ -506,7 +506,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         const f = c[0];
                         const many = c.length > 1;
                         // (A group's flag sits in the middle of its notes.)
-                        const cx = (c[0].x + c[c.length - 1].x) / 2;
+                        const cx = flagX(c);
                         const key = c.map((x) => x.id).join('|');
                         return (
                             <React.Fragment key={key}>

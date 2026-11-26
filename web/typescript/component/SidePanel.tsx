@@ -45,6 +45,10 @@ export interface PenRow {
     error?: string;
     points: number;
     aggregated: boolean;
+    /** A calculated pen: "aggregated" means it is computed from aggregated inputs. */
+    calculated?: boolean;
+    /** No sample in the range: the time of the earlier value the pen holds. */
+    heldFrom?: string;
     /** A discrete lane with its changes reduced to the chart width. */
     reduced?: boolean;
     /** Live values were skipped because they came too fast. */
@@ -347,6 +351,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             {ICONS.bound}
                                             <span className="pcu-tree__name">{b.name}</span>
                                             {b.unit && <span className="pcu-tree__unit">{b.unit}</span>}
+                                            {on && <span className="pcu-sr">on the chart</span>}
                                         </div>
                                     </li>
                                 );
@@ -388,8 +393,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
                 {!r.error && <div className="pcu-pen__stat">{r.points ? `${plural(r.points, 'point')}${r.aggregated
-                    ? ', aggregated to the chart width' : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
-                        : ', raw'}` : 'No data in this range'}</div>}
+                    ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
+                    : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
+                        : r.calculated ? ', calculated from raw data' : ', raw'}`
+                    : r.heldFrom ? `No samples in this range: holds the value from ${r.heldFrom}` : 'No data in this range'}</div>}
                 {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
                 {open && !p.readOnly && (
                     <div className="pcu-pen__edit">

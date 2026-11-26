@@ -203,7 +203,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     };
     const sharedPens = (a: { penIds: string[] }) => input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
     const swatches = (a: { penIds: string[] }) => Object.fromEntries(sharedPens(a).map((p, k) =>
-        [`s${k}`, { color: p.color, fontSize: 12, fontWeight: 'bold', padding: [0, 1, 0, 0] }]));
+        [`s${k}`, { color: p.color, fontSize: 10, padding: [0, 2, 0, 0] }]));
     const yAxis: Record<string, unknown>[] = [];
     // One y axis per unit per plot: the same unit can sit in two plots (a plot per pen).
     const axisIndex = new Map<string, number>();
@@ -219,8 +219,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             min: a.min,
             max: a.max,
             scale: true,
-            // Several pens on one axis: a short stroke in each pen's colour before the unit.
-            name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|━}`).join('') + ' ' : '') + a.unit,
+            // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
+            name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
             // lands on the labels of the plot above.
             ...(layout.plots > 1
@@ -409,12 +409,15 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // the trend stays readable; zoomed in, each period gets its edges and text back.
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
         const dense = periods > g.plotWidth / 30;
-        for (const n of notes) {
+        for (const [k, n] of notes.entries()) {
             // A note on a pen is drawn on that pen's plot only (its flag shows its text there).
             if (n.penId !== undefined && rectOf(n.penId) >= 0 && rectOf(n.penId) !== i) continue;
             const color = n.color ?? INK.secondary;
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
+                // A short period's label may run on past its end, up to the next note or the plot's edge.
+                const next = notes.slice(k + 1).find((x) => x.t > n.t);
+                const room = Math.max(w, Math.min(160, ((next ? Math.min(next.t, end) : end) - Math.max(n.t, start)) * pxPerMs));
                 // A note's period is neutral grey with a dashed edge: colour is for pens and red for
                 // alarms (its flag carries the pen's colour).
                 // (A bound annotation's own colour stays on the band's edge and its flag.)
@@ -423,8 +426,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
                         : { color: alpha(INK.secondary, 0.06), borderColor: alpha(color, 0.7), borderWidth: 1 };
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
-                    label: { show: top && !dense && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
-                        color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
+                    label: { show: top && !dense && roomFor(n.t, n.text, room, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
+                        color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, room - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
                 // Near an edge the label runs inwards, so it is never cut off.

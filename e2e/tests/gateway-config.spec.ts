@@ -73,6 +73,12 @@ test('gateway page: list, create and edit on their own URLs, test, refuse a bad 
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('pcu-confirm-leave')).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
+    // The browser's Back asks too, and keeps the edit.
+    await page.goBack();
+    await expect(page.getByTestId('pcu-confirm-leave')).toBeVisible();
+    await page.getByTestId('pcu-keep-editing').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
+    await expect(field(page, 'pcu-f-max-pens')).toHaveValue('7');
     await field(page, 'pcu-f-max-pens').fill('6');
     await page.getByTestId('pcu-back-to-list').click();
     await expect(page).toHaveURL(new RegExp(`${LIST}$`));

@@ -22,5 +22,21 @@ export function clusterFlags(flags: NoteFlag[]): NoteFlag[][] {
         if (last && last[0].y === f.y && f.x - last[0].x < 24) last.push(f);
         else out.push([f]);
     }
-    return out;
+    // A group is drawn in the middle of its notes: one that would then touch the group before
+    // it (closer than a flag is wide) joins it, so no two flags overlap.
+    const merged: NoteFlag[][] = [];
+    for (const c of out) {
+        const prev = merged[merged.length - 1];
+        if (prev && prev[0].y === c[0].y && flagX(c) - flagX(prev) < FLAG_GAP) prev.push(...c);
+        else merged.push(c);
+    }
+    return merged;
+}
+
+/** The smallest distance between two flags' centres (a flag with a count is 24 px wide). */
+export const FLAG_GAP = 26;
+
+/** Where a group's flag is drawn: the middle of its notes. */
+export function flagX(c: NoteFlag[]): number {
+    return (c[0].x + c[c.length - 1].x) / 2;
 }
