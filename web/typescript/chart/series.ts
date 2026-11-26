@@ -473,8 +473,13 @@ export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null
         return { t: d.t[i], v, q, interpolated: false };
     }
     const v2 = d.v[i + 1];
-    if (typeof v2 !== 'number' || quality(d, i + 1) === BAD) {
-        // The line stops at the last good value before a bad one: nothing to read in between.
+    if (quality(d, i + 1) === BAD) {
+        // The line stops at the last good value before a bad one: what follows is read as the bad
+        // quality it leads into, as the band drawn there says.
+        return { t: d.t[i + 1], v: null, q: BAD, interpolated: false };
+    }
+    if (typeof v2 !== 'number') {
+        // A gap (no value stored): nothing to read in between.
         return null;
     }
     const f = (at - d.t[i]) / (d.t[i + 1] - d.t[i]);
