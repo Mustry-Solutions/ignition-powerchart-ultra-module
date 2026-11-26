@@ -4,7 +4,7 @@
  * Built from plain data so it can be checked without a browser.
  */
 import { AxisLayout } from './axes';
-import { segments, stateColor, distinctStates } from './discrete';
+import { segments, stateColor } from './discrete';
 import { Geometry } from './layout';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note, PALETTE } from './state';
@@ -126,6 +126,11 @@ function bandPoints(d: PenData, start: number, end: number, held = Infinity): { 
     return { lo, span };
 }
 
+/** Room a step lane's name takes at its left end (its text, at most 180 px). */
+function laneNameWidth(name: string): number {
+    return Math.min(180, Math.round(name.length * 6) + 12);
+}
+
 /** Decimals that tell ticks apart over a range shown with about five ticks. */
 export function axisDecimals(range: number): number {
     if (!(range > 0)) return 0;
@@ -196,6 +201,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         axisPointer: { show: true, label: { show: false } }
     }));
 
+    const soloColor = (a: { penIds: string[] }) => {
+        const shown = input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
+        return shown.length === 1 ? shown[0].color : undefined;
+    };
+    const sharedPens = (a: { penIds: string[] }) => input.pens.filter((p) => a.penIds.includes(p.id) && p.visible && !p.discrete);
+    const swatches = (a: { penIds: string[] }) => Object.fromEntries(sharedPens(a).map((p, k) =>
+        [`s${k}`, { color: p.color, fontSize: 12, fontWeight: 'bold', padding: [0, 1, 0, 0] }]));
     const yAxis: Record<string, unknown>[] = [];
     // One y axis per unit per plot: the same unit can sit in two plots (a plot per pen).
     const axisIndex = new Map<string, number>();
@@ -211,11 +223,17 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             min: a.min,
             max: a.max,
             scale: true,
-            name: a.unit,
-            nameLocation: 'end',
-            nameGap: 8,
-            nameTextStyle: { color: INK.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left' },
-            axisLine: { show: true, lineStyle: { color: a.manual ? INK.primary : INK.muted, width: a.manual ? 2 : 1 } },
+            // Several pens on one axis: a short stroke in each pen's colour before the unit.
+            name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|━}`).join('') + ' ' : '') + a.unit,
+            // Stacked plots sit close together: the unit runs along the axis, so it never
+            // lands on the labels of the plot above.
+            ...(layout.plots > 1
+                ? { nameLocation: 'middle', nameRotate: a.side === 'left' ? 90 : -90, nameGap: 44,
+                    nameTextStyle: { color: INK.secondary, fontSize: 11, rich: swatches(a) } }
+                : { nameLocation: 'end', nameGap: 8,
+                    nameTextStyle: { color: INK.secondary, fontSize: 11, align: a.side === 'left' ? 'right' : 'left', rich: swatches(a) } }),
+            // An axis of one pen wears that pen's colour on its line, so it is clear whose it is.
+            axisLine: { show: true, lineStyle: { color: soloColor(a) ?? (a.manual ? INK.primary : INK.muted), width: a.manual || soloColor(a) ? 2 : 1 } },
             axisTick: { show: true, lineStyle: { color: INK.muted } },
             axisLabel: { color: INK.secondary, fontSize: 11, formatter: (v: number) => formatAxis(v, decimals),
                 showMinLabel: false, showMaxLabel: false },
@@ -237,10 +255,6 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (pen.discrete) {
             const lane = layout.lanes.indexOf(pen.id);
             if (lane < 0) continue;
-            // Colours from the states of both periods, so an earlier-only state has its own.
-            const order = distinctStates(pen.data && pen.compare
-                ? { mode: 'raw', t: [...pen.data.t, ...pen.compare.t], v: [...pen.data.v, ...pen.compare.v] }
-                : pen.data ?? pen.compare!);
             // With a comparison the lane splits: the states now on top, the earlier ones
             // below in a lighter strip, so both read at the same x.
             const split = !!pen.compare;
@@ -261,7 +275,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     dimensions: ['from', 'to', 'y', { name: 'text', type: 'ordinal' }, { name: 'fill', type: 'ordinal' }, 'bad'],
                     encode: { x: [0, 1], y: 2 },
                     data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.color,
-                        order, PALETTE), sg.bad ? 1 : 0]),
+                        pen.states, PALETTE), sg.bad ? 1 : 0]),
                     renderItem: (_params: unknown, api: any) => {
                         const x0 = api.coord([api.value(0), 0])[0];
                         const x1 = api.coord([api.value(1), 0])[0];
@@ -278,10 +292,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
                                 lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity }
                         }];
-                        if (h >= 10 && w > text.length * 6.5 + 8) {
+                        // The lane's name sits at its left end: a state's text starts after it.
+                        const nameEnd = r.left + laneNameWidth(pen.name) + 4;
+                        const tx = x0 < nameEnd && top === 0 ? nameEnd : x0 + 4;
+                        if (h >= 10 && x1 - tx > text.length * 6.5 + 4) {
                             children.push({
                                 type: 'text',
-                                style: { text, x: x0 + 4, y: y + h / 2, verticalAlign: 'middle',
+                                style: { text, x: tx, y: y + h / 2, verticalAlign: 'middle',
                                     fill: fill === '#c8c7c1' || bad || opacity < 1 ? INK.primary : '#ffffff', fontSize: 11 }
                             });
                         }
@@ -376,36 +393,50 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const markAreas: any[] = [];
         const pxPerMs = g.plotWidth / Math.max(1, end - start);
         // A label only where there is room for it, so dense notes never overlap.
-        let lastLabelX = -Infinity;
+        // Note labels sit above the plot, alarm labels inside it: each row keeps its own room.
+        const lastLabelX: Record<'note' | 'alarm', number> = { note: -Infinity, alarm: -Infinity };
         // A range's label starts at its start; a line's label is centred on the line.
-        const roomFor = (t: number, text: string, width: number, centred = false): boolean => {
+        const roomFor = (t: number, text: string, width: number, centred = false, row: 'note' | 'alarm' = 'note'): boolean => {
             const needed = Math.min(160, text.length * 6.5 + 8);
             const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
-            if (width < needed || x < lastLabelX) return false;
-            lastLabelX = x + needed;
+            if (width < needed || x < lastLabelX[row]) return false;
+            lastLabelX[row] = x + needed;
             return true;
         };
         const notes = input.notes.slice().sort((a, b) => a.t - b.t);
+        // The plot or lane a pen is drawn in (plots first, then lanes, as rects are).
+        const rectOf = (penId: string): number => {
+            const lane = layout.lanes.indexOf(penId);
+            if (lane >= 0) return g.plots.length + lane;
+            return layout.axes.find((a) => a.penIds.includes(penId))?.plot ?? -1;
+        };
         for (const n of notes) {
+            // A note on a pen is drawn on that pen's plot only (its flag shows its text there).
+            if (n.penId !== undefined && rectOf(n.penId) >= 0 && rectOf(n.penId) !== i) continue;
             const color = n.color ?? INK.secondary;
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: { color: alpha(color, 0.1) },
-                    label: { show: top && roomFor(n.t, n.text, w), formatter: () => n.text, position: 'insideTop',
-                        color: INK.primary, fontSize: 11, distance: -16, overflow: 'truncate', width: Math.max(10, w - 6) } },
+                    label: { show: top && roomFor(n.t, n.text, w), formatter: () => n.text, position: 'insideTopLeft',
+                        color: INK.primary, fontSize: 11, distance: -16, offset: [6, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },
                 { xAxis: Math.min(n.t2, end) }]);
             } else if (n.t >= start && n.t <= end) {
+                // Near an edge the label runs inwards, so it is never cut off.
+                const x = (n.t - start) * pxPerMs;
+                const align = x > g.plotWidth - 80 ? 'right' : x < 80 ? 'left' : 'center';
                 markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
                     label: { show: top && roomFor(n.t, n.text, 160, true), formatter: () => n.text, position: 'end', color: INK.primary,
-                        fontSize: 11 } });
+                        fontSize: 11, align, width: 150, overflow: 'truncate' } });
             }
         }
-        for (const a of input.alarms) {
+        for (const a of input.alarms.slice().sort((x, y) => x.active - y.active)) {
             const until = a.clear ?? input.until;
             if (!inRange(a.active, until)) continue;
             const c = alarmColor(a.priorityLevel);
+            const aw = (Math.min(until, end) - Math.max(a.active, start)) * pxPerMs;
             markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, 0.13) },
-                label: { show: top, formatter: () => a.label, position: 'insideTopLeft', color: INK.primary, fontSize: 10 } },
+                label: { show: top && roomFor(a.active, a.label, aw, false, 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: INK.primary,
+                    fontSize: 10, overflow: 'truncate', width: Math.max(10, aw - 6) } },
             { xAxis: Math.min(until, end) }]);
         }
         if (!markLines.length && !markAreas.length) return;
@@ -425,6 +456,17 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         });
     });
 
+    // Each step lane says whose it is, at its left end, over a light patch so states stay readable.
+    const graphic = layout.lanes.map((id, i) => {
+        const pen = input.pens.find((p) => p.id === id);
+        const r = g.lanes[i];
+        if (!pen || !r) return null;
+        return {
+            type: 'text', silent: true, z: 100, left: r.left + 3, top: r.top + 3,
+            style: { text: pen.name, fill: INK.primary, font: '600 10px sans-serif', backgroundColor: 'rgba(255,255,255,0.9)',
+                padding: [2, 4], borderRadius: 3, width: laneNameWidth(pen.name) - 8, overflow: 'truncate' }
+        };
+    }).filter(Boolean);
     return {
         animation: false,
         backgroundColor: 'transparent',
@@ -433,6 +475,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         xAxis,
         yAxis,
         series,
+        graphic,
         axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: INK.secondary, type: 'dashed' } }
     };
 }

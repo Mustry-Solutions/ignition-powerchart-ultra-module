@@ -95,20 +95,20 @@ def dashboard_tile(name, pens, span, extra=None):
 
 
 def dashboard():
-    def row(name, children):
-        return {"type": "ia.container.flex", "version": 0, "meta": {"name": name}, "position": {"grow": 1, "basis": "0px"},
-                "props": {"direction": "row", "style": {"gap": "12px"}}, "children": children}
+    # Tiles wrap: two side by side on a desktop, one under the other on a phone.
+    tiles = [
+        dashboard_tile("flow", ["[default]PowerChartDemo/Line1/Flow", "[default]PowerChartDemo/Line2/Flow"], "1h"),
+        dashboard_tile("level", ["[default]PowerChartDemo/Tank/Level"], "8h"),
+        dashboard_tile("pressure", ["[default]PowerChartDemo/Line1/Pressure", "[default]PowerChartDemo/Line1/Temperature"], "1d"),
+        dashboard_tile("pump", ["[default]PowerChartDemo/Line1/PumpRunning", "[default]PowerChartDemo/Line1/Mode"], "1d"),
+    ]
+    for t in tiles:
+        t["position"] = {"grow": 1, "shrink": 1, "basis": "560px"}
+        t["props"]["style"]["minHeight"] = "240px"
     grid = {"type": "ia.container.flex", "version": 0, "meta": {"name": "grid"}, "position": {"grow": 1, "basis": "400px"},
-            "props": {"direction": "column", "style": {"gap": "12px", "padding": "12px"}},
-            "children": [
-                row("top", [
-                    dashboard_tile("flow", ["[default]PowerChartDemo/Line1/Flow", "[default]PowerChartDemo/Line2/Flow"], "1h"),
-                    dashboard_tile("level", ["[default]PowerChartDemo/Tank/Level"], "8h")]),
-                row("bottom", [
-                    dashboard_tile("pressure", ["[default]PowerChartDemo/Line1/Pressure",
-                                                "[default]PowerChartDemo/Line1/Temperature"], "1d"),
-                    dashboard_tile("pump", ["[default]PowerChartDemo/Line1/PumpRunning",
-                                            "[default]PowerChartDemo/Line1/Mode"], "1d")])]}
+            "props": {"direction": "row", "wrap": "wrap", "alignContent": "stretch",
+                      "style": {"gap": "12px", "padding": "12px", "overflowY": "auto"}},
+            "children": tiles}
     return {"custom": {}, "params": {}, "propConfig": {},
             "props": {"defaultSize": {"width": 1280, "height": 760}},
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},

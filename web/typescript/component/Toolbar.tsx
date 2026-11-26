@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Actions } from '../chart/actions';
 import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, PlotMode } from '../chart/state';
+import { RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
 /** How the chart's pens share plots, as the Plots menu offers it. */
@@ -18,6 +19,7 @@ export interface ToolbarProps {
     start: number;
     end: number;
     live: boolean;
+    expr?: RangeExpr;
     spanLock: boolean;
     plots: PlotLayout;
     /** Stacked by the chart itself: too narrow for its unit axes side by side. */
@@ -41,7 +43,7 @@ export interface ToolbarProps {
     panelOpen: boolean;
     exporting: boolean;
     narrow: boolean;
-    onRange(start: number, end: number, live: boolean): void;
+    onRange(start: number, end: number, live: boolean, expr?: RangeExpr): void;
     onShift(direction: -1 | 1): void;
     onZoomOut(): void;
     onLive(live: boolean): void;
@@ -58,6 +60,7 @@ export interface ToolbarProps {
     onNoteMode(on: boolean): void;
     onExport(kind: 'csv' | 'xlsx'): void;
     onPanel(): void;
+    onCopyLink(): void;
     onNew(): void;
     onSave(): void;
     onSaveCopy(): void;
@@ -70,6 +73,8 @@ export interface ToolbarProps {
 interface State {
     menu: 'export' | 'view' | 'plots' | 'chart' | null;
 }
+
+const COMPARE_SHORT: Record<CompareOffset, string> = { day: '1 day', week: '1 week', year: '1 year' };
 
 const VIS_LABEL: Record<string, string> = { private: 'Private', everyone: 'Shared with everyone', roles: 'Shared with roles' };
 
@@ -153,8 +158,32 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     private renderChartActions() {
         const p = this.props;
         const a = p.actions;
-        if (p.readOnly) return null;
+        // On a phone the zoom buttons live here: Back, Reset and Zoom out.
+        // (and, for room, Note and Export).
+        const phoneItems = p.narrow ? [
+            !p.readOnly && this.item(p.noteMode ? 'Cancel the note' : 'Add a note…', () => p.onNoteMode(!p.noteMode), { testId: 'pcu-note' }),
+            this.item('Export CSV', () => p.onExport('csv'), { disabled: p.exporting, testId: 'pcu-export-csv' }),
+            this.item('Export Excel', () => p.onExport('xlsx'), { disabled: p.exporting, testId: 'pcu-export-xlsx' })
+        ].filter(Boolean) : [];
+        const zoomItems = p.narrow ? [
+            this.item('Back to the previous range', p.onBack, { disabled: !p.canBack, testId: 'pcu-back' }),
+            this.item('Zoom out', p.onZoomOut, { disabled: p.spanLock, testId: 'pcu-zoom-out' }),
+            this.item('Reset the zoom', p.onReset, { testId: 'pcu-reset' })
+        ] : [];
+        const copy = this.item('Copy link', p.onCopyLink, { testId: 'pcu-copy-link', title: 'A link to what is on screen, for a colleague' });
+        if (p.readOnly) {
+            return (
+                <div className="pcu-menu">
+                    {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
+                        haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
+                    {this.state.menu === 'chart' && <div className="pcu-menu__list pcu-menu__list--right" role="menu">{phoneItems}{zoomItems}{copy}</div>}
+                </div>
+            );
+        }
         const more = [
+            ...phoneItems,
+            ...zoomItems,
+            copy,
             p.saved && this.item('Save a copy…', p.onSaveCopy, { disabled: !a.saveCopy, testId: 'pcu-save-copy', title: a.saveCopy ? undefined : a.saveHint }),
             p.saved && a.rename && this.item('Rename…', p.onRename, { testId: 'pcu-rename' }),
             p.saved && this.item('Revert to saved', p.onRevert, { disabled: !a.revert, testId: 'pcu-revert' }),
@@ -192,7 +221,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             { checked: p.plots === o, testId: `pcu-plots-${o}` }))}
                         <div className="pcu-menu__note">
                             {p.autoStacked ? 'Too narrow for the unit axes side by side: shown a plot per unit for now. '
-                                : ''}To put pens in plots of your own, pick a plot per pen in the Pens tab.</div>
+                                : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
                     </div>
                 )}
             </div>
@@ -203,7 +232,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const p = this.props;
         return (
             <div className="pcu-menu">
-                {this.button(p.narrow ? ICON.view : <>View<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                {this.button(p.narrow ? ICON.view : <>View{p.compare && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {COMPARE_SHORT[p.compare]}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', icon: p.narrow, ariaLabel: 'View', title: 'Comparison, data points, band, notes, alarms' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
@@ -244,6 +273,17 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
 
     render() {
         const p = this.props;
+        const tools = (
+            <div className="pcu-group" role="group" aria-label="What the chart shows">
+                {this.renderPlots()}
+                {!p.readOnly && !p.narrow && this.button(<>{ICON.note}<span className="pcu-btn__text">Note</span></>, () => p.onNoteMode(!p.noteMode), {
+                    active: p.noteMode, testId: 'pcu-note', icon: p.narrow, ariaLabel: 'Note',
+                    title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
+                        : p.canNote ? 'Add a note on a pen, stored in its historian' : `Add a note to this chart (${p.noteHint.toLowerCase()} in the historian)` })}
+                {this.renderView()}
+                {!p.narrow && this.renderExport()}
+            </div>
+        );
         return (
             <div className={`pcu-toolbar${p.narrow ? ' pcu-toolbar--narrow' : ''}`} ref={this.root}>
                 <div className="pcu-toolbar__row">
@@ -257,19 +297,12 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
                     <div className="pcu-spacer" />
+                    {p.narrow && tools}
                     {this.renderChartActions()}
                 </div>
                 <div className="pcu-toolbar__row pcu-toolbar__row--tools">
-                    <div className="pcu-group" role="group" aria-label="What the chart shows">
-                        {this.renderPlots()}
-                        {!p.readOnly && this.button(<>{ICON.note}<span className="pcu-btn__text">Note</span></>, () => p.onNoteMode(!p.noteMode), {
-                            active: p.noteMode, testId: 'pcu-note',
-                            title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
-                                : p.canNote ? 'Add a note on a pen, stored in its historian' : `Add a note to this chart (${p.noteHint.toLowerCase()} in the historian)` })}
-                        {this.renderView()}
-                        {this.renderExport()}
-                    </div>
-                    <div className="pcu-spacer" />
+                    {!p.narrow && tools}
+                    {!p.narrow && <div className="pcu-spacer" />}
                     {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Zoom">
                         {this.button(ICON.back, p.onBack, { disabled: !p.canBack, title: 'Back to the previous range (or double-click the plot)',
                             ariaLabel: 'Back to the previous range', testId: 'pcu-back', icon: true })}
@@ -280,7 +313,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title: p.panMode ? 'Drag moves the time (Shift-drag zooms a box). Click for box zoom.'
                                 : 'Drag zooms into a box (Shift-drag moves the time). Click to drag-move instead.', testId: 'pcu-panmode' })}
                     </div>}
-                    <TimePicker start={p.start} end={p.end} live={p.live} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock}
+                    <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock}
                         compact={p.narrow} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}
                         onSpanLock={p.onSpanLock} />
                 </div>

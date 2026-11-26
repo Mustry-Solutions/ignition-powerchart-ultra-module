@@ -9,7 +9,7 @@ test('calculated pen: derivative of a tag pen', async ({ page }) => {
     await page.getByTestId('pcu-dialog-ok').click();
     await expect(page.getByTestId('pcu-legend')).toContainText('Derivative of Line 1 outlet flow');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Derivative' })).toContainText(/point\(s\)/);
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Derivative' })).toContainText(/points?/);
 });
 
 test('calculated pen: a bad expression is refused with the reason', async ({ page }) => {
@@ -28,7 +28,7 @@ test('bound pen from the database with its unit', async ({ page }) => {
     await expect(page.getByTestId('pcu-legend')).toContainText(/Lab pH\s*\d+\.\d\d/);
     await preset(page, '7d');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ point\(s\)/);
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ points?/);
 });
 
 test('bound pen from a dataset', async ({ page }) => {
@@ -37,7 +37,7 @@ test('bound pen from a dataset', async ({ page }) => {
     await page.locator('[data-testid=pcu-bound][data-id=lab-turbidity]').click();
     await preset(page, '7d');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab turbidity' })).toContainText(/[1-9]\d* point\(s\)/);
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab turbidity' })).toContainText(/[1-9]\d* points?/);
     await expect(page.getByTestId('pcu-legend')).toContainText(/Lab turbidity\s*\d+\.\d\d NTU/);
 });
 
@@ -154,9 +154,18 @@ test('notes written by a script on the TimescaleDB historian show, and new ones 
     await page.mouse.click(plot!.x + plot!.width * 0.6, plot!.y + plot!.height * 0.5);
     await page.getByTestId('pcu-note-text').fill(text);
     await page.getByTestId('pcu-dialog-ok').click();
+    // On screen at once; the TimescaleDB historian writes in batches, so read it back a little later.
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible();
+    await page.waitForTimeout(3000);
     await page.reload();
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
     await preset(page, '7d');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible({ timeout: 30_000 });
+    const item = page.getByTestId('pcu-note-item').filter({ hasText: text });
+    await expect(item).toBeVisible({ timeout: 30_000 });
+    // Removed again, so runs do not pile notes up.
+    await item.locator('button').click();
+    await page.getByTestId('pcu-note-delete').click();
+    await page.getByTestId('pcu-note-delete-confirm').click();
+    await expect(item).toHaveCount(0);
 });

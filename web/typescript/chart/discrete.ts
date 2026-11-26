@@ -59,16 +59,31 @@ export function distinctStates(d: PenData): Value[] {
 }
 
 /**
- * Colour of a state: off/false/0 is a quiet grey, on/true/1 the pen colour, other states
- * the palette in order of their value.
+ * Colour of a state, the same whatever range is shown: off/false/0 is a quiet grey,
+ * on/true/1 the pen colour, a state named in the pen's states its place in that list,
+ * other numbers their value and other text a hash of it, each into the palette.
  */
-export function stateColor(v: Value, penColor: string, order: Value[], palette: string[]): string {
+export function stateColor(v: Value, penColor: string, states: Record<string, string> | undefined, palette: string[]): string {
     if (v === 0 || v === '0' || v === false as unknown as Value || (typeof v === 'string' && /^(false|off)$/i.test(v))) {
         return '#c8c7c1';
     }
     if (v === 1 || v === '1' || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
         return penColor;
     }
-    const i = order.indexOf(v);
-    return palette[(i < 0 ? 0 : i) % palette.length];
+    // (Red reads as an alarm: states use the other palette colours.)
+    const calm = palette.filter((c) => c.toLowerCase() !== '#e34948' && c.toLowerCase() !== penColor.toLowerCase());
+    return calm[stateIndex(v, states) % calm.length];
+}
+
+function stateIndex(v: Value, states: Record<string, string> | undefined): number {
+    const key = String(v);
+    if (states) {
+        const keys = Object.keys(states).filter((k) => k !== '0' && k !== '1');
+        const i = keys.indexOf(key);
+        if (i >= 0) return i;
+    }
+    if (typeof v === 'number' && Number.isFinite(v)) return Math.abs(Math.round(v));
+    let h = 5381;
+    for (let i = 0; i < key.length; i++) h = ((h * 33) ^ key.charCodeAt(i)) >>> 0;
+    return h;
 }

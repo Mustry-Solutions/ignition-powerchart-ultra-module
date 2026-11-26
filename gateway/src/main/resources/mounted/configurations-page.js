@@ -64,6 +64,16 @@ System.register(
         maxExportPoints: String(c.maxExportPoints) };
     }
 
+    /** The field a gateway refusal is about, from its message. */
+    function fieldOf(message) {
+      var m = String(message || "").toLowerCase();
+      if (m.indexOf("prefix") >= 0) { return "tablePrefix"; }
+      if (m.indexOf("root") >= 0) { return "browseRoots"; }
+      if (m.indexOf("database") >= 0 || m.indexOf("connection") >= 0) { return "databaseConnection"; }
+      if (m.indexOf("name") >= 0) { return "name"; }
+      return null;
+    }
+
     function status(it) {
       if (!it.enabled) { return { type: "default", label: "DISABLED", text: "Disabled: charts that name it show why." }; }
       if (it.problem) { return { type: "error", label: "FAULTED", text: it.problem }; }
@@ -133,7 +143,14 @@ System.register(
         }
 
         function Field(props) {
-          return h("div", { style: { margin: "18px 0" }, "data-field": props.name },
+          // The design system's inputs take no label: name them from the field's label, so a
+          // screen reader (and a test) finds them by it.
+          var ref = React.useRef(null);
+          React.useEffect(function () {
+            var el = ref.current && ref.current.querySelector("input:not([type=hidden]):not([aria-hidden=true]), textarea, [role=combobox]");
+            if (el) { el.setAttribute("aria-label", props.label); }
+          });
+          return h("div", { style: { margin: "18px 0" }, "data-field": props.name, ref: ref },
             h("label", { style: { display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6 } },
               props.label, props.required ? h("span", { style: { color: RED } }, " *") : null),
             props.children,
@@ -344,6 +361,9 @@ System.register(
           var b = React.useState(false); var busy = b[0], setBusy = b[1];
           var e = React.useState(null); var error = e[0], setError = e[1];
           var g = React.useState(0); var gen = g[0], setGen = g[1];
+          // Field errors show once a field was changed or Save was pressed, not on an empty form.
+          var t = React.useState({}); var touched = t[0], setTouched = t[1];
+          var sa = React.useState(false); var attempted = sa[0], setAttempted = sa[1];
 
           React.useEffect(function () {
             if (!res.data || form) { return; }
@@ -386,12 +406,15 @@ System.register(
           var dirty = JSON.stringify(form) !== original;
           var set = function (key, value) {
             var next = Object.assign({}, form); next[key] = value; setForm(next); setError(null);
+            if (!touched[key]) { var tt = Object.assign({}, touched); tt[key] = true; setTouched(tt); }
           };
+          var shown = function (key, err) { return err && (touched[key] || attempted) ? err : null; };
           var leave = function () {
             if (dirty && !window.confirm("Leave without saving your changes?")) { return; }
             navigate(ROUTE);
           };
           var save = function () {
+            if (invalid) { setAttempted(true); return; }
             setBusy(true);
             setError(null);
             post(store, "/save", {
@@ -410,7 +433,16 @@ System.register(
               toasts.notify({ type: "success", title: (name ? "Saved '" : "Created '") + j.name + "'",
                 message: "Charts use it at once; no restart needed." });
               navigate(ROUTE);
-            }).catch(function (ex) { setBusy(false); setError(ex.message); });
+            }).catch(function (ex) {
+              setBusy(false);
+              setError(ex.message);
+              // Show the field the gateway refused, with the reason under it.
+              var field = fieldOf(ex.message);
+              window.setTimeout(function () {
+                var el = document.querySelector(field ? "[data-field=" + field + "]" : "[data-testid=pcu-form-error]");
+                if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+              }, 50);
+            });
           };
 
           var data = res.data;
@@ -421,11 +453,16 @@ System.register(
           };
           var historians = data.historians.concat(form.historianProviders.filter(function (x) {
             return data.historians.indexOf(x) < 0; }));
-          var nameError = form.name.trim() === "" ? "A configuration needs a name." : null;
+          var nameError = form.name.trim() === "" ? "A configuration needs a name."
+            : (!name && res.data.items.some(function (x) { return x.name === form.name.trim(); }))
+              ? "There is already a configuration named '" + form.name.trim() + "'." : null;
+          var serverField = error ? fieldOf(error) : null;
           var prefixError = /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
             : "Letters, digits and underscores, starting with a letter (at most 20).";
+          if (!prefixError && serverField === "tablePrefix") { prefixError = error; }
+          if (!nameError && serverField === "name") { nameError = error; }
           var numberError = function (v) { return /^\d+$/.test(String(v).trim()) ? null : "A whole number."; };
-          var invalid = !!(nameError || prefixError || numberError(form.maxPens) || numberError(form.maxRangeDays)
+          var invalid = !!((nameError && serverField !== "name") || (prefixError && serverField !== "tablePrefix") || numberError(form.maxPens) || numberError(form.maxRangeDays)
             || numberError(form.maxExportPoints));
 
           var card = function (id, title, kids) {
@@ -435,7 +472,7 @@ System.register(
 
           var form1 = [
             card("general", "General", [
-              h(Field, { key: "n", name: "name", label: "Name", required: true, error: nameError,
+              h(Field, { key: "n", name: "name", label: "Name", required: true, error: shown("name", nameError),
                 help: "The chart component's configuration prop names it, such as default. Renaming does not move saved charts." },
                 h(Input, { value: form.name, testId: "pcu-f-name", onChange: function (v) { set("name", v); } })),
               h(Field, { key: "d", name: "description", label: "Description" },
@@ -449,7 +486,7 @@ System.register(
                 h(Select, { value: form.databaseConnection, testId: "pcu-f-db",
                   options: withMissing(data.connections, form.databaseConnection, "None"),
                   onChange: function (v) { set("databaseConnection", v); } })),
-              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: prefixError,
+              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: shown("tablePrefix", prefixError),
                 help: "Put in front of every table name, such as pcu_ for pcu_chart. Two configurations on one database need different prefixes." },
                 h(Input, { value: form.tablePrefix, testId: "pcu-f-prefix", onChange: function (v) { set("tablePrefix", v); } }))]),
             card("access", "Permissions", [
@@ -482,13 +519,13 @@ System.register(
                 h(Area, { value: form.browseRoots, testId: "pcu-f-roots", placeholder: "[default]Plant",
                   onChange: function (v) { set("browseRoots", v); } }))]),
             card("limits", "Limits", [
-              h(Field, { key: "mp", name: "maxPens", label: "Maximum Pens", error: numberError(form.maxPens),
+              h(Field, { key: "mp", name: "maxPens", label: "Maximum Pens", error: shown("maxPens", numberError(form.maxPens)),
                 help: "Most pens on one chart (1 to 100)." },
                 h(Input, { value: form.maxPens, testId: "pcu-f-max-pens", onChange: function (v) { set("maxPens", v); } })),
-              h(Field, { key: "mr", name: "maxRangeDays", label: "Maximum Range (days)", error: numberError(form.maxRangeDays),
+              h(Field, { key: "mr", name: "maxRangeDays", label: "Maximum Range (days)", error: shown("maxRangeDays", numberError(form.maxRangeDays)),
                 help: "The longest time range a chart may show or export." },
                 h(Input, { value: form.maxRangeDays, testId: "pcu-f-max-range", onChange: function (v) { set("maxRangeDays", v); } })),
-              h(Field, { key: "me", name: "maxExportPoints", label: "Maximum Export Points", error: numberError(form.maxExportPoints),
+              h(Field, { key: "me", name: "maxExportPoints", label: "Maximum Export Points", error: shown("maxExportPoints", numberError(form.maxExportPoints)),
                 help: "Most stored points in one CSV or Excel export." },
                 h(Input, { value: form.maxExportPoints, testId: "pcu-f-max-export",
                   onChange: function (v) { set("maxExportPoints", v); } }))]),
@@ -523,8 +560,11 @@ System.register(
             h("div", { style: { position: "sticky", bottom: 0, zIndex: 10, display: "flex",
                 justifyContent: "flex-end", gap: 12, padding: "12px 24px", background: "#fff",
                 borderTop: "1px solid " + BORDER, boxShadow: "0 -2px 8px rgba(0,0,0,0.06)" } },
+              error ? h("div", { role: "alert", "data-testid": "pcu-footer-error",
+                style: { flex: 1, color: RED, fontSize: 14, alignSelf: "center", overflow: "hidden", textOverflow: "ellipsis",
+                  whiteSpace: "nowrap" }, title: error }, "Not saved: " + error) : null,
               h(Btn, { onClick: leave, testId: "pcu-f-cancel" }, "Cancel"),
-              h(Btn, { primary: true, onClick: save, disabled: busy || invalid || (!dirty && !!name), testId: "pcu-f-save",
+              h(Btn, { primary: true, onClick: save, disabled: busy || (!dirty && !!name), testId: "pcu-f-save",
                 title: invalid ? "Correct the marked fields first" : !dirty && name ? "Nothing changed" : "" },
                 busy ? "Saving…" : name ? "Save Changes" : "Create Configuration")));
         }

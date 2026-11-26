@@ -1,18 +1,21 @@
 import * as React from 'react';
 import { formatLong, offsetAt, wallTime } from '../chart/format';
-import { monthGrid, quickRanges, rangeLabel, rangeText, resolveRange } from '../chart/timeRange';
+import { monthGrid, parseTime, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
 import { MONTHS } from '../chart/format';
 
 export interface TimePickerProps {
     start: number;
     end: number;
     live: boolean;
+    /** From and To as picked, when relative to now. */
+    expr?: RangeExpr;
     tz: string;
     maxRange: number;
     spanLock: boolean;
     /** A compact button (phones): the label only, no arrows text. */
     compact?: boolean;
-    onApply(start: number, end: number, live: boolean): void;
+    /** expr: From and To as picked when relative to now, kept so the range means the same later. */
+    onApply(start: number, end: number, live: boolean, expr?: RangeExpr): void;
     onShift(direction: -1 | 1): void;
     onZoomOut(): void;
     onLive(live: boolean): void;
@@ -31,6 +34,8 @@ interface State {
     /** The day picked first in the calendar, waiting for the second. */
     pending: string | null;
     search: string;
+    /** From and To as the picker opened, to tell which one was changed. */
+    opened: { from: string; to: string };
 }
 
 const RECENT_KEY = 'pcu-recent-ranges';
@@ -76,7 +81,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         super(props);
         const w = wallTime(props.end, props.tz);
         this.state = { open: false, from: '', to: '', error: null, calendar: null, month: { year: w.year, month: w.month },
-            pending: null, search: '' };
+            pending: null, search: '', opened: { from: '', to: '' } };
     }
 
     componentDidMount(): void {
@@ -95,21 +100,38 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     private open() {
         const p = this.props;
-        const text = rangeText(p.start, p.end, p.live, p.tz);
+        const text = rangeText(p.start, p.end, p.live, p.tz, p.expr);
         const w = wallTime(p.start, p.tz);
-        this.setState({ open: true, from: text.from, to: text.to, error: null, calendar: null, pending: null, search: '',
+        this.setState({ open: true, from: text.from, to: text.to, opened: text, error: null, calendar: null, pending: null, search: '',
             month: { year: w.year, month: w.month } }, () => this.fromInput.current?.focus());
     }
 
-    private apply(from = this.state.from, to = this.state.to, keep = true) {
-        const r = resolveRange(from, to, this.props.tz, Date.now(), this.props.maxRange);
+    private apply(from = this.state.from, to = this.state.to, keep = true, quick = false) {
+        const p = this.props;
+        const now = Date.now();
+        // With the span locked, a changed From moves To with it, and a changed To moves From.
+        const span = p.end - p.start;
+        const fromOnly = from.trim() !== this.state.opened.from && to.trim() === this.state.opened.to;
+        const toOnly = to.trim() !== this.state.opened.to && from.trim() === this.state.opened.from;
+        if (p.spanLock && !quick && (fromOnly || toOnly)) {
+            const edge = fromOnly ? parseTime(from, p.tz, now) : parseTime(to, p.tz, now, true);
+            if (edge === null) {
+                this.setState({ error: { field: fromOnly ? 'from' : 'to', text: `"${(fromOnly ? from : to).trim()}" is not a time.` } });
+                return;
+            }
+            this.setState({ open: false, error: null });
+            if (fromOnly) p.onApply(edge, edge + span, false);
+            else p.onApply(edge - span, edge, /^now$/i.test(to.trim()));
+            return;
+        }
+        const r = resolveRange(from, to, p.tz, now, p.maxRange);
         if (!r.ok) {
             this.setState({ error: { field: r.field, text: r.error } });
             return;
         }
         if (keep) remember(from.trim(), to.trim());
         this.setState({ open: false, error: null });
-        this.props.onApply(r.start, r.end, r.live);
+        p.onApply(r.start, r.end, r.live, r.expr);
     }
 
     private pickDay(d: { year: number; month: number; day: number }) {
@@ -117,12 +139,12 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         const s = this.state;
         // The first click sets From (the whole day), the second sets To: a range of days, as in Grafana.
         if (s.calendar === 'from' && !s.pending) {
-            this.setState({ from: `${text} 00:00:00`, to: text, pending: text, error: null });
+            this.setState({ from: text, to: text, pending: text, error: null });
             return;
         }
         if (s.pending) {
             const [a, b] = s.pending <= text ? [s.pending, text] : [text, s.pending];
-            this.setState({ from: `${a} 00:00:00`, to: b, pending: null, calendar: null, error: null });
+            this.setState({ from: a, to: b, pending: null, calendar: null, error: null });
             return;
         }
         this.setState({ to: text, calendar: null, error: null });
@@ -240,7 +262,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                                 <li key={r.label}>
                                     <button type="button" className={on ? 'pcu-tp__on' : ''} aria-current={on || undefined}
                                         data-testid="pcu-tp-quick-item" data-from={r.from}
-                                        onClick={() => this.apply(r.from, r.to, false)}>{r.label}</button>
+                                        onClick={() => this.apply(r.from, r.to, false, true)}>{r.label}</button>
                                 </li>
                             );
                         })}
@@ -260,7 +282,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     render() {
         const p = this.props;
-        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now());
+        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr);
         return (
             <div className={`pcu-tp${p.compact ? ' pcu-tp--compact' : ''}`} ref={this.root}>
                 <div className="pcu-tp__bar" role="group" aria-label="Time range">
@@ -272,13 +294,16 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         onClick={() => (this.state.open ? this.setState({ open: false }) : this.open())}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
                         <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>
+                        {/^\d/.test(label) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
+                        {p.spanLock && <svg className="pcu-tp__lock" viewBox="0 0 16 16" width="12" height="12" aria-label="span locked" data-testid="pcu-span-locked"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>}
                         <span aria-hidden="true" className="pcu-caret">▾</span>
                     </button>
                     <button type="button" className="pcu-btn pcu-tp__shift" aria-label="Move the range forward by half"
                         title={p.live ? 'Already at now' : 'Forward by half the range'} disabled={p.live}
                         data-testid="pcu-shift-forward" onClick={() => p.onShift(1)}>›</button>
-                    {!p.compact && <button type="button" className="pcu-btn pcu-tp__zoom" aria-label="Zoom out" title="Zoom out: twice the range"
-                        data-testid="pcu-zoom-out" onClick={p.onZoomOut}>
+                    {!p.compact && <button type="button" className="pcu-btn pcu-tp__zoom" aria-label="Zoom out"
+                        title={p.spanLock ? 'The span is locked: unlock it in the time picker to zoom out' : 'Zoom out: twice the range'}
+                        disabled={p.spanLock} data-testid="pcu-zoom-out" onClick={p.onZoomOut}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M10.6 10.6L14 14M4.8 7h4.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
                     </button>}
                     <button type="button" className={`pcu-btn pcu-live${p.live ? ' pcu-btn--on pcu-live--on' : ''}`}

@@ -61,6 +61,8 @@ export async function sessionAs(browser: Browser, user: string | null, route = '
 }
 
 export async function openTab(page: Page, tab: 'tags' | 'pens' | 'charts'): Promise<void> {
+    // On a phone the panel starts closed.
+    if (!(await page.getByTestId(`pcu-tab-${tab}`).isVisible())) await page.getByTestId('pcu-panel-toggle').click();
     await page.getByTestId(`pcu-tab-${tab}`).click();
 }
 
@@ -77,7 +79,7 @@ export async function toggleTag(page: Page, path: string): Promise<void> {
         }
         await expect(f).toHaveAttribute('aria-expanded', 'true');
     }
-    await page.locator(`[data-testid=pcu-tag][data-path="${path}"]`).click();
+    await page.locator(`[data-testid=pcu-tag][data-path="${path}"]`).getByTestId("pcu-tag-check").click();
 }
 
 export function unique(prefix: string): string {

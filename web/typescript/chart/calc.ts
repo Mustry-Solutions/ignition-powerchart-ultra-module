@@ -33,9 +33,10 @@ const FUNCTIONS: Record<string, [number, number]> = {
     abs: [1, 1]
 };
 
-export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number }> = [
-    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1 },
-    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1 },
+/** The unit a preset's result has, from its first pen's unit: a rate adds "/s" or "/h". */
+export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number; unit?: (u: string) => string }> = [
+    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1, unit: (u) => (u ? `${u}/s` : '') },
+    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1, unit: (u) => (u ? `${u}/h` : '') },
     { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1 },
     { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1 },
     { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1 },

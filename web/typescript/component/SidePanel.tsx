@@ -131,7 +131,12 @@ interface State {
     editing: string | null;
 }
 
-const VIS_ICON: Record<string, string> = { private: '🔒', everyone: '👥', roles: '👤' };
+const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
+const VIS_ICON: Record<string, React.ReactElement> = {
+    private: <svg {...VIS_SVG}><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" /><path d="M5.3 7V5a2.7 2.7 0 015.4 0v2" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>,
+    everyone: <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2 8h12M8 2c2 2.2 2 9.8 0 12M8 2c-2 2.2-2 9.8 0 12" fill="none" stroke="currentColor" strokeWidth="1.1" /></svg>,
+    roles: <svg {...VIS_SVG}><circle cx="6" cy="5.5" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M1.8 13c.4-2.4 2.1-3.6 4.2-3.6s3.8 1.2 4.2 3.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="11.5" cy="6" r="1.8" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M11 9.6c1.8 0 3 1 3.3 3" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
+};
 
 /** Side panel: tag browser with search, the chart's pens, and saved charts with folders. */
 export class SidePanel extends React.Component<SidePanelProps, State> {
@@ -206,8 +211,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         const on = this.props.onPaths.has(node.path.toLowerCase());
         const info = node.info;
         const label = info?.friendlyName || node.name;
-        const title = `${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
-            + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: click to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
+        const title = `${label !== node.name ? `${label}\n` : ''}${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
+            + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: untick to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
         return (
             <li key={node.path} role="none">
                 <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={-1}
@@ -216,15 +221,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     aria-disabled={this.props.readOnly || undefined}
                     draggable={!this.props.readOnly}
                     onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-tag', node.path); e.dataTransfer.setData('text/plain', node.path); e.dataTransfer.effectAllowed = 'copy'; }}
-                    onClick={() => { if (!this.props.readOnly) this.props.onToggleTag(node); }}
+                    onClick={() => { if (!this.props.readOnly && !on) this.props.onToggleTag(node); }}
                     onKeyDown={(e) => this.treeKey(e, () => { if (!this.props.readOnly) this.props.onToggleTag(node); })}>
                     {this.guides(depth)}
                     <span className="pcu-tree__caret" aria-hidden="true" />
-                    <input type="checkbox" className="pcu-tree__check" checked={on} readOnly tabIndex={-1} aria-hidden="true" />
+                    <input type="checkbox" className="pcu-tree__check pcu-tree__check--live" checked={on} tabIndex={-1} aria-hidden="true"
+                        disabled={this.props.readOnly} data-testid="pcu-tag-check"
+                        onClick={(e) => e.stopPropagation()} onChange={() => this.props.onToggleTag(node)} />
                     {tagIcon(info)}
                     <span className="pcu-tree__name">
                         {label}
-                        {label !== node.name && <span className="pcu-tree__sub"> {node.name}</span>}
                         {showPath && <span className="pcu-tree__path">{node.path}</span>}
                     </span>
                     {info?.unit && <span className="pcu-tree__unit">{info.unit}</span>}
@@ -298,7 +304,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <div className="pcu-panel__body">
                 <input type="search" className="pcu-input pcu-search" placeholder="Search tags by name or path" value={s.query}
                     aria-label="Search tags" data-testid="pcu-search" onChange={(e) => this.onQuery(e.target.value)} />
-                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help">Tick a tag to put it on the chart, or drag it onto a plot.</p>}
+                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help">Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.</p>}
                 {s.results ? (
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
@@ -318,7 +324,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <div className="pcu-section">
                         <h4 className="pcu-h">Bound pens</h4>
                         <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Bound pens">
-                            {p.bound.map((b) => {
+                            {p.bound.filter((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())).map((b) => {
                                 const on = p.onBound.has(b.id);
                                 return (
                                     <li key={b.id} role="none">
@@ -326,7 +332,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
                                             aria-disabled={p.readOnly || undefined} data-testid="pcu-bound" data-id={b.id}
                                             style={{ paddingLeft: 6 }}
-                                            title={`${b.points} point(s)${b.skipped ? `, ${b.skipped} row(s) without a readable time` : ''}\nFrom a binding on this view`}
+                                            title={`${plural(b.points, 'point')}${b.skipped ? `, ${plural(b.skipped, 'row')} without a readable time` : ''}\nFrom a binding on this view`}
                                             onClick={() => { if (!p.readOnly) p.onToggleBound(b.id); }}
                                             onKeyDown={(e) => this.treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
                                             <input type="checkbox" className="pcu-tree__check" checked={on} readOnly tabIndex={-1} aria-hidden="true" />
@@ -373,7 +379,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
-                {!r.error && <div className="pcu-pen__stat">{r.points ? `${r.points.toLocaleString('en')} point(s)${r.aggregated
+                {!r.error && <div className="pcu-pen__stat">{r.points ? `${plural(r.points, 'point')}${r.aggregated
                     ? ', aggregated to the chart width' : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
                         : ', raw'}` : 'No data in this range'}</div>}
                 {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
@@ -434,6 +440,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         }
         groups.sort((a, b) => order(a.key) - order(b.key));
         const grouped = p.plotCount > 1 || groups.length > 1;
+        const notesHere = p.notes.length;
         const drop = (plot: number) => !p.readOnly && plot > 0 ? {
             onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
             onDrop: (e: React.DragEvent) => {
@@ -443,6 +450,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         } : {};
         return (
             <div className="pcu-panel__body">
+                {notesHere > 0 && (
+                    <button type="button" className="pcu-link pcu-small" data-testid="pcu-notes-jump"
+                        onClick={(e) => e.currentTarget.closest('.pcu-panel__body')?.querySelector('[data-testid=pcu-notes]')?.scrollIntoView({ behavior: 'smooth' })}>
+                        {plural(notesHere, 'note')} in this range ↓</button>
+                )}
                 {groups.map((g) => (
                     <div key={g.key} className={`pcu-plotgroup${grouped ? ' pcu-plotgroup--framed' : ''}`} data-testid="pcu-plot-group"
                         data-plot={g.plot} {...drop(g.key.startsWith('plot') ? g.plot : 0)}>
@@ -510,7 +522,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
                     title={`${c.title}\n${c.visibility === 'roles' ? `Shared with ${c.roles.join(', ')}` : c.visibility === 'everyone'
                         ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}`}>
-                    <span aria-hidden="true">{VIS_ICON[c.visibility] ?? ''}</span>
+                    <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
                     <span className="pcu-chart__title">{c.title}</span>
                     {!c.mine && <span className="pcu-chart__owner">{c.owner}</span>}
                 </button>
@@ -521,7 +533,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <h4 className="pcu-h">{title}</h4>
                 {items.length === 0 ? <p className="pcu-muted">None.</p> : groups(items, key).map(([folder, cs]) => (
                     <div key={folder || '-'} className="pcu-folder">
-                        {folder && <div className="pcu-folder__name">📁 {folder}</div>}
+                        {folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
                         <ul className={`pcu-charts${folder ? ' pcu-charts--nested' : ''}`}>{cs.map(item)}</ul>
                     </div>
                 ))}
@@ -591,4 +603,9 @@ function tagIcon(info: TagNodeInfo | undefined): React.ReactElement {
     if (t.includes('string') || t.includes('text') || t === 'document') return ICONS.text;
     if (/int|float|double|long|short|byte|number/.test(t)) return ICONS.number;
     return ICONS.tag;
+}
+
+/** "1 point", "1,348 points". */
+export function plural(n: number, word: string): string {
+    return `${n.toLocaleString('en')} ${word}${n === 1 ? '' : 's'}`;
 }

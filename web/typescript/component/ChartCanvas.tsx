@@ -1,12 +1,12 @@
 import * as React from 'react';
 import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
-import { AxisPointerComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
+import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { Geometry, hit, timeAt } from '../chart/layout';
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 
-echarts.use([LineChart, CustomChart, GridComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
+echarts.use([LineChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     CanvasRenderer]);
 
 /** A vertical trace with one value box per pen. */
@@ -52,6 +52,19 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
+    /** A small flag per note at the top of its plot: its text on hover, opened on click. */
+    flags?: NoteFlag[];
+    onFlag?(id: string): void;
+}
+
+export interface NoteFlag {
+    id: string;
+    x: number;
+    y: number;
+    color: string;
+    text: string;
+    /** Opens the note (it can be changed); else only its text shows. */
+    open: boolean;
 }
 
 type Drag =
@@ -86,6 +99,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     private host: HTMLDivElement | null = null;
     private chart: echarts.ECharts | null = null;
     private resize: ResizeObserver | null = null;
+    private measureFrame = 0;
     private drag: Drag | null = null;
     private downAt = { x: 0, y: 0 };
     private pointers = new Map<number, { x: number; y: number }>();
@@ -95,7 +109,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (!this.host || !this.viewport) return;
         this.chart = echarts.init(this.host, undefined, { renderer: 'canvas' });
         // The viewport's size goes to the layout; the chart itself may be taller and scroll.
-        this.resize = new ResizeObserver(() => this.measure());
+        // Measured on the next frame: a resize in the observer's own callback loops otherwise.
+        this.resize = new ResizeObserver(() => { cancelAnimationFrame(this.measureFrame); this.measureFrame = requestAnimationFrame(() => this.measure()); });
         this.resize.observe(this.viewport);
         this.resize.observe(this.host);
         this.overlay?.addEventListener('wheel', this.onWheel, { passive: false });
@@ -414,7 +429,21 @@ export class ChartCanvas extends React.Component<Props, State> {
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={`${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
-                            style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }} />
+                            style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }}>
+                            {a.axis.manual && !this.props.locked && (
+                                // A hand-set scale says so, and goes back to automatic in one click.
+                                <button type="button" className="pcu-axis-auto" data-testid="pcu-axis-auto" data-axis={a.axis.key}
+                                    title={`${a.axis.unit || 'This axis'} is scaled by hand: click for automatic`}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => { e.stopPropagation(); this.props.onAxisReset(a.axis.key); }}>Auto</button>
+                            )}
+                        </div>
+                    ))}
+                    {(this.props.flags ?? []).map((f) => (
+                        <button key={f.id} type="button" className={`pcu-flag${f.open ? '' : ' pcu-flag--static'}`} data-testid="pcu-note-flag"
+                            title={f.text} aria-label={`Note: ${f.text}`} style={{ left: f.x - 5, top: f.y, color: f.color }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => { e.stopPropagation(); if (f.open) this.props.onFlag?.(f.id); }} />
                     ))}
                     {box && g && (
                         <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
