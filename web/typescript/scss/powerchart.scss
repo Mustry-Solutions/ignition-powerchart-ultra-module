@@ -768,3 +768,17 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-flaglist__text { white-space: pre-line; }
 @media (max-width: 640px), (pointer: coarse) { .pcu-legend__more { min-height: 40px; } }
 @media (max-width: 640px), (pointer: coarse) { .pcu-legend__alarms { min-height: 40px; } }
+// The plot takes the keyboard focus: a ring only when it came from the keyboard.
+.pcu-canvas__overlay:focus { outline: none; }
+.pcu-canvas__overlay:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
+@media (max-width: 640px) {
+    // The title gives way, so Save and the chart menu keep their place when "Edited" appears.
+    .pcu-toolbar--narrow .pcu-toolbar__row:first-child { flex-wrap: nowrap; }
+    .pcu-toolbar--narrow .pcu-title { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; }
+    .pcu-toolbar--narrow .pcu-title__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: none; }
+    .pcu-toolbar--narrow .pcu-badge { flex: 0 0 auto; }
+    // Larger places to tap on a small screen, also with a mouse or pen.
+    .pcu-btn { height: 36px; min-width: 36px; }
+    .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 36px; }
+    .pcu-flag-hit { width: 32px; height: 32px; margin-left: -16px; margin-top: -6px; }
+}

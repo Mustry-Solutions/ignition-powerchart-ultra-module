@@ -28,6 +28,8 @@ export function planFor(plotWidth: number, pens: number): QueryPlan {
 export interface Loaded {
     start: number;
     end: number;
+    /** When it was read: a range ending later than that was read up to then, which is all there was. */
+    asOf?: number;
     /** True when at least one pen came back aggregated. */
     aggregated: boolean;
     width: number;
