@@ -68,6 +68,29 @@ test('zooming into an aggregated comparison reads it again at the finer resoluti
     await expect.poll(() => compares.length, { timeout: 10_000 }).toBeGreaterThan(before);
 });
 
+test('a sparse bound pen reads the same with a comparison on or off', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'tags');
+    await page.locator('[data-testid=pcu-bound][data-id=lab-ph]').click();
+    await page.getByTestId('pcu-preset-15m').click();
+    await page.getByTestId('pcu-live').click();
+    await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+    const plot = page.getByTestId('pcu-plot');
+    const box = (await plot.boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4);
+    const ph = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Lab pH' }).filter({ hasNotText: 'earlier' }).first();
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(1500);
+    const off = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    await page.keyboard.press('Escape');
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(3000);
+    const on = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
+    expect(on).toBe(off);
+});
+
 test('alarm overlay and notes', async ({ page }) => {
     await openChart(page);
     await page.getByTestId('pcu-search').fill('tank');

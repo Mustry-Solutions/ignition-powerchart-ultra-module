@@ -232,6 +232,12 @@ binding has not caught up: an export waits a few seconds for it and otherwise
 says so instead of writing old rows, and a comparison only uses rows of the
 earlier period. A pen without them is taken as complete.
 
+Include the last row before `dataStart` as well (and, for a line, the first
+after `end`): the chart starts a step or a line at the left edge from it.
+Without it a sparse pen (lab samples hours apart) shows nothing at the left
+edge until its first row in view, and a period comparison, which reads further
+back, would show a value there that the chart without it does not.
+
 ### Example: script transform
 
 A property binding on `this.props.output` with a script transform (from the

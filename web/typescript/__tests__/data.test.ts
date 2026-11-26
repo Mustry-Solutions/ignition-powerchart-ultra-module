@@ -468,3 +468,4 @@ describe('comparison resolution and edges', () => {
         expect(sampleAt(gap, 15, true)).toBeNull();
     });
 });
+

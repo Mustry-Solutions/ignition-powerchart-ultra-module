@@ -713,13 +713,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const pens = this.neededTagPens(chart);
         const key = JSON.stringify(pens.map((p) => [p.id, p.path, this.penDiscrete(p)]));
         const keyChanged = key !== this.queryKey;
-        // (A range ending in the future is read up to now: judged against that.)
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
         const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
         const compareKey = this.compareKeyOf(key, chart);
         // A read on its way that covers the range counts as loaded (as aggregated, not knowing yet).
         const loadedNow = this.loadedNow ?? this.state.loaded;
         this.loadedNow = null;
+        // A range ending in the future is read up to now, and counts as read until now has
+        // moved on by a fiftieth of its span (at least half a minute), not on every change.
+        const now = Date.now();
+        let end = chart.live ? now : Math.min(chart.end, now);
+        if (!chart.live && chart.end > now && loadedNow && loadedNow.end < now
+            && now - loadedNow.end < Math.max(30_000, (chart.end - chart.start) / 50)) {
+            end = loadedNow.end;
+        }
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
@@ -864,21 +870,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const cover = this.compareCover;
             if (cover) {
                 cover.aggregated = Object.values(this.compareBuffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
-                // Drawn and read only as far as it was read: never a last value held past it.
+                // Drawn and read only as far as it was read: no row past it (a bounding value
+                // the historian adds), and no last value held past it.
                 for (const [k, d] of Object.entries(this.compareBuffer)) {
-                    this.compareBuffer[k] = { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
+                    this.compareBuffer[k] = { ...d, ...sliceData(d, -Infinity, cover.end, true),
+                        heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
                 }
             }
-            this.setState({ compare: this.compareBuffer });
+            const buffer = this.compareBuffer;
+            const missing = pens.filter((p) => this.compareErrors.includes(p.id) || !(p.id in buffer));
+            this.setState({ compare: buffer });
+            if (missing.length) {
+                this.toast(`No comparison for ${missing.map((p) => this.penName(p)).join(', ')}: its earlier data could not be read.`);
+            }
             // A zoom while it was read, now that it turned out aggregated, wants finer data.
             const now2 = this.state.chart;
             const width2 = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
             if (cover && now2.compare && compareTooCoarse(cover, now2.start, now2.live ? Date.now() : Math.min(now2.end, Date.now()), width2)) {
                 this.queryCompare();
-            }
-            const missing = pens.filter((p) => this.compareErrors.includes(p.id) || !(p.id in this.compareBuffer));
-            if (missing.length) {
-                this.toast(`No comparison for ${missing.map((p) => this.penName(p)).join(', ')}: its earlier data could not be read.`);
             }
         } catch (e) {
             // The chart itself still shows; the comparison says why it is missing.
