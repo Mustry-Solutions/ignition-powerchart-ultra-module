@@ -103,17 +103,27 @@ export function formatNumber(v: number, pattern?: string): string {
 }
 
 /** A value as shown in the x-trace and legend: number with unit, or the text of a state. */
+const NUMERIC = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
+
+/** The name a states map gives a key; only its own keys ("constructor" is no state). */
+export function stateName(states: Record<string, string> | undefined, key: string): string | undefined {
+    return states && Object.prototype.hasOwnProperty.call(states, key) ? states[key] : undefined;
+}
+
 export function formatValue(v: number | string | null, pattern?: string, unit?: string,
     states?: Record<string, string>): string {
     if (v === null || v === undefined) {
         return '';
     }
     if (typeof v === 'string') {
-        // The exact text first: a states map can name "001" and "01" apart.
-        return states?.[v] ?? v;
+        // The exact text first (a states map can name "001" and "01" apart), then the
+        // number it writes ("1.0" or "1 " from a text column is state 1).
+        const n = v.trim();
+        const num = NUMERIC.test(n) ? String(parseFloat(n)) : undefined;
+        return stateName(states, v) ?? stateName(states, n) ?? (num !== undefined ? stateName(states, num) : undefined) ?? v;
     }
     if (states) {
-        const text = states[String(v)] ?? states[String(Math.round(v))];
+        const text = stateName(states, String(v)) ?? stateName(states, String(Math.round(v)));
         if (text !== undefined) {
             return text;
         }

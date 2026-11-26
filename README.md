@@ -196,8 +196,8 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
 | `color` | no | CSS colour. Default: the next palette colour. |
 | `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
-| `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true` and no `states`, text values stay text, so `"001"` and `"1"` are different states. |
-| `states` | no | Text per value of a discrete pen. |
+| `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
+| `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. |
 | `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
 | `data` | yes | The rows, as below. |
 

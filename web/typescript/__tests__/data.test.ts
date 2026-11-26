@@ -331,6 +331,22 @@ describe('bound pens, discrete text', () => {
         expect(formatValue('001', undefined, undefined, m.states)).toBe('Recipe A');
         expect(formatValue('01', undefined, undefined, m.states)).toBe('Recipe B');
     });
+
+    test('a pen discrete through its states map keeps the codes the map names apart', () => {
+        const [p] = parseBoundPens([{ id: 'r', states: { '001': 'Recipe A', '01': 'Recipe B', '2': 'Recipe C' },
+            data: [{ t: 1, v: '001' }, { t: 2, v: '01' }, { t: 3, v: '2' }, { t: 4, v: 2 }] }]);
+        expect(p.discrete).toBe(true);
+        expect(p.data.v).toEqual(['001', '01', 2, 2]);
+        expect(p.data.v.map((v) => formatValue(v, undefined, undefined, p.states))).toEqual(['Recipe A', 'Recipe B', 'Recipe C', 'Recipe C']);
+    });
+
+    test('a text code is looked up as written, then as its number; only own keys', () => {
+        const states = { '1': 'Running', '0': 'Stopped' };
+        expect(formatValue('1.0', undefined, undefined, states)).toBe('Running');
+        expect(formatValue('1 ', undefined, undefined, states)).toBe('Running');
+        expect(formatValue('A03', undefined, undefined, states)).toBe('A03');
+        expect(formatValue('constructor', undefined, undefined, states)).toBe('constructor');
+    });
 });
 
 describe('bound pens', () => {

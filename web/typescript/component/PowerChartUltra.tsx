@@ -534,8 +534,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const coverEnd = b?.covers ? Math.min(e, b.covers.end) : e;
                     if (b && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
                         // Rows inside the earlier period only: a sparse pen with none there
-                        // has no comparison, rather than an old value held across it.
-                        const earlier = sliceData(b.data, a, coverEnd, false);
+                        // has no comparison, rather than an old value held across it. A step
+                        // pen keeps the row before: its state holds until the next change, as
+                        // in the current lane.
+                        const earlier = sliceData(b.data, a, coverEnd, this.penDiscrete(p));
                         if (earlier.t.length) {
                             const moved = shiftForward(earlier, shift);
                             inputs[p.id] = { data: coverEnd < e ? { ...moved, heldUntil: coverEnd + shift } : moved };
