@@ -328,6 +328,28 @@ describe('bands of bad readings', () => {
     });
 });
 
+describe('grids and time labels', () => {
+    const data = { mode: 'raw' as const, t: [0, 3_600_000 * 8], v: [1, 2] };
+    const pen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
+        line: 'linear' as const, data };
+    test('every grid keeps its rectangle, and no time label runs off the canvas', () => {
+        // The range ends one minute after midnight: the 00:00 label (with its date line) sits
+        // a few pixels from the right edge.
+        const end = Date.UTC(2026, 10, 26, 0, 1);
+        const start = end - 8 * 3_600_000;
+        const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], start, end, false, {});
+        const g = geometry(1000, 400, layout);
+        const option = buildOption({ pens: [pen], layout, geometry: g, start, end, until: end,
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+        for (const grid of option.grid as any[]) expect(grid.outerBoundsMode).toBe('none');
+        const x = (option.xAxis as any[])[0];
+        const midnight = Date.UTC(2026, 10, 26);
+        expect(x.axisLabel.customValues).toContain(midnight);
+        expect(x.axisLabel.formatter(midnight)).toBe('');
+        expect(x.axisLabel.formatter(midnight - 3_600_000)).not.toBe('');
+    });
+});
+
 describe('range-bound pens', () => {
     test('a value is not held past the end its binding covers', () => {
         const data = { mode: 'raw' as const, t: [0, 10], v: [1, 2], heldUntil: 15 };

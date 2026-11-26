@@ -293,7 +293,12 @@ export class ChartCanvas extends React.Component<Props, State> {
     private renderTrace(tr: TraceView, key: string) {
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
-        const right = tr.x + BOX_W + 12 > g.plotLeft + g.plotWidth;
+        // Boxes to the right of the line, or to the left near the right edge; on a narrow
+        // chart the side with more room, the boxes no wider than it (never off screen).
+        const roomRight = g.width - tr.x - 12;
+        const roomLeft = tr.x - 12;
+        const right = tr.x + BOX_W + 12 > g.plotLeft + g.plotWidth && (roomLeft >= BOX_W || roomLeft > roomRight);
+        const maxWidth = Math.max(40, Math.min(260, right ? roomLeft : roomRight));
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         const bottom = g.timeAxis.top;
         return (
@@ -309,7 +314,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                 </div>
                 {tr.boxes.map((b) => (
                     <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`}
-                        style={right ? { top: b.top, right: g.width - tr.x + 8 } : { top: b.top, left: tr.x + 8 }}
+                        style={right ? { top: b.top, right: g.width - tr.x + 8, maxWidth } : { top: b.top, left: tr.x + 8, maxWidth }}
                         title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         <span className="pcu-trace__value">{b.value}</span>
