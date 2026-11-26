@@ -178,13 +178,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onPopState = () => {
         if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner()) return;
         const id = this.chartIdOfPath(window.location.pathname);
-        if (id === undefined) return; // not an address of this chart's pages
-        const shown = this.state.saved?.id ?? this.routeId ?? null;
-        if (id === shown) return;
+        if (id === undefined) return; // not an address of this project
         const encoded = this.props.props.urlState ? parseHash(window.location.hash).get(this.props.props.urlKey) : undefined;
+        const shown = this.state.saved?.id ?? this.routeId ?? null;
+        // Nothing to do when the address shows what is on screen already.
+        if (id === shown && (encoded ?? null) === this.lastHash) return;
         const d = encoded ? decodeState(encoded, Date.now()) : null;
         this.lastHash = encoded ?? null;
         if (id) {
+            // A saved chart, again with its access checked: with the link's state, or as saved.
             this.routeId = id;
             this.openChart(id, false, d && d.ok ? d.state : null);
         } else {
@@ -204,14 +206,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const rest = pathname.slice(base.length);
         const norm = (x: string) => (x.startsWith('/') ? x : `/${x}`);
         const p = this.props.props;
-        if (p.newChartUrl && rest === norm(p.newChartUrl)) return null;
         if (p.chartUrl && p.chartUrl.includes('{chartId}')) {
             const [pre, post] = norm(p.chartUrl).split('{chartId}');
             if (rest.startsWith(pre) && rest.endsWith(post) && rest.length > pre.length + post.length) {
-                return decodeURIComponent(rest.slice(pre.length, rest.length - post.length));
+                try {
+                    return decodeURIComponent(rest.slice(pre.length, rest.length - post.length));
+                } catch {
+                    return undefined; // a damaged address
+                }
             }
         }
-        return undefined;
+        // Any other address of the project where this chart still stands (its new-chart page,
+        // or a landing page showing the same view) has no saved chart.
+        return null;
     }
 
     /** A link pasted into the same tab only changes the hash: apply its chart. */
@@ -1900,7 +1907,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 let value = valueText + quality;
                 if (p.compare) {
                     const c = sampleAt(p.compare, t, false);
-                    const was = c === null ? 'no data' : c.v === null ? 'bad quality' : formatValue(c.v, p.format, undefined, p.states);
+                    const was = c === null ? 'no data' : c.v === null ? 'bad quality'
+                        : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     value += `; ${COMPARE_LABEL[chart.compare!]}: ${was}`;
                 }
                 if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value, color: p.color });

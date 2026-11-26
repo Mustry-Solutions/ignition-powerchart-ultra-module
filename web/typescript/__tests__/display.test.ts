@@ -375,6 +375,9 @@ describe('comparison in step lanes', () => {
             tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [], compareLabel: '1 day earlier' }) as any;
         const ids = (option.series as any[]).map((x) => x.id);
         expect(ids).toEqual(expect.arrayContaining(['lane:m', 'lanecmp:m']));
+        // State text stays text ("001" is not the number 1).
+        const lane = (option.series as any[]).find((x) => x.id === 'lane:m');
+        expect(lane.dimensions[3]).toEqual({ name: 'text', type: 'ordinal' });
     });
 });
 

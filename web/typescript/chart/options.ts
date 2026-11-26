@@ -218,6 +218,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     silent: true,
                     animation: false,
                     clip: true,
+                    // The text and colour columns are text: a first state such as "001" must not
+                    // make ECharts read the column as numbers ("1", NaN for "A03").
+                    dimensions: ['from', 'to', 'y', { name: 'text', type: 'ordinal' }, { name: 'fill', type: 'ordinal' }, 'bad'],
                     encode: { x: [0, 1], y: 2 },
                     data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.color,
                         order, PALETTE), sg.bad ? 1 : 0]),
