@@ -14,7 +14,7 @@ export interface NoteFlag {
  * Flags close together (within 24 px of a group's first flag, on one plot) make one flag with
  * a count. Measured from the first, so a long run of notes makes many groups, never one.
  */
-export function clusterFlags(flags: NoteFlag[]): NoteFlag[][] {
+export function clusterFlags(flags: NoteFlag[], gap = FLAG_GAP): NoteFlag[][] {
     const sorted = flags.slice().sort((a, b) => a.y - b.y || a.x - b.x);
     const out: NoteFlag[][] = [];
     for (const f of sorted) {
@@ -27,7 +27,7 @@ export function clusterFlags(flags: NoteFlag[]): NoteFlag[][] {
     const merged: NoteFlag[][] = [];
     for (const c of out) {
         const prev = merged[merged.length - 1];
-        if (prev && prev[0].y === c[0].y && flagX(c) - flagX(prev) < FLAG_GAP) prev.push(...c);
+        if (prev && prev[0].y === c[0].y && flagX(c) - flagX(prev) < gap) prev.push(...c);
         else merged.push(c);
     }
     return merged;

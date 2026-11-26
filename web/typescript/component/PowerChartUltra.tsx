@@ -12,7 +12,7 @@ import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, sho
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -2337,24 +2337,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
-            const linear = p.line === 'linear' && !p.discrete;
-            let s = p.data ? sampleAt(p.data, t, linear) : null;
-            // Between stored points far apart on screen (lab samples hours apart), a value read off
-            // the line is an estimate: within 6 px of a stored point the trace reads that point, and
-            // further away it says the value is interpolated.
-            let estimated = false;
-            if (s?.interpolated && s.between && p.data) {
-                const perPx = (chart.end - chart.start) / Math.max(1, g.plotWidth);
-                const [a, b] = s.between;
-                const near = t - a <= b - t ? a : b;
-                if (Math.abs(t - near) <= 6 * perPx) s = sampleAt(p.data, near, false);
-                else estimated = b - a > 12 * perPx;
-            }
+            const { s, held, estimated } = this.readAt(p, t);
             const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-            // (A pen with no sample in the whole range shows the earlier value it holds, and says so.)
-            const held = s !== null && s.v !== null && s.t < chart.start && !!p.data
-                && (() => { const w = windowOf(p.data!.t, chart.start, chart.end); return w[0] === w[1]; })();
             const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '');
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
@@ -2381,7 +2366,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null || held });
             }
             if (p.compare) {
-                const c = sampleAt(p.compare, t, linear);
+                const c = sampleAt(p.compare, t, p.line === 'linear' && !p.discrete);
                 // (A bad earlier reading says so, as the current one does.)
                 if (c && (typeof c.v === 'number' || c.v === null)) {
                     const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
@@ -2411,6 +2396,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             span < 120_000), pinned, boxes };
     }
 
+    /**
+     * A pen's value at a time, the one reading the trace and the legend both show. Between stored
+     * points far apart on screen (lab samples hours apart) a value read off the line is an
+     * estimate: within 6 px of a stored point it is that point, further away it is "interpolated".
+     * A pen with no sample in the whole range shows the earlier value it holds ("held").
+     */
+    private readAt(p: RenderPen, t: number): { s: Sample | null; held: boolean; estimated: boolean } {
+        if (!p.data) return { s: null, held: false, estimated: false };
+        const chart = this.state.chart;
+        let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
+        let estimated = false;
+        if (s?.interpolated && s.between) {
+            const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
+            const [a, b] = s.between;
+            const near = t - a <= b - t ? a : b;
+            if (Math.abs(t - near) <= 6 * perPx) s = sampleAt(p.data, near, false);
+            else estimated = b - a > 12 * perPx;
+        }
+        const w = windowOf(p.data.t, chart.start, chart.end);
+        const held = s !== null && s.v !== null && s.t < chart.start && w[0] === w[1];
+        return { s, held, estimated };
+    }
+
     private legendValue(p: RenderPen): string {
         if (!p.data || !p.data.t.length) return '';
         // A bad value is not shown as a reading; an uncertain one says so.
@@ -2423,13 +2431,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // the latest ones. A pinned trace shows its own values in its boxes.
         const t = inView(this.state.hoverT) ? this.state.hoverT : null;
         if (t !== null) {
-            const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
-            return s ? show(s.v, s.q) : '';
+            const r = this.readAt(p, t);
+            if (!r.s) return '';
+            const v = show(r.s.v, r.s.q);
+            return v && r.s.q !== BAD ? v + (r.held ? ' (held)' : '') + (r.estimated ? ' (interpolated)' : '') : v;
         }
         if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
-        const [, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
+        const [a, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
+        // (No sample in the range: the earlier value it holds, said as such.)
+        if (a === b) return a > 0 && p.data.v[a - 1] !== null ? `${show(p.data.v[a - 1], p.data.q ? p.data.q[a - 1] : 0)} (held)` : '';
         const i = b - 1;
-        if (i < 0) return '';
         return show(p.data.v[i], p.data.q ? p.data.q[i] : 0);
     }
 

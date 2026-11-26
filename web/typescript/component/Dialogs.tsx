@@ -16,21 +16,48 @@ export class Modal extends React.Component<ModalProps> {
     /** What had the focus before: it gets it back when the dialog closes. */
     private opener: HTMLElement | null = null;
 
+    /** The component the dialog belongs to: where the focus goes back to if its opener is gone. */
+    private root: HTMLElement | null = null;
+
     componentDidMount(): void {
         this.opener = document.activeElement as HTMLElement | null;
-        const first = this.box?.querySelector<HTMLElement>('input, select, textarea, button');
-        first?.focus();
+        this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
+        this.tabStops()[0]?.focus();
+        document.addEventListener('focusin', this.keepFocus, true);
     }
 
     componentWillUnmount(): void {
-        if (this.opener && document.contains(this.opener)) this.opener.focus();
+        document.removeEventListener('focusin', this.keepFocus, true);
+        // Back to what opened it; if that is gone (a menu item, the plot), the chart's first control.
+        const back = this.opener && this.opener !== document.body && document.contains(this.opener) ? this.opener
+            : this.root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled), .pcu-plot, [tabindex="0"]') ?? null;
+        back?.focus();
     }
+
+    /** What Tab stops at: one radio per group (the checked one), nothing disabled or hidden. */
+    private tabStops(): HTMLElement[] {
+        if (!this.box) return [];
+        return Array.from(this.box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], [tabindex="0"]'))
+            .filter((x) => {
+                const input = x as HTMLInputElement;
+                if (input.disabled || x.offsetParent === null) return false;
+                if (input.type === 'radio' && !input.checked) {
+                    const group = this.box!.querySelectorAll<HTMLInputElement>(`input[type=radio][name="${input.name}"]`);
+                    return !Array.from(group).some((r) => r.checked);
+                }
+                return true;
+            });
+    }
+
+    /** Focus that lands outside the open dialog (behind it) is brought back in. */
+    private keepFocus = (e: FocusEvent) => {
+        if (this.box && e.target instanceof Node && !this.box.contains(e.target)) this.tabStops()[0]?.focus();
+    };
 
     /** Tab and Shift+Tab stay inside the dialog. */
     private trap = (e: React.KeyboardEvent) => {
         if (e.key !== 'Tab' || !this.box) return;
-        const items = Array.from(this.box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], [tabindex="0"]'))
-            .filter((x) => !(x as HTMLInputElement).disabled && x.offsetParent !== null);
+        const items = this.tabStops();
         if (!items.length) return;
         const i = items.indexOf(document.activeElement as HTMLElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); items[items.length - 1].focus(); }

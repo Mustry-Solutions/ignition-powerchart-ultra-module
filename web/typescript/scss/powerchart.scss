@@ -749,3 +749,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-tp__panel { padding-bottom: 56px; }
     .pcu-tp__title { position: sticky; top: 0; z-index: 2; background: #fff; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--pcu-surface-2); }
 }
+@media (max-width: 640px), (pointer: coarse) {
+    // Close buttons in sheets and the panel: a real 40 px box (a hit area drawn outside would be clipped).
+    .pcu-tp__title .pcu-icon, .pcu-menu__sheethead .pcu-icon, .pcu-alarmlist__head .pcu-icon, .pcu-flaglist__head .pcu-icon,
+    .pcu-panel__close { width: 40px; min-width: 40px; height: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; }
+    .pcu-tp__title .pcu-icon::after, .pcu-menu__sheethead .pcu-icon::after, .pcu-alarmlist__head .pcu-icon::after, .pcu-flaglist__head .pcu-icon::after,
+    .pcu-panel__close::after { content: none; }
+}
