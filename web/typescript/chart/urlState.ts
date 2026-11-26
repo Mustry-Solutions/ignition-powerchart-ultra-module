@@ -78,6 +78,7 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (state.live) {
         out.live = true;
         out.span = state.end - state.start;
+
     } else {
         out.start = state.start;
         out.end = state.end;
@@ -88,6 +89,7 @@ export function compact(state: ChartState): Record<string, unknown> {
         }
     }
     if (state.plotMode && state.plotMode !== 'unit') out.plotMode = state.plotMode;
+    if (state.expr) out.expr = state.expr;
     if (Object.keys(state.axes).length) out.axes = state.axes;
     if (state.traces.length) out.traces = state.traces;
     if (state.notes.length) out.notes = state.notes;

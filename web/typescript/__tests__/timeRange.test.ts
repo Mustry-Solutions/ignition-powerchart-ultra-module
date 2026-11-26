@@ -42,7 +42,7 @@ describe('time expressions', () => {
     });
 
     it('resolves a range, live only when To is now', () => {
-        expect(resolveRange('now-8h', 'now', TZ, NOW)).toEqual({ ok: true, start: NOW - 8 * HOUR, end: NOW, live: true });
+        expect(resolveRange('now-8h', 'now', TZ, NOW)).toEqual({ ok: true, start: NOW - 8 * HOUR, end: NOW, live: true, expr: { from: 'now-8h', to: 'now' } });
         const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
         expect(y.ok && y.live).toBe(false);
         expect(resolveRange('now', 'now-1h', TZ, NOW)).toEqual({ ok: false, field: 'range', error: 'From must come before To.' });
@@ -101,5 +101,21 @@ describe('quick ranges and the calendar', () => {
 
     it('starts a week on Monday', () => {
         expect(formatInput(startOf(NOW, 'w', TZ), TZ)).toBe('2026-11-23 00:00:00');
+    });
+});
+
+describe('ranges kept as expressions', () => {
+    it('keeps From and To when either is relative to now', () => {
+        const today = resolveRange('now/d', 'now', TZ, NOW);
+        expect(today).toMatchObject({ ok: true, live: true, expr: { from: 'now/d', to: 'now' } });
+        expect(today.ok && rangeLabel(today.start, today.end, true, TZ, NOW, today.expr)).toBe('Today so far');
+        expect(today.ok && rangeText(today.start, today.end, true, TZ, today.expr)).toEqual({ from: 'now/d', to: 'now' });
+        const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
+        expect(y.ok && rangeLabel(y.start, y.end, false, TZ, NOW, y.expr)).toBe('Yesterday');
+        const odd = resolveRange('now-6h', 'now-1h', TZ, NOW);
+        expect(odd.ok && rangeLabel(odd.start, odd.end, false, TZ, NOW, odd.expr)).toBe('now-6h to now-1h');
+        expect(odd.ok && rangeText(odd.start, odd.end, false, TZ, odd.expr)).toEqual({ from: 'now-6h', to: 'now-1h' });
+        // Absolute times keep nothing.
+        expect(resolveRange('2026-11-20 08:00', '2026-11-20 16:00', TZ, NOW)).not.toHaveProperty('expr');
     });
 });

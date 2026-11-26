@@ -95,7 +95,8 @@ export function spanExpr(ms: number): string | null {
 }
 
 /** The From and To a range shows in the picker. */
-export function rangeText(start: number, end: number, live: boolean, tz: string): { from: string; to: string } {
+export function rangeText(start: number, end: number, live: boolean, tz: string, expr?: RangeExpr): { from: string; to: string } {
+    if (expr) return { ...expr };
     if (live) {
         const e = spanExpr(Math.round((end - start) / 1000) * 1000);
         return { from: e ? `now-${e}` : formatInput(start, tz), to: 'now' };
@@ -103,7 +104,21 @@ export function rangeText(start: number, end: number, live: boolean, tz: string)
     return { from: formatInput(start, tz), to: formatInput(end, tz) };
 }
 
-export type Resolved = { ok: true; start: number; end: number; live: boolean } | { ok: false; field: 'from' | 'to' | 'range'; error: string };
+/** From and To as typed or picked, kept with a range that is relative to now. */
+export interface RangeExpr {
+    from: string;
+    to: string;
+}
+
+export type Resolved = { ok: true; start: number; end: number; live: boolean; expr?: RangeExpr }
+    | { ok: false; field: 'from' | 'to' | 'range'; error: string };
+
+/** An expression relative to now ("now-6h", "now/d"), kept so the range means the same later. */
+export function isRelative(text: string): boolean {
+    return /^now\b/i.test(text.trim());
+}
+
+const compact = (x: string) => x.trim().replace(/\s+/g, '');
 
 /** From and To typed in the picker, checked: a To of "now" follows the clock. */
 export function resolveRange(from: string, to: string, tz: string, now: number, maxRange = Infinity): Resolved {
@@ -121,7 +136,11 @@ export function resolveRange(from: string, to: string, tz: string, now: number, 
     if (end - start > maxRange) {
         return { ok: false, field: 'range', error: `At most ${spanWords(maxRange)} fit in one chart here.` };
     }
-    return { ok: true, start, end, live: /^now$/i.test(to.trim()) };
+    const live = /^now$/i.test(to.trim());
+    // Picked relative to now ("now-6h", "Yesterday"): kept as expressions, as in Grafana, so a
+    // link or saved chart opened later means the same thing relative to then.
+    return isRelative(from) || isRelative(to)
+        ? { ok: true, start, end, live, expr: { from: compact(from), to: compact(to) } } : { ok: true, start, end, live };
 }
 
 export interface QuickRange {
@@ -145,6 +164,8 @@ export const QUICK_RANGES: QuickRange[] = [
     { label: 'Last 90 days', from: 'now-90d', to: 'now' },
     { label: 'Last 6 months', from: 'now-6M', to: 'now' },
     { label: 'Last 1 year', from: 'now-1y', to: 'now' },
+    { label: 'Today so far', from: 'now/d', to: 'now' },
+    { label: 'This week so far', from: 'now/w', to: 'now' },
     { label: 'Today', from: 'now/d', to: 'now/d' },
     { label: 'Yesterday', from: 'now-1d/d', to: 'now-1d/d' },
     { label: 'Day before yesterday', from: 'now-2d/d', to: 'now-2d/d' },
@@ -186,11 +207,30 @@ export function spanWords(ms: number): string {
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
+/** A span in short words for beside a range: "45 min", "8 h", "3 d 20 h". */
+export function shortSpan(ms: number): string {
+    const m = Math.round(ms / 60_000);
+    if (m < 1) return `${Math.max(1, Math.round(ms / 1000))} s`;
+    if (m < 60) return `${m} min`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    if (h < 24) return rm ? `${h} h ${rm} min` : `${h} h`;
+    const d = Math.floor(h / 24);
+    const rh = h % 24;
+    return rh ? `${d} d ${rh} h` : `${d} d`;
+}
+
 /**
  * What the picker button says: "Last 8 hours" while live, the quick range's name when a
  * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
  */
-export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number): string {
+export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, expr?: RangeExpr): string {
+    if (expr) {
+        const q = QUICK_RANGES.find((x) => x.from === expr.from && x.to === expr.to);
+        if (q) return q.label;
+        if (expr.to === 'now' && !expr.from.includes('/')) return `Last ${spanWords(end - start)}`;
+        return `${expr.from} to ${expr.to}`;
+    }
     if (live) {
         // The quick range's own name when the span is one ("Last 24 hours", not "Last 1 day").
         for (const q of QUICK_RANGES) {

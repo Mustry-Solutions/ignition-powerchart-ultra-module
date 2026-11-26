@@ -50,10 +50,11 @@ export function chartActions(user: UserInfo, chart: OpenChart | null, changed: b
 }
 
 /** Message for a chart that could not be opened. Never contains the chart's title. */
-export function openFailure(status: string): string {
+export function openFailure(status: string, signedIn = true): string {
     switch (status) {
         case 'noAccess':
-            return 'You do not have access to this chart. Ask its owner to share it with you.';
+            return signedIn ? 'You do not have access to this chart. Ask its owner to share it with you.'
+                : 'You do not have access to this chart. Sign in, or ask its owner to share it with everyone.';
         case 'removed':
             return 'This chart was deleted.';
         case 'notFound':

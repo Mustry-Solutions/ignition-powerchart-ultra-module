@@ -25,7 +25,7 @@ test.describe('time picker', () => {
         const days = page.locator('[data-testid=pcu-calendar] .pcu-cal__day:not(.pcu-cal__day--out)');
         await days.nth(9).click();
         await days.nth(10).click();
-        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(/-10 00:00:00$/);
+        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(/-10$/);
         await expect(page.getByTestId('pcu-tp-to')).toHaveValue(/-11$/);
         await page.getByTestId('pcu-tp-apply').click();
         expect(await spanMs(page)).toBe(2 * 86_400_000);

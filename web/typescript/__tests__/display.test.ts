@@ -4,7 +4,7 @@ import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
-import { distinctStates, segments, stateColor } from '../chart/discrete';
+import { segments, stateColor } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
 import { buildOption, clipPoints } from '../chart/options';
@@ -225,9 +225,13 @@ describe('discrete lanes', () => {
     });
 
     test('state colours: off grey, on the pen colour, others the palette', () => {
-        expect(stateColor(0, '#123456', [], ['#a'])).toBe('#c8c7c1');
-        expect(stateColor(1, '#123456', [], ['#a'])).toBe('#123456');
-        expect(stateColor('Running', '#1', distinctStates({ mode: 'raw', t: [0, 1], v: ['Idle', 'Running'] }), ['#a', '#b'])).toBe('#b');
+        expect(stateColor(0, '#123456', undefined, ['#a'])).toBe('#c8c7c1');
+        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe('#123456');
+        // A named state keeps its place in the pen's states, whatever range is shown.
+        expect(stateColor(3, '#1', { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
+        // Text states keep one colour too, also when another state shows first.
+        expect(stateColor('Cleaning', '#1', undefined, ['#a', '#b', '#c'])).toBe(stateColor('Cleaning', '#1', undefined, ['#a', '#b', '#c']));
+        expect(stateColor(5, '#1', undefined, ['#a', '#b', '#c'])).toBe('#c');
     });
 });
 

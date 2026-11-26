@@ -13,6 +13,8 @@ const field = (page: Page, testId: string) => page.locator(`[data-testid=${testI
 
 test('gateway page: list, create and edit on their own URLs, test, refuse a bad prefix, delete', async ({ page }) => {
     const name = `e2e-${Date.now().toString(36)}`;
+    // Its own tables each run (a run that failed halfway leaves its configuration behind).
+    const prefix = `e2e${Date.now().toString(36).slice(-6)}_`;
     await gatewayLogin(page);
     await page.goto(LIST);
     await expect(page.locator('[data-testid=pcu-config-row][data-name=default]')).toBeVisible();
@@ -22,23 +24,29 @@ test('gateway page: list, create and edit on their own URLs, test, refuse a bad 
     // Create: its own page, with the fields in sections.
     await page.getByTestId('pcu-create').click();
     await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
+    // An empty form shows no errors before anything is typed.
+    await expect(page.locator('[data-field=name] [role=alert]')).toHaveCount(0);
     await field(page, 'pcu-f-name').fill(name);
+    await field(page, 'pcu-f-description').fill('Made by the e2e test');
     await pick(page, 'pcu-f-db', 'powerchart');
     await field(page, 'pcu-f-prefix').fill('bad prefix;');
     await expect(page.locator('[data-field=tablePrefix] [role=alert]')).toContainText('Letters, digits and underscores');
-    await expect(page.getByTestId('pcu-f-save')).toBeDisabled();
+    // Save with a mistake marked stays on the form.
+    await page.getByTestId('pcu-f-save').click();
+    await expect(page).toHaveURL(new RegExp(`${LIST}/create$`));
     // The default configuration's table: refused, two configurations never share charts.
     await field(page, 'pcu-f-prefix').fill('pcu_');
     await page.getByTestId('pcu-f-save').click();
     await expect(page.getByTestId('pcu-form-error')).toContainText(/already stores its charts in database 'powerchart' with table prefix 'pcu_'/);
-    await field(page, 'pcu-f-prefix').fill('e2e_');
+    await field(page, 'pcu-f-prefix').fill(prefix);
     await field(page, 'pcu-f-roots').fill('[default]PowerChartDemo/Tank');
     await field(page, 'pcu-f-max-pens').fill('4');
     await pick(page, 'pcu-f-journal', 'Journal');
     await page.getByTestId('pcu-f-save').click();
     await expect(page).toHaveURL(new RegExp(`${LIST}$`));
     const row = page.locator(`[data-testid=pcu-config-row][data-name="${name}"]`);
-    await expect(row).toContainText('Tables e2e_*');
+    await expect(row).toContainText(`Tables ${prefix}*`);
+    await expect(row).toContainText('Made by the e2e test');
     await expect(row).toContainText('[default]PowerChartDemo/Tank');
 
     await row.getByTestId('pcu-row-menu').click();

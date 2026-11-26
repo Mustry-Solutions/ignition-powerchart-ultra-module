@@ -271,211 +271,184 @@
           "basis": "400px"
         },
         "props": {
-          "direction": "column",
+          "direction": "row",
+          "wrap": "wrap",
+          "alignContent": "stretch",
           "style": {
             "gap": "12px",
-            "padding": "12px"
+            "padding": "12px",
+            "overflowY": "auto"
           }
         },
         "children": [
           {
-            "type": "ia.container.flex",
+            "type": "mustrysolutions.powerchartultra.chart",
             "version": 0,
             "meta": {
-              "name": "top"
+              "name": "flow"
             },
             "position": {
               "grow": 1,
-              "basis": "0px"
+              "shrink": 1,
+              "basis": "560px"
             },
             "props": {
-              "direction": "row",
+              "configuration": "default",
+              "display": "clean",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlState": false,
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Flow"
+                  },
+                  {
+                    "path": "[default]PowerChartDemo/Line2/Flow"
+                  }
+                ],
+                "span": "1h",
+                "live": true,
+                "stacked": false
+              },
               "style": {
-                "gap": "12px"
+                "border": "1px solid #e0dfd9",
+                "borderRadius": "6px",
+                "backgroundColor": "#ffffff",
+                "minHeight": "240px"
               }
             },
-            "children": [
-              {
-                "type": "mustrysolutions.powerchartultra.chart",
-                "version": 0,
-                "meta": {
-                  "name": "flow"
-                },
-                "position": {
-                  "grow": 1,
-                  "basis": "0px"
-                },
-                "props": {
-                  "configuration": "default",
-                  "display": "clean",
-                  "chartUrl": "",
-                  "newChartUrl": "",
-                  "urlState": false,
-                  "panel": {
-                    "open": false,
-                    "width": 320
-                  },
-                  "initial": {
-                    "pens": [
-                      {
-                        "path": "[default]PowerChartDemo/Line1/Flow"
-                      },
-                      {
-                        "path": "[default]PowerChartDemo/Line2/Flow"
-                      }
-                    ],
-                    "span": "1h",
-                    "live": true,
-                    "stacked": false
-                  },
-                  "style": {
-                    "border": "1px solid #e0dfd9",
-                    "borderRadius": "6px",
-                    "backgroundColor": "#ffffff"
-                  }
-                },
-                "propConfig": {}
-              },
-              {
-                "type": "mustrysolutions.powerchartultra.chart",
-                "version": 0,
-                "meta": {
-                  "name": "level"
-                },
-                "position": {
-                  "grow": 1,
-                  "basis": "0px"
-                },
-                "props": {
-                  "configuration": "default",
-                  "display": "clean",
-                  "chartUrl": "",
-                  "newChartUrl": "",
-                  "urlState": false,
-                  "panel": {
-                    "open": false,
-                    "width": 320
-                  },
-                  "initial": {
-                    "pens": [
-                      {
-                        "path": "[default]PowerChartDemo/Tank/Level"
-                      }
-                    ],
-                    "span": "8h",
-                    "live": true,
-                    "stacked": false
-                  },
-                  "style": {
-                    "border": "1px solid #e0dfd9",
-                    "borderRadius": "6px",
-                    "backgroundColor": "#ffffff"
-                  }
-                },
-                "propConfig": {}
-              }
-            ]
+            "propConfig": {}
           },
           {
-            "type": "ia.container.flex",
+            "type": "mustrysolutions.powerchartultra.chart",
             "version": 0,
             "meta": {
-              "name": "bottom"
+              "name": "level"
             },
             "position": {
               "grow": 1,
-              "basis": "0px"
+              "shrink": 1,
+              "basis": "560px"
             },
             "props": {
-              "direction": "row",
+              "configuration": "default",
+              "display": "clean",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlState": false,
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Tank/Level"
+                  }
+                ],
+                "span": "8h",
+                "live": true,
+                "stacked": false
+              },
               "style": {
-                "gap": "12px"
+                "border": "1px solid #e0dfd9",
+                "borderRadius": "6px",
+                "backgroundColor": "#ffffff",
+                "minHeight": "240px"
               }
             },
-            "children": [
-              {
-                "type": "mustrysolutions.powerchartultra.chart",
-                "version": 0,
-                "meta": {
-                  "name": "pressure"
-                },
-                "position": {
-                  "grow": 1,
-                  "basis": "0px"
-                },
-                "props": {
-                  "configuration": "default",
-                  "display": "clean",
-                  "chartUrl": "",
-                  "newChartUrl": "",
-                  "urlState": false,
-                  "panel": {
-                    "open": false,
-                    "width": 320
-                  },
-                  "initial": {
-                    "pens": [
-                      {
-                        "path": "[default]PowerChartDemo/Line1/Pressure"
-                      },
-                      {
-                        "path": "[default]PowerChartDemo/Line1/Temperature"
-                      }
-                    ],
-                    "span": "1d",
-                    "live": true,
-                    "stacked": false
-                  },
-                  "style": {
-                    "border": "1px solid #e0dfd9",
-                    "borderRadius": "6px",
-                    "backgroundColor": "#ffffff"
-                  }
-                },
-                "propConfig": {}
+            "propConfig": {}
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.chart",
+            "version": 0,
+            "meta": {
+              "name": "pressure"
+            },
+            "position": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": "560px"
+            },
+            "props": {
+              "configuration": "default",
+              "display": "clean",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlState": false,
+              "panel": {
+                "open": false,
+                "width": 320
               },
-              {
-                "type": "mustrysolutions.powerchartultra.chart",
-                "version": 0,
-                "meta": {
-                  "name": "pump"
-                },
-                "position": {
-                  "grow": 1,
-                  "basis": "0px"
-                },
-                "props": {
-                  "configuration": "default",
-                  "display": "clean",
-                  "chartUrl": "",
-                  "newChartUrl": "",
-                  "urlState": false,
-                  "panel": {
-                    "open": false,
-                    "width": 320
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Pressure"
                   },
-                  "initial": {
-                    "pens": [
-                      {
-                        "path": "[default]PowerChartDemo/Line1/PumpRunning"
-                      },
-                      {
-                        "path": "[default]PowerChartDemo/Line1/Mode"
-                      }
-                    ],
-                    "span": "1d",
-                    "live": true,
-                    "stacked": false
-                  },
-                  "style": {
-                    "border": "1px solid #e0dfd9",
-                    "borderRadius": "6px",
-                    "backgroundColor": "#ffffff"
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Temperature"
                   }
-                },
-                "propConfig": {}
+                ],
+                "span": "1d",
+                "live": true,
+                "stacked": false
+              },
+              "style": {
+                "border": "1px solid #e0dfd9",
+                "borderRadius": "6px",
+                "backgroundColor": "#ffffff",
+                "minHeight": "240px"
               }
-            ]
+            },
+            "propConfig": {}
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.chart",
+            "version": 0,
+            "meta": {
+              "name": "pump"
+            },
+            "position": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": "560px"
+            },
+            "props": {
+              "configuration": "default",
+              "display": "clean",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlState": false,
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/PumpRunning"
+                  },
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Mode"
+                  }
+                ],
+                "span": "1d",
+                "live": true,
+                "stacked": false
+              },
+              "style": {
+                "border": "1px solid #e0dfd9",
+                "borderRadius": "6px",
+                "backgroundColor": "#ffffff",
+                "minHeight": "240px"
+              }
+            },
+            "propConfig": {}
           }
         ]
       }

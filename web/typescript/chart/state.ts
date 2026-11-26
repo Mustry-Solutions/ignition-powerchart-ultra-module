@@ -44,6 +44,8 @@ export interface Note {
     t2?: number;
     text: string;
     color?: string;
+    /** The pen it is on (drawn on that pen's plot only); none: across the chart. */
+    penId?: string;
 }
 
 export interface AxisScale {
@@ -58,6 +60,9 @@ export interface ChartState {
     start: number;
     end: number;
     live: boolean;
+    /** The range as picked relative to now ("now-6h" to "now", "now-1d/d" for Yesterday):
+     * evaluated again when the chart opens, and by a live chart as the clock moves. */
+    expr?: { from: string; to: string };
     spanLock: boolean;
     /** More than one plot; plotMode says how pens share them. */
     stacked: boolean;
@@ -169,6 +174,16 @@ function color(x: unknown, dflt: string): string {
 }
 
 export const MAX_PENS_IN_STATE = 200;
+
+const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy])?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
+
+/** A kept From and To, when both read as time expressions. */
+function exprOf(x: unknown): { from: string; to: string } | undefined {
+    if (!isObj(x) || typeof x.from !== 'string' || typeof x.to !== 'string') return undefined;
+    const from = x.from.slice(0, 60);
+    const to = x.to.slice(0, 60);
+    return EXPR.test(from) && EXPR.test(to) && (from.startsWith('now') || to.startsWith('now')) ? { from, to } : undefined;
+}
 export const MAX_NOTES = 500;
 export const MAX_TRACES = 10;
 
@@ -275,6 +290,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         start,
         end,
         live: raw.live === true,
+        ...(exprOf(raw.expr) ? { expr: exprOf(raw.expr) } : {}),
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
         ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),
@@ -295,8 +311,11 @@ export function normalizeState(raw: unknown, now: number): ChartState {
  * moves with the clock, so only its span counts, not its start and end.
  */
 export function canonical(state: ChartState): string {
-    const { start, end, ...rest } = state;
-    const time = state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
+    // (Pinned x-traces are a reading, not a change to the chart: they never mark it Changed.)
+    const { start, end, traces, ...rest } = state;
+    void traces;
+    // (A range picked relative to now is its expressions; a live one otherwise its span.)
+    const time = state.expr ? {} : state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
     return stableStringify({ ...rest, ...time });
 }
 

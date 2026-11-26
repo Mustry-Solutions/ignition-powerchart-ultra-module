@@ -105,6 +105,34 @@ public final class ConfigRoutes {
         return o.toString();
     }
 
+    /** Who changed a configuration, in the resource's last-modification record. */
+    static final String ACTOR = "PowerChart Ultra gateway page";
+
+    /** The resource attributes the page sets: enabled, and the description (blank: none). */
+    static java.util.function.Consumer<com.inductiveautomation.ignition.common.resourcecollection.ResourceBuilder> attributes(
+            boolean enabled, String description) {
+        String d = description == null ? "" : description.strip();
+        return b -> {
+            b.putAttribute("enabled", enabled);
+            b.putAttribute("description", d);
+        };
+    }
+
+    /**
+     * A configuration's description: the resource's documentation, which the platform calls
+     * its description, else the "description" attribute that hand-written resources carry.
+     */
+    static String descriptionOf(DecodedResource<ChartConfiguration> r) {
+        String d = r.description();
+        if (d != null && !d.isBlank()) {
+            return d;
+        }
+        return r.resource().getAttribute("description")
+            .filter(e -> e.isJsonPrimitive())
+            .map(e -> e.getAsString())
+            .orElse("");
+    }
+
     JsonObject list() {
         JsonObject out = new JsonObject();
         JsonArray items = new JsonArray();
@@ -112,7 +140,7 @@ public final class ConfigRoutes {
             JsonObject o = new JsonObject();
             o.addProperty("name", r.name());
             o.addProperty("enabled", r.enabled());
-            o.addProperty("description", r.description() == null ? "" : r.description());
+            o.addProperty("description", descriptionOf(r));
             o.add("config", toJson(r.config()));
             Optional<Configurations.Active> a = configurations.find(r.name());
             o.addProperty("running", a.isPresent());
@@ -155,8 +183,7 @@ public final class ConfigRoutes {
             if (exists) {
                 throw new IllegalArgumentException("A configuration named '" + name + "' already exists.");
             }
-            configurations.handler().create(name, config, description == null ? "" : description,
-                b -> b.putAttribute("enabled", enabled)).get();
+            configurations.handler().create(name, config, ACTOR, attributes(enabled, description)).get();
         } else {
             if (configurations.handler().findResource(original).isEmpty()) {
                 throw new IllegalArgumentException("No configuration named '" + original + "'.");
@@ -165,11 +192,9 @@ public final class ConfigRoutes {
                 if (exists && !original.equalsIgnoreCase(name)) {
                     throw new IllegalArgumentException("A configuration named '" + name + "' already exists.");
                 }
-                configurations.handler().renameAndModify(original, name, config,
-                    description == null ? "" : description, b -> b.putAttribute("enabled", enabled)).get();
+                configurations.handler().renameAndModify(original, name, config, ACTOR, attributes(enabled, description)).get();
             } else {
-                configurations.handler().modify(name, config, description == null ? "" : description,
-                    b -> b.putAttribute("enabled", enabled)).get();
+                configurations.handler().modify(name, config, ACTOR, attributes(enabled, description)).get();
             }
         }
         JsonObject out = new JsonObject();
