@@ -15,6 +15,7 @@ export interface PowerChartProps {
     chartUrl: string;
     newChartUrl: string;
     urlState: boolean;
+    urlKey: string;
     timeZone: string;
     initial: { pens: InitialPen[]; span: string; live: boolean; stacked: boolean };
     boundPens: unknown;
@@ -44,6 +45,7 @@ export function readProps(tree: PropertyTree): PowerChartProps {
         chartUrl: tree.readString('chartUrl', '/trends/{chartId}') ?? '',
         newChartUrl: tree.readString('newChartUrl', '/trends') ?? '',
         urlState: tree.readBoolean('urlState', true),
+        urlKey: (tree.readString('urlKey', 'pcu') || 'pcu').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'pcu',
         timeZone: tree.readString('timeZone', '') ?? '',
         initial: {
             pens: Array.isArray(initial.pens) ? (initial.pens as InitialPen[]) : [],
