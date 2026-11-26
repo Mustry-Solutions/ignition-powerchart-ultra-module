@@ -89,9 +89,12 @@ public final class AlarmOverlay {
         // An event read without its clear that is no longer active cleared after the window
         // read (an alarm active across the range that cleared more than a week after it):
         // its later transitions are read for those alarms only, up to now.
+        // (Not when the window already reached now, as on a live chart; and at most a
+        // quarter of a year on, so an event a gateway restart left without a clear does not
+        // make every read scan months of journal.)
         long now = System.currentTimeMillis();
         Set<String> open = unclosed(rows, activeNow, end);
-        if (!open.isEmpty() && until < now) {
+        if (!open.isEmpty() && now - until > 60_000) {
             PathCondition<QualifiedPath> later = new PathCondition<>();
             Set<QualifiedPath> added = new HashSet<>();
             for (String id : open) {
@@ -102,7 +105,8 @@ public final class AlarmOverlay {
             }
             if (!added.isEmpty()) {
                 AlarmFilter laterFilter = new AlarmFilter();
-                laterFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(until), new Date(now)));
+                laterFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(until),
+                    new Date(Math.min(now, until + LATER_MS))));
                 laterFilter.and(AlarmFilter.SOURCE, later);
                 truncated |= rows(alarms.queryJournal(journal, laterFilter), tags, rows, open, sourceOf);
             }
@@ -136,6 +140,9 @@ public final class AlarmOverlay {
 
     /** How far before the range the journal is read for alarms still active at its start. */
     public static final long LOOKBACK_MS = 7 * 86_400_000L;
+
+    /** How far after the window the journal is read for the clears of alarms spanning it. */
+    static final long LATER_MS = 92 * 86_400_000L;
 
     /** Most journal and status rows read for one overlay. */
     static final int MAX_ROWS = 50_000;
@@ -233,18 +240,19 @@ public final class AlarmOverlay {
      */
     private static boolean rows(Iterable<AlarmEvent> result, List<TagRef> tags, List<Row> out, Set<String> only,
             Map<String, QualifiedPath> sourceOf) {
+        int scanned = 0;
         for (AlarmEvent e : result) {
             TagRef tag = match(e.getSource(), tags);
             if (tag == null) {
                 continue;
             }
+            if (++scanned > MAX_ROWS || out.size() >= MAX_ROWS) {
+                return true;
+            }
             long active = stamp(e.getActiveData());
             String id = e.getId() == null ? tag.full() + "@" + e.getName() + "@" + active : e.getId().toString();
             if (only != null && !only.contains(id)) {
                 continue;
-            }
-            if (out.size() >= MAX_ROWS) {
-                return true;
             }
             sourceOf.putIfAbsent(id, e.getSource());
             out.add(new Row(id, tag, e.getName(),
