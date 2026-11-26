@@ -1,6 +1,6 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, clipAt, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, badPeriods, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -453,12 +453,13 @@ describe('comparison resolution and edges', () => {
         expect(compareTooCoarse(null, 27 * H, 35 * H, 800)).toBe(false);
     });
 
-    test('a line keeps the rows on either side of a window, and holds nothing across an empty one', () => {
+    test('a line keeps the rows on either side of a window', () => {
         const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 2, 3, 4] };
         expect(sliceBracketed(d, 5, 25).t).toEqual([0, 10, 20, 30]);
         expect(sliceBracketed(d, 12, 18).t).toEqual([10, 20]);
-        expect(sliceBracketed(d, 31, 40).t).toEqual([]);
-        expect(sliceBracketed(d, -10, -5).t).toEqual([]);
+        // A sparse line holds its last value, as the chart draws it.
+        expect(sliceBracketed(d, 31, 40).t).toEqual([30]);
+        expect(sliceBracketed(d, -10, -5).t).toEqual([0]);
         // Interpolated at the window's edge as the direct read is.
         expect(sampleAt(sliceBracketed(d, 12, 18), 15, true)?.v).toBeCloseTo(2.5);
     });
@@ -470,17 +471,3 @@ describe('comparison resolution and edges', () => {
 });
 
 
-describe('a comparison cut where its read ends', () => {
-    test('keeps the value a reading there gives', () => {
-        const H = 3_600_000;
-        // 20 at 08:00 and 60 at 10:00; the read covers up to 09:30.
-        const d: PenData = { mode: 'raw', t: [8 * H, 10 * H], v: [20, 60] };
-        const line = clipAt(d, 9.5 * H, true);
-        expect(line.t).toEqual([8 * H, 9.5 * H]);
-        expect(line.v[1]).toBeCloseTo(50);
-        expect(sampleAt({ ...line, heldUntil: 9.5 * H }, 9 * H, true)?.v).toBeCloseTo(40);
-        expect(sampleAt({ ...line, heldUntil: 9.5 * H }, 9.75 * H, true)).toBeNull();
-        expect(clipAt(d, 9.5 * H, false).v).toEqual([20, 20]);
-        expect(clipAt(d, 11 * H, true)).toBe(d);
-    });
-});

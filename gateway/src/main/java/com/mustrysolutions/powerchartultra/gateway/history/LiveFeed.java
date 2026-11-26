@@ -111,11 +111,17 @@ public final class LiveFeed {
             }
         }
         if (!paths.isEmpty()) {
-            tags.subscribeAsync(paths, listeners).exceptionally(ex -> {
+            // (A failure can come back in the future, or be thrown at once, as 8.3.6 does.)
+            try {
+                tags.subscribeAsync(paths, listeners).exceptionally(ex -> {
+                    log.warnf("Live: subscribing to %d tag(s) failed: %s", paths.size(), ex.getMessage());
+                    failed(added);
+                    return null;
+                });
+            } catch (RuntimeException ex) {
                 log.warnf("Live: subscribing to %d tag(s) failed: %s", paths.size(), ex.getMessage());
                 failed(added);
-                return null;
-            });
+            }
         }
         long every = Math.max(200, Math.min(5000, intervalMs));
         if (subs.isEmpty()) {
@@ -140,6 +146,7 @@ public final class LiveFeed {
                 if (!stopped && subs.get(s.key()) == s) {
                     subs.remove(s.key());
                     pending.remove(s.key());
+                    unsubscribe(s);
                     failed.add(s.key());
                     any = true;
                 }
@@ -249,6 +256,10 @@ public final class LiveFeed {
     }
 
     private void unsubscribe(Subscription s) {
-        tags.unsubscribeAsync(List.of(s.path()), List.of(s.listener())).exceptionally(ex -> null);
+        try {
+            tags.unsubscribeAsync(List.of(s.path()), List.of(s.listener())).exceptionally(ex -> null);
+        } catch (RuntimeException ex) {
+            log.debugf("Live: unsubscribing %s failed: %s", s.tag().full(), ex.getMessage());
+        }
     }
 }

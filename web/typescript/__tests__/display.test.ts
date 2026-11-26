@@ -7,7 +7,7 @@ import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BO
 import { distinctStates, segments, stateColor } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
-import { buildOption } from '../chart/options';
+import { buildOption, clipPoints } from '../chart/options';
 
 const BXL = 'Europe/Brussels';
 
@@ -602,5 +602,16 @@ describe('chart actions', () => {
         expect(openFailure('noAccess')).toMatch(/do not have access/);
         expect(openFailure('removed')).toMatch(/deleted/);
         expect(openFailure('notFound')).toMatch(/no chart/);
+    });
+});
+
+describe('a comparison line cut where its read ends', () => {
+    const H = 3_600_000;
+    test('ends on the value between its points, the held value on steps, at a gap on a gap', () => {
+        const pts: Array<[number, number | null]> = [[8 * H, 20], [10 * H, 60]];
+        expect(clipPoints(pts, 9.5 * H, true)).toEqual([[8 * H, 20], [9.5 * H, 50]]);
+        expect(clipPoints(pts, 9.5 * H, false)).toEqual([[8 * H, 20], [9.5 * H, 20]]);
+        expect(clipPoints([[8 * H, 20], [10 * H, null]], 9.5 * H, true)).toEqual([[8 * H, 20]]);
+        expect(clipPoints(pts, 11 * H, true)).toBe(pts);
     });
 });

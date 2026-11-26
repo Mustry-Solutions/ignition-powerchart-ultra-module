@@ -11,7 +11,7 @@ import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart
 import { browserTimeZone, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, clipAt, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -534,11 +534,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     // part between output writes): drawn up to there, not held beyond it.
                     const coverEnd = b?.covers ? Math.min(e, b.covers.end) : e;
                     if (b && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
-                        // Rows inside the earlier period only: a sparse pen with none there
-                        // has no comparison, rather than an old value held across it. A step
-                        // pen (or a numeric pen drawn as steps) keeps the row before: its value
-                        // holds until the next change, as in the current chart.
-                        // A line keeps the rows on either side, for the values in between.
+                        // The earlier period's rows, with the row before it (a step or a
+                        // sparse line holds its value from there, as the chart itself draws
+                        // it) and, for a line, the row after it (the values in between); no
+                        // further than the binding covers.
                         const held = this.penDiscrete(p) || p.line === 'step';
                         const earlier = held ? sliceData(b.data, a, coverEnd, true) : sliceBracketed(b.data, a, coverEnd);
                         if (earlier.t.length) {
@@ -873,12 +872,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const cover = this.compareCover;
             if (cover) {
                 cover.aggregated = Object.values(this.compareBuffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
-                // Drawn and read only as far as it was read: no row past it (a bounding value
-                // the historian adds), and no last value held past it.
+                // Drawn and read only as far as it was read: no last value held past it.
+                // (The rows stay as read, for readings and calculations; the line is cut there.)
                 for (const [k, d] of Object.entries(this.compareBuffer)) {
-                    const pen = pens.find((x) => x.id === k);
-                    const linear = !!pen && pen.line === 'linear' && !this.penDiscrete(pen);
-                    this.compareBuffer[k] = { ...clipAt(d, cover.end, linear), heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
+                    this.compareBuffer[k] = { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
                 }
             }
             const buffer = this.compareBuffer;
@@ -1053,7 +1050,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 }
                 // A history error (refused, say) stays shown while live values draw; a failed
                 // subscription's notice goes once values come again.
-                if (data[key]?.error?.code === 'liveFailed') data[key] = { ...data[key], error: undefined };
+                if (data[key]?.error?.code === 'liveFailed') {
+                    data[key] = { ...data[key], error: undefined };
+                    this.liveRetries = 0;
+                }
                 if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
                 data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
             }
@@ -1088,8 +1088,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.liveGen = this.nextLiveGen();
         const gen = this.liveGen;
         this.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
-            .then(() => { if (gen === this.liveGen) this.liveRetries = 0; })
-            .catch(() => { if (gen === this.liveGen) this.liveFailed(pens.map((p) => p.id)); });
+            .catch((e) => {
+                if (gen !== this.liveGen) return;
+                // A refusal (too many pens, no configuration) says why and is not retried;
+                // a lost connection or a gateway error is.
+                const code = e instanceof GatewayError ? e.code : 'error';
+                if (['error', 'offline', 'timeout'].includes(code)) this.liveFailed(pens.map((p) => p.id));
+                else this.toast(`Live values are off: ${errorText(e)}`);
+            });
     }
 
     private liveRetries = 0;
