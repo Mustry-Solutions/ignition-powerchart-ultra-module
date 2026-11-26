@@ -90,7 +90,7 @@ function badgeTop(axisTop: number, row: number, under = 0): number {
 }
 
 /** The first badge row goes under the time labels, so a trace never hides them. */
-const UNDER_LABELS = 27;
+const UNDER_LABELS = 30;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -426,7 +426,8 @@ export class ChartCanvas extends React.Component<Props, State> {
     private renderTraces(): { nodes: React.ReactNode; bottom: number } {
         const g = this.props.geometry;
         if (!g) return { nodes: null, bottom: 0 };
-        const all = (this.props.hover ? [...this.props.traces, this.props.hover] : this.props.traces)
+        // (No hover readout while a note list is open: its boxes would sit under the list.)
+        const all = (this.props.hover && !this.state.flagList ? [...this.props.traces, this.props.hover] : this.props.traces)
             .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
         // Pinned traces outside the range: a chip at that edge says they are still there.
         const outside = (side: 'left' | 'right') => this.props.traces.filter((tr) => side === 'left' ? tr.x < g.plotLeft - 1 : tr.x > g.plotLeft + g.plotWidth + 1);

@@ -494,13 +494,14 @@ describe('many unit axes on a narrow chart', () => {
         const phone = arrange(pens, 0, 100, false, {}, 360, 700);
         expect(phone.layout.plots).toBe(6);
         expect(phone.geometry.plotWidth).toBeGreaterThan(200);
-        // Six scales in one plot are too many anywhere: a plot per unit; four still fit side by side.
+        // Four scales or more in one plot are too many anywhere: a plot per unit; three still fit side by side.
         expect(arrange(pens, 0, 100, false, {}, 1400, 700).layout.plots).toBe(6);
-        expect(arrange(pens.slice(0, 4), 0, 100, false, {}, 1400, 700).layout.plots).toBe(1);
+        expect(arrange(pens.slice(0, 4), 0, 100, false, {}, 1400, 700).layout.plots).toBe(4);
+        expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 1400, 700).layout.plots).toBe(1);
         // And it says why: too many units, or too little width for three on a phone.
         expect(arrange(pens, 0, 100, false, {}, 1400, 700).autoStacked).toBe('many');
         expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 360, 700).autoStacked).toBe('narrow');
-        expect(arrange(pens.slice(0, 4), 0, 100, false, {}, 1400, 700).autoStacked).toBeUndefined();
+        expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 1400, 700).autoStacked).toBeUndefined();
     });
 
     test('a unit keeps its side when another unit is hidden', () => {

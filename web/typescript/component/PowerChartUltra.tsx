@@ -323,6 +323,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
+        this.applyFocusIntent();
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) this.routeId = this.requestedChartId() || null;
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
@@ -1677,7 +1678,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private gapText(pen: PenState, d: PenData, i: number): string {
         const at = (k: number) => formatShort(d.t[k], this.tz, 'date').slice(0, -3);
-        const val = (k: number) => formatValue(d.v[k] as Value, this.penFormat(pen), this.penUnit(pen), undefined);
+        // (A step lane's value by its state's name, as the lane, the legend and the trace say it.)
+        const discrete = this.penDiscrete(pen);
+        const val = (k: number) => formatValue(d.v[k] as Value, this.penFormat(pen), discrete ? undefined : this.penUnit(pen), this.penStates(pen));
         const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
         if (bad(i - 1)) return `the last earlier value (${at(i - 1)}) is bad quality`;
         const linear = (pen.line ?? 'linear') === 'linear' && !this.penDiscrete(pen);
@@ -2048,6 +2051,30 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return gen === this.chartGen && (this.state.saved?.id ?? null) === id;
     }
 
+    /**
+     * Where the keyboard focus goes once a saved chart has drawn: Share (Save is gone then). Kept in
+     * the session too, for when saving a new chart opens its page and the component starts again.
+     */
+    private focusIntent(chartId: string) {
+        try { window.sessionStorage.setItem('pcu-focus-share', chartId); } catch { /* private mode */ }
+    }
+
+    private applyFocusIntent() {
+        let id: string | null = null;
+        try { id = window.sessionStorage.getItem('pcu-focus-share'); } catch { return; }
+        if (!id || this.state.saved?.id !== id) return;
+        const root = this.wrapEl?.closest('.pcu');
+        const el = root?.querySelector<HTMLElement>('[data-testid="pcu-share"], [data-testid="pcu-save"]');
+        if (!el) return;
+        try { window.sessionStorage.removeItem('pcu-focus-share'); } catch { /* private mode */ }
+        // (Unless the user has already moved on to a field of their own.)
+        const a = document.activeElement;
+        if (!a || a === document.body || (root!.contains(a) && a.tagName === 'BUTTON')) el.focus();
+    }
+
+    private wrapEl: HTMLElement | null = null;
+    private setWrap = (el: HTMLElement | null) => { this.wrapEl = el; };
+
     private onSave = () => {
         const saved = this.state.saved;
         if (saved && saved.canEdit) {
@@ -2071,6 +2098,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 return;
             }
             const next = this.toSaved(r.chart, Date.now());
+            this.focusIntent(next.id);
             this.setState({ saved: { ...next, state }, notice: null });
             this.toast('Saved.');
             this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
@@ -2102,6 +2130,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 });
                 if (!this.mounted || stale()) return;
                 const next = { ...this.toSaved(r.chart, Date.now()), state };
+                this.focusIntent(next.id);
                 this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
                 this.navigate(next.id, true);
                 this.toast(d.mode === 'copy' ? 'Saved as a copy.' : 'Saved.');
@@ -2804,7 +2833,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             )}
                             {s.notesError && s.showNotes && !clean && <span className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>}
                         </div>}
-                        <div className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
+                        <div ref={this.setWrap} className={`pcu-canvas-wrap${s.noteMode ? ' pcu-canvas-wrap--note' : ''}${s.dropping ? ' pcu-canvas-wrap--drop' : ''}`}
                             onDragOver={(e) => {
                                 if (clean || p.readOnly || !e.dataTransfer.types.includes('application/x-pcu-tag')) return;
                                 e.preventDefault();
