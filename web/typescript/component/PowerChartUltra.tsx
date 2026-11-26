@@ -7,8 +7,8 @@ import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
-import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
-import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
+import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart/compare';
+import { browserTimeZone, formatLong, formatShort, formatValue, validTimeZone } from '../chart/format';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
@@ -1890,7 +1890,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
-        type Item = { id: string; y: number; height: number; name: string; value: string; color: string; muted?: boolean };
+        type Item = { id: string; y: number; height: number; name: string; value: string; color: string; muted?: boolean;
+            tag?: string };
+        const tag = chart.compare ? COMPARE_TAG[chart.compare] : undefined;
         const byPlot = new Map<number, Item[]>();
         const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
@@ -1915,7 +1917,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const was = c === null ? 'no data' : c.v === null ? 'bad quality'
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     add(1000 + lane, { id: `${p.id}:cmp`, y: r.top + r.height / 2 + 1, height: 20,
-                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: was, color: p.color, muted: true });
+                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: was, color: p.color, muted: true, tag });
                 }
                 continue;
             }
@@ -1933,7 +1935,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     add(axis.plot, { id: `${p.id}:cmp`, y: yOf(r, c.v, axis.min, axis.max), height: 20,
                         name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`,
                         value: formatValue(c.v, p.format, p.unit) + (c.q === 1 ? ' (uncertain)' : ''), color: p.color,
-                        muted: true });
+                        muted: true, tag });
                 }
             }
         }
@@ -1946,11 +1948,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const maxY = Math.max(...rects.map((r) => r.top + r.height)) + 2;
             layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
-                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted });
+                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted, tag: it.tag });
             });
         }
         const span = chart.end - chart.start;
-        return { t, x, header: formatLong(t, this.tz, span < 120_000), pinned, boxes };
+        // (The short form, used when badges crowd, keeps the date when the range spans days.)
+        const sameDay = formatShort(chart.start, this.tz, true).split(' ').slice(0, 2).join(' ')
+            === formatShort(chart.end, this.tz, true).split(' ').slice(0, 2).join(' ');
+        return { t, x, header: formatLong(t, this.tz, span < 120_000), short: formatShort(t, this.tz, !sameDay, span < 120_000),
+            pinned, boxes };
     }
 
     private legendValue(p: RenderPen): string {

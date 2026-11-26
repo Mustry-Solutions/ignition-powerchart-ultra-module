@@ -109,6 +109,13 @@ export function stateName(states: Record<string, string> | undefined, key: strin
     return states && Object.prototype.hasOwnProperty.call(states, key) ? states[key] : undefined;
 }
 
+/** The name of a key written with padding ("001 ") for the text it pads ("001"). */
+function paddedName(states: Record<string, string> | undefined, text: string): string | undefined {
+    if (!states || text === '') return undefined;
+    const key = Object.keys(states).find((k) => k !== text && k.trim() === text);
+    return key === undefined ? undefined : states[key];
+}
+
 /** A value as shown in the x-trace and legend: number with unit, or the text of a state. */
 export function formatValue(v: number | string | null, pattern?: string, unit?: string,
     states?: Record<string, string>): string {
@@ -120,7 +127,8 @@ export function formatValue(v: number | string | null, pattern?: string, unit?: 
         // number it writes ("1.0" or "1 " from a text column is state 1).
         const n = v.trim();
         const num = NUMERIC.test(n) ? String(parseFloat(n)) : undefined;
-        return stateName(states, v) ?? stateName(states, n) ?? (num !== undefined ? stateName(states, num) : undefined) ?? v;
+        return stateName(states, v) ?? stateName(states, n) ?? paddedName(states, n)
+            ?? (num !== undefined ? stateName(states, num) : undefined) ?? v;
     }
     if (states) {
         const text = stateName(states, String(v)) ?? stateName(states, String(Math.round(v)));
@@ -267,6 +275,13 @@ export function formatDateTime(t: number, tz: string, ms = false): string {
 export function formatLong(t: number, tz: string, withMs = false): string {
     const w = wallTime(t, tz);
     return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]} ${w.year} ${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
+        + (withMs ? `.${pad(w.ms, 3)}` : '') + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
+}
+
+/** The short form for crowded x-traces: 14:03:07, or 25 Nov 14:03:07 on a range of days. */
+export function formatShort(t: number, tz: string, withDate: boolean, withMs = false): string {
+    const w = wallTime(t, tz);
+    return (withDate ? `${w.day} ${MONTHS[w.month - 1]} ` : '') + `${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`
         + (withMs ? `.${pad(w.ms, 3)}` : '') + (isAmbiguous(t, tz) ? ` ${offsetText(offsetAt(t, tz))}` : '');
 }
 

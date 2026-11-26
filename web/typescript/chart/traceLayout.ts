@@ -122,9 +122,12 @@ const SHIFTS = [0, 11, -11, 22, -22, 33, -33, 44, -44];
  * just overlaps. Obstacles (the time badges) are kept clear. Pinned traces go first.
  */
 export function placeTraces(traces: TraceIn[], width: number, plotRight: number, minY = -Infinity, maxY = Infinity,
-    obstacles: Array<{ x0: number; x1: number; y0: number; y1: number }> = []): TracePlacement[] {
+    obstacles: Array<{ x0: number; x1: number; y0: number; y1: number; pinned?: boolean }> = []): TracePlacement[] {
     type R = { x0: number; x1: number; y0: number; y1: number };
-    const placed: R[] = [...obstacles];
+    // Obstacles of the hover trace (its badge) count only for the hover trace: moving the
+    // pointer never moves a pinned trace's values.
+    const placed: R[] = obstacles.filter((o) => o.pinned !== false);
+    let hoverObstacles = false;
     const hits = (r: R) => placed.filter((p) => r.x0 < p.x1 && p.x0 < r.x1 && r.y0 < p.y1 && p.y0 < r.y1);
     const free = (rs: R[]) => rs.every((r) => hits(r).length === 0);
     const isPinned = (tr: TraceIn) => tr.pinned !== false;
@@ -133,6 +136,10 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
     const out: TracePlacement[] = new Array(traces.length);
     for (const i of order) {
         const tr = traces[i];
+        if (!isPinned(tr) && !hoverObstacles) {
+            placed.push(...obstacles.filter((o) => o.pinned === false));
+            hoverObstacles = true;
+        }
         // The pinned lines on either side bound this trace's room.
         const others = traces.filter((o, j) => j !== i && isPinned(o)).map((o) => o.x);
         const leftBound = Math.max(2, ...others.filter((x) => x <= tr.x).map((x) => x + 4));
@@ -160,8 +167,10 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const preferLeft = (tr.x + 252 > plotRight || crowded) && room(true) > Math.min(room(false), 60);
         const sides = [preferLeft, !preferLeft];
         let pick: { left: boolean; compact: boolean; dy: number; rs: R[]; maxWidth: number } | undefined;
+        // (Value-only boxes stay at their own level: moved further they could read as the
+        // neighbouring plot's or lane's.)
         for (const compact of [false, true]) {
-            for (const dy of SHIFTS) {
+            for (const dy of compact ? SHIFTS.slice(0, 3) : SHIFTS) {
                 for (const left of sides) {
                     if (pick) continue;
                     const rs = rects(left, compact, dy, room(left));

@@ -415,6 +415,21 @@ describe('x-trace boxes of several traces', () => {
     });
 });
 
+describe('x-traces and the pointer', () => {
+    test('a pinned trace keeps its place wherever the hover trace and its badge are', () => {
+        const lanes = [{ top: 330, chars: 20, valueChars: 6 }, { top: 358, chars: 24, valueChars: 4 }];
+        const pinned = { x: 500, boxes: [{ top: 100, chars: 22, valueChars: 9 }, ...lanes], pinned: true };
+        const alone = placeTraces([pinned], 1000, 990, 30, 380, [{ x0: 420, x1: 580, y0: 381, y1: 401, pinned: true }])[0];
+        for (let hx = 300; hx <= 700; hx += 20) {
+            const hover = { x: hx, boxes: pinned.boxes, pinned: false };
+            const withHover = placeTraces([pinned, hover], 1000, 990, 30, 380, [
+                { x0: 420, x1: 580, y0: 381, y1: 401, pinned: true },
+                { x0: hx - 70, x1: hx + 70, y0: 361, y1: 381, pinned: false }])[0];
+            expect(withHover).toEqual(alone);
+        }
+    });
+});
+
 describe('x-trace time badges', () => {
     test('stay inside the canvas, apart, and near their lines (further rows when crowded)', () => {
         const items = [{ x: 500, w: 160 }, { x: 530, w: 160 }, { x: 560, w: 160 }, { x: 995, w: 160 }, { x: 3, w: 160 }];
