@@ -227,7 +227,11 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             <div className="pcu-tp__panel" role="dialog" aria-label="Time range" data-testid="pcu-tp-panel"
                 onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); this.setState({ open: false }); } }}>
                 <div className="pcu-tp__abs">
-                    <h4 className="pcu-h">Time range</h4>
+                    <div className="pcu-tp__title">
+                        <h4 className="pcu-h">Time range</h4>
+                        <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-tp-close"
+                            onClick={() => this.setState({ open: false })}>×</button>
+                    </div>
                     {field('from', 'From', this.fromInput)}
                     {field('to', 'To')}
                     {s.error && s.error.field === 'range' && <div className="pcu-error pcu-small" role="alert">{s.error.text}</div>}

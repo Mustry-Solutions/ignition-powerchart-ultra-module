@@ -73,6 +73,7 @@ interface SavedChart {
 type Dialog =
     | { kind: 'save'; mode: SaveMode }
     | { kind: 'delete' }
+    | { kind: 'revert' }
     | { kind: 'calc'; editId: string | null }
     | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
 
@@ -1667,6 +1668,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
+    /** Points out a pen already on the chart: its legend entry flashes. */
+    private revealPen(pen: PenState | undefined) {
+        if (!pen) return;
+        this.setState({ flashPen: pen.id });
+        window.setTimeout(() => { if (this.mounted && this.state.flashPen === pen.id) this.setState({ flashPen: null }); }, 1400);
+    }
+
     private toggleBound = (id: string) => {
         const existing = this.state.chart.pens.find((p) => p.kind === 'bound' && p.ref === id);
         if (existing) {
@@ -2119,7 +2127,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const saved = this.state.saved;
         if (!saved) return;
         const chart = this.liveAdjusted(saved.state, Date.now());
-        this.setState({ chart, saved: { ...saved, state: chart }, history: emptyHistory(chart) });
+        this.setState({ chart, saved: { ...saved, state: chart }, history: emptyHistory(chart), dialog: null });
     };
 
     // ----- export -----
@@ -2630,7 +2638,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSaveCopy={() => this.setState({ dialog: { kind: 'save', mode: 'copy' }, dialogError: null })}
                     onRename={() => this.setState({ dialog: { kind: 'save', mode: 'rename' }, dialogError: null })}
                     onShare={() => this.setState({ dialog: { kind: 'save', mode: 'share' }, dialogError: null })}
-                    onRevert={this.onRevert} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} />}
+                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} />}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
                         <span>{s.notice.text}</span>
@@ -2650,12 +2658,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
-                            onRevealTag={(path) => {
-                                const pen = chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase());
-                                if (!pen) return;
-                                this.setState({ flashPen: pen.id });
-                                window.setTimeout(() => { if (this.mounted && this.state.flashPen === pen.id) this.setState({ flashPen: null }); }, 1400);
-                            }}
+                            onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
+                            onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
                             onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
                             onEditCalc={(id) => this.setState({ dialog: { kind: 'calc', editId: id } })}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
@@ -2770,7 +2774,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private suggestedTitle(): string {
         const names = this.state.chart.pens.filter((p) => p.visible).map((p) => this.penName(p));
         if (!names.length) return '';
-        return names.length <= 2 ? names.join(' and ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+        return names.length <= 2 ? names.join(' and ') : `${names[0]} and ${names.length - 1} more`;
     }
 
     private renderDialog() {
@@ -2791,6 +2795,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
+        }
+        if (d.kind === 'revert') {
+            return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${s.saved?.title}" was saved?`}
+                ok="Discard changes" busy={false} error={null} onOk={this.onRevert} onClose={close} />;
         }
         if (d.kind === 'calc') {
             const pens = s.chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p),

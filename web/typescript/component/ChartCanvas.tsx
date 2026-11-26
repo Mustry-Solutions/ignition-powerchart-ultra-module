@@ -505,13 +505,15 @@ export class ChartCanvas extends React.Component<Props, State> {
                     {clusterFlags(this.props.flags ?? []).map((c) => {
                         const f = c[0];
                         const many = c.length > 1;
+                        // (A group's flag sits in the middle of its notes.)
+                        const cx = (c[0].x + c[c.length - 1].x) / 2;
                         const key = c.map((x) => x.id).join('|');
                         return (
                             <React.Fragment key={key}>
                                 <button type="button" className="pcu-flag-hit"
                                     data-testid="pcu-note-flag" data-count={c.length}
                                     title={many ? `${c.length} notes here: click to list them\n\n${c.map((x) => x.text.split('\n')[0]).join('\n')}` : f.text}
-                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: f.x, top: f.y }}
+                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: cx, top: f.y }}
                                     onPointerDown={(e) => e.stopPropagation()}
                                     onClick={(e) => {
                                         e.stopPropagation();

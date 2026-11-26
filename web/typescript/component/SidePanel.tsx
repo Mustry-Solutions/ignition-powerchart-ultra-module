@@ -102,6 +102,8 @@ export interface SidePanelProps {
     onToggleTag(node: TagNode): void;
     /** A tag already on the chart was clicked: point out its pen. */
     onRevealTag?(path: string): void;
+    /** A bound pen already on the chart: points it out (its checkbox removes it). */
+    onRevealBound?(id: string): void;
     onToggleBound(id: string): void;
     onAddCalc(): void;
     onEditCalc(id: string): void;
@@ -337,9 +339,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                             aria-disabled={p.readOnly || undefined} data-testid="pcu-bound" data-id={b.id}
                                             style={{ paddingLeft: 6 }}
                                             title={`${plural(b.points, 'point')}${b.skipped ? `, ${plural(b.skipped, 'row')} without a readable time` : ''}\nFrom a binding on this view`}
-                                            onClick={() => { if (!p.readOnly) p.onToggleBound(b.id); }}
+                                            onClick={() => { if (on) p.onRevealBound?.(b.id); else if (!p.readOnly) p.onToggleBound(b.id); }}
                                             onKeyDown={(e) => this.treeKey(e, () => { if (!p.readOnly) p.onToggleBound(b.id); })}>
-                                            <input type="checkbox" className="pcu-tree__check" checked={on} readOnly tabIndex={-1} aria-hidden="true" />
+                                            <input type="checkbox" className="pcu-tree__check pcu-tree__check--live" checked={on} tabIndex={-1} aria-hidden="true"
+                                                disabled={p.readOnly} data-testid="pcu-bound-check"
+                                                onClick={(e) => e.stopPropagation()} onChange={() => p.onToggleBound(b.id)} />
                                             {ICONS.bound}
                                             <span className="pcu-tree__name">{b.name}</span>
                                             {b.unit && <span className="pcu-tree__unit">{b.unit}</span>}

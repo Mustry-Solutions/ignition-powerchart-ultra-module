@@ -37,6 +37,7 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await expect(alice.page).toHaveURL(/#pcu=/);
     const withState = alice.page.url();
     await chartAction(alice.page, 'pcu-revert');
+    await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-changed')).toHaveCount(0);
 
     // Bob cannot open a private chart, and the page never shows its title.
