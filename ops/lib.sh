@@ -21,7 +21,7 @@ SIGNING_DNAME="CN=Mustry Solutions (Dev), O=Mustry Solutions, C=BE"
 
 # Must match MODULE_ID in common/.../PowerChartUltraModule.java.
 MODULE_ID="com.mustrysolutions.powerchartultra"
-CONTAINER_NAME="pcu-ignition"
+
 
 # Use Java 17 for Gradle (matches the module's toolchain): the macOS Temurin install,
 # or a JDK unpacked under ~/.local/jdks, unless JAVA_HOME is already set.
@@ -41,6 +41,9 @@ if [[ -f "${PROJECT_ROOT}/.env" ]]; then
   set -a; source "${PROJECT_ROOT}/.env"; set +a
 fi
 GATEWAY_HTTP_PORT="${GATEWAY_HTTP_PORT:-9188}"
+# (Named after PCU_STACK, so a second checkout can run its own stack: set it, GATEWAY_HTTP_PORT and
+# DB_PORT in that checkout's .env.)
+CONTAINER_NAME="${PCU_STACK:-pcu}-ignition"
 GATEWAY_URL="http://localhost:${GATEWAY_HTTP_PORT}"
 ADMIN_USER="admin"
 ADMIN_PASS="password"

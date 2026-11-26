@@ -50,3 +50,6 @@ test-results/
 
 # --- Local helper scripts (screenshots while developing) ---
 e2e/*.local.mjs
+
+# --- Local stack settings (PCU_STACK, GATEWAY_HTTP_PORT, DB_PORT for a second stack) ---
+.env
