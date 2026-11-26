@@ -8,6 +8,10 @@ interface ModalProps {
     children: React.ReactNode;
     footer: React.ReactNode;
     testId?: string;
+    /** A click beside the dialog closes it (only for dialogs with nothing to lose, such as a confirmation). */
+    closeOnBackdrop?: boolean;
+    /** Where the focus goes when the dialog closes, if what opened it is gone (a selector in the chart). */
+    returnFocus?: string;
 }
 
 /** A modal dialog inside the component: Escape closes it, the first field gets focus. */
@@ -29,9 +33,15 @@ export class Modal extends React.Component<ModalProps> {
     componentWillUnmount(): void {
         document.removeEventListener('focusin', this.keepFocus, true);
         // Back to what opened it; if that is gone (a menu item, the plot), the chart's first control.
-        const back = this.opener && this.opener !== document.body && document.contains(this.opener) ? this.opener
-            : this.root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled), .pcu-plot, [tabindex="0"]') ?? null;
-        back?.focus();
+        const root = this.root;
+        const opener = this.opener;
+        // (After the dialog's own change has drawn: Save replaces its button with Share.)
+        window.setTimeout(() => {
+            const back = opener && opener !== document.body && document.contains(opener) ? opener
+                : (this.props.returnFocus ? root?.querySelector<HTMLElement>(this.props.returnFocus) : null)
+                    ?? root?.querySelector<HTMLElement>('.pcu-toolbar button:not(:disabled)') ?? null;
+            if (document.activeElement === document.body || !document.activeElement) back?.focus();
+        }, 0);
     }
 
     /** What Tab stops at: one radio per group (the checked one), nothing disabled or hidden. */
@@ -66,7 +76,7 @@ export class Modal extends React.Component<ModalProps> {
 
     render() {
         return (
-            <div className="pcu-modal" role="presentation" onPointerDown={(e) => { if (e.target === e.currentTarget) this.props.onClose(); }}
+            <div className="pcu-modal" role="presentation" onPointerDown={(e) => { if (this.props.closeOnBackdrop && e.target === e.currentTarget) this.props.onClose(); }}
                 onKeyDown={(e) => { if (e.key === 'Escape') this.props.onClose(); else this.trap(e); }}>
                 <div className="pcu-modal__box" role="dialog" aria-modal="true" aria-label={this.props.title}
                     data-testid={this.props.testId} ref={(el) => { this.box = el; }}>
@@ -149,7 +159,8 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         const invalid = (showTitle && !s.title.trim()) || (s.visibility === 'roles' && !this.allRoles().length);
         const sharingChanged = s.visibility !== this.props.initial.visibility || this.allRoles().join(', ') !== this.props.initial.roles.join(', ');
         return (
-            <Modal title={TITLES[mode]} onClose={this.props.onClose} testId="pcu-save-dialog" footer={<>
+            <Modal title={TITLES[mode]} onClose={this.props.onClose} testId="pcu-save-dialog"
+                returnFocus='[data-testid="pcu-share"], [data-testid="pcu-save"], [data-testid="pcu-title"]' footer={<>
                 {mode === 'share' && this.props.onCopyLink && <button type="button" className="pcu-btn" data-testid="pcu-share-copy-link"
                     disabled={sharingChanged}
                     onClick={this.props.onCopyLink}
@@ -228,7 +239,7 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
 export function ConfirmDialog(props: { title: string; text: string; ok: string; busy: boolean; error: string | null;
     onOk(): void; onClose(): void }) {
     return (
-        <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" footer={<>
+        <Modal title={props.title} onClose={props.onClose} testId="pcu-confirm" closeOnBackdrop footer={<>
             <button type="button" className="pcu-btn" onClick={props.onClose}>Cancel</button>
             <button type="button" className="pcu-btn pcu-btn--danger" disabled={props.busy} data-testid="pcu-dialog-ok"
                 onClick={props.onOk}>{props.ok}</button>
@@ -343,7 +354,8 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                         average, minimum or maximum of them has no single unit.</div>;
                 })()}
                 <div className="pcu-row">
-                    <label>Name <input className="pcu-input" value={s.name} placeholder="Name the pen" data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>
+                    <label>Name <input className="pcu-input" value={s.name} placeholder="Name the pen" data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })}
+                        onKeyDown={(e) => { if (e.key === 'Enter' && !error && s.name.trim()) this.props.onSubmit({ name: s.name.trim(), unit: s.unit.trim(), expr: s.expr.trim() }); }} /></label>
                     <label>Unit <input className="pcu-input" value={s.unit} data-testid="pcu-calc-unit" onChange={(e) => this.setState({ unit: e.target.value, autoUnit: false })} /></label>
                 </div>
             </Modal>
@@ -427,7 +439,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
         const pen = p.pens.find((x) => x.id === s.penId);
         const submit = () => { if (typeof v !== 'string' && !p.busy) p.onSubmit(v); };
         return (
-            <Modal title={p.editing ? 'Edit note' : 'Add a note'} onClose={p.onClose} testId="pcu-note-dialog" footer={<>
+            <Modal title={p.editing ? 'Edit note' : 'Add a note'} onClose={p.onClose} testId="pcu-note-dialog" returnFocus='[data-testid="pcu-note"]' footer={<>
                 {p.onDelete && (s.confirmDelete
                     ? <button type="button" className="pcu-btn pcu-btn--danger" data-testid="pcu-note-delete-confirm" disabled={p.busy}
                         onClick={p.onDelete}>Delete this note</button>

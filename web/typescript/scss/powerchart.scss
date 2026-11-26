@@ -756,3 +756,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-tp__title .pcu-icon::after, .pcu-menu__sheethead .pcu-icon::after, .pcu-alarmlist__head .pcu-icon::after, .pcu-flaglist__head .pcu-icon::after,
     .pcu-panel__close::after { content: none; }
 }
+.pcu-legend__more { justify-self: start; padding: 2px 4px; font-size: 12px; min-height: 32px; }
+@media (max-width: 640px) {
+    // The quick ranges grow with the sheet: one scroll, not a list scrolling inside it.
+    .pcu-tp__quick { max-height: none; }
+    .pcu-tp__quick .pcu-tp__list { overflow: visible; }
+    // Menu rows a finger can hit.
+    .pcu-menu__list button { min-height: 40px; }
+}

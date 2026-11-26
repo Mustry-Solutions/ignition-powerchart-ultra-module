@@ -392,11 +392,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
-                {!r.error && <div className="pcu-pen__stat">{r.points ? `${plural(r.points, 'point')}${r.aggregated
+                {!r.error && <div className="pcu-pen__stat">{!r.pen.visible ? 'Hidden: click its legend entry or tick it to show it' : r.points ? `${plural(r.points, 'point')}${r.aggregated
                     ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
                     : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
                         : r.calculated ? ', calculated from raw data' : ', raw'}`
-                    : r.heldFrom ? `No samples in this range: holds the value from ${r.heldFrom}` : 'No data in this range'}</div>}
+                    : r.heldFrom ? `No samples in this range: ${r.heldFrom}` : 'No data in this range'}</div>}
                 {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
                 {open && !p.readOnly && (
                     <div className="pcu-pen__edit">
@@ -497,13 +497,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <div className="pcu-section" data-testid="pcu-notes">
                 <h4 className="pcu-h">Notes in this range</h4>
                 {p.notesError && <div className="pcu-error pcu-small">{p.notesError}</div>}
+                {!p.canNote && p.notes.some((n) => n.historian && !n.readOnly) && (
+                    <p className="pcu-muted pcu-small" data-testid="pcu-notes-readonly">You may read these notes here, not change them.</p>
+                )}
                 <ul className="pcu-notes">
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
                             <span className="pcu-notes__dot" style={{ background: n.color ?? '#52514e' }} aria-hidden="true" />
                             <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly}
                                 title={n.readOnly ? 'From the view (a binding): change it at its source'
-                                    : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian') : 'Kept with this chart'}
+                                    : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian: you may not change notes here') : 'Kept with this chart'}
                                 onClick={() => p.onNoteOpen(n.id)}>
                                 <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
                                 <span className="pcu-notes__text">{n.text}</span>
@@ -560,7 +563,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <div className="pcu-row">
                     <input type="search" className="pcu-input pcu-search" placeholder="Filter charts" value={this.state.chartFilter}
                         aria-label="Filter saved charts" onChange={(e) => this.setState({ chartFilter: e.target.value })} />
-                    <button type="button" className="pcu-btn" onClick={p.onRefreshCharts} title="Refresh the list">↻</button>
+                    <button type="button" className="pcu-btn" onClick={p.onRefreshCharts} title="Read the list again" aria-label="Refresh the list">↻ Refresh</button>
                 </div>
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
