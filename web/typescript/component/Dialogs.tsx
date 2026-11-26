@@ -209,8 +209,11 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
         const b = this.state.b;
         const typed = !!this.state.name && !this.state.autoName;
         // The result's unit follows its pen (a rate per second or hour), unless one was typed.
+        // Two pens in different units have no unit in common: left empty for the user to fill in.
         const src = this.props.pens.find((x) => x.id === a)?.unit ?? '';
-        const unit = this.state.unit.trim() && !this.state.autoUnit ? this.state.unit : p.unit ? p.unit(src) : src;
+        const other = this.props.pens.find((x) => x.id === b)?.unit ?? '';
+        const mixed = p.inputs > 1 && src !== other;
+        const unit = this.state.unit.trim() && !this.state.autoUnit ? this.state.unit : mixed ? '' : p.unit ? p.unit(src) : src;
         this.setState({ expr: p.expr(a, b), autoName: typed ? null : { preset: i, a, b }, unit, autoUnit: true });
     }
 
@@ -248,13 +251,15 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                     delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
                 {(() => {
-                    // Adding or subtracting pens of different units gives a number with no unit.
-                    const a = this.props.pens.find((x) => x.id === s.a);
-                    const b = this.props.pens.find((x) => x.id === s.b);
-                    const both = new RegExp(`\\{#?${s.a}\\}`).test(s.expr) && new RegExp(`\\{#?${s.b}\\}`).test(s.expr) && s.a !== s.b;
-                    if (!a || !b || !both || (a.unit ?? '') === (b.unit ?? '') || !/sum\(|[+-]/.test(s.expr)) return null;
+                    // Adding or subtracting pens of different units gives a number with no unit:
+                    // every pen the expression names, as typed, not only A and B.
+                    const ids = [...new Set([...s.expr.matchAll(/\{#?([A-Za-z0-9_-]+)\}/g)].map((m) => m[1]))];
+                    const used = ids.map((id) => this.props.pens.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
+                    const units = [...new Set(used.map((x) => x.unit ?? ''))];
+                    if (units.length < 2 || !/sum\(|[+-]/.test(s.expr.replace(/\{[^}]*\}/g, ''))) return null;
                     return <div className="pcu-warning pcu-small" role="status" data-testid="pcu-calc-units">
-                        {a.name} is in {a.unit || 'no unit'} and {b.name} in {b.unit || 'no unit'}: their sum or difference has no single unit.</div>;
+                        These pens have different units ({used.map((x) => `${x.name}: ${x.unit || 'none'}`).join(', ')}): a sum or difference
+                        of them has no single unit.</div>;
                 })()}
                 <div className="pcu-row">
                     <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>

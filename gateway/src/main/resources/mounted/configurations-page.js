@@ -390,6 +390,7 @@ System.register(
           var t = React.useState({}); var touched = t[0], setTouched = t[1];
           var sa = React.useState(false); var attempted = sa[0], setAttempted = sa[1];
           var mv = React.useState(null); var move = mv[0], setMove = mv[1];
+          var lv = React.useState(false); var leaving = lv[0], setLeaving = lv[1];
 
           React.useEffect(function () {
             if (!res.data || form) { return; }
@@ -435,9 +436,10 @@ System.register(
             if (!touched[key]) { var tt = Object.assign({}, touched); tt[key] = true; setTouched(tt); }
           };
           // A field's own error once it was changed or Save was pressed; the gateway's refusal always.
-          var shown = function (key, err) { return err && (touched[key] || attempted || serverField === key) ? err : null; };
+          // (A prefix clash is shown at once, also on a fresh form: it is never the user's typing in progress.)
+          var shown = function (key, err) { return err && (touched[key] || attempted || serverField === key || (key === "tablePrefix" && clash)) ? err : null; };
           var leave = function () {
-            if (dirty && !window.confirm("Leave without saving your changes?")) { return; }
+            if (dirty) { setLeaving(true); return; }
             navigate(ROUTE);
           };
           var save = function (confirmed) {
@@ -642,7 +644,11 @@ System.register(
                 footer: [h(Btn, { key: "c", onClick: function () { setMove(null); } }, "Cancel"),
                   h(Btn, { key: "s", primary: true, testId: "pcu-confirm-move", onClick: function () { save(true); } }, "Save Changes")] },
               "The charts saved so far are in " + move.from + ". With this change the configuration uses " + move.to
-              + ", so those charts no longer show to its users. They stay in the database, and changing it back shows them again.") : null);
+              + ", so those charts no longer show to its users. They stay in the database, and changing it back shows them again.") : null,
+            leaving ? h(Modal, { title: "Leave without saving?",
+                footer: [h(Btn, { key: "s", onClick: function () { setLeaving(false); } }, "Keep Editing"),
+                  h(Btn, { key: "l", primary: true, testId: "pcu-confirm-leave", onClick: function () { navigate(ROUTE); } }, "Discard Changes")] },
+              "Your changes to this configuration are not saved.") : null);
         }
 
         function ConfigurationsPage() {

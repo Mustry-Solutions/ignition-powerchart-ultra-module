@@ -412,10 +412,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (n.t2 !== undefined && inRange(n.t, n.t2)) {
                 const w = (Math.min(n.t2, end) - Math.max(n.t, start)) * pxPerMs;
                 // A note's period is neutral grey with a dashed edge: colour is for pens and red for
-                // alarms (its flag carries the pen's colour). Bound annotations keep their own colour.
+                // alarms (its flag carries the pen's colour).
+                // (A bound annotation's own colour stays on the band's edge and its flag.)
                 const band = n.penId !== undefined
                     ? { color: alpha(INK.secondary, 0.07), borderColor: alpha(INK.secondary, 0.45), borderWidth: 1, borderType: 'dashed' }
-                    : { color: alpha(color, 0.1) };
+                    : { color: alpha(INK.secondary, 0.06), borderColor: alpha(color, 0.7), borderWidth: 1 };
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
                     label: { show: top && roomFor(n.t, n.text, w, false, 'alarm'), formatter: () => n.text, position: 'insideTopLeft',
                         color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12) } },

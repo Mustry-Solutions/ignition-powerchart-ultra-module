@@ -219,7 +219,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     // What the text stands for now, so an expression is never a guess.
                     const t = parseTime(s[f], p.tz, now, f === 'to');
                     return t === null ? null : <span className="pcu-muted pcu-small pcu-tp__resolved" data-testid={`pcu-tp-${f}-resolved`}>
-                        {/^now$/i.test(s[f].trim()) ? 'Now, following the clock' : formatLong(t, p.tz)}</span>;
+                        {/^now$/i.test(s[f].trim()) ? `Now (${formatLong(t, p.tz)}), following the clock` : formatLong(t, p.tz)}</span>;
                 })()}
             </label>
         );
