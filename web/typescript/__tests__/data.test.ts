@@ -200,6 +200,14 @@ describe('aggregation sizing', () => {
         expect(r.max!.some((x) => x === 99)).toBe(true);
     });
 
+    test('only values that came in live are merged, up to a fixed range end', () => {
+        // On screen: an earlier read's points (to 900) and live values from 950.
+        const shown: PenData = { mode: 'raw', t: [100, 500, 900, 950, 980, 1050], v: [1, 2, 3, 4, 5, 6] };
+        const hist: PenData = { mode: 'raw', t: [0, 400], v: [0, 2], storedUntil: 400 };
+        const r = withLiveTail(hist, shown, 1000, -Infinity, { from: 950, to: 1000 });
+        expect(r.t).toEqual([0, 400, 950, 980]);
+    });
+
     test('exact digits follow their live points', () => {
         const d = appendLive({ mode: 'raw', t: [1, 2], v: [1, 2] },
             { mode: 'raw', t: [3], v: [9007199254740992], exact: { 0: '9007199254740993' } }, 1.5);
