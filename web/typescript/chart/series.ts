@@ -25,6 +25,11 @@ export interface PenData {
     overrun?: boolean;
     /** Width of the slices live values were folded into, once folding started. */
     foldMs?: number;
+    /**
+     * The last value the historian held when this data was read (from the gateway): live
+     * values after it are not in the history yet.
+     */
+    storedUntil?: number;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
@@ -86,6 +91,9 @@ export function readSeries(raw: unknown): PenResult {
     }
     if (o.reduced === true) {
         data.reduced = true;
+    }
+    if (typeof o.stored === 'number') {
+        data.storedUntil = o.stored;
     }
     if (typeof o.exact === 'object' && o.exact !== null) {
         const exact: Record<number, string> = {};
@@ -220,6 +228,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
     }
     if (open) out.open = open;
     if (foldMs) out.foldMs = foldMs;
+    if (d.storedUntil !== undefined) out.storedUntil = d.storedUntil;
     // Exact digits follow their points as the start is trimmed.
     const kept = Object.entries(exact).filter(([k]) => +k >= cut);
     if (kept.length) out.exact = Object.fromEntries(kept.map(([k, x]) => [+k - cut, x]));
@@ -268,6 +277,7 @@ export function mergePoints(base: PenData, add: PenData): PenData {
     if (base.truncated) out.truncated = true;
     if (base.reduced) out.reduced = true;
     if (base.overrun || add.overrun) out.overrun = true;
+    if (base.storedUntil !== undefined) out.storedUntil = base.storedUntil;
     return out;
 }
 
@@ -281,15 +291,20 @@ export function mergePoints(base: PenData, add: PenData): PenData {
 export function withLiveTail(history: PenData, current: PenData | undefined, readEnd = Infinity,
     liveFrom = -Infinity): PenData {
     if (!current) return history;
+    // What the historian holds: the gateway says up to when (its last stored value), else
+    // the history's last point within the read.
     let stored = -Infinity;
     for (let i = history.t.length - 1; i >= 0; i--) {
         if (history.t[i] <= readEnd) { stored = history.t[i]; break; }
     }
-    // Good values: only what came in live after the previous read (what that read brought,
-    // the new one replaces at its own resolution), and after an aggregated read only what
-    // came after its end (its slices hold the rest).
-    const last = Math.max(stored, liveFrom);
-    const goodFrom = history.mode === 'agg' && Number.isFinite(readEnd) ? Math.max(last, readEnd) : last;
+    const known = history.storedUntil !== undefined;
+    if (known) stored = history.storedUntil!;
+    // Good values: only what came in live after what the previous history held (that, the
+    // new read replaces at its own resolution), and only what the historian does not hold
+    // yet (an aggregated read's slices hold the rest).
+    const prev = current.storedUntil ?? liveFrom;
+    const last = Math.max(stored, prev);
+    const goodFrom = !known && history.mode === 'agg' && Number.isFinite(readEnd) ? Math.max(last, readEnd) : last;
     // A bad or uncertain one is kept whenever the history's own points do not reach it: the
     // historian may not have stored it yet, and a fault must not vanish (an earlier read's
     // end proves nothing about it).
@@ -340,6 +355,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     }
     const merged = tail.t.length ? mergePoints(history, tail) : history;
     const out: PenData = { ...merged };
+    if (history.storedUntil !== undefined) out.storedUntil = history.storedUntil;
+    else delete out.storedUntil;
     // Folded live points keep the series aggregated, with its band.
     if (tail.t.length && current.mode === 'agg') out.mode = 'agg';
     if (current.overrun) out.overrun = true;

@@ -794,6 +794,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Live values that arrived before a pen's history, applied when it comes. */
     private liveBuffer: Record<string, PenData[]> = {};
     private liveGen = 0;
+    private liveBufferKey = '';
 
     private onSeries(seq: number, key: string, raw: unknown) {
         if (!this.mounted) return;
@@ -895,7 +896,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const key = JSON.stringify([this.chartGen, pens.map((p) => [p.id, p.path]), interval]);
         if (key === this.liveKey) return;
         this.liveKey = key;
-        this.liveBuffer = {};
+        // Values held for a pending read stay when only live is switched off (that read still
+        // uses them); a different chart or pen set drops them.
+        const bufferKey = JSON.stringify([this.chartGen, this.neededTagPens(chart).map((p) => [p.id, p.path])]);
+        if (bufferKey !== this.liveBufferKey) {
+            this.liveBuffer = {};
+            this.liveBufferKey = bufferKey;
+        }
         this.liveGen = this.nextLiveGen();
         this.request('live', { gen: this.liveGen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .catch(() => undefined);
