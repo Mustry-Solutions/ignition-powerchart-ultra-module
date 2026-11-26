@@ -192,7 +192,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         return (
                             <button key={text} type="button" data-day={text}
                                 className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${sel(text) ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
-                                aria-pressed={sel(text)}
+                                aria-pressed={sel(text)} aria-label={`${d.day} ${MONTHS[d.month - 1]} ${d.year}`}
                                 onClick={() => this.pickDay(d)}>{d.day}</button>
                         );
                     })}
@@ -223,7 +223,9 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         aria-label={`Pick the ${label.toLowerCase()} date on a calendar`} aria-pressed={s.calendar === f}
                         data-testid={`pcu-tp-cal-${f}`}
                         onClick={() => {
-                            const w = wallTime(p.start, p.tz);
+                            // (Each calendar opens on its own day's month: To on the last day picked,
+                            // the day before a To at midnight.)
+                            const w = wallTime(f === 'to' ? Math.max(p.start, p.end - (wallTime(p.end, p.tz).hour === 0 && wallTime(p.end, p.tz).minute === 0 ? 1 : 0)) : p.start, p.tz);
                             this.setState({ calendar: s.calendar === f ? null : f, pending: null,
                                 month: s.calendar === f ? s.month : { year: w.year, month: w.month } });
                         }}>

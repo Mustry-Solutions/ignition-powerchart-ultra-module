@@ -822,3 +822,4 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
 // Trace times above every trace line, so a line never runs through a time.
 .pcu-trace__time { z-index: 3; }
+.pcu .pcu-trace__label--pick { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; pointer-events: auto; }

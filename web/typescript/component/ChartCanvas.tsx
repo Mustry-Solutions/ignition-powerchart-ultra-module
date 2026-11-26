@@ -57,6 +57,8 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
+    /** A pinned trace's time was picked: the legend reads that trace (on a phone). */
+    onSelectTrace?(t: number): void;
     /** The pens in legend order: a readout below the chart lists them so, the same for every trace. */
     penOrder?: string[];
     /** The chart follows now: the keyboard reading starts at its newest edge. */
@@ -468,12 +470,16 @@ export class ChartCanvas extends React.Component<Props, State> {
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
                 <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
                 {place.below && (
-                    <div className="pcu-trace__readout" style={{ top: place.dy, left: 8, maxWidth }} data-testid="pcu-trace-readout">
+                    <div className="pcu-trace__readout" style={{ top: place.dy, left: 8, maxWidth }} data-testid="pcu-trace-readout" tabIndex={-1}>
                         {tr.header}
                     </div>
                 )}
                 <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS, g.lanes[0]?.top ?? bottom) }}>
-                    <span className="pcu-trace__label" title={tr.header}>{label}</span>
+                    {/* (A pinned trace's time is a button: on a phone the legend then reads that trace.) */}
+                    {tr.pinned && this.props.onSelectTrace
+                        ? <button type="button" className="pcu-trace__label pcu-trace__label--pick" title={`${tr.header}: read in the legend`}
+                            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); this.props.onSelectTrace?.(tr.t); }}>{label}</button>
+                        : <span className="pcu-trace__label" title={tr.header}>{label}</span>}
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
                             onPointerDown={(e) => e.stopPropagation()}
@@ -585,7 +591,11 @@ export class ChartCanvas extends React.Component<Props, State> {
                                 marginRight: g.width - g.plotLeft - g.plotWidth + 6 }}
                             onPointerDown={(e) => e.stopPropagation()}
                             // (To the first readout below the chart, not past it to the end.)
-                            onClick={() => this.viewport?.scrollTo({ top: Math.max(0, g.timeAxis.top + g.timeAxis.height - 40), behavior: 'smooth' })}>
+                            onClick={() => {
+                                this.viewport?.scrollTo({ top: Math.max(0, g.timeAxis.top + g.timeAxis.height - 40), behavior: 'smooth' });
+                                // (The focus goes with it, to the first readout, as the chip goes away.)
+                                this.viewport?.querySelector<HTMLElement>('[data-testid="pcu-trace-readout"]')?.focus({ preventScroll: true });
+                            }}>
                             Trace values below ↓</button>
                     </div>
                 )}
