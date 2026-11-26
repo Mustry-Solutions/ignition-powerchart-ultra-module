@@ -2,8 +2,8 @@ import { autoFormat, formatDateTime, formatInput, formatIso, formatNumber, forma
     wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
-import { BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
-import { layoutLabels, overlaps } from '../chart/traceLayout';
+import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
+import { layoutLabels, overlaps, placeBadges, placeTraces, TRACE_BOX_H } from '../chart/traceLayout';
 import { distinctStates, segments, stateColor } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
@@ -347,6 +347,80 @@ describe('grids and time labels', () => {
         expect(x.axisLabel.customValues).toContain(midnight);
         expect(x.axisLabel.formatter(midnight)).toBe('');
         expect(x.axisLabel.formatter(midnight - 3_600_000)).not.toBe('');
+    });
+});
+
+describe('x-trace boxes of several traces', () => {
+    const boxes = [{ top: 100, chars: 20 }, { top: 140, chars: 24 }];
+    const rects = (x: number, p: { left: boolean; maxWidth: number; dy: number }) => boxes.map((b) => {
+        const w = Math.min(p.maxWidth, b.chars * 6.6 + 34);
+        const x0 = p.left ? x - 8 - w : x + 8;
+        return { x0, x1: x0 + w, y0: b.top + p.dy, y1: b.top + p.dy + TRACE_BOX_H };
+    });
+    const clash = (a: any[], b: any[]) => a.some((r) => b.some((q) => r.x0 < q.x1 && q.x0 < r.x1 && r.y0 < q.y1 && q.y0 < r.y1));
+
+    test('two traces 30 px apart put their boxes on either side', () => {
+        const [a, b] = placeTraces([{ x: 400, boxes }, { x: 430, boxes }], 1000, 990);
+        expect(clash(rects(400, a), rects(430, b))).toBe(false);
+        expect(a.dy + b.dy).toBe(0);
+    });
+
+    test('a third trace in between goes below the others', () => {
+        const xs = [400, 415, 430];
+        const p = placeTraces(xs.map((x) => ({ x, boxes })), 1000, 990);
+        const r = xs.map((x, i) => rects(x, p[i]));
+        expect(clash(r[0], r[1]) || clash(r[0], r[2]) || clash(r[1], r[2])).toBe(false);
+    });
+
+    test('on a 280 px chart the boxes stay inside it', () => {
+        for (const x of [70, 140, 260]) {
+            const [p] = placeTraces([{ x, boxes }], 280, 270);
+            for (const r of rects(x, p)) {
+                expect(r.x0).toBeGreaterThanOrEqual(0);
+                expect(r.x1).toBeLessThanOrEqual(280);
+            }
+        }
+    });
+});
+
+describe('x-trace time badges', () => {
+    test('stay inside the canvas and apart from each other', () => {
+        const items = [{ x: 500, w: 160 }, { x: 530, w: 160 }, { x: 995, w: 160 }, { x: 3, w: 160 }];
+        const c = placeBadges(items, 1000);
+        const spans = c.map((x, i) => [x - items[i].w / 2, x + items[i].w / 2]).sort((a, b) => a[0] - b[0]);
+        for (const [a, b] of spans) { expect(a).toBeGreaterThanOrEqual(0); expect(b).toBeLessThanOrEqual(1000); }
+        for (let i = 1; i < spans.length; i++) expect(spans[i][0]).toBeGreaterThanOrEqual(spans[i - 1][1]);
+        expect(placeBadges([{ x: 500, w: 160 }], 1000)).toEqual([500]);
+    });
+});
+
+describe('many unit axes on a narrow chart', () => {
+    const units = ['bar', 'm³/h', '°C', '%', 'kW', 'pH'];
+    const pens = units.map((u, i) => ({ id: `p${i}`, unit: u, side: 'auto' as const, visible: true, discrete: false,
+        data: { mode: 'raw' as const, t: [0, 100], v: [i, i + 1] } }));
+    test('are stacked on a phone, side by side on a wide chart', () => {
+        const phone = arrange(pens, 0, 100, false, {}, 360, 700);
+        expect(phone.layout.plots).toBe(6);
+        expect(phone.geometry.plotWidth).toBeGreaterThan(200);
+        const wide = arrange(pens, 0, 100, false, {}, 1400, 700);
+        expect(wide.layout.plots).toBe(1);
+    });
+});
+
+describe('time labels near the left edge', () => {
+    test('the first label shown carries the date', () => {
+        const data = { mode: 'raw' as const, t: [0, 1], v: [0, 1] };
+        const pen = { id: 'm', name: 'Mode', unit: '', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: true,
+            line: 'step' as const, data };
+        const start = Date.UTC(2026, 10, 26, 9, 58);
+        const end = start + 8 * 3_600_000;
+        const layout = layoutAxes([{ id: 'm', unit: '', side: 'auto', visible: true, discrete: true, data }], start, end, false, {});
+        const g = geometry(1000, 300, layout, 8);
+        const option = buildOption({ pens: [pen], layout, geometry: g, start, end, until: end,
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
+        const x = (option.xAxis as any[])[0];
+        const shown = (x.axisLabel.customValues as number[]).map((t) => x.axisLabel.formatter(t)).filter((l: string) => l);
+        expect(shown[0]).toMatch(/2026/);
     });
 });
 

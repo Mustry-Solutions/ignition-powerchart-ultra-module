@@ -4,6 +4,7 @@ import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { Geometry, hit, timeAt } from '../chart/layout';
+import { placeBadges, placeTraces, TracePlacement } from '../chart/traceLayout';
 
 echarts.use([LineChart, CustomChart, GridComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     CanvasRenderer]);
@@ -290,21 +291,17 @@ export class ChartCanvas extends React.Component<Props, State> {
         return this.props.panMode ? 'grab' : 'crosshair';
     }
 
-    private renderTrace(tr: TraceView, key: string) {
+    private renderTrace(tr: TraceView, key: string, place: TracePlacement, badgeX: number) {
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
-        // Boxes to the right of the line, or to the left near the right edge; on a narrow
-        // chart the side with more room, the boxes no wider than it (never off screen).
-        const roomRight = g.width - tr.x - 12;
-        const roomLeft = tr.x - 12;
-        const right = tr.x + BOX_W + 12 > g.plotLeft + g.plotWidth && (roomLeft >= BOX_W || roomLeft > roomRight);
-        const maxWidth = Math.max(40, Math.min(260, right ? roomLeft : roomRight));
+        const right = place.left;
+        const maxWidth = place.maxWidth;
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         const bottom = g.timeAxis.top;
         return (
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
                 <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
-                <div className="pcu-trace__time" style={{ left: tr.x, top: bottom + 1 }}>
+                <div className="pcu-trace__time" style={{ left: badgeX, top: bottom + 1 }}>
                     <span className="pcu-trace__label">{tr.header}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
@@ -314,7 +311,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                 </div>
                 {tr.boxes.map((b) => (
                     <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`}
-                        style={right ? { top: b.top, right: g.width - tr.x + 8, maxWidth } : { top: b.top, left: tr.x + 8, maxWidth }}
+                        style={right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
+                            : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
                         title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         <span className="pcu-trace__value">{b.value}</span>
@@ -323,6 +321,21 @@ export class ChartCanvas extends React.Component<Props, State> {
                 ))}
             </div>
         );
+    }
+
+    /** Pinned traces and the hover trace, their boxes placed together so none overlap. */
+    private renderTraces() {
+        const g = this.props.geometry;
+        if (!g) return null;
+        const all = (this.props.hover ? [...this.props.traces, this.props.hover] : this.props.traces)
+            .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
+        const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
+            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length })) })),
+            g.width, g.plotLeft + g.plotWidth, BOX_W);
+        // Time badges centred on their lines, moved apart and kept inside the canvas (with
+        // their remove buttons).
+        const badges = placeBadges(all.map((tr) => ({ x: tr.x, w: tr.header.length * 6.4 + 14 + (tr.pinned ? 18 : 0) })), g.width);
+        return all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i]));
     }
 
     render() {
@@ -347,8 +360,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
                             top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />
                     )}
-                    {this.props.traces.map((t) => this.renderTrace(t, `t${t.t}`))}
-                    {this.props.hover && this.renderTrace(this.props.hover, 'hover')}
+                    {this.renderTraces()}
                 </div>
                 </div>
             </div>

@@ -4,7 +4,8 @@
  * axis drag, box zoom) use the same numbers, so pointer positions map to times and values
  * without asking the chart. Pure.
  */
-import { Axis, AxisLayout } from './axes';
+import { Axis, AxisLayout, AxisPen, layoutAxes } from './axes';
+import { AxisScale } from './state';
 
 export interface Rect {
     left: number;
@@ -105,4 +106,21 @@ export function yOf(rect: Rect, v: number, min: number, max: number): number {
 /** Index of the plot or lane under y, for knowing where a pointer is. */
 export function hit(rects: Rect[], x: number, y: number): number {
     return rects.findIndex((r) => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height);
+}
+
+/**
+ * Axis layout and geometry for a chart of the given size. Unit axes side by side that would
+ * leave too little room to plot (many units on a phone) are stacked instead, one plot per
+ * unit with its own readable axis; drawing and pointer use this one result.
+ */
+export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
+    manual: Record<string, AxisScale>, width: number, height: number): { layout: AxisLayout; geometry: Geometry } {
+    let layout = layoutAxes(pens, start, end, stacked, manual);
+    const laneLabel = layout.lanes.length ? 8 : 0;
+    let g = geometry(width, height, layout, laneLabel);
+    if (!stacked && layout.axes.length > 1 && g.plotWidth < Math.max(120, width * 0.45)) {
+        layout = layoutAxes(pens, start, end, true, manual);
+        g = geometry(width, height, layout, laneLabel);
+    }
+    return { layout, geometry: g };
 }

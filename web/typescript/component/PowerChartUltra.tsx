@@ -4,12 +4,12 @@ import {
 } from '@inductiveautomation/perspective-client';
 import { chartActions, openFailure, UserInfo } from '../chart/actions';
 import { Loaded, needsQuery, planFor } from '../chart/aggregation';
-import { Axis, AxisLayout, dragAxis, layoutAxes, zoomAxis } from '../chart/axes';
+import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { COMPARE_LABEL, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatLong, formatValue, validTimeZone } from '../chart/format';
-import { Geometry, geometry, xOf, yOf } from '../chart/layout';
+import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
@@ -1871,12 +1871,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return this.optionCache;
         }
         const end = chart.end;
-        const layout = layoutAxes(pens.map((p) => ({
+        const axisPens = pens.map((p) => ({
             id: p.id, unit: p.unit, side: chart.pens.find((x) => x.id === p.id)!.axis, visible: p.visible, discrete: p.discrete,
             data: p.data, extra: p.compare ? [p.compare] : undefined
-        })), chart.start, end, chart.stacked, chart.axes);
-        const laneLabel = layout.lanes.length ? 8 : 0;
-        const g = geometry(this.state.size.w, this.state.size.h, layout, laneLabel);
+        }));
+        const { layout, geometry: g } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
+            this.state.size.h);
         const option = buildOption({
             pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now()), tz: this.tz,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms,
