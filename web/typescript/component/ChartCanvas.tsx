@@ -638,6 +638,13 @@ export class ChartCanvas extends React.Component<Props, State> {
                     {traces.nodes}
                 </div>
                 </div>
+                {/* Values of crowded pinned traces below the chart: a button in view says so and goes there. */}
+                {g && traces.bottom > g.height + 1 && (
+                    <button type="button" className="pcu-canvas__more" data-testid="pcu-trace-more"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => this.viewport?.scrollTo({ top: this.viewport.scrollHeight, behavior: 'smooth' })}>
+                        Values of the pinned traces below ↓</button>
+                )}
             </div>
         );
     }

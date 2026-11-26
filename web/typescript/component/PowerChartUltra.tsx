@@ -2499,7 +2499,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // zoomed in is not an estimate worth a mark. A bound pen (lab samples, SQL rows) is a
             // set of separate readings: any long stretch is an estimate.)
             const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
-            const sparse = b - a > 12 * perPx && (bound || b - a > 3 * typicalStep(p.data));
+            // (A tag's history mixes rates (a deadband, a backfill once a minute next to live values
+            // every second): only a gap of a quarter of an hour or more is worth a mark there.)
+            const sparse = b - a > 12 * perPx && (bound || (b - a > 3 * typicalStep(p.data) && b - a >= 15 * 60_000));
             const near = t - a <= b - t ? a : b;
             // Near a stored point the trace reads that point, if it lies in the range on screen
             // (a sample after the range's end is not a reading of this range).
@@ -2518,7 +2520,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         let heldSince: number | undefined;
         if (!held && !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < t) {
             const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
-            if (t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx)) heldSince = s.t;
+            const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
+            if (t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx, bound ? 0 : 15 * 60_000)) heldSince = s.t;
         }
         return { s, held, estimated, stored, heldSince };
     }
