@@ -35,6 +35,16 @@ describe('aggregation sizing', () => {
         expect(needsQuery(loaded, -100, 900, 800, true)).toBe(true);
     });
 
+    test('a live chart open a while still reads raw when zoomed in', () => {
+        // Read aggregated over 8 h; live for 7 h since, dropping points before keepFrom.
+        const H = 3_600_000;
+        const loaded = { start: 0, end: 8 * H, aggregated: true, width: 800, live: true, droppedBefore: 7 * H - 0.4 * H };
+        expect(needsQuery(loaded, 14 * H, 15 * H, 800, true)).toBe(true);
+        // A pan back into the dropped part reads too; moving forward within it does not.
+        expect(needsQuery({ ...loaded, aggregated: false }, 6 * H, 14 * H, 800, true)).toBe(true);
+        expect(needsQuery({ ...loaded, aggregated: false }, 7 * H, 15 * H, 800, true)).toBe(false);
+    });
+
     test('going live from a past or paused range reads the gap', () => {
         const past = { start: 0, end: 1000, aggregated: false, width: 800 };
         expect(needsQuery(past, 100_000, 101_000, 800, true)).toBe(true);

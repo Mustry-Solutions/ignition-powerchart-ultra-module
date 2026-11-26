@@ -683,7 +683,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState((s) => {
                 const next = { ...s.data };
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
-                return { data: next, loaded: { start, end, aggregated: this.pendingAgg, width, live: chart.live && liveBreaks === this.liveBreaks } };
+                // Live switched off while it ran: what is shown reaches the frozen end.
+                const shownEnd = liveBreaks !== this.liveBreaks ? Math.max(end, s.loaded?.end ?? end) : end;
+                return { data: next, loaded: { start, end: shownEnd, aggregated: this.pendingAgg, width,
+                    live: chart.live && liveBreaks === this.liveBreaks } };
             });
             this.queryCompare();
             this.refreshAlarms();
@@ -884,7 +887,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
             // Points before keepFrom are dropped: what is loaded starts there now, so panning
             // back into them reads history again.
-            if (loaded && keepFrom > loaded.start) loaded = { ...loaded, start: keepFrom };
+            if (loaded && keepFrom > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: keepFrom };
             return { data, loaded };
         });
     }
@@ -915,7 +918,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private alarmSeq = 0;
     private alarmsInFlight = false;
     /** The range of the last alarm read, whatever its outcome, and whether it was complete. */
-    private alarmTried: { start: number; end: number; complete: boolean } | null = null;
+    private alarmTried: { start: number; end: number; complete: boolean; span: number } | null = null;
 
     /**
      * Whether the visible range needs an alarm read: it leaves the range last tried, or (on a
@@ -930,7 +933,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (chart.start < tried.start - 1) return true;
         // Live: the moving end is the timer's, but a shorter span after an incomplete answer
         // (zoomed in as the error asks) reads at once.
-        if (chart.live) return !tried.complete && chart.end - chart.start < tried.end - tried.start - 1000;
+        if (chart.live) return !tried.complete && chart.end - chart.start < tried.span - 1000;
         if (e > tried.end + 1) return true;
         return !tried.complete && (chart.start > tried.start + 1 || e < tried.end - 1);
     }
@@ -959,7 +962,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const pens = this.neededTagPens(chart);
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
         // A failed or cut-off answer is not asked again for the same range.
-        this.alarmTried = { start: chart.start, end, complete: false };
+        this.alarmTried = { start: chart.start, end, complete: false, span: chart.end - chart.start };
         this.alarmsInFlight = true;
         try {
             const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',

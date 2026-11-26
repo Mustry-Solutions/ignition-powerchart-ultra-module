@@ -36,6 +36,11 @@ export interface Loaded {
      * time after `end` count as loaded.
      */
     live?: boolean;
+    /**
+     * Live updates dropped the points before this time: the range from start to here is no
+     * longer on screen (its resolution, start to end, still is what was read).
+     */
+    droppedBefore?: number;
 }
 
 /**
@@ -51,7 +56,8 @@ export function needsQuery(loaded: Loaded | null, start: number, end: number, wi
     // A live chart that has followed live values since its read has its end covered by
     // them: only moving its start back, or zooming into aggregated data, needs the
     // historian. Going (back) to live from a past or paused range reads again.
-    if (start < loaded.start - 1 || (!(live && loaded.live) && end > loaded.end + 1)) {
+    const from = Math.max(loaded.start, loaded.droppedBefore ?? -Infinity);
+    if (start < from - 1 || (!(live && loaded.live) && end > loaded.end + 1)) {
         return true;
     }
     if (loaded.aggregated) {
