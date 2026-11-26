@@ -184,6 +184,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         return (
                             <button key={text} type="button" data-day={text}
                                 className={`pcu-cal__day${d.inMonth ? '' : ' pcu-cal__day--out'}${sel(text) ? ' pcu-cal__day--on' : ''}${isToday ? ' pcu-cal__day--today' : ''}`}
+                                aria-pressed={sel(text)}
                                 onClick={() => this.pickDay(d)}>{d.day}</button>
                         );
                     })}

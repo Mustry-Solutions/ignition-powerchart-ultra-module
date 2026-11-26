@@ -420,7 +420,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // A range ending later than now: a thin line at now and a light tint after it, where
         // nothing has been read yet.
         if (input.until < end - 1000 && input.until > start) {
-            markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha(INK.secondary, 0.05) }, label: { show: false } }, { xAxis: end }]);
+            // (Blue-grey and named, unlike a note's grey band: this part has simply not happened yet.)
+            markAreas.push([{ xAxis: input.until, itemStyle: { color: alpha('#5b7fa6', 0.11) },
+                label: { show: top && (end - input.until) * pxPerMs > 70, formatter: () => 'not yet read', position: 'insideTop',
+                    color: INK.secondary, fontSize: 10, distance: 18 } }, { xAxis: end }]);
             markLines.push({ xAxis: input.until, lineStyle: { color: INK.secondary, type: 'dashed', width: 1 },
                 label: { show: top, formatter: () => 'now', position: 'end', color: INK.secondary, fontSize: 10 } });
         }

@@ -817,6 +817,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu .pcu-cal__day { min-height: 36px; }
     .pcu .pcu-cal__head .pcu-icon { min-width: 36px; min-height: 36px; }
 }
-.pcu .pcu-canvas__more { position: sticky; bottom: 6px; display: block; margin: -34px auto 6px; z-index: 7; height: 28px; padding: 0 12px;
-    border: 0; border-radius: 14px; background: var(--pcu-ink); color: #fff; font: inherit; font-size: 12px; cursor: pointer;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
+.pcu-canvas__more-wrap { position: sticky; z-index: 7; height: 0; display: flex; justify-content: flex-end; pointer-events: none; }
+.pcu .pcu-canvas__more { pointer-events: auto; height: 26px; padding: 0 10px; border: 0; border-radius: 13px; background: var(--pcu-ink); color: #fff;
+    font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
+// Trace times above every trace line, so a line never runs through a time.
+.pcu-trace__time { z-index: 3; }

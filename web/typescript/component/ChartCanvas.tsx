@@ -57,6 +57,8 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
+    /** The pens in legend order: a readout below the chart lists them so, the same for every trace. */
+    penOrder?: string[];
     /** The chart follows now: the keyboard reading starts at its newest edge. */
     live?: boolean;
     /** A small flag per note at the top of its plot: its text on hover, opened on click. */
@@ -76,6 +78,7 @@ interface State {
     /** The flag cluster whose list of notes is open. */
     /** The notes of the open note list: it stays with them as Live moves the groups. */
     flagList: string[] | null;
+    belowInView: boolean;
 }
 
 
@@ -106,7 +109,16 @@ const UNDER_LABELS = 35;
 const flagGap = () => (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 40 : FLAG_GAP);
 
 export class ChartCanvas extends React.Component<Props, State> {
-    state: State = { box: null, flagList: null };
+    state: State = { box: null, flagList: null, belowInView: false };
+
+    /** Whether the readouts below the chart are scrolled into view (the chip pointing there then goes). */
+    private onCanvasScroll = () => {
+        const v = this.viewport;
+        const g = this.props.geometry;
+        if (!v || !g) return;
+        const inView = v.scrollTop + v.clientHeight > g.height + 24;
+        if (inView !== this.state.belowInView) this.setState({ belowInView: inView });
+    };
     private host: HTMLDivElement | null = null;
     private chart: echarts.ECharts | null = null;
     private resize: ResizeObserver | null = null;
@@ -438,6 +450,12 @@ export class ChartCanvas extends React.Component<Props, State> {
         return this.props.panMode ? 'grab' : 'crosshair';
     }
 
+    private inLegendOrder(boxes: TraceView['boxes']): TraceView['boxes'] {
+        const order = this.props.penOrder ?? [];
+        const at = (id: string) => { const base = id.split(':')[0]; const i = order.indexOf(base); return (i < 0 ? 999 : i) + (id.includes(':') ? 0.5 : 0); };
+        return boxes.slice().sort((a, b) => at(a.id) - at(b.id));
+    }
+
     private renderTrace(tr: TraceView, key: string, place: TracePlacement, badge: { x: number; row: number }, label: string) {
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
@@ -462,7 +480,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                             onClick={(e) => { e.stopPropagation(); this.props.onRemoveTrace(tr.t); }}>×</button>
                     )}
                 </div>
-                {!place.hidden && tr.boxes.map((b, k) => (
+                {!place.hidden && (place.below ? this.inLegendOrder(tr.boxes) : tr.boxes).map((b, k) => (
                     <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}${place.compact ? ' pcu-trace__box--compact' : ''}`}
                         style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
                             : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
@@ -483,9 +501,9 @@ export class ChartCanvas extends React.Component<Props, State> {
      * Pinned traces and the hover trace, their boxes placed together so none overlap, and
      * the lowest point they reach (the canvas grows to it, so every value can be scrolled to).
      */
-    private renderTraces(): { nodes: React.ReactNode; bottom: number } {
+    private renderTraces(): { nodes: React.ReactNode; bottom: number; below: boolean } {
         const g = this.props.geometry;
-        if (!g) return { nodes: null, bottom: 0 };
+        if (!g) return { nodes: null, bottom: 0, below: false };
         // (No hover readout while a note list is open: its boxes would sit under the list.)
         const all = (this.props.hover && !this.state.flagList ? [...this.props.traces, this.props.hover] : this.props.traces)
             .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
@@ -541,11 +559,11 @@ export class ChartCanvas extends React.Component<Props, State> {
         all.forEach((tr, i) => {
             if (!tr.pinned) return;
             bottom = Math.max(bottom, places[i].bottom + 4);
-            // (A badge under the time labels can reach below the chart: the canvas grows for it.)
-            if (badges[i].row <= 1) bottom = Math.max(bottom, badgeTop(g.timeAxis.top, badges[i].row, UNDER_LABELS) + BADGE_ROW + 2);
+            // (The one row of badges under the time labels fits in the chart's bottom margin.)
+            if (badges[i].row === 0) bottom = Math.max(bottom, badgeTop(g.timeAxis.top, 0, UNDER_LABELS) + BADGE_ROW - 2);
         });
         return { nodes: [...edgeChips, ...all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i], labels[i]))],
-            bottom };
+            bottom, below: all.some((tr, i) => tr.pinned && !!places[i].below) };
     }
 
     render() {
@@ -556,7 +574,18 @@ export class ChartCanvas extends React.Component<Props, State> {
         // canvas taller, to scroll to.
         const height = g ? Math.max(g.height, Math.ceil(traces.bottom)) : undefined;
         return (
-            <div className="pcu-canvas" ref={(el) => { this.viewport = el; }} data-testid="pcu-canvas">
+            <div className="pcu-canvas" ref={(el) => { this.viewport = el; }} data-testid="pcu-canvas" onScroll={this.onCanvasScroll}>
+                {/* Values of crowded pinned traces below the chart: a chip at the plot's top right says so and goes
+                    there, only while they are out of view (it covers no trace's time or ×). */}
+                {g && traces.below && !this.state.belowInView && (
+                    <div className="pcu-canvas__more-wrap" style={{ top: 0 }}>
+                        <button type="button" className="pcu-canvas__more" data-testid="pcu-trace-more"
+                            style={{ marginTop: (g.plots[0]?.top ?? 0) + 4, marginRight: g.width - g.plotLeft - g.plotWidth + 6 }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={() => this.viewport?.scrollTo({ top: this.viewport.scrollHeight, behavior: 'smooth' })}>
+                            Trace values below ↓</button>
+                    </div>
+                )}
                 <div className="pcu-canvas__inner" style={{ height }}>
                 <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} style={{ height: g ? g.height : undefined, bottom: g ? 'auto' : undefined }} />
                 <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
@@ -638,13 +667,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     {traces.nodes}
                 </div>
                 </div>
-                {/* Values of crowded pinned traces below the chart: a button in view says so and goes there. */}
-                {g && traces.bottom > g.height + 1 && (
-                    <button type="button" className="pcu-canvas__more" data-testid="pcu-trace-more"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => this.viewport?.scrollTo({ top: this.viewport.scrollHeight, behavior: 'smooth' })}>
-                        Values of the pinned traces below ↓</button>
-                )}
+
             </div>
         );
     }

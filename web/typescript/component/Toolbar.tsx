@@ -60,6 +60,9 @@ export interface ToolbarProps {
     onBand(on: boolean): void;
     onAlarms(on: boolean): void;
     onNotes(on: boolean): void;
+    /** A click adds a trace (else it moves the one there is). */
+    multiPin: boolean;
+    onMultiPin(on: boolean): void;
     onNoteMode(on: boolean): void;
     onExport(kind: 'csv' | 'xlsx'): void;
     onPanel(): void;
@@ -302,6 +305,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.item('Notes', () => p.onNotes(!p.notes), { checked: p.notes, role: 'menuitemcheckbox', testId: 'pcu-notes-toggle' })}
                         {this.item('Alarms', () => p.onAlarms(!p.alarms), { checked: p.alarms, role: 'menuitemcheckbox', disabled: !p.alarmsAvailable,
                             testId: 'pcu-alarms', title: p.alarmsAvailable ? undefined : 'No alarm journal is set in this configuration' })}
+                        <div className="pcu-menu__head">Traces</div>
+                        {/* (Several traces with a plain click or tap: Alt-click does it too, but no phone has an Alt key.) */}
+                        {this.item('A click adds a trace', () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
+                            testId: 'pcu-multi-pin', title: 'Off: a click moves the trace (Alt-click adds one). On: every click adds a trace; × removes one' })}
                     </div>
                 )}
             </div>
@@ -349,7 +356,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         <span className="pcu-title__text">{p.title}</span>
                         {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
                         {p.changed && <span className="pcu-badge" data-testid="pcu-changed"
-                            title="The chart on screen differs from the saved one">{p.narrow ? 'Edited' : 'Changed'}</span>}
+                            title="The chart on screen differs from the saved one">Changed</span>}
                         {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
