@@ -447,6 +447,8 @@ export interface Sample {
     q: number;
     /** Interpolated between two stored points (linear pens). */
     interpolated: boolean;
+    /** For an interpolated value: the times of the stored points on either side. */
+    between?: [number, number];
 }
 
 /**
@@ -476,7 +478,7 @@ export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null
         return null;
     }
     const f = (at - d.t[i]) / (d.t[i + 1] - d.t[i]);
-    return { t: at, v: v + (v2 - v) * f, q: Math.max(q, quality(d, i + 1)), interpolated: true };
+    return { t: at, v: v + (v2 - v) * f, q: Math.max(q, quality(d, i + 1)), interpolated: true, between: [d.t[i], d.t[i + 1]] };
 }
 
 /** Bad-quality periods: [start, end] where the pen's values are bad or missing. */

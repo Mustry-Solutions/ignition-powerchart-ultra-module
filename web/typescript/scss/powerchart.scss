@@ -499,7 +499,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     z-index: 40;
     display: grid;
     grid-template-columns: minmax(260px, 1fr) 210px;
-    grid-template-areas: "abs quick" "foot foot";
+    grid-template-areas: "title title" "abs quick" "foot foot";
     gap: 0;
     width: 540px;
     max-width: calc(100vw - 16px);
@@ -555,7 +555,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 @media (max-width: 640px) {
     .pcu-tp__panel { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; max-width: none; max-height: 85vh; overflow: auto;
-        grid-template-columns: 1fr; grid-template-areas: "abs" "quick" "foot"; border-radius: 12px 12px 0 0; }
+        grid-template-columns: 1fr; grid-template-areas: "title" "abs" "quick" "foot"; border-radius: 12px 12px 0 0; }
     .pcu-tp__abs { border-right: 0; border-bottom: 1px solid var(--pcu-line); }
     .pcu-tp__button { min-width: 0; max-width: 180px; }
     .pcu-toolbar--narrow .pcu-btn__text { display: none; }
@@ -721,7 +721,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
 }
 .pcu-menu__sheethead { display: none; }
-.pcu-tp__title { display: flex; align-items: center; justify-content: space-between; .pcu-h { margin: 0; } }
+.pcu-tp__title { grid-area: title; display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 0 14px;
+    .pcu-h { margin: 0; } }
 @media (max-width: 640px) {
     .pcu-menu__sheethead { display: flex; justify-content: flex-end; position: sticky; top: -4px; z-index: 1; margin: -4px -4px 0; padding: 2px; background: #fff; }
 }
@@ -743,3 +744,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-menu__sheettitle { flex: 1 1 auto; align-self: center; padding-left: 10px; font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
 .pcu-alarmlist:focus { outline: none; }
+@media (max-width: 640px) {
+    // The time picker sheet: clear of a status dock at the bottom, its title and × always in view.
+    .pcu-tp__panel { padding-bottom: 56px; }
+    .pcu-tp__title { position: sticky; top: 0; z-index: 2; background: #fff; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--pcu-surface-2); }
+}
