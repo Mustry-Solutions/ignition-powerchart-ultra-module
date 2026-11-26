@@ -248,6 +248,15 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             }
         }
     }
+    // A calculation saved with a bare id ({p1}) keeps meaning that pen: it is stored as an
+    // id reference ({#p1}), so removing that pen is reported instead of matching a pen named
+    // like the id.
+    const ids = new Set(pens.map((p) => p.id));
+    for (const p of pens) {
+        if (p.kind === 'calc' && p.expr) {
+            p.expr = p.expr.replace(/\{\s*([A-Za-z0-9_-]+)\s*\}/g, (all, r: string) => (ids.has(r) ? `{#${r}}` : all));
+        }
+    }
     return {
         v: 1,
         pens,

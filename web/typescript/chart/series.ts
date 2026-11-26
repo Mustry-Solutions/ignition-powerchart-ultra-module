@@ -440,6 +440,8 @@ export interface Sample {
  * bad-quality gap.
  */
 export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null {
+    // Past the time its values are held to (a binding that has not answered yet): no data.
+    if (d.heldUntil !== undefined && at > d.heldUntil) return null;
     const i = indexAtOrBefore(d.t, at);
     if (i < 0) {
         return null;

@@ -529,7 +529,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         for (const id of order) {
             const pen = pens.find((p) => p.id === id)!;
             try {
-                const data = calculate(pen.expr ?? '', (ref) => {
+                // A result is only as long as its inputs reach: the earliest time an input's
+                // values are held to ends it too.
+                let cut = Infinity;
+                const raw = calculate(pen.expr ?? '', (ref) => {
                     const target = resolveId(ref);
                     if (!target) {
                         const many = pens.filter((p) => this.penName(p).toLowerCase() === ref.toLowerCase()).length > 1;
@@ -539,8 +542,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     }
                     const r = result[target.id] ?? inputs[target.id];
                     if (!r || !r.data) throw new CalcError(r?.error ? `{${ref}}: ${r.error.message}` : `{${ref}} has no data yet.`);
+                    if (r.data.heldUntil !== undefined) cut = Math.min(cut, r.data.heldUntil);
                     return r.data;
                 });
+                const data = Number.isFinite(cut) ? { ...sliceData(raw, -Infinity, cut, true), heldUntil: cut } : raw;
                 result[id] = { data };
             } catch (e) {
                 result[id] = { error: { code: 'invalid', message: errorText(e) } };
@@ -1179,9 +1184,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             && Math.abs(out.start - last.start) < (out.end - out.start) / 20) {
             return;
         }
-        this.lastOutput = out;
         try {
             this.props.store.props.write('output', out);
+            // Only what was written counts as asked (a binding is judged against it).
+            this.lastOutput = out;
         } catch {
             // Read-only in some designer states.
         }
@@ -1877,6 +1883,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
             return s ? show(s.v, s.q) : '';
         }
+        if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
         const [, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
         const i = b - 1;
         if (i < 0) return '';
