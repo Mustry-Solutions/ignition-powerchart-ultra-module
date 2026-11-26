@@ -580,7 +580,9 @@ export class ChartCanvas extends React.Component<Props, State> {
                 {g && traces.below && !this.state.belowInView && (
                     <div className="pcu-canvas__more-wrap" style={{ top: 0 }}>
                         <button type="button" className="pcu-canvas__more" data-testid="pcu-trace-more"
-                            style={{ marginTop: (g.plots[0]?.top ?? 0) + 4, marginRight: g.width - g.plotLeft - g.plotWidth + 6 }}
+                            // (At the bottom right of the last plot: the top is where note flags sit.)
+                            style={{ marginTop: Math.max(4, (g.plots.length ? g.plots[g.plots.length - 1].top + g.plots[g.plots.length - 1].height : g.timeAxis.top) - 32),
+                                marginRight: g.width - g.plotLeft - g.plotWidth + 6 }}
                             onPointerDown={(e) => e.stopPropagation()}
                             // (To the first readout below the chart, not past it to the end.)
                             onClick={() => this.viewport?.scrollTo({ top: Math.max(0, g.timeAxis.top + g.timeAxis.height - 40), behavior: 'smooth' })}>
@@ -596,12 +598,13 @@ export class ChartCanvas extends React.Component<Props, State> {
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
                     // From the keyboard: the arrow keys move the reading, Enter pins a trace there.
                     tabIndex={0} role="application" aria-roledescription="trend chart"
-                    aria-label="Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading"
+                    aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
+                        : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
-                            title={`${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
+                            title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
                             style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }}>
                             {a.axis.manual && !this.props.locked && (
                                 // A hand-set scale says so, and goes back to automatic in one click.

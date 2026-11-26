@@ -1707,6 +1707,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return `holds ${val(i - 1)} from ${at(i - 1)}`;
     }
 
+    /** "Bad quality since <time>": from the first bad point of the run the reading is in. */
+    private badText(d: PenData | undefined, s: Sample, at: number, word: string): string {
+        if (!d) return word;
+        const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
+        let [i] = windowOf(d.t, s.t, s.t + 1);
+        if (i >= d.t.length || !bad(i)) return word;
+        while (i > 0 && bad(i - 1)) i--;
+        return d.t[i] < at ? `${word} since ${this.sampleWhen(d.t[i], at)}` : word;
+    }
+
+    /** A reading from aggregated history (between two averages too), not from the live values after it. */
+    private fromAverages(d: PenData | undefined, s: Sample): boolean {
+        return !!d && d.mode === 'agg' && (s.between ? s.between[1] : s.t) <= this.lastReadEnd;
+    }
+
     /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
     private sampleWhen(sample: number, at: number): string {
         const day = (x: number) => formatShort(x, this.tz, 'date').slice(0, -9);
@@ -2413,10 +2428,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const { s, held: held0, estimated: est0, stored, future, heldSince } = this.readAt(p, t);
             const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
             // (A point read from aggregated data is a bucket's average, and says so.)
-            const average = !pending && !!s && !s.interpolated && p.data?.mode === 'agg' && s.t <= this.lastReadEnd;
+            const average = !pending && !!s && s.v !== null && this.fromAverages(p.data, s);
             const held = held0 && !pending;
             const estimated = est0 && !pending;
-            const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? 'bad quality'
+            const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? this.badText(p.data, s, t, 'bad quality')
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A sparse pen read from a stored point near the trace: that point's own time.)
             const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
@@ -2459,7 +2474,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         name: `${tag} · ${p.name}`,
                         // (An average says so here too, as the current value does.)
                         value: typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
-                            p.compare.mode === 'agg' && !c.interpolated && `avg of ${spanWords(Math.round(typicalStep(p.compare) / 1000) * 1000)}`])
+                            p.compare.mode === 'agg' && `avg of ${spanWords(Math.round(typicalStep(p.compare) / 1000) * 1000)}`])
                             : 'bad quality', color: p.color, muted: true, tag });
                 }
             }
@@ -2554,7 +2569,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const r = this.readAt(p, at, snap);
             if (r.future) return 'no reading yet';
             if (!r.s) return '';
+            if (r.s.q === BAD || r.s.v === null) return this.badText(p.data, r.s, at, 'Bad quality');
             return show(r.s.v, r.s.q, [r.held && `held from ${this.sampleWhen(r.s.t, at)}`, r.estimated && 'interpolated',
+                this.fromAverages(p.data, r.s) && !!p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
                 r.heldSince !== undefined && `held from ${this.sampleWhen(r.heldSince, at)}`]);
         };
         // (Data from the last query that does not cover this range yet is not a reading for it.)

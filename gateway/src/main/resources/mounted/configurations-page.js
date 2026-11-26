@@ -618,7 +618,7 @@ System.register(
           var form1 = [
             card("general", "General", [
               h(Field, { key: "n", name: "name", label: "Name", required: true, error: shown("name", nameError),
-                help: "The chart component's configuration prop names it, such as default. Renaming does not move saved charts." },
+                help: "The chart component's configuration prop names it, such as default. Renaming does not move saved charts: after a rename, set the components' configuration prop to the new name." },
                 h(Input, { value: form.name, testId: "pcu-f-name", onChange: function (v) { set("name", v); } })),
               h(Field, { key: "d", name: "description", label: "Description" },
                 h(Input, { value: form.description, testId: "pcu-f-description", onChange: function (v) { set("description", v); } })),
