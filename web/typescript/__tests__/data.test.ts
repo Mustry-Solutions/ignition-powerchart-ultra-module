@@ -1,6 +1,6 @@
 import { formatValue } from '../chart/format';
-import { needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, sampleAt, windowOf, withLiveTail } from '../chart/series';
+import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
+import { appendLive, badPeriods, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -439,5 +439,32 @@ describe('bound pens', () => {
         expect(pens[1].discrete).toBe(true);
         expect(pens[2]).toMatchObject({ discrete: true, states: { 0: 'Off', 1: 'On' } });
         expect(parseBoundPens(null)).toEqual([]);
+    });
+});
+
+describe('comparison resolution and edges', () => {
+    const H = 3_600_000;
+    test('an aggregated comparison is read again when the range narrows or the chart widens', () => {
+        const cover = { start: 0, end: 35 * H, aggregated: true, width: 800 };
+        expect(compareTooCoarse(cover, 27 * H, 35 * H, 800)).toBe(true);
+        expect(compareTooCoarse(cover, 5 * H, 35 * H, 800)).toBe(false);
+        expect(compareTooCoarse(cover, 0, 35 * H, 1300)).toBe(true);
+        expect(compareTooCoarse({ ...cover, aggregated: false }, 27 * H, 35 * H, 800)).toBe(false);
+        expect(compareTooCoarse(null, 27 * H, 35 * H, 800)).toBe(false);
+    });
+
+    test('a line keeps the rows on either side of a window, and holds nothing across an empty one', () => {
+        const d: PenData = { mode: 'raw', t: [0, 10, 20, 30], v: [1, 2, 3, 4] };
+        expect(sliceBracketed(d, 5, 25).t).toEqual([0, 10, 20, 30]);
+        expect(sliceBracketed(d, 12, 18).t).toEqual([10, 20]);
+        expect(sliceBracketed(d, 31, 40).t).toEqual([]);
+        expect(sliceBracketed(d, -10, -5).t).toEqual([]);
+        // Interpolated at the window's edge as the direct read is.
+        expect(sampleAt(sliceBracketed(d, 12, 18), 15, true)?.v).toBeCloseTo(2.5);
+    });
+
+    test('between a good value and a gap a line has nothing to read', () => {
+        const gap: PenData = { mode: 'raw', t: [0, 10, 20], v: [1, 2, null] };
+        expect(sampleAt(gap, 15, true)).toBeNull();
     });
 });
