@@ -106,6 +106,8 @@ export interface SidePanelProps {
     onToggleTag(node: TagNode): void;
     /** A tag already on the chart was clicked: point out its pen. */
     onRevealTag?(path: string): void;
+    /** The session user is signed in (else a reason to change something is to sign in). */
+    signedIn?: boolean;
     /** A bound pen already on the chart: points it out (its checkbox removes it). */
     onRevealBound?(id: string): void;
     onToggleBound(id: string): void;
@@ -318,7 +320,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {s.results ? (
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
-                        {s.results.items.length === 0 && !s.searching && <div className="pcu-muted">No tags match "{s.query}".</div>}
+                        {s.results.items.length === 0 && !s.searching && <div className="pcu-muted">No tags match "{s.query}".
+                            {/* (A path typed outside the tags this chart may show: say so, not only "no match".) */}
+                            {/^\[|\//.test(s.query) && s.roots && s.roots.length > 0 && <> This chart shows tags under {s.roots.map((r) => r.path).join(', ')} only.</>}</div>}
                         <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
                         {!s.results.complete && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
                     </div>
@@ -510,7 +514,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                                 <span className="pcu-notes__pen">{n.pen || 'This chart'}</span>
                                 {/* (The reason in words, not a tooltip a finger cannot open.) */}
                                 {(n.readOnly || (n.historian && !p.canNote)) && <span className="pcu-notes__why" data-testid="pcu-note-why">
-                                    {n.readOnly ? 'From the view: change it where the binding reads it' : 'From the historian: your role may not change it here'}</span>}
+                                    {n.readOnly ? 'From the view: change it where the binding reads it' : p.signedIn ? 'From the historian: your role may not change it here' : 'From the historian: sign in to change notes'}</span>}
                             </button>
                             {!n.historian && !p.readOnly && <button type="button" className="pcu-icon" aria-label="Remove note" onClick={() => p.onNoteRemove(n.id)}>×</button>}
                         </li>

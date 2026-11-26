@@ -215,3 +215,5 @@ configuration's roots and historians.
   match, `null` (use the project's) did.
 - Perspective 8.3 runs React 18; the component is a React 16-style class
   component, which works unchanged.
+- The 2-hour trial is not reset by a gateway restart. Once it has expired, the
+  gateway home page shows a Reset Trial button (as admin) that starts a new one.

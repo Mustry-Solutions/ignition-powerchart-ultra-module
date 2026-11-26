@@ -2528,7 +2528,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Where a note that cannot be changed here comes from, and so where to change it. */
     private noteSource(id: string): string {
         if (id.startsWith('bound')) return 'From the view (a binding): change it where the binding reads it.';
-        if (id.startsWith('h:')) return 'From the historian: your role may not change notes here.';
+        if (id.startsWith('h:')) return this.state.user.authenticated ? 'From the historian: your role may not change notes here.' : 'From the historian: sign in to change notes.';
         return 'Kept with this chart.';
     }
 
@@ -2620,19 +2620,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return b > 0 ? `\nValue stored at ${formatLong(p.data.t[b - 1], this.tz)}` : '';
     }
 
-    /** What time the legend's values are from: the pointer's, or the latest. */
     /**
      * Whether a history read for the range on screen is still on its way and the data at hand does
      * not cover it (another range, or far coarser): values read now would be the old range's.
      */
     private pendingRead(): boolean {
         const { loading, loaded, chart } = this.state;
-        if (loading <= 0) return false;
+        // (Data that does not cover the range is never a reading for it, also in the moment
+        // before its read starts.)
+        if (!this.neededTagPens(chart).length) return false;
         if (!loaded) return true;
         if (chart.start < loaded.start || (!chart.live && chart.end > loaded.end)) return true;
-        return loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
+        return loading > 0 && loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
     }
 
+    /** What time the legend's values are from: the pointer's, or the latest. */
     private legendWhen(): string {
         const { start, end, live } = this.state.chart;
         const h = this.state.hoverT;
@@ -2774,6 +2776,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
+                            signedIn={s.user.authenticated}
                             onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
                             onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
