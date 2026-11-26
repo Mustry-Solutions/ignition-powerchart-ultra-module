@@ -49,7 +49,9 @@ activation, no fee per gateway.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
   pen shows its value in its own unit and number format; boxes never overlap
   and stay at their timestamp while you pan. Hover shows the same readout.
-- **Boolean, string and state pens** as step lanes with the state's text.
+- **Boolean, string and state pens** as step lanes with the state's text, in
+  colours per state set on the gateway, per chart or in a binding.
+- **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
   one is uncertain); uncertain values are marked in the readout and the legend.
@@ -123,6 +125,7 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
 | Maximum pens, range (days), export points | Limits per chart. |
+| State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
 The page lists the configurations with their status, like the platform's own
@@ -207,8 +210,15 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
     "id": "line1-mode",
     "name": "Line 1 mode",
     "discrete": true,
-    "states": { "0": "Stopped", "1": "Running", "2": "Cleaning" },
+    "states": { "0": "Stopped", "1": "Running", "2": { "label": "Cleaning", "color": "#2f6fb0" } },
     "data": [[1764064800000, 1], [1764068400000, 2]]
+  },
+  {
+    "id": "batch-yield",
+    "name": "Batch yield",
+    "unit": "%",
+    "style": "bar",
+    "data": [[1764064800000, 96.4], [1764151200000, 97.1]]
   }
 ]
 ```
@@ -224,7 +234,8 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `color` | no | CSS colour. Default: the next palette colour. |
 | `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
-| `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. |
+| `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
+| `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. |
 | `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
 | `data` | yes | The rows, as below. |
 

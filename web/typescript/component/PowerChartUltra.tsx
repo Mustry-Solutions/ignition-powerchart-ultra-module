@@ -9,13 +9,13 @@ import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/bo
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
-import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
+import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
-    PenState, sameChart
+    PenState, PenStyle, sameChart
 } from '../chart/state';
 import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
@@ -44,6 +44,8 @@ interface ConfigInfo {
     maxRangeMs: number;
     maxExportPoints: number;
     alarms: boolean;
+    /** State colours for every chart of the configuration, as "Cleaning = #2f6fb0" lines. */
+    stateColors?: string[];
 }
 
 interface Me extends UserInfo {
@@ -2374,10 +2376,30 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             visible: p.visible,
             discrete: this.penDiscrete(p),
             line: p.line,
+            style: this.penStyle(p),
             data: data[p.id]?.data,
             compare: this.compareData()[p.id],
-            states: this.penStates(p)
+            states: this.penStates(p),
+            stateColors: this.penStateColors(p)
         }));
+    }
+
+    /** How a numeric pen is drawn: as set on the chart, else as its binding asks, else a line. */
+    private penStyle(p: PenState): PenStyle {
+        if (p.style) return p.style;
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.style ?? 'line';
+        return 'line';
+    }
+
+    /**
+     * The colours of a pen's states: the configuration's, then the chart's for this pen, then the
+     * binding's, each over the one before. (Undefined when none is set: automatic colours.)
+     */
+    private penStateColors(p: PenState): Record<string, string> | undefined {
+        const out: Record<string, string> = { ...parseStateColors((this.state.config?.stateColors ?? []).join('\n')) };
+        Object.assign(out, p.stateColors ?? {});
+        if (p.kind === 'bound') Object.assign(out, this.boundPens().find((b) => b.id === p.ref)?.stateColors ?? {});
+        return Object.keys(out).length ? out : undefined;
     }
 
     /** Option, axis layout and geometry, rebuilt only when what they show changed. */
@@ -2449,7 +2471,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 const r = g.lanes[lane];
                 // (Its swatch is the state's own colour in the lane.)
                 if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality,
-                    color: s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE) : p.color, muted: s === null || s.v === null });
+                    color: s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: s === null || s.v === null });
                 // The earlier period's state in a box of its own: its strip is too thin for a label.
                 if (r && p.compare) {
                     const c = sampleAt(p.compare, t, false);
@@ -2457,7 +2479,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     add(1000 + lane, { id: `${p.id}:cmp`, y: r.top + r.height / 2 + 1, height: 20,
                         // (In the state's colour, as its lane and the current box are.)
-                        name: `${tag} · ${p.name}`, value: was, color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE) : p.color, muted: true, tag });
+                        name: `${tag} · ${p.name}`, value: was, color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag });
                 }
                 continue;
             }
@@ -2682,7 +2704,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             <span className="pcu-legend__states" data-testid="pcu-state-key">
                 {states.map((v) => (
                     <span key={String(v)} className="pcu-legend__state">
-                        <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE) }} />
+                        <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) }} />
                         {formatValue(v, pen.format, undefined, pen.states)}
                     </span>
                 ))}
@@ -2692,8 +2714,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A legend swatch: the pen's line, or for a step lane the colours of its states. */
     private swatchStyle(pen: RenderPen): React.CSSProperties {
+        // (The swatch looks like what is drawn: a line, a filled area, a bar or a dot.)
+        if (!pen.discrete && pen.style === 'area') return { borderColor: pen.color, background: `${pen.color}40`, height: 8 };
+        if (!pen.discrete && pen.style === 'bar') return { borderColor: 'transparent', background: pen.color, height: 9, width: 7, borderRadius: '2px 2px 0 0' };
+        if (!pen.discrete && pen.style === 'points') return { borderColor: 'transparent', background: pen.color, height: 7, width: 7, borderRadius: '50%' };
         if (!pen.discrete || !pen.data) return { borderColor: pen.color };
-        const colors = [...new Set(distinctStates(pen.data).slice(0, 4).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE)))];
+        const colors = [...new Set(distinctStates(pen.data).slice(0, 4).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))];
         if (!colors.length) return { borderColor: pen.color, background: pen.color };
         const step = 100 / colors.length;
         const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(', ');
@@ -2844,7 +2870,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // holds its last earlier value, and says from when.
             const fromAgg = pen.kind === 'calc' && this.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
             const heldFrom = d && w[1] === w[0] && w[0] > 0 ? this.gapText(pen, d, w[0]) : undefined;
+            // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
+            const discrete = this.penDiscrete(pen);
+            const labels = this.penStates(pen);
+            const colors = discrete ? this.penStateColors(pen) : undefined;
+            const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v) => v !== null).map((v) => {
+                const key = formatValue(v, this.penFormat(pen), undefined, labels);
+                return { key, color: stateColor(v, pen.color, labels, STATE_PALETTE, colors), own: !!pen.stateColors && key in pen.stateColors };
+            }) : undefined;
+            const style = this.penStyle(pen);
             return {
+                showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
                 pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),

@@ -119,3 +119,31 @@ test.describe('readings', () => {
         await page.keyboard.press('Escape');
     });
 });
+
+test.describe('ways to show a pen', () => {
+    test('a pen shows as bars, and back as a line; a state lane takes the configuration\'s state colours', async ({ page }) => {
+        await openChart(page);
+        await openTab(page, 'pens');
+        const flow = page.getByTestId('pcu-pen').filter({ hasText: 'Line 1 outlet flow' });
+        await flow.locator('.pcu-pen__name').click();
+        await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
+        await expect(flow.getByTestId('pcu-pen-show-as')).toHaveValue('bar');
+        // Kept in the chart's state (the link), and the legend swatch is a bar.
+        await expect.poll(() => page.evaluate(() => decodeURIComponent(location.hash))).toContain('pcu=');
+        await flow.getByTestId('pcu-pen-show-as').selectOption('line');
+        await expect(flow.getByTestId('pcu-pen-show-as')).toHaveValue('line');
+        // The operating mode as a lane: Auto in the configuration's green, its colour editable per chart.
+        await openTab(page, 'tags');
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
+        await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Mode"]').click();
+        await openTab(page, 'pens');
+        const mode = page.getByTestId('pcu-pen').filter({ hasText: 'operating mode' });
+        await mode.locator('.pcu-pen__name').click();
+        await expect(mode.getByTestId('pcu-pen-show-as')).toHaveValue('lane');
+        const auto = mode.getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
+        await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#2e7d32');
+        await auto.getByTestId('pcu-state-color').fill('#123456');
+        await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#123456');
+        await expect(auto.getByRole('button', { name: 'Reset' })).toBeVisible();
+    });
+});

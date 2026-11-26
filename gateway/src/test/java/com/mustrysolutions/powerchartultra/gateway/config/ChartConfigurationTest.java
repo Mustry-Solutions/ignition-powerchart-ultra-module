@@ -47,4 +47,15 @@ class ChartConfigurationTest {
         new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of("[default]Plant"), 5, 5,
             "", 5000, null).validate();
     }
+
+    @Test
+    void stateColoursAreCheckedAndDefaultToNone() {
+        assertEquals(List.of(), ChartConfiguration.DEFAULT.stateColors());
+        ChartConfiguration ok = new ChartConfiguration("db", "pcu_", "", List.of(), List.of(), List.of(), List.of(), 5, 5,
+            "", 5000, null, List.of("Cleaning = #2f6fb0", " Auto: #2e7d32 ", "Fault=#c00"));
+        ok.validate();
+        assertEquals("Auto: #2e7d32", ok.stateColors().get(1));
+        assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", "", List.of(), List.of(),
+            List.of(), List.of(), 5, 5, "", 5000, null, List.of("Cleaning blue")).validate());
+    }
 }

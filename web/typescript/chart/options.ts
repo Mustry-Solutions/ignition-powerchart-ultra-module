@@ -20,9 +20,13 @@ export interface RenderPen {
     visible: boolean;
     discrete: boolean;
     line: 'linear' | 'step';
+    /** How a numeric pen is drawn. Unset: a line. */
+    style?: 'line' | 'area' | 'bar' | 'points';
     data?: PenData;
     compare?: PenData;
     states?: Record<string, string>;
+    /** Colours set for its states (the binding, the chart and the configuration, merged). */
+    stateColors?: Record<string, string>;
 }
 
 export interface AlarmEvent {
@@ -281,7 +285,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     dimensions: ['from', 'to', 'y', { name: 'text', type: 'ordinal' }, { name: 'fill', type: 'ordinal' }, 'bad'],
                     encode: { x: [0, 1], y: 2 },
                     data: segs.map((sg) => [sg.start, sg.end, 0.5, sg.text, sg.bad ? '#d03b3b' : stateColor(sg.value, pen.color,
-                        pen.states, STATE_PALETTE), sg.bad ? 1 : 0]),
+                        pen.states, STATE_PALETTE, pen.stateColors), sg.bad ? 1 : 0]),
                     renderItem: (_params: unknown, api: any) => {
                         const x0 = api.coord([api.value(0), 0])[0];
                         const x1 = api.coord([api.value(1), 0])[0];
@@ -341,25 +345,34 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
+        const style = pen.style ?? 'line';
+        // Bars as wide as the room between points allows (thin when points are many), never wider than 24 px.
+        const barWidth = Math.max(1, Math.min(24, (g.plotWidth / Math.max(1, points.length)) * 0.7));
         series.push({
             id: `pen:${pen.id}`,
             name: pen.name,
-            type: 'line',
+            ...(style === 'bar'
+                ? { type: 'bar', barWidth, barGap: '-100%', itemStyle: { color: alpha(pen.color, 0.85), borderRadius: [2, 2, 0, 0] },
+                    // (A bar reaches from the bottom of the plot when the axis does not show zero.)
+                    large: points.length > 2000 }
+                : style === 'points'
+                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { color: pen.color } }
+                    : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
+                        connectNulls: false, sampling: undefined, lineStyle: { color: pen.color, width: 2, type: pen.dash },
+                        itemStyle: { color: pen.color, borderColor: INK.surface, borderWidth: 1 },
+                        // An area fills down to the bottom of the plot, lightly, so lines over it still read.
+                        ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            data: points,
-            showSymbol: symbols,
-            symbol: 'circle',
-            symbolSize: 6,
-            step: pen.line === 'step' ? 'end' : false,
-            connectNulls: false,
-            sampling: undefined,
+            // (Bars and points are the stored points only: not the line's last value held on to the end.)
+            data: style === 'bar' || style === 'points'
+                ? pen.data.t.map((t, k): [number, number | null] => [t, typeof pen.data!.v[k] === 'number' ? pen.data!.v[k] as number : null])
+                    .filter(([t, v]) => v !== null && t >= start && t <= end && t <= held)
+                : points,
             animation: false,
             silent: true,
             emphasis: { disabled: true },
-            lineStyle: { color: pen.color, width: 2, type: pen.dash },
-            itemStyle: { color: pen.color, borderColor: INK.surface, borderWidth: 1 },
-            z: 3,
+            z: style === 'area' ? 2 : 3,
             markArea: bad.length ? {
                 silent: true,
                 itemStyle: { color: 'rgba(208,59,59,0.10)', borderColor: 'rgba(208,59,59,0.5)', borderWidth: 0 },

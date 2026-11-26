@@ -38,8 +38,14 @@ System.register(
       { id: "access", title: "Permissions" },
       { id: "tags", title: "Tags and Historians" },
       { id: "limits", title: "Limits" },
-      { id: "overlays", title: "Overlays" }
+      { id: "overlays", title: "Overlays" },
+      { id: "display", title: "Display" }
     ];
+
+    /** State colour lines: one per line, "Cleaning = #2f6fb0". (Commas are part of a state's name here.) */
+    function colorLines(text) {
+      return String(text || "").split(/\n/).map(function (l) { return l.trim(); }).filter(function (l) { return l !== ""; });
+    }
 
     function lines(text) {
       return String(text || "").split(/[\n,]/).map(function (l) { return l.trim(); })
@@ -48,7 +54,7 @@ System.register(
 
     function blank() {
       return { originalName: "", name: "", enabled: true, description: "", databaseConnection: "",
-        tablePrefix: "pcu_", adminRole: "Administrator", saveRoles: "", shareRoles: "", noteRoles: "",
+        tablePrefix: "pcu_", adminRole: "Administrator", saveRoles: "", shareRoles: "", noteRoles: "", stateColors: "",
         historianProviders: [], browseRoots: "", maxPens: "20", maxRangeDays: "366", alarmJournal: "",
         maxExportPoints: "2000000" };
     }
@@ -58,7 +64,7 @@ System.register(
       return { originalName: item.name, name: item.name, enabled: item.enabled, description: item.description || "",
         databaseConnection: c.databaseConnection, tablePrefix: c.tablePrefix, adminRole: c.adminRole,
         saveRoles: c.saveRoles.join("\n"), shareRoles: c.shareRoles.join("\n"),
-        noteRoles: (c.noteRoles || []).join("\n"),
+        noteRoles: (c.noteRoles || []).join("\n"), stateColors: (c.stateColors || []).join("\n"),
         historianProviders: c.historianProviders.slice(), browseRoots: c.browseRoots.join("\n"),
         maxPens: String(c.maxPens), maxRangeDays: String(c.maxRangeDays), alarmJournal: c.alarmJournal,
         maxExportPoints: String(c.maxExportPoints) };
@@ -68,6 +74,7 @@ System.register(
     function fieldOf(message) {
       var m = String(message || "").toLowerCase();
       if (m.indexOf("prefix") >= 0) { return "tablePrefix"; }
+      if (m.indexOf("state colour") >= 0) { return "stateColors"; }
       if (m.indexOf("root") >= 0) { return "browseRoots"; }
       if (m.indexOf("database") >= 0 || m.indexOf("connection") >= 0) { return "databaseConnection"; }
       if (m.indexOf("name") >= 0) { return "name"; }
@@ -548,7 +555,7 @@ System.register(
               config: {
                 databaseConnection: form.databaseConnection, tablePrefix: form.tablePrefix.trim(),
                 adminRole: form.adminRole.trim(), saveRoles: lines(form.saveRoles), shareRoles: lines(form.shareRoles),
-                noteRoles: lines(form.noteRoles),
+                noteRoles: lines(form.noteRoles), stateColors: colorLines(form.stateColors),
                 historianProviders: form.historianProviders, browseRoots: lines(form.browseRoots),
                 maxPens: form.maxPens, maxRangeDays: form.maxRangeDays, alarmJournal: form.alarmJournal,
                 maxExportPoints: form.maxExportPoints
@@ -607,7 +614,11 @@ System.register(
             var n = parseInt(t, 10);
             return n < min || n > max ? "From " + min.toLocaleString("en") + " to " + max.toLocaleString("en") + "." : null;
           };
-          var invalid = !!((nameError && serverField !== "name") || (prefixError && serverField !== "tablePrefix") || numberError(form.maxPens, 1, 100) || numberError(form.maxRangeDays, 1, 36600)
+          // Each state colour line a state, "=" and a colour; the first that is not, said at the field.
+          var badColor = colorLines(form.stateColors).filter(function (l) { return !/^(.+?)\s*[=:]\s*#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(l); })[0];
+          var colorError = badColor ? "\"" + badColor + "\" is not a state and a colour, such as Cleaning = #2f6fb0." : null;
+          if (!colorError && serverField === "stateColors") { colorError = error; }
+          var invalid = !!((nameError && serverField !== "name") || (prefixError && serverField !== "tablePrefix") || (colorError && serverField !== "stateColors") || numberError(form.maxPens, 1, 100) || numberError(form.maxRangeDays, 1, 36600)
             || numberError(form.maxExportPoints, 1000, 20000000));
 
           var card = function (id, title, kids) {
@@ -695,7 +706,12 @@ System.register(
                 help: "Alarms of the pens' tags from this journal can be shown over the chart. None: no alarm overlay." },
                 h(Select, { value: form.alarmJournal, testId: "pcu-f-journal",
                   options: withMissing(data.journals, form.alarmJournal, "None"),
-                  onChange: function (v) { set("alarmJournal", v); } }))])
+                  onChange: function (v) { set("alarmJournal", v); } }))]),
+            card("display", "Display", [
+              h(Field, { key: "sc", name: "stateColors", label: "State Colours", error: shown("stateColors", colorError),
+                help: "Colours of states in step lanes, for every chart of this configuration: one per line, a state's value or label, then a colour, such as Cleaning = #2f6fb0. A chart can still set its own. States not listed get an automatic colour." },
+                h(Area, { value: form.stateColors, testId: "pcu-f-state-colors", placeholder: "Auto = #2e7d32\nCleaning = #2f6fb0\nFault = #c62828",
+                  onChange: function (v) { set("stateColors", v); } }))])
           ];
 
           var jump = function (id) {

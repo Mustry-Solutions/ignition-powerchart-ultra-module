@@ -71,6 +71,8 @@ export function compact(state: ChartState): Record<string, unknown> {
             if (p.axis !== 'auto') o.axis = p.axis;
             if (p.line !== 'linear') o.line = p.line;
             if (p.discrete !== undefined) o.discrete = p.discrete;
+            if (p.style !== undefined) o.style = p.style;
+            if (p.stateColors !== undefined) o.stateColors = p.stateColors;
             if (p.plot !== undefined) o.plot = p.plot;
             return o;
         })

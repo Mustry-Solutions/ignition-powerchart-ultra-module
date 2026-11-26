@@ -1,5 +1,7 @@
 import * as React from 'react';
-import { AxisSide, LineMode, PenState } from '../chart/state';
+import { AxisSide, PenState } from '../chart/state';
+import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
+
 import { formatLong } from '../chart/format';
 
 export interface TagNodeInfo {
@@ -37,6 +39,10 @@ export interface ChartSummary {
 
 export interface PenRow {
     pen: PenState;
+    /** How it is drawn now (a step lane, or a numeric style), for the "Show as" choice. */
+    showAs?: ShowAs;
+    /** A step lane's states with their colour, and whether the chart sets that colour itself. */
+    states?: Array<{ key: string; color: string; own: boolean }>;
     name: string;
     unit: string;
     format: string;
@@ -421,12 +427,29 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             onChange={(e) => p.onPenChange(r.pen.id, { axis: e.target.value as AxisSide })}>
                             <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
                         </select></label>
-                        <label>Line <select className="pcu-input" value={r.pen.line}
-                            onChange={(e) => p.onPenChange(r.pen.id, { line: e.target.value as LineMode })}>
-                            <option value="linear">Straight between points</option><option value="step">Steps (hold value)</option>
+                        <label>Show as <select className="pcu-input" value={r.showAs ?? (r.discrete ? 'lane' : 'line')} data-testid="pcu-pen-show-as"
+                            onChange={(e) => p.onPenChange(r.pen.id, showAsPatch(e.target.value as ShowAs))}>
+                            {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select></label>
-                        <label className="pcu-check"><input type="checkbox" checked={r.discrete}
-                            onChange={(e) => p.onPenChange(r.pen.id, { discrete: e.target.checked })} /> Step lane (states)</label>
+                        {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
+                        {r.discrete && r.states && r.states.length > 0 && (
+                            <fieldset className="pcu-states" data-testid="pcu-pen-states">
+                                <legend>State colours</legend>
+                                {r.states.map((st) => (
+                                    <div key={st.key} className="pcu-states__row">
+                                        <input type="color" value={st.color} aria-label={`Colour of ${st.key}`} data-testid="pcu-state-color"
+                                            onChange={(e) => p.onPenChange(r.pen.id, { stateColors: { ...(r.pen.stateColors ?? {}), [st.key]: e.target.value } })} />
+                                        <span className="pcu-states__name">{st.key}</span>
+                                        {st.own && <button type="button" className="pcu-link" title="Back to the configuration's or the automatic colour"
+                                            onClick={() => {
+                                                const next = { ...(r.pen.stateColors ?? {}) };
+                                                delete next[st.key];
+                                                p.onPenChange(r.pen.id, { stateColors: Object.keys(next).length ? next : undefined });
+                                            }}>Reset</button>}
+                                    </div>
+                                ))}
+                            </fieldset>
+                        )}
                         <div className="pcu-row">
                             <button type="button" className="pcu-btn" disabled={i === 0} onClick={() => p.onPenMove(r.pen.id, -1)}>Up</button>
                             <button type="button" className="pcu-btn" disabled={i === count - 1} onClick={() => p.onPenMove(r.pen.id, 1)}>Down</button>

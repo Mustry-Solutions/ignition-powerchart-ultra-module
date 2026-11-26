@@ -5,6 +5,18 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Ways to show a pen, and state colours
+
+- Each pen has a "Show as" choice in the Pens tab: line, step line, area, bars,
+  points or state lane. It is saved with the chart and kept in links; a bound pen
+  can ask for one with `style`.
+- State colours for step lanes at three levels: per configuration on the gateway
+  page (State colours, such as `Cleaning = #2f6fb0`), per pen on a chart (a colour
+  per state in the pen's settings), and per state in a binding's `states` map. A
+  binding wins over the chart, the chart over the configuration; states with no
+  colour set keep their automatic one. The colours follow into the legend and the
+  x-trace.
+
 ### UX round two
 
 - Time picker after Grafana's: the range in words, From and To with relative

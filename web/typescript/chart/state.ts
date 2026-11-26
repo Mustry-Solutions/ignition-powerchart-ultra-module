@@ -6,6 +6,11 @@
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
+/** How a numeric pen is drawn: a line (straight or in steps, see LineMode), an area, bars or points. */
+export type PenStyle = 'line' | 'area' | 'bar' | 'points';
+export const PEN_STYLES: PenStyle[] = ['line', 'area', 'bar', 'points'];
+/** Most state colours one pen keeps. */
+export const MAX_STATE_COLORS = 50;
 export type MarkerMode = 'auto' | 'on' | 'off';
 export type CompareOffset = 'day' | 'week' | 'year';
 export type PlotMode = 'unit' | 'pen' | 'custom';
@@ -31,8 +36,12 @@ export interface PenState {
     visible: boolean;
     axis: AxisSide;
     line: LineMode;
+    /** How it is drawn when it is not a step lane. Unset: a line. */
+    style?: PenStyle;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
     discrete?: boolean;
+    /** Colours for its states (by value or label, such as "Cleaning"), set on this chart. */
+    stateColors?: Record<string, string>;
     /** The plot the pen is in (1 = top) when the chart's plots are arranged by hand. */
     plot?: number;
 }
@@ -240,6 +249,17 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         }
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
+        }
+        if (typeof p.style === 'string' && (PEN_STYLES as string[]).includes(p.style) && p.style !== 'line') {
+            pen.style = p.style as PenStyle;
+        }
+        if (isObj(p.stateColors)) {
+            const colors: Record<string, string> = {};
+            for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
+                const c = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined;
+                if (c && k.length > 0 && k.length <= 100) colors[k] = c;
+            }
+            if (Object.keys(colors).length) pen.stateColors = colors;
         }
         if (typeof p.plot === 'number' && Number.isFinite(p.plot)) {
             pen.plot = Math.max(1, Math.min(MAX_PLOTS, Math.round(p.plot)));
