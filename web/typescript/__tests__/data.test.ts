@@ -347,6 +347,9 @@ describe('bound pens, discrete text', () => {
         expect(u.data.v).toEqual(['001', '001']);
         const [e] = parseBoundPens([{ id: 'e', states: { '001 ': 'Recipe A', '1': 'Recipe B' }, data: [{ t: 1, v: '001 ' }] }]);
         expect(formatValue(e.data.v[0], undefined, undefined, e.states)).toBe('Recipe A');
+        // A padded key names the unpadded text too.
+        const [k] = parseBoundPens([{ id: 'k', states: { '001 ': 'Recipe A' }, data: [{ t: 1, v: '001' }] }]);
+        expect(formatValue(k.data.v[0], undefined, undefined, k.states)).toBe('Recipe A');
     });
 
     test('a text code is looked up as written, then as its number; only own keys', () => {

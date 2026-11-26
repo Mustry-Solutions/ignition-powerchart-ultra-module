@@ -1907,15 +1907,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
-                // The earlier period's state too: its strip is too thin for a label.
-                let value = valueText + quality;
-                if (p.compare) {
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality,
+                    color: p.color, muted: s === null || s.v === null });
+                // The earlier period's state in a box of its own: its strip is too thin for a label.
+                if (r && p.compare) {
                     const c = sampleAt(p.compare, t, false);
                     const was = c === null ? 'no data' : c.v === null ? 'bad quality'
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
-                    value += `; ${COMPARE_LABEL[chart.compare!]}: ${was}`;
+                    add(1000 + lane, { id: `${p.id}:cmp`, y: r.top + r.height / 2 + 1, height: 20,
+                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: was, color: p.color, muted: true });
                 }
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value, color: p.color });
                 continue;
             }
             const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
@@ -1936,16 +1937,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 }
             }
         }
-        byPlot.forEach((items, plot) => {
-            const r = plot >= 1000 ? g.lanes[plot - 1000] : g.plots[plot];
-            const minY = plot >= 1000 ? r.top - 2 : r.top;
-            const maxY = plot >= 1000 ? r.top + r.height + 2 : r.top + r.height;
-            const laid = layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY);
-            laid.forEach((l) => {
+        // All the trace's boxes laid out together over the plots and lanes (on a stacked chart a
+        // plot can be lower than its boxes), so none of them overlap.
+        const items = [...byPlot.values()].flat();
+        const rects = [...g.plots, ...g.lanes];
+        if (items.length && rects.length) {
+            const minY = Math.min(...rects.map((r) => r.top)) - 2;
+            const maxY = Math.max(...rects.map((r) => r.top + r.height)) + 2;
+            layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
                 boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted });
             });
-        });
+        }
         const span = chart.end - chart.start;
         return { t, x, header: formatLong(t, this.tz, span < 120_000), pinned, boxes };
     }

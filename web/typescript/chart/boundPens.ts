@@ -272,7 +272,9 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // A key as written first, then the trimmed text (fixed-width SQL text such as "001 "
         // is code "001").
         const named = (c: string) => Object.prototype.hasOwnProperty.call(states, c) && String(parseFloat(c)) !== c;
-        const keepCode = (x: string) => (named(x) ? x : named(x.trim()) ? x.trim() : undefined);
+        // (A key written padded, such as "001 ", is also the code of the text "001".)
+        const padded = new Map(Object.keys(states).filter((k) => k !== k.trim() && named(k)).map((k) => [k.trim(), k]));
+        const keepCode = (x: string) => (named(x) ? x : named(x.trim()) ? x.trim() : padded.get(x.trim()));
         const { data, skipped } = parseRows(o.data, o.discrete === true || keepCode);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
