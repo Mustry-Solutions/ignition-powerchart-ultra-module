@@ -5,6 +5,15 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Dashboards
+
+- PowerChart Ultra Time Range: the time picker as a component of its own, writing `from`,
+  `to`, `start`, `end`, `live`, `label` and `value`. A chart's new `range` prop follows
+  it (or any `from`/`to` or `start`/`end` bound to it). The sample dashboard has one time
+  range above its four charts.
+- A clean chart's legend no longer reflows while hovering, so the chart below it no longer
+  flickers.
+
 ### Ways to show a pen, and state colours
 
 - Each pen has a "Show as" choice in the Pens tab: line, step line, area, bars,

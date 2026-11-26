@@ -48,11 +48,22 @@
                     "items": {
                         "type": "object",
                         "properties": {
-                            "path": { "type": "string", "description": "Tag path, such as [default]Line1/Flow." },
-                            "name": { "type": "string" },
-                            "color": { "type": "string" },
-                            "unit": { "type": "string" },
-                            "format": { "type": "string" }
+                            "path": {
+                                "type": "string",
+                                "description": "Tag path, such as [default]Line1/Flow."
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "color": {
+                                "type": "string"
+                            },
+                            "unit": {
+                                "type": "string"
+                            },
+                            "format": {
+                                "type": "string"
+                            }
                         }
                     },
                     "default": []
@@ -73,7 +84,12 @@
                     "default": false
                 }
             },
-            "default": { "pens": [], "span": "8h", "live": true, "stacked": false }
+            "default": {
+                "pens": [],
+                "span": "8h",
+                "live": true,
+                "stacked": false
+            }
         },
         "boundPens": {
             "type": "array",
@@ -81,15 +97,38 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string", "description": "Stable id of the pen; saved charts refer to it." },
-                    "name": { "type": "string" },
-                    "unit": { "type": "string" },
-                    "format": { "type": "string", "description": "Number format, such as #,##0.0" },
-                    "color": { "type": "string" },
-                    "discrete": { "type": "boolean", "description": "Draw as a step lane (booleans, states, text)." },
-                    "states": { "type": "object", "description": "Text per value of a discrete pen, such as {\"0\": \"Stopped\", \"1\": \"Running\"}." },
-                    "visible": { "type": "boolean", "description": "On the chart when it opens." },
-                    "data": { "description": "Rows of timestamp and value: a list of objects, a list of [t, value] pairs, or a dataset." }
+                    "id": {
+                        "type": "string",
+                        "description": "Stable id of the pen; saved charts refer to it."
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "format": {
+                        "type": "string",
+                        "description": "Number format, such as #,##0.0"
+                    },
+                    "color": {
+                        "type": "string"
+                    },
+                    "discrete": {
+                        "type": "boolean",
+                        "description": "Draw as a step lane (booleans, states, text)."
+                    },
+                    "states": {
+                        "type": "object",
+                        "description": "Text per value of a discrete pen, such as {\"0\": \"Stopped\", \"1\": \"Running\"}."
+                    },
+                    "visible": {
+                        "type": "boolean",
+                        "description": "On the chart when it opens."
+                    },
+                    "data": {
+                        "description": "Rows of timestamp and value: a list of objects, a list of [t, value] pairs, or a dataset."
+                    }
                 }
             },
             "default": []
@@ -100,10 +139,18 @@
             "items": {
                 "type": "object",
                 "properties": {
-                    "time": { "description": "Epoch milliseconds, ISO text or a date." },
-                    "endTime": { "description": "End of a range annotation, optional." },
-                    "text": { "type": "string" },
-                    "color": { "type": "string" }
+                    "time": {
+                        "description": "Epoch milliseconds, ISO text or a date."
+                    },
+                    "endTime": {
+                        "description": "End of a range annotation, optional."
+                    },
+                    "text": {
+                        "type": "string"
+                    },
+                    "color": {
+                        "type": "string"
+                    }
                 }
             },
             "default": []
@@ -113,10 +160,19 @@
             "description": "The side panel with the tag browser and pen list.",
             "additionalProperties": false,
             "properties": {
-                "open": { "type": "boolean", "default": true },
-                "width": { "type": "number", "default": 320 }
+                "open": {
+                    "type": "boolean",
+                    "default": true
+                },
+                "width": {
+                    "type": "number",
+                    "default": 320
+                }
             },
-            "default": { "open": true, "width": 320 }
+            "default": {
+                "open": true,
+                "width": 320
+            }
         },
         "readOnly": {
             "type": "boolean",
@@ -125,7 +181,10 @@
         },
         "display": {
             "type": "string",
-            "enum": ["full", "clean"],
+            "enum": [
+                "full",
+                "clean"
+            ],
             "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no buttons, no time selection, no zoom, hover shows the values. The range comes from initial (span, live) or the saved chart in chartId.",
             "default": "full"
         },
@@ -134,24 +193,75 @@
             "description": "In the clean display: show the pen names and their latest values above the plot.",
             "default": true
         },
+        "range": {
+            "type": "object",
+            "description": "A time range the chart follows, such as a PowerChart Ultra Time Range component's value: from and to as in the time picker (now-8h, now/d, 2026-11-26 08:00), or start and end in epoch milliseconds. Each change moves the chart there. Empty: the chart keeps its own range.",
+            "default": {},
+            "properties": {
+                "from": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "start": {
+                    "type": "number"
+                },
+                "end": {
+                    "type": "number"
+                },
+                "live": {
+                    "type": "boolean"
+                }
+            }
+        },
         "output": {
             "type": "object",
             "description": "Written by the component. Bind query parameters of bound pens to output.dataStart and output.end.",
             "additionalProperties": false,
             "properties": {
-                "start": { "type": "number", "description": "Start of the visible range, epoch milliseconds." },
-                "end": { "type": "number", "description": "End of the visible range, epoch milliseconds." },
-                "dataStart": { "type": "number", "description": "Earliest time the chart needs data for, epoch milliseconds: the start, or earlier when a period comparison is on. Bind the start of a bound pen's query to this." },
-                "live": { "type": "boolean" },
-                "chartId": { "type": "string", "description": "Id of the saved chart on screen, empty when unsaved." },
-                "title": { "type": "string" },
-                "changed": { "type": "boolean", "description": "The chart on screen differs from the saved one." }
+                "start": {
+                    "type": "number",
+                    "description": "Start of the visible range, epoch milliseconds."
+                },
+                "end": {
+                    "type": "number",
+                    "description": "End of the visible range, epoch milliseconds."
+                },
+                "dataStart": {
+                    "type": "number",
+                    "description": "Earliest time the chart needs data for, epoch milliseconds: the start, or earlier when a period comparison is on. Bind the start of a bound pen's query to this."
+                },
+                "live": {
+                    "type": "boolean"
+                },
+                "chartId": {
+                    "type": "string",
+                    "description": "Id of the saved chart on screen, empty when unsaved."
+                },
+                "title": {
+                    "type": "string"
+                },
+                "changed": {
+                    "type": "boolean",
+                    "description": "The chart on screen differs from the saved one."
+                }
             },
-            "default": { "start": 0, "end": 0, "dataStart": 0, "live": true, "chartId": "", "title": "", "changed": false }
+            "default": {
+                "start": 0,
+                "end": 0,
+                "dataStart": 0,
+                "live": true,
+                "chartId": "",
+                "title": "",
+                "changed": false
+            }
         },
         "style": {
             "$ref": "urn:ignition-schema:schemas/style-properties.schema.json",
-            "default": { "classes": "" }
+            "default": {
+                "classes": ""
+            }
         }
     }
 }

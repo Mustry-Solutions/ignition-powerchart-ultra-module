@@ -76,7 +76,9 @@ test('a clean dashboard: only charts, no controls, the wheel leaves the range al
     await page.goto('/data/perspective/client/powerchart/dashboard');
     const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
     await expect(charts).toHaveCount(4, { timeout: 60_000 });
-    await expect(page.getByTestId('pcu-range')).toHaveCount(0);
+    // No range controls on the charts: the one time range is the dashboard's own, at the top.
+    await expect(charts.getByTestId('pcu-range')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-timerange')).toHaveCount(1);
     await expect(page.getByTestId('pcu-panel-toggle')).toHaveCount(0);
     await expect(page.getByTestId('pcu-tab-tags')).toHaveCount(0);
     const first = charts.first();
@@ -146,4 +148,17 @@ test.describe('ways to show a pen', () => {
         await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#123456');
         await expect(auto.getByRole('button', { name: 'Reset' })).toBeVisible();
     });
+});
+
+test('one time range on the dashboard moves every tile', async ({ page }) => {
+    await page.goto('/data/perspective/client/powerchart/dashboard');
+    const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
+    await expect(charts).toHaveCount(4, { timeout: 60_000 });
+    // All four follow the dashboard's Last 8 hours.
+    for (let i = 0; i < 4; i++) await expect.poll(async () => Number(await charts.nth(i).getAttribute('data-span'))).toBe(8 * 3_600_000);
+    const range = page.getByTestId('pcu-timerange');
+    await range.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 24 hours$/ }).click();
+    await expect(range.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
+    for (let i = 0; i < 4; i++) await expect.poll(async () => Number(await charts.nth(i).getAttribute('data-span'))).toBe(24 * 3_600_000);
 });

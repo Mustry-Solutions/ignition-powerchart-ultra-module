@@ -106,15 +106,24 @@ def dashboard():
     for t in tiles:
         t["position"] = {"grow": 1, "shrink": 1, "basis": "560px"}
         t["props"]["style"]["minHeight"] = "240px"
+        # Every tile follows the time range at the top of the dashboard.
+        t["propConfig"]["props.range"] = {"binding": {"type": "property", "config": {"path": "/root/bar/timeRange.props.value"}}}
     grid = {"type": "ia.container.flex", "version": 0, "meta": {"name": "grid"}, "position": {"grow": 1, "basis": "400px"},
             "props": {"direction": "row", "wrap": "wrap", "alignContent": "stretch",
                       "style": {"gap": "12px", "padding": "12px", "overflowY": "auto"}},
             "children": tiles}
+    # The time range of the whole dashboard: one picker, its value bound to every tile's range.
+    time_range = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "timeRange"},
+                  "position": {"shrink": 0}, "props": {"from": "now-8h", "to": "now"}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "justify": "flex-end", "alignItems": "center",
+                     "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},
+           "children": [label("rangeLabel", "Time range", style={"fontSize": "12px", "color": "#52514e"}), time_range]}
     return {"custom": {}, "params": {}, "propConfig": {},
             "props": {"defaultSize": {"width": 1280, "height": 760}},
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
                      "props": {"direction": "column", "style": {"backgroundColor": "#f4f4f2"}},
-                     "children": [header("PowerChart Ultra: clean charts on a dashboard"), grid]}}
+                     "children": [header("PowerChart Ultra: clean charts on a dashboard"), bar, grid]}}
 
 
 def view(title, chart_component, params=None):

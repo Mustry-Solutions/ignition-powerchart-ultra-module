@@ -1,0 +1,212 @@
+/**
+ * PowerChart Ultra Time Range: the chart's time picker as a component of its own, for the top of a
+ * dashboard. It writes the range it shows (From and To as picked, the start and end they stand
+ * for, live, and the range in words) to its props, so charts and queries can be bound to it: a
+ * chart's `range` prop to this component's `value`.
+ */
+import * as React from 'react';
+import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
+import { browserTimeZone, validTimeZone } from '../chart/format';
+import { RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { TimePicker } from './TimePicker';
+
+export const TIME_RANGE_TYPE = 'mustrysolutions.powerchartultra.timerange';
+
+const DAY = 86_400_000;
+
+export interface TimeRangeProps {
+    from: string;
+    to: string;
+    timeZone: string;
+    maxRangeDays: number;
+    /** While live: how often start and end are written again, in seconds. */
+    refreshSeconds: number;
+}
+
+export interface RangeValue {
+    from: string;
+    to: string;
+    start: number;
+    end: number;
+    live: boolean;
+    label: string;
+}
+
+interface State {
+    start: number;
+    end: number;
+    live: boolean;
+    expr?: RangeExpr;
+    spanLock: boolean;
+}
+
+function readTimeRangeProps(tree: PropertyTree): TimeRangeProps {
+    const num = (v: unknown, dflt: number, min: number, max: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : dflt;
+    return {
+        from: tree.readString('from', 'now-8h') || 'now-8h',
+        to: tree.readString('to', 'now') || 'now',
+        timeZone: tree.readString('timeZone', '') ?? '',
+        maxRangeDays: num(tree.read('maxRangeDays', 366), 366, 1, 36600),
+        refreshSeconds: num(tree.read('refreshSeconds', 10), 10, 1, 3600)
+    };
+}
+
+/** "2026-11-20 08:00" from an epoch time in a time zone, for From and To written as absolute times. */
+function absolute(t: number, tz: string): string {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t));
+    const v = (k: string) => parts.find((p) => p.type === k)?.value ?? '00';
+    return `${v('year')}-${v('month')}-${v('day')} ${v('hour')}:${v('minute')}:${v('second')}`;
+}
+
+export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps>, State> {
+    private ticker = 0;
+    private mounted = false;
+
+    constructor(props: ComponentProps<TimeRangeProps>) {
+        super(props);
+        this.state = { ...this.resolved(props.props.from, props.props.to), spanLock: false };
+    }
+
+    private get tz(): string {
+        const tz = this.props.props.timeZone;
+        return tz && validTimeZone(tz) ? tz : browserTimeZone();
+    }
+
+    private get maxRange(): number {
+        return this.props.props.maxRangeDays * DAY;
+    }
+
+    /** From and To as text, resolved now; text that does not read as a range keeps the last 8 hours. */
+    private resolved(from: string, to: string): Omit<State, 'spanLock'> {
+        const now = Date.now();
+        const r = resolveRange(from, to, this.tz, now, this.maxRange);
+        if (r.ok) return { start: r.start, end: r.end, live: r.live, expr: r.expr };
+        return { start: now - 8 * 3_600_000, end: now, live: true, expr: { from: 'now-8h', to: 'now' } };
+    }
+
+    componentDidMount(): void {
+        this.mounted = true;
+        this.write();
+        this.syncTicker();
+    }
+
+    componentDidUpdate(prev: ComponentProps<TimeRangeProps>, prevState: State): void {
+        const p = this.props.props;
+        // From and To changed from outside (a binding, a script): the picker follows them.
+        if (prev.props.from !== p.from || prev.props.to !== p.to || prev.props.timeZone !== p.timeZone) {
+            const mine = this.fromTo();
+            if (mine.from !== p.from || mine.to !== p.to) {
+                this.setState(this.resolved(p.from, p.to));
+                return;
+            }
+        }
+        if (prevState.start !== this.state.start || prevState.end !== this.state.end || prevState.live !== this.state.live
+            || prevState.expr !== this.state.expr) {
+            this.write();
+        }
+        if (prev.props.refreshSeconds !== p.refreshSeconds || prevState.live !== this.state.live) this.syncTicker();
+    }
+
+    componentWillUnmount(): void {
+        this.mounted = false;
+        window.clearInterval(this.ticker);
+    }
+
+    /** While live, the range moves with the clock: start and end are written again every so often. */
+    private syncTicker() {
+        window.clearInterval(this.ticker);
+        this.ticker = 0;
+        if (!this.state.live) return;
+        this.ticker = window.setInterval(() => {
+            if (!this.mounted || !this.state.live) return;
+            const span = this.state.end - this.state.start;
+            if (this.state.expr) this.setState(this.resolved(this.state.expr.from, this.state.expr.to));
+            else this.setState({ end: Date.now(), start: Date.now() - span });
+        }, this.props.props.refreshSeconds * 1000);
+    }
+
+    /** From and To as the range should be written: the expressions as picked, else absolute times. */
+    private fromTo(): { from: string; to: string } {
+        const s = this.state;
+        if (s.expr) return { from: s.expr.from, to: s.expr.to };
+        if (s.live) {
+            const minutes = Math.max(1, Math.round((s.end - s.start) / 60_000));
+            return { from: `now-${minutes}m`, to: 'now' };
+        }
+        return { from: absolute(s.start, this.tz), to: absolute(s.end, this.tz) };
+    }
+
+    private write() {
+        const s = this.state;
+        const { from, to } = this.fromTo();
+        const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr);
+        const value: RangeValue = { from, to, start: s.start, end: s.end, live: s.live, label };
+        const w = this.props.store.props;
+        w.write('from', from);
+        w.write('to', to);
+        w.write('start', s.start);
+        w.write('end', s.end);
+        w.write('live', s.live);
+        w.write('label', label);
+        w.write('value', value);
+    }
+
+    private apply = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
+        this.setState({ start, end, live, expr });
+    };
+
+    /** Back or forward by half the range; a range moved off now stops following it. */
+    private shift = (direction: -1 | 1) => {
+        const span = this.state.end - this.state.start;
+        const now = Date.now();
+        let end = this.state.end + direction * span / 2;
+        if (end >= now) end = now;
+        this.setState({ start: end - span, end, live: end >= now && this.state.live, expr: undefined });
+    };
+
+    private zoomOut = () => {
+        const span = Math.min(this.maxRange, (this.state.end - this.state.start) * 2);
+        const now = Date.now();
+        const mid = (this.state.start + this.state.end) / 2;
+        const end = this.state.live ? now : Math.min(now, mid + span / 2);
+        this.setState({ start: end - span, end, expr: undefined });
+    };
+
+    private live = (on: boolean) => {
+        const span = this.state.end - this.state.start;
+        const now = Date.now();
+        this.setState(on ? { start: now - span, end: now, live: true, expr: undefined }
+            : { start: this.state.start, end: this.state.end, live: false, expr: undefined });
+    };
+
+    render() {
+        const s = this.state;
+        return (
+            <div {...this.props.emit({ classes: ['pcu', 'pcu-timerange'] })} data-testid="pcu-timerange">
+                <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} maxRange={this.maxRange}
+                    spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}
+                    onSpanLock={(on) => this.setState({ spanLock: on })} />
+            </div>
+        );
+    }
+}
+
+export class PowerChartTimeRangeMeta implements ComponentMeta {
+    getComponentType(): string {
+        return TIME_RANGE_TYPE;
+    }
+
+    getViewComponent(): PComponent {
+        return PowerChartTimeRange as unknown as PComponent;
+    }
+
+    getDefaultSize(): Size2d {
+        return { width: 420, height: 40 };
+    }
+
+    getPropsReducer(tree: PropertyTree): TimeRangeProps {
+        return readTimeRangeProps(tree);
+    }
+}

@@ -26,6 +26,8 @@ export interface PowerChartProps {
     display: 'full' | 'clean';
     /** Clean display: the legend with names and values above the plot. */
     legend: boolean;
+    /** A range to follow (a Time Range component's value): from and to, or start and end. */
+    range: { from?: string; to?: string; start?: number; end?: number };
 }
 
 function plain(x: unknown): unknown {
@@ -72,6 +74,19 @@ function readAll(tree: PropertyTree): PowerChartProps {
         },
         readOnly: tree.readBoolean('readOnly', false),
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
-        legend: tree.readBoolean('legend', true)
+        legend: tree.readBoolean('legend', true),
+        range: rangeOf(plain(tree.read('range', {})))
     };
+}
+
+/** A range prop as the chart can use it: from and to as text, start and end as finite numbers. */
+function rangeOf(x: unknown): PowerChartProps['range'] {
+    if (!x || typeof x !== 'object') return {};
+    const o = x as Record<string, unknown>;
+    const out: PowerChartProps['range'] = {};
+    if (typeof o.from === 'string' && o.from.trim()) out.from = o.from.trim();
+    if (typeof o.to === 'string' && o.to.trim()) out.to = o.to.trim();
+    if (typeof o.start === 'number' && Number.isFinite(o.start)) out.start = o.start;
+    if (typeof o.end === 'number' && Number.isFinite(o.end)) out.end = o.end;
+    return out;
 }

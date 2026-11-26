@@ -181,10 +181,29 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `legend` | `true` | In the clean display: show the pen names and latest values above the plot. |
+| `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
+
+## Time Range component
+
+**PowerChart Ultra Time Range** (same palette category) is the chart's time picker on its own,
+for the top of a dashboard: quick ranges, From and To with relative expressions, a calendar,
+back and forward, zoom out and Live. Bind each chart's `range` prop to its `value`, and one
+picker moves every chart; bind queries to its `start` and `end`.
+
+| Prop | Default | Meaning |
+|---|---|---|
+| `from`, `to` | `now-8h`, `now` | The range, as in the time picker. Written back when the user picks one; set them to move it. |
+| `timeZone` | `""` | IANA zone for the range. Empty: the browser's. |
+| `maxRangeDays` | `366` | Longest range that can be picked. |
+| `refreshSeconds` | `10` | While live: how often `start` and `end` are written again. |
+| `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
+| `value` | | Written by the component: all of the above together, for a chart's `range`. |
+
+The sample project's `/dashboard` page shows it: one time range above four clean charts.
 
 ## Bound pens
 

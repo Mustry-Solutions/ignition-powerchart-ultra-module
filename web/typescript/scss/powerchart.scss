@@ -836,3 +836,5 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
 .pcu-legend--clean .pcu-legend__name { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend--clean .pcu-legend__value { flex: 0 0 auto; white-space: nowrap; }
+// The time range component: only the picker, on the page's own background.
+.pcu.pcu-timerange { display: inline-flex; align-items: center; background: transparent; min-height: 0; overflow: visible; }
