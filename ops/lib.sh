@@ -137,7 +137,8 @@ stage_tsdb_module() {
     warn "No TimescaleDB historian checkout at ${TSDB_MODULE_DIR}: the Timescale demo is skipped."
     return 0
   fi
-  modl="$(find "${TSDB_MODULE_DIR}/build" -maxdepth 1 -name '*.unsigned.modl' 2>/dev/null | head -1)"
+  # (No build/ folder yet is no error: under pipefail a failing find would end the script.)
+  modl="$(find "${TSDB_MODULE_DIR}/build" -maxdepth 1 -name '*.unsigned.modl' 2>/dev/null | head -1 || true)"
   if [[ -z "${modl}" || -n "${TSDB_REBUILD:-}" ]]; then
     info "Building the TimescaleDB historian (unsigned, without its tests)..."
     ( cd "${TSDB_MODULE_DIR}" && ./gradlew build -x test -PskipSigning=true --console plain \
