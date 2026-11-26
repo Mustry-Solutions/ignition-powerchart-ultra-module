@@ -13,16 +13,34 @@ interface ModalProps {
 /** A modal dialog inside the component: Escape closes it, the first field gets focus. */
 export class Modal extends React.Component<ModalProps> {
     private box: HTMLDivElement | null = null;
+    /** What had the focus before: it gets it back when the dialog closes. */
+    private opener: HTMLElement | null = null;
 
     componentDidMount(): void {
+        this.opener = document.activeElement as HTMLElement | null;
         const first = this.box?.querySelector<HTMLElement>('input, select, textarea, button');
         first?.focus();
     }
 
+    componentWillUnmount(): void {
+        if (this.opener && document.contains(this.opener)) this.opener.focus();
+    }
+
+    /** Tab and Shift+Tab stay inside the dialog. */
+    private trap = (e: React.KeyboardEvent) => {
+        if (e.key !== 'Tab' || !this.box) return;
+        const items = Array.from(this.box.querySelectorAll<HTMLElement>('input, select, textarea, button, a[href], [tabindex="0"]'))
+            .filter((x) => !(x as HTMLInputElement).disabled && x.offsetParent !== null);
+        if (!items.length) return;
+        const i = items.indexOf(document.activeElement as HTMLElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); items[items.length - 1].focus(); }
+        else if (!e.shiftKey && (i === items.length - 1 || i < 0)) { e.preventDefault(); items[0].focus(); }
+    };
+
     render() {
         return (
             <div className="pcu-modal" role="presentation" onPointerDown={(e) => { if (e.target === e.currentTarget) this.props.onClose(); }}
-                onKeyDown={(e) => { if (e.key === 'Escape') this.props.onClose(); }}>
+                onKeyDown={(e) => { if (e.key === 'Escape') this.props.onClose(); else this.trap(e); }}>
                 <div className="pcu-modal__box" role="dialog" aria-modal="true" aria-label={this.props.title}
                     data-testid={this.props.testId} ref={(el) => { this.box = el; }}>
                     <h3 className="pcu-modal__title">{this.props.title}</h3>

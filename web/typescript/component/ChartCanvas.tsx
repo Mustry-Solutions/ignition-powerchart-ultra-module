@@ -72,7 +72,8 @@ type Drag =
 interface State {
     box: { x0: number; x1: number } | null;
     /** The flag cluster whose list of notes is open. */
-    flagList: string | null;
+    /** The notes of the open note list: it stays with them as Live moves the groups. */
+    flagList: string[] | null;
 }
 
 
@@ -198,8 +199,9 @@ export class ChartCanvas extends React.Component<Props, State> {
             // A tap on a touch screen shows the values there and keeps them after the finger lifts;
             // a second tap on the same spot clears them. Nothing changes the range.
             if (e.pointerType !== 'mouse') {
-                const again = this.tapX !== null && Math.abs(p.x - this.tapX) < 12;
+                const again = this.tapX !== null && Math.abs(p.x - this.tapX) < 12 && Math.abs(p.y - this.tapY) < 24;
                 this.tapX = again ? null : p.x;
+                this.tapY = p.y;
                 if (again) { cancelAnimationFrame(this.hoverFrame); this.props.onHover(null); } else this.hover(p.x, p.y);
             }
             return;
@@ -352,6 +354,7 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     /** Where a locked chart was last tapped, its readout kept until a second tap there. */
     private tapX: number | null = null;
+    private tapY = 0;
 
     private onLeave = (e: React.PointerEvent<HTMLDivElement>) => {
         if (this.props.locked && e.pointerType !== 'mouse' && this.tapX !== null) return;
@@ -502,7 +505,13 @@ export class ChartCanvas extends React.Component<Props, State> {
                             )}
                         </div>
                     ))}
-                    {clusterFlags(this.props.flags ?? []).map((c) => {
+                    {(() => {
+                        const clusters = clusterFlags(this.props.flags ?? []);
+                        // (The open list belongs to the first group with one of its notes, so a group that gains or
+                        // loses a note as Live moves keeps its list open.)
+                        const open = this.state.flagList;
+                        const openIndex = open ? clusters.findIndex((c) => c.some((x) => open.includes(x.id))) : -1;
+                        return clusters.map((c, ci) => {
                         const f = c[0];
                         const many = c.length > 1;
                         // (A group's flag sits in the middle of its notes.)
@@ -518,12 +527,12 @@ export class ChartCanvas extends React.Component<Props, State> {
                                     onClick={(e) => {
                                         e.stopPropagation();
                                         // Several, or one that cannot be changed: its text in a list (a tap has no hover).
-                                        if (many || !f.open) this.setState({ flagList: this.state.flagList === key ? null : key });
+                                        if (many || !f.open) this.setState({ flagList: ci === openIndex ? null : c.map((x) => x.id) });
                                         else this.props.onFlag?.(f.id);
                                     }}>
                                     <span className={`pcu-flag${many ? ' pcu-flag--many' : ''}`} style={{ color: f.color }}>{many ? c.length : null}</span>
                                 </button>
-                                {this.state.flagList === key && g && (
+                                {ci === openIndex && g && (
                                     <div className="pcu-flaglist" role="menu" data-testid="pcu-note-list"
                                         style={{ width: Math.min(260, g.width - 8), left: Math.max(4, Math.min(g.width - 4 - Math.min(260, g.width - 8), f.x - 120)), top: f.y + 18 + Math.min(220, c.length * 44 + 8) > g.height ? Math.max(4, f.y - Math.min(220, c.length * 44 + 8) - 4) : f.y + 18 }}
                                         onPointerDown={(e) => e.stopPropagation()}>
@@ -543,7 +552,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                                 )}
                             </React.Fragment>
                         );
-                    })}
+                        });
+                    })()}
                     {box && g && (
                         <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
                             top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />

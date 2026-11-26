@@ -2338,13 +2338,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (A pen whose current data has not come still shows its comparison.)
             if (!p.visible || (!p.data && !p.compare)) continue;
             const linear = p.line === 'linear' && !p.discrete;
-            const s = p.data ? sampleAt(p.data, t, linear) : null;
+            let s = p.data ? sampleAt(p.data, t, linear) : null;
+            // Between stored points far apart on screen (lab samples hours apart), a value read off
+            // the line is an estimate: within 6 px of a stored point the trace reads that point, and
+            // further away it says the value is interpolated.
+            let estimated = false;
+            if (s?.interpolated && s.between && p.data) {
+                const perPx = (chart.end - chart.start) / Math.max(1, g.plotWidth);
+                const [a, b] = s.between;
+                const near = t - a <= b - t ? a : b;
+                if (Math.abs(t - near) <= 6 * perPx) s = sampleAt(p.data, near, false);
+                else estimated = b - a > 12 * perPx;
+            }
             const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             // (A pen with no sample in the whole range shows the earlier value it holds, and says so.)
             const held = s !== null && s.v !== null && s.t < chart.start && !!p.data
                 && (() => { const w = windowOf(p.data!.t, chart.start, chart.end); return w[0] === w[1]; })();
-            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '');
+            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '');
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
