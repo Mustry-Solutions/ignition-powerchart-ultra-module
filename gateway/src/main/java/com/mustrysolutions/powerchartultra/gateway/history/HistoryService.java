@@ -60,18 +60,18 @@ public final class HistoryService {
             throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
+        // What the historian holds up to the end, taken before the data is read: a value
+        // committed later (store and forward catching up) then counts as not held, so the
+        // browser keeps its live copy rather than losing it.
+        Point lastStored = lastBefore(tag, end + 1);
+        long storedAt = lastStored == null ? 0L : lastStored.t();
         long count = countPoints(tag, start, end);
         if (count < 0 || count <= rawLimit) {
             Series raw = new Series(Series.Mode.RAW);
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
             // is not cut off (and the read not stopped).
             if (readRaw(tag, start, end, rawLimit + 2, raw)) {
-                for (int i = raw.size() - 1; i >= 0; i--) {
-                    if (raw.time(i) <= end) {
-                        raw.storedUntil(raw.time(i));
-                        break;
-                    }
-                }
+                raw.storedUntil(storedAt);
                 return withPrior(tag, start, raw);
             }
         }
@@ -80,9 +80,8 @@ public final class HistoryService {
                 Series agg = readAggregated(tag, start, end, buckets);
                 if (agg.size() > 0) {
                     // The last value the historian holds: its slices cover up to there only.
-                    Point last = lastBefore(tag, end + 1);
-                    endOnBad(start, agg, last);
-                    agg.storedUntil(last == null ? null : last.t());
+                    endOnBad(start, agg, lastStored);
+                    agg.storedUntil(storedAt);
                     return withPrior(tag, start, agg);
                 }
             } catch (Exception e) {
@@ -98,8 +97,7 @@ public final class HistoryService {
         BucketWriter w = new BucketWriter(slices);
         run(rawParams(tag, start, end, false), w);
         Series out = slices.result();
-        Point last = lastBefore(tag, end + 1);
-        out.storedUntil(last == null ? null : last.t());
+        out.storedUntil(storedAt);
         return out;
     }
 
