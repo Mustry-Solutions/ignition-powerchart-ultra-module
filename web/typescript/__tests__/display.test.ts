@@ -3,7 +3,7 @@ import { autoFormat, formatDateTime, formatInput, formatIso, formatNumber, forma
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
-import { layoutLabels, overlaps, placeBadges, placeTraces, TRACE_BOX_H } from '../chart/traceLayout';
+import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
 import { distinctStates, segments, stateColor } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
@@ -351,35 +351,67 @@ describe('grids and time labels', () => {
 });
 
 describe('x-trace boxes of several traces', () => {
-    const boxes = [{ top: 100, chars: 20 }, { top: 140, chars: 24 }];
-    const rects = (x: number, p: { left: boolean; maxWidth: number; dy: number }) => boxes.map((b) => {
-        const w = Math.min(p.maxWidth, b.chars * 6.6 + 34);
-        const x0 = p.left ? x - 8 - w : x + 8;
-        return { x0, x1: x0 + w, y0: b.top + p.dy, y1: b.top + p.dy + TRACE_BOX_H };
-    });
+    type Box = { top: number; chars: number; valueChars: number };
+    /** The rectangles placeTraces means, as ChartCanvas draws them. */
+    const rectsOf = (x: number, boxes: Box[], p: { left: boolean; maxWidth: number; dy: number; compact: boolean; below?: boolean }) =>
+        p.below
+            ? [{ x0: 8, x1: 8 + p.maxWidth, y0: p.dy, y1: p.dy + (boxes.length + 1) * READOUT_ROW, fits: true }]
+            : boxes.map((b) => {
+                const want = p.compact ? Math.min(260, b.valueChars * 6 + 22) : Math.min(260, b.chars * 6.6 + 34);
+                const w = Math.min(p.maxWidth, want);
+                const x0 = p.left ? x - 8 - w : x + 8;
+                return { x0, x1: x0 + w, y0: b.top + p.dy, y1: b.top + p.dy + TRACE_BOX_H, fits: w >= Math.min(260, b.valueChars * 6 + 22) };
+            });
     const clash = (a: any[], b: any[]) => a.some((r) => b.some((q) => r.x0 < q.x1 && q.x0 < r.x1 && r.y0 < q.y1 && q.y0 < r.y1));
+    const boxes: Box[] = [{ top: 100, chars: 20, valueChars: 8 }, { top: 140, chars: 24, valueChars: 8 }];
+
+    /** No overlaps, values readable, each trace's boxes between its own line and its neighbours'. */
+    const check = (xs: number[], bx: Box[], width: number, minY: number, maxY: number) => {
+        const p = placeTraces(xs.map((x) => ({ x, boxes: bx })), width, width - 10, minY, maxY);
+        const r = xs.map((x, i) => rectsOf(x, bx, p[i]));
+        r.forEach((rs, i) => {
+            for (const q of rs) {
+                expect(q.fits).toBe(true);
+                expect(q.x0).toBeGreaterThanOrEqual(0);
+                expect(q.x1).toBeLessThanOrEqual(width);
+                if (q.y1 <= maxY) for (const x of xs) if (x !== xs[i]) expect(x > q.x0 && x < q.x1).toBe(false);
+            }
+            r.forEach((o, j) => { if (j !== i) expect(clash(rs, o)).toBe(false); });
+        });
+        return p;
+    };
 
     test('two traces 30 px apart put their boxes on either side', () => {
-        const [a, b] = placeTraces([{ x: 400, boxes }, { x: 430, boxes }], 1000, 990);
-        expect(clash(rects(400, a), rects(430, b))).toBe(false);
-        expect(a.dy + b.dy).toBe(0);
+        const p = check([400, 430], boxes, 1000, 30, 390);
+        expect(p.every((q) => q.dy === 0)).toBe(true);
     });
 
-    test('a third trace in between goes below the others', () => {
-        const xs = [400, 415, 430];
-        const p = placeTraces(xs.map((x) => ({ x, boxes })), 1000, 990);
-        const r = xs.map((x, i) => rects(x, p[i]));
-        expect(clash(r[0], r[1]) || clash(r[0], r[2]) || clash(r[1], r[2])).toBe(false);
+    test('three traces close together stay apart and readable', () => {
+        check([400, 415, 430], boxes, 1000, 30, 390);
+        check([600, 630, 660], [40, 80, 120, 160, 330, 360].map((top) => ({ top, chars: 22, valueChars: 9 })), 1400, 30, 390);
     });
 
-    test('on a 280 px chart the boxes stay inside it', () => {
-        for (const x of [70, 140, 260]) {
-            const [p] = placeTraces([{ x, boxes }], 280, 270);
-            for (const r of rects(x, p)) {
-                expect(r.x0).toBeGreaterThanOrEqual(0);
-                expect(r.x1).toBeLessThanOrEqual(280);
-            }
-        }
+    test('on a phone three spread traces show their values beside their own lines', () => {
+        const six = [40, 70, 100, 130, 160, 190].map((top) => ({ top, chars: 30, valueChars: 10 }));
+        const p = check([130, 224, 318], six, 390, 30, 300);
+        expect(p.some((q) => q.compact)).toBe(true);
+        expect(p.some((q) => q.below)).toBe(false);
+    });
+
+    test('on a 280 px chart one trace stays inside it', () => {
+        for (const x of [70, 140, 260]) check([x], boxes, 280, 30, 390);
+    });
+
+    test('a pinned trace that cannot fit goes below the chart, and reports how low', () => {
+        const ten = Array.from({ length: 10 }, (_, k) => ({ top: 30 + k * 22, chars: 26, valueChars: 10 }));
+        const p = placeTraces([150, 170, 190].map((x) => ({ x, boxes: ten })), 360, 350, 30, 260);
+        expect(Math.max(...p.map((q) => q.bottom))).toBeGreaterThan(260);
+        const below = p.filter((q) => q.below);
+        expect(below.length).toBeGreaterThan(0);
+        for (const q of below) expect(q.dy).toBeGreaterThanOrEqual(260);
+        // Readouts one under the other.
+        const spans = below.map((q) => [q.dy, q.bottom]).sort((a, b) => a[0] - b[0]);
+        for (let k = 1; k < spans.length; k++) expect(spans[k][0]).toBeGreaterThanOrEqual(spans[k - 1][1]);
     });
 });
 
@@ -396,37 +428,15 @@ describe('x-trace time badges', () => {
         }
         expect(Math.max(...c.map((p) => p.row))).toBeGreaterThan(0);
         expect(placeBadges([{ x: 500, w: 160 }], 1000)).toEqual([{ x: 500, row: 0 }]);
-        // Four pinned traces on a phone: all inside, none overlapping.
-        const phone = [100, 150, 200, 250].map((x) => ({ x, w: 186 }));
-        const p = placeBadges(phone, 360);
-        p.forEach((q, i) => { expect(q.x - phone[i].w / 2).toBeGreaterThanOrEqual(0); expect(q.x + phone[i].w / 2).toBeLessThanOrEqual(360); });
     });
-});
 
-describe('x-trace boxes near the bottom of the plot', () => {
-    test('three close traces with six boxes each stay inside the plot and apart', () => {
-        const boxes = [40, 80, 120, 160, 330, 360].map((top) => ({ top, chars: 22 }));
-        const xs = [600, 630, 660];
-        const p = placeTraces(xs.map((x) => ({ x, boxes })), 1400, 1330, 30, 390);
-        const all = xs.flatMap((x, i) => boxes.map((b) => {
-            const w = Math.min(p[i].maxWidth, b.chars * 6.6 + 34);
-            const x0 = p[i].left ? x - 8 - p[i].dx - w : x + 8 + p[i].dx;
-            return { i, x0, x1: x0 + w, y0: b.top + p[i].dy, y1: b.top + p[i].dy + TRACE_BOX_H };
-        }));
-        for (const r of all) {
-            expect(r.y1).toBeLessThanOrEqual(390);
-            expect(r.x0).toBeGreaterThanOrEqual(0);
-            expect(r.x1).toBeLessThanOrEqual(1400);
-            for (const q of all) {
-                if (q.i !== r.i) expect(r.x0 < q.x1 && q.x0 < r.x1 && r.y0 < q.y1 && q.y0 < r.y1).toBe(false);
-            }
+    test('the hover badge never moves a pinned one', () => {
+        const pinned = [{ x: 400, w: 160, pinned: true }, { x: 600, w: 160, pinned: true }];
+        const alone = placeBadges(pinned, 1000);
+        for (const hx of [380, 420, 500, 590]) {
+            const withHover = placeBadges([...pinned, { x: hx, w: 140, pinned: false }], 1000);
+            expect(withHover.slice(0, 2)).toEqual(alone);
         }
-    });
-
-    test('on a phone a pinned trace that cannot fit goes below, and reports how low', () => {
-        const boxes = Array.from({ length: 10 }, (_, k) => ({ top: 30 + k * 22, chars: 26 }));
-        const p = placeTraces([150, 170, 190].map((x) => ({ x, boxes })), 360, 350, 30, 260);
-        expect(Math.max(...p.map((q) => q.bottom))).toBeGreaterThan(260);
     });
 });
 

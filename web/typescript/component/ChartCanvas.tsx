@@ -4,7 +4,7 @@ import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { Geometry, hit, timeAt } from '../chart/layout';
-import { placeBadges, placeTraces, TracePlacement } from '../chart/traceLayout';
+import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 
 echarts.use([LineChart, CustomChart, GridComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     CanvasRenderer]);
@@ -57,9 +57,13 @@ interface State {
 }
 
 const CLICK_PX = 5;
-const BOX_W = 240;
 /** Height of one row of x-trace time badges. */
 const BADGE_ROW = 20;
+
+/** Top of a time badge row: row 0 just below the time axis line, further rows above it. */
+function badgeTop(axisTop: number, row: number): number {
+    return axisTop + 1 - row * BADGE_ROW;
+}
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -302,8 +306,13 @@ export class ChartCanvas extends React.Component<Props, State> {
         const bottom = g.timeAxis.top;
         return (
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
-                <div className="pcu-trace__line" style={{ left: tr.x, top, height: Math.max(bottom, place.bottom) - top }} />
-                <div className="pcu-trace__time" style={{ left: badge.x, top: bottom + 1 + badge.row * BADGE_ROW }}>
+                <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
+                {place.below && (
+                    <div className="pcu-trace__readout" style={{ top: place.dy, left: 8, maxWidth }} data-testid="pcu-trace-readout">
+                        {tr.header}
+                    </div>
+                )}
+                <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row) }}>
                     <span className="pcu-trace__label">{tr.header}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
@@ -311,14 +320,15 @@ export class ChartCanvas extends React.Component<Props, State> {
                             onClick={(e) => { e.stopPropagation(); this.props.onRemoveTrace(tr.t); }}>×</button>
                     )}
                 </div>
-                {tr.boxes.map((b) => (
-                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`}
-                        style={right ? { top: b.top + place.dy, right: g.width - tr.x + 8 + place.dx, maxWidth }
-                            : { top: b.top + place.dy, left: tr.x + 8 + place.dx, maxWidth }}
+                {tr.boxes.map((b, k) => (
+                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}${place.compact ? ' pcu-trace__box--compact' : ''}`}
+                        style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
+                            : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
+                            : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
                         title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         <span className="pcu-trace__value">{b.value}</span>
-                        <span className="pcu-trace__name">{b.name}</span>
+                        {!place.compact && <span className="pcu-trace__name">{b.name}</span>}
                     </div>
                 ))}
             </div>
@@ -338,16 +348,16 @@ export class ChartCanvas extends React.Component<Props, State> {
         // Time badges centred on their lines, moved apart (on further rows when crowded) and
         // kept inside the canvas, with their remove buttons; the value boxes keep off them.
         const widths = all.map((tr) => tr.header.length * 6.4 + 14 + (tr.pinned ? 18 : 0));
-        const badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i] })), g.width);
+        const badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i], pinned: tr.pinned })), g.width);
         const badgeRects = badges.map((b, i) => ({ x0: b.x - widths[i] / 2, x1: b.x + widths[i] / 2,
-            y0: g.timeAxis.top + 1 + b.row * BADGE_ROW, y1: g.timeAxis.top + 1 + (b.row + 1) * BADGE_ROW }));
+            y0: badgeTop(g.timeAxis.top, b.row), y1: badgeTop(g.timeAxis.top, b.row) + BADGE_ROW }));
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length })) })),
-            g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, BOX_W, badgeRects);
+            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length, valueChars: b.value.length })) })),
+            g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {
             if (!tr.pinned) return;
-            bottom = Math.max(bottom, places[i].bottom + 4, g.timeAxis.top + 1 + (badges[i].row + 1) * BADGE_ROW + 2);
+            bottom = Math.max(bottom, places[i].bottom + 4);
         });
         return { nodes: all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i])), bottom };
     }
