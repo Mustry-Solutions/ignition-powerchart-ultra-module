@@ -417,6 +417,24 @@ export function sliceData(d: PenData, start: number, end: number, withPrior = tr
     return out;
 }
 
+/**
+ * Rows in [start, end] with the one before and the one after, for a line drawn (and read)
+ * across the edges; nothing when no row is inside and the range is not bracketed on both
+ * sides (no value is held across it).
+ */
+export function sliceBracketed(d: PenData, start: number, end: number): PenData {
+    const [a0, b0] = windowOf(d.t, start, end);
+    const before = a0 > 0;
+    const after = b0 < d.t.length;
+    if (a0 === b0 && !(before && after)) return sliceData(d, start, end, false);
+    const a = before ? a0 - 1 : a0;
+    const b = after ? b0 + 1 : b0;
+    const out: PenData = { mode: d.mode, t: d.t.slice(a, b), v: d.v.slice(a, b) };
+    if (d.min && d.max) { out.min = d.min.slice(a, b); out.max = d.max.slice(a, b); }
+    if (d.q) out.q = d.q.slice(a, b);
+    return out;
+}
+
 export function windowOf(t: number[], start: number, end: number): [number, number] {
     let a = indexAtOrBefore(t, start - 1) + 1;
     const b = indexAtOrBefore(t, end) + 1;

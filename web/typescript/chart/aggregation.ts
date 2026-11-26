@@ -78,3 +78,15 @@ export function needsQuery(loaded: Loaded | null, start: number, end: number, wi
     }
     return false;
 }
+
+/**
+ * Whether a comparison read for `cover` is too coarse for the visible range: it came
+ * aggregated and the range narrowed, or the chart widened, as needsQuery judges the chart's
+ * own history (coverage is judged separately).
+ */
+export function compareTooCoarse(cover: { start: number; end: number; aggregated: boolean; width: number } | null,
+    start: number, end: number, width: number): boolean {
+    if (!cover || !cover.aggregated) return false;
+    return needsQuery({ start: Math.min(cover.start, start), end: Math.max(cover.end, end), aggregated: true, width: cover.width },
+        start, end, width, true);
+}
