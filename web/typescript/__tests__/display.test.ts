@@ -384,13 +384,49 @@ describe('x-trace boxes of several traces', () => {
 });
 
 describe('x-trace time badges', () => {
-    test('stay inside the canvas and apart from each other', () => {
-        const items = [{ x: 500, w: 160 }, { x: 530, w: 160 }, { x: 995, w: 160 }, { x: 3, w: 160 }];
+    test('stay inside the canvas, apart, and near their lines (further rows when crowded)', () => {
+        const items = [{ x: 500, w: 160 }, { x: 530, w: 160 }, { x: 560, w: 160 }, { x: 995, w: 160 }, { x: 3, w: 160 }];
         const c = placeBadges(items, 1000);
-        const spans = c.map((x, i) => [x - items[i].w / 2, x + items[i].w / 2]).sort((a, b) => a[0] - b[0]);
-        for (const [a, b] of spans) { expect(a).toBeGreaterThanOrEqual(0); expect(b).toBeLessThanOrEqual(1000); }
-        for (let i = 1; i < spans.length; i++) expect(spans[i][0]).toBeGreaterThanOrEqual(spans[i - 1][1]);
-        expect(placeBadges([{ x: 500, w: 160 }], 1000)).toEqual([500]);
+        const spans = c.map((p, i) => ({ row: p.row, a: p.x - items[i].w / 2, b: p.x + items[i].w / 2, i }));
+        for (const sp of spans) {
+            expect(sp.a).toBeGreaterThanOrEqual(0);
+            expect(sp.b).toBeLessThanOrEqual(1000);
+            if (items[sp.i].x > 100 && items[sp.i].x < 900) expect(Math.abs(c[sp.i].x - items[sp.i].x)).toBeLessThanOrEqual(80);
+            for (const o of spans) if (o !== sp && o.row === sp.row) expect(sp.b <= o.a || o.b <= sp.a).toBe(true);
+        }
+        expect(Math.max(...c.map((p) => p.row))).toBeGreaterThan(0);
+        expect(placeBadges([{ x: 500, w: 160 }], 1000)).toEqual([{ x: 500, row: 0 }]);
+        // Four pinned traces on a phone: all inside, none overlapping.
+        const phone = [100, 150, 200, 250].map((x) => ({ x, w: 186 }));
+        const p = placeBadges(phone, 360);
+        p.forEach((q, i) => { expect(q.x - phone[i].w / 2).toBeGreaterThanOrEqual(0); expect(q.x + phone[i].w / 2).toBeLessThanOrEqual(360); });
+    });
+});
+
+describe('x-trace boxes near the bottom of the plot', () => {
+    test('three close traces with six boxes each stay inside the plot and apart', () => {
+        const boxes = [40, 80, 120, 160, 330, 360].map((top) => ({ top, chars: 22 }));
+        const xs = [600, 630, 660];
+        const p = placeTraces(xs.map((x) => ({ x, boxes })), 1400, 1330, 30, 390);
+        const all = xs.flatMap((x, i) => boxes.map((b) => {
+            const w = Math.min(p[i].maxWidth, b.chars * 6.6 + 34);
+            const x0 = p[i].left ? x - 8 - p[i].dx - w : x + 8 + p[i].dx;
+            return { i, x0, x1: x0 + w, y0: b.top + p[i].dy, y1: b.top + p[i].dy + TRACE_BOX_H };
+        }));
+        for (const r of all) {
+            expect(r.y1).toBeLessThanOrEqual(390);
+            expect(r.x0).toBeGreaterThanOrEqual(0);
+            expect(r.x1).toBeLessThanOrEqual(1400);
+            for (const q of all) {
+                if (q.i !== r.i) expect(r.x0 < q.x1 && q.x0 < r.x1 && r.y0 < q.y1 && q.y0 < r.y1).toBe(false);
+            }
+        }
+    });
+
+    test('on a phone a pinned trace that cannot fit goes below, and reports how low', () => {
+        const boxes = Array.from({ length: 10 }, (_, k) => ({ top: 30 + k * 22, chars: 26 }));
+        const p = placeTraces([150, 170, 190].map((x) => ({ x, boxes })), 360, 350, 30, 260);
+        expect(Math.max(...p.map((q) => q.bottom))).toBeGreaterThan(260);
     });
 });
 

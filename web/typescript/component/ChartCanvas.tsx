@@ -58,6 +58,8 @@ interface State {
 
 const CLICK_PX = 5;
 const BOX_W = 240;
+/** Height of one row of x-trace time badges. */
+const BADGE_ROW = 20;
 
 /**
  * The ECharts canvas with an overlay that owns every pointer gesture: drag to box zoom,
@@ -291,7 +293,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         return this.props.panMode ? 'grab' : 'crosshair';
     }
 
-    private renderTrace(tr: TraceView, key: string, place: TracePlacement, badgeX: number) {
+    private renderTrace(tr: TraceView, key: string, place: TracePlacement, badge: { x: number; row: number }) {
         const g = this.props.geometry;
         if (!g || tr.x < g.plotLeft - 1 || tr.x > g.plotLeft + g.plotWidth + 1) return null;
         const right = place.left;
@@ -300,8 +302,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         const bottom = g.timeAxis.top;
         return (
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
-                <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
-                <div className="pcu-trace__time" style={{ left: badgeX, top: bottom + 1 }}>
+                <div className="pcu-trace__line" style={{ left: tr.x, top, height: Math.max(bottom, place.bottom) - top }} />
+                <div className="pcu-trace__time" style={{ left: badge.x, top: bottom + 1 + badge.row * BADGE_ROW }}>
                     <span className="pcu-trace__label">{tr.header}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
@@ -311,8 +313,8 @@ export class ChartCanvas extends React.Component<Props, State> {
                 </div>
                 {tr.boxes.map((b) => (
                     <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`}
-                        style={right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
-                            : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
+                        style={right ? { top: b.top + place.dy, right: g.width - tr.x + 8 + place.dx, maxWidth }
+                            : { top: b.top + place.dy, left: tr.x + 8 + place.dx, maxWidth }}
                         title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         <span className="pcu-trace__value">{b.value}</span>
@@ -323,30 +325,46 @@ export class ChartCanvas extends React.Component<Props, State> {
         );
     }
 
-    /** Pinned traces and the hover trace, their boxes placed together so none overlap. */
-    private renderTraces() {
+    /**
+     * Pinned traces and the hover trace, their boxes placed together so none overlap, and
+     * the lowest point they reach (the canvas grows to it, so every value can be scrolled to).
+     */
+    private renderTraces(): { nodes: React.ReactNode; bottom: number } {
         const g = this.props.geometry;
-        if (!g) return null;
+        if (!g) return { nodes: null, bottom: 0 };
         const all = (this.props.hover ? [...this.props.traces, this.props.hover] : this.props.traces)
             .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
+        const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
+        // Time badges centred on their lines, moved apart (on further rows when crowded) and
+        // kept inside the canvas, with their remove buttons; the value boxes keep off them.
+        const widths = all.map((tr) => tr.header.length * 6.4 + 14 + (tr.pinned ? 18 : 0));
+        const badges = placeBadges(all.map((tr, i) => ({ x: tr.x, w: widths[i] })), g.width);
+        const badgeRects = badges.map((b, i) => ({ x0: b.x - widths[i] / 2, x1: b.x + widths[i] / 2,
+            y0: g.timeAxis.top + 1 + b.row * BADGE_ROW, y1: g.timeAxis.top + 1 + (b.row + 1) * BADGE_ROW }));
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
             boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length })) })),
-            g.width, g.plotLeft + g.plotWidth, BOX_W);
-        // Time badges centred on their lines, moved apart and kept inside the canvas (with
-        // their remove buttons).
-        const badges = placeBadges(all.map((tr) => ({ x: tr.x, w: tr.header.length * 6.4 + 14 + (tr.pinned ? 18 : 0) })), g.width);
-        return all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i]));
+            g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, BOX_W, badgeRects);
+        let bottom = 0;
+        all.forEach((tr, i) => {
+            if (!tr.pinned) return;
+            bottom = Math.max(bottom, places[i].bottom + 4, g.timeAxis.top + 1 + (badges[i].row + 1) * BADGE_ROW + 2);
+        });
+        return { nodes: all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i])), bottom };
     }
 
     render() {
         const box = this.state.box;
         const g = this.props.geometry;
+        const traces = this.renderTraces();
+        // The chart keeps its height; values of crowded pinned traces below it make the
+        // canvas taller, to scroll to.
+        const height = g ? Math.max(g.height, Math.ceil(traces.bottom)) : undefined;
         return (
             <div className="pcu-canvas" ref={(el) => { this.viewport = el; }} data-testid="pcu-canvas">
-                <div className="pcu-canvas__inner" style={{ height: g ? g.height : undefined }}>
-                <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} />
+                <div className="pcu-canvas__inner" style={{ height }}>
+                <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} style={{ height: g ? g.height : undefined, bottom: g ? 'auto' : undefined }} />
                 <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
-                    style={{ cursor: this.cursor(), touchAction: g && this.viewport && g.height > this.viewport.clientHeight + 1 ? 'pan-y' : 'none' }}
+                    style={{ cursor: this.cursor(), touchAction: height && this.viewport && height > this.viewport.clientHeight + 1 ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
                     onPointerLeave={this.onLeave} onDoubleClick={this.onDoubleClick}
@@ -360,7 +378,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
                             top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />
                     )}
-                    {this.renderTraces()}
+                    {traces.nodes}
                 </div>
                 </div>
             </div>
