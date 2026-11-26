@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { formatLong, offsetAt, wallTime } from '../chart/format';
-import { monthGrid, parseTime, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
+import { monthGrid, parseTime, QUICK_RANGES, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
 import { MONTHS } from '../chart/format';
 
 export interface TimePickerProps {
@@ -251,7 +251,10 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                                     return (
                                         <li key={`${r.from}|${r.to}`}>
                                             <button type="button" onClick={() => this.apply(r.from, r.to)}>
-                                                {rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr)}
+                                                {/* (A relative range that has no name is listed as typed: its times move with the clock.) */}
+                                                {QUICK_RANGES.some((q) => q.from === r.from && q.to === r.to) || (r.to === 'now' && !r.from.includes('/'))
+                                                    || !/now/i.test(`${r.from}${r.to}`)
+                                                    ? rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr) : `${r.from} to ${r.to}`}
                                             </button>
                                         </li>
                                     );

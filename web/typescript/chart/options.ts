@@ -219,6 +219,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             min: a.min,
             max: a.max,
             scale: true,
+            // About one label per 32 px of plot height: a short plot on a phone gets two or three, not seven.
+            splitNumber: Math.max(2, Math.min(6, Math.floor((g.plots[a.plot]?.height ?? 200) / 32))),
             // Several pens on one axis: a square in each pen's colour before the unit (strokes ran into one).
             name: (sharedPens(a).length > 1 ? sharedPens(a).map((_, k) => `{s${k}|■}`).join('') + ' ' : '') + a.unit,
             // Stacked plots sit close together: the unit runs along the axis, so it never
@@ -444,7 +446,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             if (!inRange(a.active, until)) continue;
             const c = alarmColor(a.priorityLevel);
             const aw = (Math.min(until, end) - Math.max(a.active, start)) * pxPerMs;
-            markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, 0.13) },
+            // (A short alarm is drawn stronger: a faint 3 px band is easy to miss.)
+            markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, aw < 8 ? 0.45 : 0.13) },
                 label: { show: top && roomFor(a.active, a.label, aw, false, 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: INK.primary,
                     fontSize: 10, overflow: 'truncate', width: Math.max(10, aw - 6) } },
             { xAxis: Math.min(until, end) }]);

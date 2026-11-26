@@ -481,6 +481,22 @@ export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null
     return { t: at, v: v + (v2 - v) * f, q: Math.max(q, quality(d, i + 1)), interpolated: true, between: [d.t[i], d.t[i + 1]] };
 }
 
+const steps = new WeakMap<number[], number>();
+
+/** A pen's usual time between stored points (the median of up to 200 gaps), for telling a long gap. */
+export function typicalStep(d: PenData): number {
+    const known = steps.get(d.t);
+    if (known !== undefined) return known;
+    const n = d.t.length;
+    const every = Math.max(1, Math.floor(n / 200));
+    const gaps: number[] = [];
+    for (let i = every; i < n; i += every) gaps.push((d.t[i] - d.t[i - every]) / every);
+    gaps.sort((a, b) => a - b);
+    const step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : Infinity;
+    steps.set(d.t, step);
+    return step;
+}
+
 /** Bad-quality periods: [start, end] where the pen's values are bad or missing. */
 export function badPeriods(d: PenData, until: number): Array<[number, number]> {
     const out: Array<[number, number]> = [];

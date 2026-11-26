@@ -12,7 +12,7 @@ import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, sho
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, sameChart
@@ -134,6 +134,8 @@ interface State {
     alarmList: boolean;
     /** A pen pointed out in the legend for a moment. */
     flashPen: string | null;
+    /** On a phone, every pen in the legend (else the first three and a count). */
+    legendAll: boolean;
 }
 
 const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
@@ -182,7 +184,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, legendAll: false
         };
     }
 
@@ -1278,7 +1280,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private notesTicker = 0;
 
     private notePaths(chart: ChartState): string[] {
-        return this.neededTagPens(chart).filter((p) => !!p.path).map((p) => p.path!);
+        // (Hidden pens too: hiding a pen's line does not hide what was noted on it.)
+        return [...new Set(chart.pens.filter((p) => p.kind === 'tag' && !!p.path).map((p) => p.path!))];
     }
 
     /** Whether the range or the pens left what the notes were read for (live: once a minute). */
@@ -1666,6 +1669,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             return { chart: { ...s.chart, pens } };
         });
+    }
+
+    /**
+     * What a pen with no sample in the range shows: the earlier value it holds (a step line, or
+     * nothing after it), the line between the samples on either side, or a bad earlier value.
+     */
+    private gapText(pen: PenState, d: PenData, i: number): string {
+        const at = (k: number) => formatShort(d.t[k], this.tz, 'date').slice(0, -3);
+        const val = (k: number) => formatValue(d.v[k] as Value, this.penFormat(pen), this.penUnit(pen), undefined);
+        const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
+        if (bad(i - 1)) return `the last earlier value (${at(i - 1)}) is bad quality`;
+        const linear = (pen.line ?? 'linear') === 'linear' && !this.penDiscrete(pen);
+        if (linear && i < d.t.length && !bad(i)) return `the line runs from ${val(i - 1)} at ${at(i - 1)} to ${val(i)} at ${at(i)}`;
+        return `holds ${val(i - 1)} from ${at(i - 1)}`;
     }
 
     /** The ids of the pens a calculated pen reads. */
@@ -2412,10 +2429,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const [a, b] = s.between;
             const near = t - a <= b - t ? a : b;
             if (Math.abs(t - near) <= 6 * perPx) s = sampleAt(p.data, near, false);
-            else estimated = b - a > 12 * perPx;
+            // (Only a gap well beyond the pen's usual spacing: a tag logged every minute and seen
+            // zoomed in is not an estimate worth a mark.)
+            // A bound pen (lab samples, SQL rows) is a set of separate readings: any long stretch is an estimate.
+            else {
+                const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
+                estimated = b - a > 12 * perPx && (bound || b - a > 3 * typicalStep(p.data));
+            }
         }
         const w = windowOf(p.data.t, chart.start, chart.end);
-        const held = s !== null && s.v !== null && s.t < chart.start && w[0] === w[1];
+        // (A step lane keeps its state by nature: "held" is said of line pens only.)
+        const held = !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < chart.start && w[0] === w[1];
         return { s, held, estimated };
     }
 
@@ -2430,16 +2454,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // While the pointer is over the chart, the values there (the legend says when); else
         // the latest ones. A pinned trace shows its own values in its boxes.
         const t = inView(this.state.hoverT) ? this.state.hoverT : null;
-        if (t !== null) {
-            const r = this.readAt(p, t);
+        const read = (at: number) => {
+            const r = this.readAt(p, at);
             if (!r.s) return '';
             const v = show(r.s.v, r.s.q);
             return v && r.s.q !== BAD ? v + (r.held ? ' (held)' : '') + (r.estimated ? ' (interpolated)' : '') : v;
-        }
+        };
+        if (t !== null) return read(t);
         if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
         const [a, b] = windowOf(p.data.t, this.state.chart.start, this.state.chart.end);
-        // (No sample in the range: the earlier value it holds, said as such.)
-        if (a === b) return a > 0 && p.data.v[a - 1] !== null ? `${show(p.data.v[a - 1], p.data.q ? p.data.q[a - 1] : 0)} (held)` : '';
+        // (No sample in the range: what the line shows at its end, held or interpolated, said as such.)
+        if (a === b) return read(Math.min(this.state.chart.end, Date.now()));
         const i = b - 1;
         return show(p.data.v[i], p.data.q ? p.data.q[i] : 0);
     }
@@ -2623,7 +2648,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
             // holds its last earlier value, and says from when.
             const fromAgg = pen.kind === 'calc' && this.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
-            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? formatShort(d.t[w[0] - 1], this.tz, 'date').slice(0, -3) : undefined;
+            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? this.gapText(pen, d, w[0]) : undefined;
             return {
                 pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
@@ -2720,7 +2745,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
                             {pens.some((x) => x.visible) && <span className="pcu-legend__when" data-testid="pcu-legend-when"
                                 title="The values in the legend are from this time: where the pointer is, else the latest">{this.legendWhen()}</span>}
-                            {pens.map((pen) => {
+                            {(() => {
+                                // On a phone a long legend would squeeze the plots: three pens and a count, the rest on a tap.
+                                const fold = !clean && s.size.w < 600 && pens.length > 4 && !s.legendAll;
+                                return pens.filter((_, k) => !fold || k < 3);
+                            })().map((pen) => {
                                 const r = data[pen.id];
                                 const v = pen.visible ? this.legendValue(pen) : '';
                                 if (clean) {
@@ -2748,6 +2777,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     </button>
                                 );
                             })}
+                            {!clean && s.size.w < 600 && pens.length > 4 && (
+                                <button type="button" className="pcu-link pcu-legend__more" data-testid="pcu-legend-more" aria-expanded={s.legendAll}
+                                    onClick={() => this.setState({ legendAll: !s.legendAll })}>
+                                    {s.legendAll ? 'Fewer pens ▴' : `${pens.length - 3} more pens ▾`}</button>
+                            )}
                             {chart.compare && pens.some((x) => x.visible) && (
                                 <span className="pcu-legend__item pcu-legend__item--static" data-testid="pcu-legend-compare"
                                     title="The same pens over an earlier period, drawn dashed on the same axes">
