@@ -665,7 +665,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const plan = planFor(width, pens.length);
         const liveBreaks = this.liveBreaks;
         // Live values arrive after a read's end: the previous read's end separates them.
-        this.prevQueryEnd = gen === this.chartGen && this.state.loaded ? this.state.loaded.end : -Infinity;
+        // (the historian's own read boundary, not the range shown, which a pause extends).
+        this.prevQueryEnd = this.lastReadEnd;
+        this.queryLive = chart.live;
         this.queryEnd = end;
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.setState((s) => ({ data, loading: s.loading + 1 }));
@@ -675,6 +677,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
             });
             if (!this.mounted || seq !== this.querySeq || gen !== this.chartGen) return;
+            this.lastReadEnd = end;
             // A pen the gateway sent nothing for is an error, not an empty curve.
             const missing = pens.filter((p) => !this.received.has(p.id));
             this.setState((s) => {
@@ -771,6 +774,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The end of the range the current history read covers. */
     private queryEnd = 0;
     private prevQueryEnd = -Infinity;
+    /** The end of the last history read that completed, for this chart. */
+    private lastReadEnd = -Infinity;
+    /** Whether the current history read was made while live. */
+    private queryLive = false;
     private inFlight: { start: number; end: number; aggregated: boolean; width: number; live?: boolean } | null = null;
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
@@ -809,7 +816,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState((s) => {
             let result = r;
             const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
-            if (r.data && s.chart.live) {
+            // A read made while live keeps the live tail even if live was switched off since.
+            if (r.data && (s.chart.live || this.queryLive)) {
                 // Live values already on screen beyond what this read covered stay.
                 let d = withLiveTail(r.data, s.data[key]?.data, readEnd, liveFrom);
                 // Values that came in while the read ran follow the same rule: after an
@@ -822,7 +830,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     d = appendLive(withLiveTail(d, buf, readEnd, liveFrom), emptyData(), keepFrom);
                 }
                 result = { data: d };
-            } else if (!r.data && buffered && s.chart.live) {
+            } else if (!r.data && buffered && (s.chart.live || this.queryLive)) {
                 // History refused, live values allowed: show those with the error.
                 let d = emptyData();
                 for (const b of buffered) d = appendLive(d, b, keepFrom);
@@ -871,7 +879,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             // A pen that started folding live values is no longer raw: zooming in reads again.
             const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && s.data[k]?.data?.mode !== 'agg');
-            return { data, loaded: folded && s.loaded && !s.loaded.aggregated ? { ...s.loaded, aggregated: true } : s.loaded };
+            let loaded = s.loaded;
+            if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
+            // Points before keepFrom are dropped: what is loaded starts there now, so panning
+            // back into them reads history again.
+            if (loaded && keepFrom > loaded.start) loaded = { ...loaded, start: keepFrom };
+            return { data, loaded };
         });
     }
 
@@ -908,7 +921,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const e = Math.min(end, Date.now());
         if (!tried) return true;
         if (chart.start < tried.start - 1) return true;
-        if (chart.live) return false;
+        // Live: the moving end is the timer's, but a shorter span after an incomplete answer
+        // (zoomed in as the error asks) reads at once.
+        if (chart.live) return !tried.complete && chart.end - chart.start < tried.end - tried.start - 1000;
         if (e > tried.end + 1) return true;
         return !tried.complete && (chart.start > tried.start + 1 || e < tried.end - 1);
     }
@@ -930,6 +945,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.alarmTried = null;
             this.alarmsInFlight = false;
             this.alarmsAgain = false;
+            if (this.state.alarmsTruncated) this.setState({ alarmsTruncated: false });
             if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
             return;
         }
@@ -1375,6 +1391,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private afterChartChange(chart: ChartState, url = true) {
+        this.lastReadEnd = -Infinity;
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.nextSeq();
         this.nextCompareSeq();

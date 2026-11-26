@@ -320,15 +320,18 @@ test('zooming in after the alarm range error reads alarms again', async ({ page 
     await openChart(page, `/trends#pcu=${state}`);
     await expect(page.getByTestId('pcu-legend')).toContainText('up to 31 days');
     const from = Date.now();
-    // Zoom to about half of it (22 days), as the message asks.
-    const plot = await page.getByTestId('pcu-plot').boundingBox();
-    await page.mouse.move(plot!.x + plot!.width * 0.45, plot!.y + plot!.height * 0.5);
+    // Zoom to about 30 days, as the message asks (not so far that history is read again).
+    const g = await page.getByTestId('pcu-plot').boundingBox();
+    const left = g!.x + 110;
+    const width = g!.width - 170;
+    await page.mouse.move(left + width * 0.31, g!.y + g!.height * 0.5);
     await page.mouse.down();
-    await page.mouse.move(plot!.x + plot!.width * 0.95, plot!.y + plot!.height * 0.5, { steps: 6 });
+    await page.mouse.move(left + width * 0.985, g!.y + g!.height * 0.5, { steps: 6 });
     await page.mouse.up();
     await expect.poll(() => ops.filter((o) => o.at >= from && o.op === 'alarms').length).toBeGreaterThan(0);
     await expect(page.getByTestId('pcu-legend')).not.toContainText('up to 31 days');
     await expect(page.getByTestId('pcu-alarm-count')).toBeVisible();
+    expect(ops.filter((o) => o.at >= from && o.op === 'history').length).toBe(0);
 });
 
 test('switching live off keeps what is on screen, without a history read', async ({ page }) => {
