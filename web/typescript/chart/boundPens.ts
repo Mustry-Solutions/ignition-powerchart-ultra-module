@@ -63,7 +63,7 @@ export function parseTime(x: unknown): number | null {
     return null;
 }
 
-export function parseValue(x: unknown, keepText = false): Value {
+export function parseValue(x: unknown, keepText: boolean | ((text: string) => boolean) = false): Value {
     if (x === null || x === undefined) {
         return null;
     }
@@ -76,7 +76,8 @@ export function parseValue(x: unknown, keepText = false): Value {
     if (typeof x === 'string') {
         const s = x.trim();
         // Text of a discrete pen stays text: "001" and "1" are different states.
-        if (!keepText && s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
+        const keep = typeof keepText === 'function' ? keepText(x) : keepText;
+        if (!keep && s !== '' && /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s)) {
             return parseFloat(s);
         }
         return x;
@@ -193,9 +194,9 @@ function toRows(data: unknown): Row[] {
 
 /**
  * Rows to pen data, sorted by time; rows without a readable time are skipped. With
- * keepText, numeric-looking strings stay strings (an explicitly discrete pen).
+ * keepText, numeric-looking strings stay strings (an explicitly discrete pen), or those it accepts.
  */
-export function parseRows(data: unknown, keepText = false): { data: PenData; skipped: number } {
+export function parseRows(data: unknown, keepText: boolean | ((text: string) => boolean) = false): { data: PenData; skipped: number } {
     const rows = toRows(data);
     const parsed: Array<{ t: number; v: Value; q: number; min: number | null; max: number | null }> = [];
     let skipped = 0;
@@ -262,8 +263,11 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             }
         }
         // An explicitly discrete pen keeps its values as written ("001" and "01" are two
-        // states, also when a states map names them).
-        const { data, skipped } = parseRows(o.data, o.discrete === true);
+        // states, also when a states map names them). A pen that is discrete through its
+        // states map keeps a code the map names in a form a number would lose ("001");
+        // other numeric text stays a number, so "1" is state 1.
+        const keepCode = (x: string) => Object.prototype.hasOwnProperty.call(states, x) && String(parseFloat(x)) !== x;
+        const { data, skipped } = parseRows(o.data, o.discrete === true || keepCode);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
             id,
