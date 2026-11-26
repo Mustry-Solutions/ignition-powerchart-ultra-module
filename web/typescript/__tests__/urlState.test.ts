@@ -62,4 +62,10 @@ describe('URL state', () => {
         expect(h.get('pcu')).toBe('1.abc%E0%A4%A');
         expect(decodeState(h.get('pcu')!, Date.now()).ok).toBe(false);
     });
+
+    test('a bare anchor and the entry of another chart survive a write', () => {
+        const h = withStateInHash('#top&line2=1.abc', '1.xyz', 'line1');
+        expect(h).toBe('#top&line2=1.abc&line1=1.xyz');
+        expect(withStateInHash(h, null, 'line1')).toBe('#top&line2=1.abc');
+    });
 });

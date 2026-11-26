@@ -167,7 +167,51 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.unsubscribe.push(d.onLive((s, g, r) => this.onLive(s, g, r)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
         }
         window.addEventListener('hashchange', this.onHashChange);
+        window.addEventListener('popstate', this.onPopState);
         this.start();
+    }
+
+    /**
+     * Browser Back or Forward to an address this component made (New, Open, Save): the chart
+     * of that address comes back on screen, its access checked again.
+     */
+    private onPopState = () => {
+        if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner()) return;
+        const id = this.chartIdOfPath(window.location.pathname);
+        if (id === undefined) return; // not an address of this chart's pages
+        const shown = this.state.saved?.id ?? this.routeId ?? null;
+        if (id === shown) return;
+        const encoded = this.props.props.urlState ? parseHash(window.location.hash).get(this.props.props.urlKey) : undefined;
+        const d = encoded ? decodeState(encoded, Date.now()) : null;
+        this.lastHash = encoded ?? null;
+        if (id) {
+            this.routeId = id;
+            this.openChart(id, false, d && d.ok ? d.state : null);
+        } else {
+            this.newChart(false);
+            if (d && d.ok) {
+                this.fromLink = true;
+                this.setState({ chart: d.state, history: emptyHistory(d.state) });
+                this.afterChartChange(d.state, false);
+            }
+        }
+    };
+
+    /** The saved chart id of one of this chart's page addresses, null for the new-chart page. */
+    private chartIdOfPath(pathname: string): string | null | undefined {
+        const base = projectBase();
+        if (!base || !pathname.startsWith(base)) return undefined;
+        const rest = pathname.slice(base.length);
+        const norm = (x: string) => (x.startsWith('/') ? x : `/${x}`);
+        const p = this.props.props;
+        if (p.newChartUrl && rest === norm(p.newChartUrl)) return null;
+        if (p.chartUrl && p.chartUrl.includes('{chartId}')) {
+            const [pre, post] = norm(p.chartUrl).split('{chartId}');
+            if (rest.startsWith(pre) && rest.endsWith(post) && rest.length > pre.length + post.length) {
+                return decodeURIComponent(rest.slice(pre.length, rest.length - post.length));
+            }
+        }
+        return undefined;
     }
 
     /** A link pasted into the same tab only changes the hash: apply its chart. */
@@ -212,6 +256,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     componentWillUnmount(): void {
         this.mounted = false;
         window.removeEventListener('hashchange', this.onHashChange);
+        window.removeEventListener('popstate', this.onPopState);
         this.unsubscribe.forEach((u) => u());
         window.clearTimeout(this.queryTimer);
         window.clearTimeout(this.urlTimer);
@@ -1151,7 +1196,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
-        const url = path + window.location.search + withStateInHash(window.location.hash, null, this.props.props.urlKey);
+        const url = path + window.location.search + (this.props.props.urlState
+            ? withStateInHash(window.location.hash, null, this.props.props.urlKey) : window.location.hash);
         if (push) window.history.pushState(window.history.state, '', url);
         else window.history.replaceState(window.history.state, '', url);
     }
@@ -1840,24 +1886,34 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             byPlot.get(plot)!.push(item);
         };
         for (const p of pens) {
-            if (!p.visible || !p.data) continue;
+            // (A pen whose current data has not come still shows its comparison.)
+            if (!p.visible || (!p.data && !p.compare)) continue;
             const linear = p.line === 'linear' && !p.discrete;
-            const s = p.data.heldUntil !== undefined && t > p.data.heldUntil ? null : sampleAt(p.data, t, linear);
+            const s = p.data ? sampleAt(p.data, t, linear) : null;
             const valueText = s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
             const quality = s && s.q === 1 ? ' (uncertain)' : '';
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality, color: p.color });
+                // The earlier period's state too: its strip is too thin for a label.
+                let value = valueText + quality;
+                if (p.compare) {
+                    const c = sampleAt(p.compare, t, false);
+                    const was = c === null ? 'no data' : c.v === null ? 'bad quality' : formatValue(c.v, p.format, undefined, p.states);
+                    value += `; ${COMPARE_LABEL[chart.compare!]}: ${was}`;
+                }
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value, color: p.color });
                 continue;
             }
             const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
             if (!axis) continue;
             const r = g.plots[axis.plot];
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
-            add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null });
+            if (p.data) {
+                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
+                    name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null });
+            }
             if (p.compare) {
                 const c = sampleAt(p.compare, t, linear);
                 if (c && typeof c.v === 'number') {
@@ -1931,7 +1987,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const hover = g && layout && s.hoverT !== null ? this.traceView(s.hoverT, false, pens, layout, g) : null;
         const visible = pens.filter((x) => x.visible);
         // A value held from before the range counts: the line runs across the chart.
-        const anyData = visible.some((x) => x.data && x.data.t.length > 0 && x.data.t[0] <= chart.end);
+        const anyData = visible.some((x) => (x.data && x.data.t.length > 0 && x.data.t[0] <= chart.end)
+            || (x.compare && x.compare.t.length > 0));
         const waiting = visible.some((x) => !x.data && !data[x.id]?.error) && s.phase !== 'ready' ? true : s.loading > 0;
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
