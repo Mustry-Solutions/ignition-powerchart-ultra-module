@@ -118,14 +118,20 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
 export function newPenId(pens: PenState[], prefix = 'p'): string {
     let max = pens.length;
     const take = (id: string) => {
-        const m = /^([a-z]+)(\d+)$/i.exec(id);
+        const m = /^([a-z]+)(\d{1,9})$/i.exec(id);
         if (m && m[1] === prefix) max = Math.max(max, +m[2]);
     };
+    const used = new Set<string>();
     pens.forEach((p) => {
         take(p.id);
-        if (p.expr) for (const m of p.expr.matchAll(/\{\s*([a-z]+\d+)\s*\}/gi)) take(m[1]);
+        used.add(p.id);
+        if (p.expr) for (const m of p.expr.matchAll(/\{\s*([a-z]+\d+)\s*\}/gi)) { take(m[1]); used.add(m[1]); }
     });
-    return `${prefix}${max + 1}`;
+    // (Numbers of more than nine digits, from a hand-made link, are not counted; the loop
+    // still steps past any id in use.)
+    let n = max + 1;
+    while (used.has(`${prefix}${n}`)) n++;
+    return `${prefix}${n}`;
 }
 
 /** Largest time a JavaScript Date holds, in ms. */
