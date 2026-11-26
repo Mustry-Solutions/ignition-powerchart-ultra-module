@@ -586,7 +586,9 @@ System.register(
             : (!name && res.data.items.some(function (x) { return x.name === form.name.trim(); }))
               ? "There is already a configuration named '" + form.name.trim() + "'." : null;
           var serverField = error ? fieldOf(error) : null;
-          var prefixError = /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
+          // (Without a database there are no tables: the prefix is asked for only with one.)
+          var prefixError = !form.databaseConnection && !form.tablePrefix.trim() ? null
+            : /^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(form.tablePrefix.trim()) ? null
             : "Letters, digits and underscores, starting with a letter (at most 20).";
           if (!prefixError && serverField === "tablePrefix") { prefixError = error; }
           // Another configuration's tables (same database and prefix): said at the field, before Save.
@@ -629,7 +631,7 @@ System.register(
                 h(Select, { value: form.databaseConnection, testId: "pcu-f-db",
                   options: withMissing(data.connections, form.databaseConnection, "None"),
                   onChange: function (v) { set("databaseConnection", v); } })),
-              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: true, error: shown("tablePrefix", prefixError),
+              h(Field, { key: "p", name: "tablePrefix", label: "Table Prefix", required: !!form.databaseConnection, error: shown("tablePrefix", prefixError),
                 help: "Put in front of every table name, such as pcu_ for pcu_chart. Two configurations on one database need different prefixes." },
                 h(Input, { value: form.tablePrefix, testId: "pcu-f-prefix", onChange: function (v) { set("tablePrefix", v); } }))]),
             card("access", "Permissions", [

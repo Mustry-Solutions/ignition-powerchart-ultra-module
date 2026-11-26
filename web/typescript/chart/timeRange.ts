@@ -274,7 +274,8 @@ export function rangeLabel(start: number, end: number, live: boolean, tz: string
     const a = wallTime(start, tz);
     const b = wallTime(end, tz);
     const thisYear = wallTime(now, tz).year;
-    const time = (w: ReturnType<typeof wallTime>) => `${pad(w.hour)}:${pad(w.minute)}${w.second ? `:${pad(w.second)}` : ''}`;
+    // (A relative range moves with the clock: its seconds are noise, so it is said to the minute.)
+    const time = (w: ReturnType<typeof wallTime>) => `${pad(w.hour)}:${pad(w.minute)}${w.second && !expr ? `:${pad(w.second)}` : ''}`;
     const date = (w: ReturnType<typeof wallTime>, year: boolean) => `${w.day} ${MONTHS[w.month - 1]}${year ? ` ${w.year}` : ''}`;
     const years = a.year !== thisYear || b.year !== thisYear;
     if (a.year === b.year && a.month === b.month && a.day === b.day) {
