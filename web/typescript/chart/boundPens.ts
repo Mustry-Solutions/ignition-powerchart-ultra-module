@@ -266,7 +266,11 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // states, also when a states map names them). A pen that is discrete through its
         // states map keeps a code the map names in a form a number would lose ("001");
         // other numeric text stays a number, so "1" is state 1.
-        const keepCode = (x: string) => Object.prototype.hasOwnProperty.call(states, x) && String(parseFloat(x)) !== x;
+        // (Fixed-width text from SQL, such as "001 ", is that code too.)
+        const keepCode = (x: string) => {
+            const c = x.trim();
+            return Object.prototype.hasOwnProperty.call(states, c) && String(parseFloat(c)) !== c;
+        };
         const { data, skipped } = parseRows(o.data, o.discrete === true || keepCode);
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
