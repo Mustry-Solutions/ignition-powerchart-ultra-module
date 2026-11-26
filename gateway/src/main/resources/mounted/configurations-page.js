@@ -190,8 +190,38 @@ System.register(
             props.note ? h("div", { style: { textAlign: "center", color: MUTED, fontSize: 13 } }, props.note) : null);
         }
 
+        /** The window width, followed as it changes (a list turns into cards on a phone). */
+        function useWidth() {
+          var w = React.useState(window.innerWidth); var width = w[0], setWidth = w[1];
+          React.useEffect(function () {
+            var on = function () { setWidth(window.innerWidth); };
+            window.addEventListener("resize", on);
+            return function () { window.removeEventListener("resize", on); };
+          }, []);
+          return width;
+        }
+
         function Modal(props) {
-          return h("div", { role: "dialog", "aria-modal": true, "aria-label": props.title,
+          // Focus goes into the dialog (to the element marked data-autofocus, else its first button)
+          // and Tab stays in it; Escape is the dialog's cancel.
+          var root = React.useRef(null);
+          React.useEffect(function () {
+            var el = root.current;
+            if (!el) { return; }
+            var first = el.querySelector("[data-autofocus]") || el.querySelector("button");
+            if (first) { first.focus(); }
+          }, []);
+          var onKeyDown = function (e) {
+            if (e.key === "Escape" && props.onClose) { e.preventDefault(); props.onClose(); return; }
+            if (e.key !== "Tab") { return; }
+            var items = Array.prototype.slice.call(root.current.querySelectorAll("button, input, select, textarea, a[href]"))
+              .filter(function (x) { return !x.disabled; });
+            if (!items.length) { return; }
+            var i = items.indexOf(document.activeElement);
+            if (e.shiftKey && i <= 0) { e.preventDefault(); items[items.length - 1].focus(); }
+            else if (!e.shiftKey && i === items.length - 1) { e.preventDefault(); items[0].focus(); }
+          };
+          return h("div", { role: "dialog", "aria-modal": true, "aria-label": props.title, ref: root, onKeyDown: onKeyDown,
               style: { position: "fixed", inset: 0, background: "rgba(16,22,26,0.45)", display: "flex",
                 alignItems: "center", justifyContent: "center", zIndex: 1300 } },
             h("div", { style: { background: "#fff", width: 520, maxWidth: "92vw", borderRadius: 2,
@@ -236,6 +266,7 @@ System.register(
         }
 
         function ListPage(props) {
+          var width = useWidth();
           var store = ReactRedux.useStore();
           var navigate = Router.useNavigate();
           var toasts = ui.useToasts();
@@ -246,7 +277,7 @@ System.register(
 
           var header = h(ui.PageHeader, { pageTitle: "PowerChart Ultra Configurations" });
           // A phone: a one-line summary and a card per configuration instead of cards and a wide table.
-          var narrow = window.innerWidth < 700;
+          var narrow = width < 700;
           if (!res.data) {
             return h("div", null, header, h("div", { style: { padding: 24 } }, res.error
               ? h(ui.Alert, { state: "error", isDismissible: false, title: res.error }) : "Loading…"));
@@ -364,7 +395,7 @@ System.register(
                         th("Admin role"), th("Status"), th(""))),
                       h("tbody", null, rows))),
               h("div", { style: { fontSize: 13, marginTop: 10 } }, "Showing " + shown.length + " of " + items.length + " items")),
-            confirm ? h(Modal, { title: "Delete configuration '" + confirm + "'?",
+            confirm ? h(Modal, { title: "Delete configuration '" + confirm + "'?", onClose: function () { setConfirm(null); },
                 footer: [h(Btn, { key: "c", onClick: function () { setConfirm(null); } }, "Cancel"),
                   h(Btn, { key: "d", primary: true, testId: "pcu-confirm-delete", style: { background: RED, borderColor: RED },
                     onClick: function () { remove(confirm); } }, "Delete")] },
@@ -375,6 +406,7 @@ System.register(
         // ----- create and edit -----
 
         function EditPage(props) {
+          var width = useWidth();
           var store = ReactRedux.useStore();
           var navigate = Router.useNavigate();
           var toasts = ui.useToasts();
@@ -391,6 +423,13 @@ System.register(
           var sa = React.useState(false); var attempted = sa[0], setAttempted = sa[1];
           var mv = React.useState(null); var move = mv[0], setMove = mv[1];
           var lv = React.useState(false); var leaving = lv[0], setLeaving = lv[1];
+          // Unsaved changes are guarded however the page is left: Cancel, the breadcrumb, or the browser.
+          var dirtyRef = React.useRef(false);
+          React.useEffect(function () {
+            var warn = function (e) { if (dirtyRef.current) { e.preventDefault(); e.returnValue = ""; } };
+            window.addEventListener("beforeunload", warn);
+            return function () { window.removeEventListener("beforeunload", warn); };
+          }, []);
 
           React.useEffect(function () {
             if (!res.data || form) { return; }
@@ -414,7 +453,8 @@ System.register(
 
           var title = name ? "Edit Configuration" : "Create Configuration";
           var crumbs = h("div", { style: { fontSize: 14, margin: "0 0 16px" } },
-            h(Router.Link, { to: ROUTE, style: { color: BLUE, textDecoration: "none" }, "data-testid": "pcu-back-to-list" },
+            h(Router.Link, { to: ROUTE, style: { color: BLUE, textDecoration: "none" }, "data-testid": "pcu-back-to-list",
+                onClick: function (e) { if (dirtyRef.current) { e.preventDefault(); setLeaving(true); } } },
               "PowerChart Ultra Configurations"),
             h("span", { style: { color: MUTED, margin: "0 8px" } }, "/"),
             h("span", null, name || "New configuration"));
@@ -431,6 +471,7 @@ System.register(
           if (!form) { return h("div", null, header); }
 
           var dirty = JSON.stringify(form) !== original;
+          dirtyRef.current = dirty;
           var set = function (key, value) {
             var next = Object.assign({}, form); next[key] = value; setForm(next); setError(null);
             if (!touched[key]) { var tt = Object.assign({}, touched); tt[key] = true; setTouched(tt); }
@@ -608,7 +649,7 @@ System.register(
           ];
 
           // (On a narrow screen the form takes the whole width; the categories are left out.)
-          var nav = window.innerWidth < 900 ? null : h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
+          var nav = width < 900 ? null : h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
             h("div", { style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, "CATEGORIES"),
             SECTIONS.map(function (s) {
               return h("a", { key: s.id, href: "#pcu-sec-" + s.id, style: { display: "block", padding: "6px 0 6px 12px",
@@ -640,14 +681,14 @@ System.register(
               h(Btn, { primary: true, onClick: function () { save(false); }, disabled: busy || (!dirty && !!name), testId: "pcu-f-save",
                 title: invalid ? "Correct the marked fields first" : !dirty && name ? "Nothing changed" : "" },
                 busy ? "Saving…" : name ? "Save Changes" : "Create Configuration")),
-            move ? h(Modal, { title: "Use other tables for saved charts?",
+            move ? h(Modal, { title: "Use other tables for saved charts?", onClose: function () { setMove(null); },
                 footer: [h(Btn, { key: "c", onClick: function () { setMove(null); } }, "Cancel"),
                   h(Btn, { key: "s", primary: true, testId: "pcu-confirm-move", onClick: function () { save(true); } }, "Save Changes")] },
               "The charts saved so far are in " + move.from + ". With this change the configuration uses " + move.to
               + ", so those charts no longer show to its users. They stay in the database, and changing it back shows them again.") : null,
-            leaving ? h(Modal, { title: "Leave without saving?",
-                footer: [h(Btn, { key: "s", onClick: function () { setLeaving(false); } }, "Keep Editing"),
-                  h(Btn, { key: "l", primary: true, testId: "pcu-confirm-leave", onClick: function () { navigate(ROUTE); } }, "Discard Changes")] },
+            leaving ? h(Modal, { title: "Leave without saving?", onClose: function () { setLeaving(false); },
+                footer: [h(Btn, { key: "s", onClick: function () { setLeaving(false); }, testId: "pcu-keep-editing" }, "Keep Editing"),
+                  h(Btn, { key: "l", primary: true, testId: "pcu-confirm-leave", onClick: function () { dirtyRef.current = false; navigate(ROUTE); } }, "Discard Changes")] },
               "Your changes to this configuration are not saved.") : null);
         }
 

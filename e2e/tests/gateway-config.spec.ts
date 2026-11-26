@@ -66,6 +66,14 @@ test('gateway page: list, create and edit on their own URLs, test, refuse a bad 
     await expect(row).toContainText('Save: Engineer');
     await page.goto(`${LIST}/edit/${name}`);
     await expect(field(page, 'pcu-f-max-pens')).toHaveValue('6');
+    // Unsaved changes: the breadcrumb asks first, with Keep Editing focused; Escape keeps editing.
+    await field(page, 'pcu-f-max-pens').fill('7');
+    await page.getByTestId('pcu-back-to-list').click();
+    await expect(page.getByTestId('pcu-keep-editing')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-confirm-leave')).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`${LIST}/edit/${name}$`));
+    await field(page, 'pcu-f-max-pens').fill('6');
     await page.getByTestId('pcu-back-to-list').click();
     await expect(page).toHaveURL(new RegExp(`${LIST}$`));
 

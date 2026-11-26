@@ -708,3 +708,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-alarmlist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px;
     font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
+.pcu .pcu-trace-edge { color: #fff; background: rgba(11, 11, 11, 0.78); } .pcu .pcu-trace-edge:hover { background: #0b0b0b; color: #fff; }
+@media (max-width: 600px) {
+    // A long name wraps within its row, so the tag at its end stays readable.
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { align-items: center; padding-top: 3px; padding-bottom: 3px; }
+}
+@media (max-width: 640px) {
+    // Sheets keep their last row clear of a status dock in the page's bottom corner.
+    .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
+}

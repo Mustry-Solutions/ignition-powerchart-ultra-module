@@ -246,20 +246,21 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                 )}
                 <label className="pcu-form__row">Expression
                     <textarea className="pcu-input pcu-mono" rows={3} value={s.expr} data-testid="pcu-calc-expr"
-                        onChange={(e) => this.setState({ expr: e.target.value })} /></label>
+                        // (A name made from a preset no longer fits a changed expression.)
+                        onChange={(e) => this.setState({ expr: e.target.value, autoName: null, name: this.state.autoName ? '' : this.state.name })} /></label>
                 <p className="pcu-muted pcu-small">Pens in braces by id, such as {'{p1}'}. Operators + - * / ^ and derivative(x), derivative(x, 3600),
                     delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
                 {(() => {
-                    // Adding or subtracting pens of different units gives a number with no unit:
+                    // Adding, subtracting, averaging or comparing pens of different units gives a number with no unit:
                     // every pen the expression names, as typed, not only A and B.
                     const ids = [...new Set([...s.expr.matchAll(/\{#?([A-Za-z0-9_-]+)\}/g)].map((m) => m[1]))];
                     const used = ids.map((id) => this.props.pens.find((x) => x.id === id)).filter((x): x is NonNullable<typeof x> => !!x);
                     const units = [...new Set(used.map((x) => x.unit ?? ''))];
-                    if (units.length < 2 || !/sum\(|[+-]/.test(s.expr.replace(/\{[^}]*\}/g, ''))) return null;
+                    if (units.length < 2 || !/\b(sum|avg|min|max)\(|[+-]/.test(s.expr.replace(/\{[^}]*\}/g, ''))) return null;
                     return <div className="pcu-warning pcu-small" role="status" data-testid="pcu-calc-units">
-                        These pens have different units ({used.map((x) => `${x.name}: ${x.unit || 'none'}`).join(', ')}): a sum or difference
-                        of them has no single unit.</div>;
+                        These pens have different units ({used.map((x) => `${x.name}: ${x.unit || 'none'}`).join(', ')}): a sum, difference,
+                        average, minimum or maximum of them has no single unit.</div>;
                 })()}
                 <div className="pcu-row">
                     <label>Name <input className="pcu-input" value={s.name} data-testid="pcu-calc-name" onChange={(e) => this.setState({ name: e.target.value, autoName: null })} /></label>

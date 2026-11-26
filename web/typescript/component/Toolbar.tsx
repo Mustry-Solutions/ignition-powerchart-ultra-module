@@ -121,9 +121,23 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         document.removeEventListener('keydown', this.escape, true);
     }
 
-    /** Escape closes an open menu. */
+    /** Escape closes an open menu (focus back on its button); the arrow keys move through its items. */
     private escape = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && this.state.menu) this.setState({ menu: null });
+        if (!this.state.menu || !this.root.current) return;
+        const list = this.root.current.querySelector('.pcu-menu__list');
+        if (e.key === 'Escape') {
+            const trigger = list?.parentElement?.querySelector<HTMLButtonElement>('[aria-haspopup]');
+            this.setState({ menu: null });
+            trigger?.focus();
+            return;
+        }
+        if ((e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !list) return;
+        const items = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        if (!items.length) return;
+        e.preventDefault();
+        const i = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = i < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1) : (i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+        items[next].focus();
     };
 
     private outside = (e: MouseEvent) => {
@@ -226,7 +240,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     <div className="pcu-menu__list" role="menu">
                         <div className="pcu-menu__head">Arrange the pens</div>
                         {options.map((o) => this.item(<>{ICON[o]} {PLOT_LABEL[o]}</>, () => p.onPlots(o),
-                            { checked: shown === o, testId: `pcu-plots-${o}` }))}
+                            // (One plot cannot be shown while the chart has stacked itself: said in the note below.)
+                            { checked: shown === o, testId: `pcu-plots-${o}`, disabled: !!p.autoStacked && o === 'single' }))}
                         <div className="pcu-menu__note">
                             {p.autoStacked ? `${AUTO_REASON[p.autoStacked]}: shown a plot per unit. ` : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
                     </div>
