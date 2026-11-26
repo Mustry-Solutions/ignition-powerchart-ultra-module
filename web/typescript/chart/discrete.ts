@@ -20,10 +20,13 @@ export function segments(d: PenData, start: number, end: number, until: number,
     const n = d.t.length;
     for (let i = 0; i < n; i++) {
         const a = d.t[i];
-        // (Never past `until`: a row after it, such as a historian's bounding value past a
-        // comparison's read, does not stretch the state beyond it.)
-        if (a > until) break;
-        const b = Math.min(i + 1 < n ? d.t[i + 1] : until, Math.max(a, until));
+        // (Data held only to a time, such as a comparison's read, never runs past `until`: a
+        // row after it does not stretch the state beyond. Other data, a bound pen's planned
+        // states say, shows its later rows.)
+        const cut = d.heldUntil !== undefined;
+        if (cut && a > until) break;
+        const next = i + 1 < n ? d.t[i + 1] : Math.max(a, until);
+        const b = cut ? Math.min(next, Math.max(a, until)) : next;
         if (b < start || a > end) {
             continue;
         }

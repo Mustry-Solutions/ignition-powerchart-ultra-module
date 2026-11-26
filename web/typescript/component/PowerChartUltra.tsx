@@ -562,7 +562,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private withinCover(d: PenData, coverEnd: number, chart: ChartState): PenData {
         if (coverEnd >= this.coverWanted(chart) - 1000 || !d.t.length) return d;
-        return { ...sliceData(d, -Infinity, coverEnd, true), heldUntil: coverEnd };
+        // (The row after stays, for the line up to the cover end; it is drawn only to there.)
+        return { ...sliceBracketed(d, -Infinity, coverEnd), heldUntil: coverEnd };
     }
 
     /**

@@ -618,9 +618,14 @@ describe('a comparison line cut where its read ends', () => {
     });
 
     test('a row past it neither sizes the axis nor stretches a step lane', () => {
+        // The line ends at 9.5 h with the value between 20 and 600: that sizes the axis, the
+        // 600 after it does not.
         const d = { mode: 'raw' as const, t: [8 * H, 10 * H], v: [20, 600], heldUntil: 9.5 * H };
-        expect(extent(d, 8 * H, 11 * H)).toEqual([20, 20]);
-        const lane = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'] };
+        expect(extent(d, 8 * H, 11 * H)).toEqual([20, 455]);
+        // Data not held to a time shows its later states (a bound pen's planned batches).
+        const planned = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'] };
+        expect(segments(planned, 0, 24 * H, 10 * H)).toHaveLength(2);
+        const lane = { mode: 'raw' as const, t: [8 * H, 15 * H], v: ['A', 'B'], heldUntil: 10 * H };
         const segs = segments(lane, 0, 24 * H, 10 * H);
         expect(segs).toHaveLength(1);
         expect(segs[0].end).toBe(10 * H);
