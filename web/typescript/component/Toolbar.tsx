@@ -14,6 +14,8 @@ export interface ToolbarProps {
     changed: boolean;
     owner: string | null;
     visibility: string | null;
+    /** The roles a chart shared with roles is shared with. */
+    roles?: string[];
     actions: Actions;
     readOnly: boolean;
     start: number;
@@ -262,6 +264,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             <div className="pcu-menu">
                 {this.button(<>{ICON[shown]}<span className="pcu-btn__text">{p.plotCount > 1 ? `${p.plotCount} plots` : 'Plots'}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
                     () => this.toggle('plots'), { testId: 'pcu-plots', haspopup: true, expanded: this.state.menu === 'plots',
+                        ariaLabel: `Plots: ${PLOT_LABEL[shown]}`,
                         title: `${PLOT_LABEL[shown]}${p.autoStacked ? ` (${AUTO_REASON[p.autoStacked]})` : ''}` })}
                 {this.state.menu === 'plots' && (
                     <div className="pcu-menu__list" role="menu">
@@ -347,7 +350,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
                         {p.changed && <span className="pcu-badge" data-testid="pcu-changed"
                             title="The chart on screen differs from the saved one">{p.narrow ? 'Edited' : 'Changed'}</span>}
-                        {p.visibility && <span className="pcu-title__meta">{VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
+                        {p.visibility && <span className="pcu-title__meta">{p.visibility === 'roles' && p.roles?.length ? `Shared with ${p.roles.join(', ')}` : VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
                     <div className="pcu-spacer" />

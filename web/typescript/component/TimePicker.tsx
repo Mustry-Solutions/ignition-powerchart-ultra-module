@@ -209,7 +209,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     <input ref={ref} type="text" className={`pcu-input${s.error && (s.error.field === f || s.error.field === 'range') ? ' pcu-invalid' : ''}`}
                         value={s[f]} spellCheck={false} data-testid={`pcu-tp-${f}`} aria-label={label}
                         onChange={(e) => this.setState({ [f]: e.target.value, error: null } as Pick<State, Field | 'error'>)}
-                        onKeyDown={(e) => { if (e.key === 'Enter') this.apply(); }} />
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); this.apply(); } }} />
                     <button type="button" className={`pcu-icon pcu-tp__cal${s.calendar === f ? ' pcu-icon--on' : ''}`}
                         aria-label={`Pick the ${label.toLowerCase()} date on a calendar`} aria-pressed={s.calendar === f}
                         data-testid={`pcu-tp-cal-${f}`}

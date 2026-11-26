@@ -94,3 +94,28 @@ test('a clean dashboard: only charts, no controls, the wheel leaves the range al
     await page.mouse.move(plot!.x + plot!.width * 0.6, plot!.y + plot!.height / 2);
     await expect(first.locator('[data-testid=pcu-trace-box]').first()).toBeVisible();
 });
+
+test.describe('readings', () => {
+    test('a range ending later than now (Today) shows its readings, not a load that never ends', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Today$/ }).click();
+        await expect(page.getByTestId('pcu-legend')).toContainText(/Line 1 outlet flow\s*[\d,.]+ m³\/h/, { timeout: 15_000 });
+        await expect(page.getByTestId('pcu-legend-when')).toContainText('Latest, at');
+    });
+
+    test('a fixed start up to now stays where it was put, and reopens as typed', async ({ page }) => {
+        await openChart(page);
+        // (Today's date from the range's end, which is now.)
+        const today = ((await page.getByTestId('pcu-root').getAttribute('data-end')) ?? '').slice(0, 10);
+        await setRange(page, `${today} 00:30`, 'now');
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('Since 00:30');
+        await expect.poll(() => fromText(page)).toBe(`${today} 00:30:00`);
+        // Live moves the end, not the start.
+        await page.waitForTimeout(2500);
+        expect(await fromText(page)).toBe(`${today} 00:30:00`);
+        await page.getByTestId('pcu-range').click();
+        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(`${today} 00:30`);
+        await page.keyboard.press('Escape');
+    });
+});

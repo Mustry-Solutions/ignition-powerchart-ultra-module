@@ -463,6 +463,8 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                     <label>Until (optional) <input className="pcu-input pcu-mono" value={s.end} placeholder="for a period" data-testid="pcu-note-end"
                         spellCheck={false} onChange={(e) => this.setState({ end: e.target.value })} /></label>
                 </div>
+                {/* (Under the times it is about, not alone at the foot of the dialog.) */}
+                <p className="pcu-muted pcu-small pcu-flush pcu-note-tz">{p.tz}, 24-hour clock.</p>
                 {p.pens.length > 0 ? (
                     <label className="pcu-form__row">On pen
                         <select className="pcu-input" value={s.penId ?? ''} disabled={p.editing} data-testid="pcu-note-pen"
@@ -480,7 +482,6 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                             <input type="color" value={s.color} onChange={(e) => this.setState({ color: e.target.value })} /></label>
                     </>
                 )}
-                <p className="pcu-muted pcu-small pcu-flush">{p.tz}, 24-hour clock.</p>
                 {problem && <div className="pcu-error" role="alert">{problem}</div>}
                 {p.error && <div className="pcu-error" role="alert" data-testid="pcu-note-error">{p.error}</div>}
             </Modal>

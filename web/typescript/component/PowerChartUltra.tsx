@@ -70,6 +70,12 @@ interface SavedChart {
     state: ChartState;
 }
 
+/** What is known about a reading, in one bracket: " (uncertain, interpolated)". */
+const marks = (list: Array<string | false | null | undefined>): string => {
+    const m = list.filter((x): x is string => !!x);
+    return m.length ? ` (${m.join(', ')})` : '';
+};
+
 type Dialog =
     | { kind: 'save'; mode: SaveMode }
     | { kind: 'delete' }
@@ -2391,9 +2397,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const estimated = est0 && !pending;
             const valueText = pending ? 'loading…' : s === null ? 'no data' : s.v === null ? 'bad quality'
                 : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-            const quality = (s && s.q === 1 ? ' (uncertain)' : '') + (held ? ' (held)' : '') + (estimated ? ' (interpolated)' : '')
-                // (A sparse pen read from a stored point near the trace: that point's own time.)
-                + (stored !== null && !pending ? ` (stored ${formatShort(stored, this.tz, 'none').slice(0, 5)})` : '');
+            // (A sparse pen read from a stored point near the trace: that point's own time.)
+            const quality = marks([s && s.q === 1 && 'uncertain', held && 'held', estimated && 'interpolated',
+                stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`]);
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
@@ -2489,9 +2495,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private legendValue(p: RenderPen): string {
         if (!p.data || !p.data.t.length) return '';
         // A bad value is not shown as a reading; an uncertain one says so.
-        const show = (v: Value, q: number): string => q === BAD ? 'Bad quality'
+        const show = (v: Value, q: number, more: Array<string | false> = []): string => q === BAD ? 'Bad quality'
             : v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states)
-                + (q === UNCERTAIN ? ' (uncertain)' : '');
+                + marks([q === UNCERTAIN && 'uncertain', ...more]);
         const { start, end } = this.state.chart;
         const inView = (x: number | null) => x !== null && x >= start && x <= end;
         // While the pointer is over the chart, the values there (the legend says when); else
@@ -2500,8 +2506,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const read = (at: number, snap = true) => {
             const r = this.readAt(p, at, snap);
             if (!r.s) return '';
-            const v = show(r.s.v, r.s.q);
-            return v && r.s.q !== BAD ? v + (r.held ? ' (held)' : '') + (r.estimated ? ' (interpolated)' : '') : v;
+            return show(r.s.v, r.s.q, [r.held && 'held', r.estimated && 'interpolated']);
         };
         // (Data from the last query that does not cover this range yet is not a reading for it.)
         if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
@@ -2759,7 +2764,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (s.alarmList) this.setState({ alarmList: false });
                 }}>
                 {!clean && <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
-                    visibility={s.saved?.visibility ?? null} actions={actions} readOnly={p.readOnly}
+                    visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}
                     plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
                     autoStacked={this.optionCache?.autoStacked}

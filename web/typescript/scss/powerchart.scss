@@ -403,7 +403,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-hint {
     position: absolute;
-    bottom: 48px;
+    // (At the top of the chart: at the bottom it covered the time axis.)
+    top: 8px;
     left: 50%;
     transform: translateX(-50%);
     padding: 4px 10px;
@@ -782,3 +783,4 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-btn--icon, .pcu-tp__shift, .pcu-tp__zoom { width: 36px; }
     .pcu-flag-hit { width: 32px; height: 32px; margin-left: -16px; margin-top: -6px; }
 }
+.pcu-note-tz { margin-top: -6px; }
