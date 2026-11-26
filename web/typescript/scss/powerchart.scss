@@ -680,7 +680,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-flag { width: 14px; height: 16px; margin-top: 8px; }
     .pcu-flag--many { width: 24px; height: 20px; font-size: 11px; line-height: 20px; margin-top: 6px; }
     .pcu-legend__item { min-height: 40px; }
-    .pcu-trace__close { min-width: 32px; min-height: 28px; }
 }
 .pcu-tp__resolved { padding: 0; font-variant-numeric: tabular-nums; }
 .pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
@@ -728,6 +727,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-chip--on { background: #e6effb; border-color: #86b6ef; color: #184f95; }
 .pcu-flush { margin: 0; }
-.pcu-trace__close { min-width: 18px; min-height: 18px; }
-@media (pointer: coarse) { .pcu-trace__close { min-width: 40px; min-height: 40px; } .pcu-tree__row { min-height: 40px; } }
+.pcu-trace__close { min-width: 18px; }
+// On touch the trace's × keeps its size (badge rows stay put) and gets a 40 px hit area around it.
+@media (pointer: coarse) { .pcu-trace__close { min-width: 18px; min-height: 0; position: relative; }
+    .pcu-trace__close::after { content: ''; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); }
+    .pcu-tree__row { min-height: 40px; } }
 @media (max-width: 640px) { .pcu-alarmlist { max-width: none; } }
