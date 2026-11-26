@@ -91,7 +91,11 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
         return (
             <Modal title={TITLES[mode]} onClose={this.props.onClose} testId="pcu-save-dialog" footer={<>
                 {mode === 'share' && this.props.onCopyLink && <button type="button" className="pcu-btn" data-testid="pcu-share-copy-link"
-                    onClick={this.props.onCopyLink} title="The link opens the saved chart for everyone it is shared with">Copy link</button>}
+                    disabled={s.visibility !== this.props.initial.visibility || s.roles.trim() !== this.props.initial.roles.join(', ')}
+                    onClick={this.props.onCopyLink}
+                    title={s.visibility !== this.props.initial.visibility || s.roles.trim() !== this.props.initial.roles.join(', ')
+                        ? 'Apply the new sharing first: the link opens the chart for whoever may then open it'
+                        : 'The link opens the saved chart for everyone it is shared with'}>Copy link</button>}
                 {mode === 'share' && this.props.onCopyLink && <span className="pcu-spacer" />}
                 <button type="button" className="pcu-btn" onClick={this.props.onClose}>Cancel</button>
                 <button type="button" className="pcu-btn pcu-btn--primary" disabled={invalid || this.props.busy}

@@ -65,6 +65,8 @@ export interface NoteRow {
     pen: string;
     color?: string;
     historian: boolean;
+    /** From a binding on the view (batches and such): shown, not changed here. */
+    readOnly?: boolean;
 }
 
 export interface BoundRow {
@@ -98,6 +100,8 @@ export interface SidePanelProps {
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
     onTab(tab: Tab): void;
     onToggleTag(node: TagNode): void;
+    /** A tag already on the chart was clicked: point out its pen. */
+    onRevealTag?(path: string): void;
     onToggleBound(id: string): void;
     onAddCalc(): void;
     onEditCalc(id: string): void;
@@ -207,7 +211,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         }, 300);
     }
 
-    private renderTag(node: TagNode, depth: number, showPath = false) {
+    private renderTag(node: TagNode, depth: number, showPath = false, tabStop = false) {
         const on = this.props.onPaths.has(node.path.toLowerCase());
         const info = node.info;
         const label = info?.friendlyName || node.name;
@@ -215,13 +219,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: untick to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
         return (
             <li key={node.path} role="none">
-                <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={-1}
+                <div role="treeitem" aria-level={depth + 1} aria-selected={on} tabIndex={tabStop ? 0 : -1}
                     className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
                     style={{ paddingLeft: 6 + depth * 16 }} title={title} data-testid="pcu-tag" data-path={node.path} aria-pressed={on}
                     aria-disabled={this.props.readOnly || undefined}
                     draggable={!this.props.readOnly}
                     onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-tag', node.path); e.dataTransfer.setData('text/plain', node.path); e.dataTransfer.effectAllowed = 'copy'; }}
-                    onClick={() => { if (!this.props.readOnly && !on) this.props.onToggleTag(node); }}
+                    onClick={() => { if (on) this.props.onRevealTag?.(node.path); else if (!this.props.readOnly) this.props.onToggleTag(node); }}
                     onKeyDown={(e) => this.treeKey(e, () => { if (!this.props.readOnly) this.props.onToggleTag(node); })}>
                     {this.guides(depth)}
                     <span className="pcu-tree__caret" aria-hidden="true" />
@@ -309,7 +313,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
                         {s.results.items.length === 0 && !s.searching && <div className="pcu-muted">No tags match "{s.query}".</div>}
-                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n) => this.renderTag(n, 0, true))}</ul>
+                        <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
                         {!s.results.complete && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
                     </div>
                 ) : s.searching ? <div className="pcu-muted">Searching…</div> : (
@@ -320,15 +324,15 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </div>
                 )}
                 {s.searchError && <div className="pcu-error">{s.searchError}</div>}
-                {p.bound.length > 0 && (
+                {p.bound.some((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())) && (
                     <div className="pcu-section">
                         <h4 className="pcu-h">Bound pens</h4>
                         <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Bound pens">
-                            {p.bound.filter((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())).map((b) => {
+                            {p.bound.filter((b) => !s.query.trim() || b.name.toLowerCase().includes(s.query.trim().toLowerCase())).map((b, bi) => {
                                 const on = p.onBound.has(b.id);
                                 return (
                                     <li key={b.id} role="none">
-                                        <div role="treeitem" tabIndex={-1} aria-selected={on} aria-pressed={on}
+                                        <div role="treeitem" tabIndex={bi === 0 ? 0 : -1} aria-selected={on} aria-pressed={on}
                                             className={`pcu-tree__row pcu-tree__tag${on ? ' pcu-tree__tag--on' : ''}`}
                                             aria-disabled={p.readOnly || undefined} data-testid="pcu-bound" data-id={b.id}
                                             style={{ paddingLeft: 6 }}
@@ -486,8 +490,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {p.notes.slice().sort((a, b) => a.t - b.t).map((n) => (
                         <li key={n.id} data-testid="pcu-note-item">
                             <span className="pcu-notes__dot" style={{ background: n.color ?? '#52514e' }} aria-hidden="true" />
-                            <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote}
-                                title={n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian') : 'Kept with this chart'}
+                            <button type="button" className="pcu-notes__body" disabled={!n.historian || !p.canNote || n.readOnly}
+                                title={n.readOnly ? 'From the view (a binding): change it at its source'
+                                    : n.historian ? (p.canNote ? 'Click to change or delete' : 'From the historian') : 'Kept with this chart'}
                                 onClick={() => p.onNoteOpen(n.id)}>
                                 <span className="pcu-notes__time">{formatLong(n.t, p.tz)}{n.t2 ? ` to ${formatLong(n.t2, p.tz)}` : ''}</span>
                                 <span className="pcu-notes__text">{n.text}</span>

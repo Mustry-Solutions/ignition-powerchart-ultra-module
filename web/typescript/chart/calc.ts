@@ -37,11 +37,11 @@ const FUNCTIONS: Record<string, [number, number]> = {
 export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number; unit?: (u: string) => string }> = [
     { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1, unit: (u) => (u ? `${u}/s` : '') },
     { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1, unit: (u) => (u ? `${u}/h` : '') },
-    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1 },
+    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1, unit: (u) => `Δ ${u}`.trim() },
     { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1 },
     { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1 },
     { label: 'Sum', expr: (a, b) => `sum({${a}}, {${b}})`, inputs: 2 },
-    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2 }
+    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2, unit: (u) => `Δ ${u}`.trim() }
 ];
 
 type Tok = { k: 'num'; v: number } | { k: 'ref'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string };

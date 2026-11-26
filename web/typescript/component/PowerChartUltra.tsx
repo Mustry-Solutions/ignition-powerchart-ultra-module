@@ -9,8 +9,9 @@ import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/bo
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { COMPARE_LABEL, COMPARE_TAG, compareShift, shiftForward } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
+import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
-import { AlarmEvent, buildOption, RenderPen } from '../chart/options';
+import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, sampleAt, sliceBracketed, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, newPenId, nextColor, normalizeState, Note, penDash,
@@ -48,6 +49,8 @@ interface ConfigInfo {
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
     canNote?: boolean;
+    /** Every role of the user's user source, to share with. */
+    sourceRoles?: string[];
     userName: string;
     displayName: string;
     roles: string[];
@@ -126,6 +129,10 @@ interface State {
     showNotes: boolean;
     /** A tag is being dragged over the chart. */
     dropping: boolean;
+    /** The list of alarm periods is open. */
+    alarmList: boolean;
+    /** A pen pointed out in the legend for a moment. */
+    flashPen: string | null;
 }
 
 const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
@@ -174,7 +181,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null
         };
     }
 
@@ -1375,7 +1382,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private saveNote = async (v: { penId: string | null; text: string; time: number; endTime: number | null; color: string }) => {
         const d = this.state.dialog;
         if (!d || d.kind !== 'note') return;
-        const pen = v.penId ? this.notePens().find((p) => p.id === v.penId) : undefined;
+        // (Only a user who may store notes puts one in the historian.)
+        const pen = v.penId && this.canNote() ? this.notePens().find((p) => p.id === v.penId) : undefined;
         if (!pen) {
             // No tag pen to put it on: the note stays with this chart.
             const c = this.state.chart;
@@ -1826,10 +1834,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ chart: { ...this.state.chart, axes } });
     };
 
-    private onClickTime = (at: number, add: boolean) => {
+    private onClickTime = (at: number, add: boolean, rect = -1) => {
         const t = Math.round(at);
         if (this.state.noteMode) {
-            this.setState({ noteMode: false, dialog: { kind: 'note', t } });
+            // The note goes on a tag pen of the plot (or lane) clicked in, when it has one.
+            const layout = this.optionCache.layout;
+            const plots = layout?.plots ?? 0;
+            const ids = !layout || rect < 0 ? [] : rect < plots
+                ? layout.axes.filter((a) => a.plot === rect).flatMap((a) => a.penIds) : [layout.lanes[rect - plots]];
+            const penId = this.canNote() ? this.notePens().find((np) => ids.includes(np.id))?.id : undefined;
+            this.setState({ noteMode: false, dialog: { kind: 'note', t, penId } });
             return;
         }
         const c = this.state.chart;
@@ -2305,15 +2319,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (p.discrete) {
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
+                // (Its swatch is the state's own colour in the lane.)
                 if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality,
-                    color: p.color, muted: s === null || s.v === null });
+                    color: s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE) : p.color, muted: s === null || s.v === null });
                 // The earlier period's state in a box of its own: its strip is too thin for a label.
                 if (r && p.compare) {
                     const c = sampleAt(p.compare, t, false);
                     const was = c === null ? 'no data' : c.v === null ? 'bad quality'
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     add(1000 + lane, { id: `${p.id}:cmp`, y: r.top + r.height / 2 + 1, height: 20,
-                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`, value: was, color: p.color, muted: true, tag });
+                        name: `${tag} · ${p.name}`, value: was, color: p.color, muted: true, tag });
                 }
                 continue;
             }
@@ -2331,7 +2346,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (c && (typeof c.v === 'number' || c.v === null)) {
                     const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
                     add(axis.plot, { id: `${p.id}:cmp`, y: Math.max(r.top, Math.min(r.top + r.height, cy)), height: 20,
-                        name: `${p.name} (${COMPARE_LABEL[chart.compare!]})`,
+                        name: `${tag} · ${p.name}`,
                         value: typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + (c.q === 1 ? ' (uncertain)' : '')
                             : 'bad quality', color: p.color, muted: true, tag });
                 }
@@ -2408,11 +2423,69 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
     };
 
+    /** The alarm periods in the range: what, on which pen, how urgent, when; a click shows it. */
+    private renderAlarmList() {
+        const c = this.state.chart;
+        const items = this.state.alarms.slice().sort((a, b) => b.active - a.active);
+        return (
+            <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list">
+                <table>
+                    <thead><tr><th>Alarm</th><th>Pen</th><th>Priority</th><th>Active</th><th>Cleared</th></tr></thead>
+                    <tbody>
+                        {items.map((a, i) => {
+                            const pen = c.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
+                            return (
+                                <tr key={`${a.path}${a.active}${i}`} data-testid="pcu-alarm-row" tabIndex={0}
+                                    title="Show this period on the chart"
+                                    onClick={() => this.showPeriod(a.active, a.clear ?? Date.now())}
+                                    onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now()); }}>
+                                    <td><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
+                                    <td>{pen ? this.penName(pen) : a.path}</td>
+                                    <td>{a.priority}</td>
+                                    <td>{formatShort(a.active, this.tz, 'date')}</td>
+                                    <td>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
+        );
+    }
+
+    /** Zooms to a period with some room on both sides. */
+    private showPeriod(a: number, b: number) {
+        const pad = Math.max(60_000, (b - a) * 0.5);
+        this.setState({ alarmList: false });
+        this.setChart(setRange(this.state.chart, a - pad, b + pad, this.now(), this.maxRange));
+    }
+
+    /** A legend swatch: the pen's line, or for a step lane the colours of its states. */
+    private swatchStyle(pen: RenderPen): React.CSSProperties {
+        if (!pen.discrete || !pen.data) return { borderColor: pen.color };
+        const colors = [...new Set(distinctStates(pen.data).slice(0, 4).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE)))];
+        if (!colors.length) return { borderColor: pen.color, background: pen.color };
+        const step = 100 / colors.length;
+        const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(', ');
+        return { borderColor: 'transparent', background: `linear-gradient(to right, ${stops})`, height: 8, borderTopWidth: 0 };
+    }
+
+    /** When the legend's value of a pen was stored (not hovering): for its tooltip. */
+    private legendSampleTime(p: RenderPen): string {
+        const h = this.state.hoverT;
+        const { start, end } = this.state.chart;
+        if (!p.data || (h !== null && h >= start && h <= end)) return '';
+        const [, b] = windowOf(p.data.t, start, end);
+        return b > 0 ? `\nValue stored at ${formatLong(p.data.t[b - 1], this.tz)}` : '';
+    }
+
     /** What time the legend's values are from: the pointer's, or the latest. */
     private legendWhen(): string {
         const { start, end, live } = this.state.chart;
         const h = this.state.hoverT;
         if (h !== null && h >= start && h <= end) return `At ${formatShort(h, this.tz, shortDateParts(start, end, this.tz))}`;
+        // (Each pen's last stored value: its own time is in its tooltip, not one time for all.)
+        if (!live && this.props.props.display !== 'clean') return 'Last values in range';
         // A dashboard tile names its range instead (it has no time picker to show it).
         if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
         return live ? 'Latest' : `At ${formatShort(Math.min(end, Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
@@ -2483,7 +2556,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.penName(pen) : n.path,
                     color: pen?.color, historian: true };
             }),
-            ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false }))
+            ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
+            // (Annotations from a binding, such as batches, are listed too; they are read only.)
+            ...this.boundNotes().map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
         ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.data.t.length, skipped: b.skipped }));
         const title = s.saved?.title ?? 'Unsaved chart';
@@ -2539,6 +2614,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
+                            onRevealTag={(path) => {
+                                const pen = chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase());
+                                if (!pen) return;
+                                this.setState({ flashPen: pen.id });
+                                window.setTimeout(() => { if (this.mounted && this.state.flashPen === pen.id) this.setState({ flashPen: null }); }, 1400);
+                            }}
                             onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
                             onEditCalc={(id) => this.setState({ dialog: { kind: 'calc', editId: id } })}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
@@ -2562,8 +2643,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 if (clean) {
                                     return (
                                         <span key={pen.id} className="pcu-legend__item pcu-legend__item--static" data-testid="pcu-legend-item" data-id={pen.id}
-                                            title={this.penSource(chart.pens.find((x) => x.id === pen.id)!)}>
-                                            <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={{ borderColor: pen.color, background: pen.discrete ? pen.color : undefined }} />
+                                            title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}${this.legendSampleTime(pen)}`}>
+                                            <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />
                                             <span className="pcu-legend__name">{pen.name}</span>
                                             {v && <span className="pcu-legend__value">{v}</span>}
                                             {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
@@ -2571,11 +2652,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     );
                                 }
                                 return (
-                                    <button key={pen.id} type="button" className={`pcu-legend__item${pen.visible ? '' : ' pcu-legend__item--off'}`}
+                                    <button key={pen.id} type="button" className={`pcu-legend__item${pen.visible ? '' : ' pcu-legend__item--off'}${s.flashPen === pen.id ? ' pcu-legend__item--flash' : ''}`}
                                         aria-pressed={pen.visible} data-testid="pcu-legend-item" data-id={pen.id}
-                                        title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}\nClick to ${pen.visible ? 'hide' : 'show'}`}
+                                        title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}${this.legendSampleTime(pen)}\nClick to ${pen.visible ? 'hide' : 'show'}`}
                                         onClick={() => this.changePen(pen.id, { visible: !pen.visible })}>
-                                        <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={{ borderColor: pen.color, background: pen.discrete ? pen.color : undefined }} />
+                                        <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />
                                         <span className="pcu-legend__name">{pen.name}</span>
                                         {v && <span className="pcu-legend__value">{v}</span>}
                                         {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
@@ -2592,10 +2673,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             )}
                             {s.alarmError && chart.alarms && <span className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>}
                             {!s.alarmError && chart.alarms && s.config?.alarms && (
-                                <span className="pcu-legend__value" data-testid="pcu-alarm-count"
-                                    title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Alarm periods of the pens in this range'}>
-                                    {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
-                                    {s.alarmsTruncated ? ', more not shown' : ''}
+                                <span className="pcu-alarms-wrap">
+                                    <button type="button" className="pcu-link pcu-legend__alarms" data-testid="pcu-alarm-count" disabled={s.alarms.length === 0}
+                                        aria-expanded={s.alarmList}
+                                        title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Click for the list of alarm periods'}
+                                        onClick={() => this.setState({ alarmList: !s.alarmList })}>
+                                        {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
+                                        {s.alarmsTruncated ? ', more not shown' : ''}{s.alarms.length ? ' ▾' : ''}
+                                    </button>
+                                    {s.alarmList && s.alarms.length > 0 && this.renderAlarmList()}
                                 </span>
                             )}
                             {s.notesError && s.showNotes && !clean && <span className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>}
@@ -2663,7 +2749,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
                     : { title: this.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
             return <SaveDialog mode={d.mode} initial={initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
-                roleSuggestions={s.user.roles} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
+                roleSuggestions={[...new Set([...(s.user.sourceRoles ?? []), ...s.user.roles])]} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
         }
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}

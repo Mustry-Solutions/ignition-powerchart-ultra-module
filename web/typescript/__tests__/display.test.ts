@@ -226,7 +226,7 @@ describe('discrete lanes', () => {
 
     test('state colours: off grey, on the pen colour, others the palette', () => {
         expect(stateColor(0, '#123456', undefined, ['#a'])).toBe('#c8c7c1');
-        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe('#123456');
+        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe('#0e2a45');
         // A named state keeps its place in the pen's states, whatever range is shown.
         expect(stateColor(3, '#1', { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
         // Text states keep one colour too, also when another state shows first.

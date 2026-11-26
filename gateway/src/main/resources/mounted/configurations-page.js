@@ -172,11 +172,13 @@ System.register(
               onChange: function (ev) { props.onChange(ev.target.value); } }));
         }
 
+        // (The platform select shows "Select" for an empty value: "None" gets a value of its own.)
+        var NONE = "__none__";
         function Select(props) {
-          var values = props.options.map(function (o) { return { label: o.label, value: o.value }; });
+          var values = props.options.map(function (o) { return { label: o.label, value: o.value === "" ? NONE : o.value }; });
           return h("div", { "data-testid": props.testId },
-            h(ui.SelectInput, { value: props.value, values: values,
-              onChange: function (ev) { props.onChange(ev.target.value); } }));
+            h(ui.SelectInput, { value: props.value === "" ? NONE : props.value, values: values,
+              onChange: function (ev) { props.onChange(ev.target.value === NONE ? "" : ev.target.value); } }));
         }
 
         function StatCard(props) {
@@ -364,6 +366,7 @@ System.register(
           // Field errors show once a field was changed or Save was pressed, not on an empty form.
           var t = React.useState({}); var touched = t[0], setTouched = t[1];
           var sa = React.useState(false); var attempted = sa[0], setAttempted = sa[1];
+          var mv = React.useState(null); var move = mv[0], setMove = mv[1];
 
           React.useEffect(function () {
             if (!res.data || form) { return; }
@@ -408,13 +411,37 @@ System.register(
             var next = Object.assign({}, form); next[key] = value; setForm(next); setError(null);
             if (!touched[key]) { var tt = Object.assign({}, touched); tt[key] = true; setTouched(tt); }
           };
-          var shown = function (key, err) { return err && (touched[key] || attempted) ? err : null; };
+          // A field's own error once it was changed or Save was pressed; the gateway's refusal always.
+          var shown = function (key, err) { return err && (touched[key] || attempted || serverField === key) ? err : null; };
           var leave = function () {
             if (dirty && !window.confirm("Leave without saving your changes?")) { return; }
             navigate(ROUTE);
           };
-          var save = function () {
-            if (invalid) { setAttempted(true); return; }
+          var save = function (confirmed) {
+            if (invalid) {
+              // Show what is wrong: the first marked field, and why nothing was saved.
+              setAttempted(true);
+              window.setTimeout(function () {
+                var bad = document.querySelector("[data-field] [role=alert]");
+                var field = bad && bad.closest("[data-field]");
+                if (field) {
+                  field.scrollIntoView({ behavior: "smooth", block: "center" });
+                  var input = field.querySelector("input:not([type=hidden]):not([aria-hidden=true]), textarea, [role=combobox]");
+                  if (input) { input.focus({ preventScroll: true }); }
+                }
+              }, 50);
+              return;
+            }
+            // Other tables (another prefix or database): the charts saved so far stay in the old
+            // ones and no longer show. Asked once, before saving.
+            var orig = original ? JSON.parse(original) : null;
+            if (name && orig && confirmed !== true && orig.databaseConnection
+                && (orig.tablePrefix.trim() !== form.tablePrefix.trim() || orig.databaseConnection !== form.databaseConnection)) {
+              setMove({ from: orig.databaseConnection + " / " + orig.tablePrefix.trim() + "*",
+                to: (form.databaseConnection || "no database") + (form.databaseConnection ? " / " + form.tablePrefix.trim() + "*" : "") });
+              return;
+            }
+            setMove(null);
             setBusy(true);
             setError(null);
             post(store, "/save", {
@@ -440,7 +467,11 @@ System.register(
               var field = fieldOf(ex.message);
               window.setTimeout(function () {
                 var el = document.querySelector(field ? "[data-field=" + field + "]" : "[data-testid=pcu-form-error]");
-                if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+                if (el) {
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  var input = el.querySelector("input:not([type=hidden]):not([aria-hidden=true]), textarea, [role=combobox]");
+                  if (input) { input.focus({ preventScroll: true }); }
+                }
               }, 50);
             });
           };
@@ -461,9 +492,15 @@ System.register(
             : "Letters, digits and underscores, starting with a letter (at most 20).";
           if (!prefixError && serverField === "tablePrefix") { prefixError = error; }
           if (!nameError && serverField === "name") { nameError = error; }
-          var numberError = function (v) { return /^\d+$/.test(String(v).trim()) ? null : "A whole number."; };
-          var invalid = !!((nameError && serverField !== "name") || (prefixError && serverField !== "tablePrefix") || numberError(form.maxPens) || numberError(form.maxRangeDays)
-            || numberError(form.maxExportPoints));
+          // Whole numbers within what the gateway keeps (it clamps silently otherwise).
+          var numberError = function (v, min, max) {
+            var t = String(v).trim();
+            if (!/^\d+$/.test(t)) { return "A whole number."; }
+            var n = parseInt(t, 10);
+            return n < min || n > max ? "From " + min.toLocaleString("en") + " to " + max.toLocaleString("en") + "." : null;
+          };
+          var invalid = !!((nameError && serverField !== "name") || (prefixError && serverField !== "tablePrefix") || numberError(form.maxPens, 1, 100) || numberError(form.maxRangeDays, 1, 36600)
+            || numberError(form.maxExportPoints, 1000, 20000000));
 
           var card = function (id, title, kids) {
             return h("div", { key: id, id: "pcu-sec-" + id, style: { marginBottom: 24, scrollMarginTop: 16 } },
@@ -519,13 +556,13 @@ System.register(
                 h(Area, { value: form.browseRoots, testId: "pcu-f-roots", placeholder: "[default]Plant",
                   onChange: function (v) { set("browseRoots", v); } }))]),
             card("limits", "Limits", [
-              h(Field, { key: "mp", name: "maxPens", label: "Maximum Pens", error: shown("maxPens", numberError(form.maxPens)),
+              h(Field, { key: "mp", name: "maxPens", label: "Maximum Pens", error: shown("maxPens", numberError(form.maxPens, 1, 100)),
                 help: "Most pens on one chart (1 to 100)." },
                 h(Input, { value: form.maxPens, testId: "pcu-f-max-pens", onChange: function (v) { set("maxPens", v); } })),
-              h(Field, { key: "mr", name: "maxRangeDays", label: "Maximum Range (days)", error: shown("maxRangeDays", numberError(form.maxRangeDays)),
+              h(Field, { key: "mr", name: "maxRangeDays", label: "Maximum Range (days)", error: shown("maxRangeDays", numberError(form.maxRangeDays, 1, 36600)),
                 help: "The longest time range a chart may show or export." },
                 h(Input, { value: form.maxRangeDays, testId: "pcu-f-max-range", onChange: function (v) { set("maxRangeDays", v); } })),
-              h(Field, { key: "me", name: "maxExportPoints", label: "Maximum Export Points", error: shown("maxExportPoints", numberError(form.maxExportPoints)),
+              h(Field, { key: "me", name: "maxExportPoints", label: "Maximum Export Points", error: shown("maxExportPoints", numberError(form.maxExportPoints, 1000, 20000000)),
                 help: "Most stored points in one CSV or Excel export." },
                 h(Input, { value: form.maxExportPoints, testId: "pcu-f-max-export",
                   onChange: function (v) { set("maxExportPoints", v); } }))]),
@@ -537,7 +574,8 @@ System.register(
                   onChange: function (v) { set("alarmJournal", v); } }))])
           ];
 
-          var nav = h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
+          // (On a narrow screen the form takes the whole width; the categories are left out.)
+          var nav = window.innerWidth < 900 ? null : h("div", { style: { width: 200, flexShrink: 0, position: "sticky", top: 16, alignSelf: "flex-start" } },
             h("div", { style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, "CATEGORIES"),
             SECTIONS.map(function (s) {
               return h("a", { key: s.id, href: "#pcu-sec-" + s.id, style: { display: "block", padding: "6px 0 6px 12px",
@@ -560,13 +598,20 @@ System.register(
             h("div", { style: { position: "sticky", bottom: 0, zIndex: 10, display: "flex",
                 justifyContent: "flex-end", gap: 12, padding: "12px 24px", background: "#fff",
                 borderTop: "1px solid " + BORDER, boxShadow: "0 -2px 8px rgba(0,0,0,0.06)" } },
+              !error && attempted && invalid ? h("div", { role: "alert", "data-testid": "pcu-footer-error",
+                style: { flex: 1, color: RED, fontSize: 14, alignSelf: "center" } }, "Not saved: correct the marked fields.") : null,
               error ? h("div", { role: "alert", "data-testid": "pcu-footer-error",
                 style: { flex: 1, color: RED, fontSize: 14, alignSelf: "center", overflow: "hidden", textOverflow: "ellipsis",
                   whiteSpace: "nowrap" }, title: error }, "Not saved: " + error) : null,
               h(Btn, { onClick: leave, testId: "pcu-f-cancel" }, "Cancel"),
-              h(Btn, { primary: true, onClick: save, disabled: busy || (!dirty && !!name), testId: "pcu-f-save",
+              h(Btn, { primary: true, onClick: function () { save(false); }, disabled: busy || (!dirty && !!name), testId: "pcu-f-save",
                 title: invalid ? "Correct the marked fields first" : !dirty && name ? "Nothing changed" : "" },
-                busy ? "Saving…" : name ? "Save Changes" : "Create Configuration")));
+                busy ? "Saving…" : name ? "Save Changes" : "Create Configuration")),
+            move ? h(Modal, { title: "Use other tables for saved charts?",
+                footer: [h(Btn, { key: "c", onClick: function () { setMove(null); } }, "Cancel"),
+                  h(Btn, { key: "s", primary: true, testId: "pcu-confirm-move", onClick: function () { save(true); } }, "Save Changes")] },
+              "The charts saved so far are in " + move.from + ". With this change the configuration uses " + move.to
+              + ", so those charts no longer show to its users. They stay in the database, and changing it back shows them again.") : null);
         }
 
         function ConfigurationsPage() {

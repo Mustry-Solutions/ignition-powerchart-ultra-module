@@ -181,6 +181,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             );
         }
         const more = [
+            p.narrow && p.saved && a.share && this.item('Share…', p.onShare, { testId: 'pcu-share' }),
             ...phoneItems,
             ...zoomItems,
             copy,
@@ -194,7 +195,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             <div className="pcu-group" role="group" aria-label="Chart">
                 {(a.save || !p.saved) && this.button('Save', p.onSave, { disabled: !a.save, primary: a.save,
                     title: a.save ? 'Save the chart' : a.saveHint || 'Nothing to save', testId: 'pcu-save' })}
-                {p.saved && a.share && this.button('Share', p.onShare, { testId: 'pcu-share', title: 'Who may open this chart' })}
+                {p.saved && a.share && !p.narrow && this.button('Share', p.onShare, { testId: 'pcu-share', title: 'Who may open this chart' })}
                 <div className="pcu-menu">
                     {this.button('⋯', () => this.toggle('chart'), { testId: 'pcu-chart-menu', ariaLabel: 'More chart actions', title: 'More chart actions',
                         haspopup: true, expanded: this.state.menu === 'chart', icon: true })}
@@ -292,7 +293,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             testId: 'pcu-panel-toggle', active: p.panelOpen, icon: true })}
                     <div className="pcu-title" data-testid="pcu-title">
                         <span className="pcu-title__text">{p.title}</span>
-                        {p.changed && <span className="pcu-badge" data-testid="pcu-changed" title="The chart on screen differs from the saved one">Changed</span>}
+                        {p.changed && <span className={`pcu-badge${p.narrow ? ' pcu-badge--dot' : ''}`} data-testid="pcu-changed"
+                            title="The chart on screen differs from the saved one">{p.narrow ? '' : 'Changed'}</span>}
                         {p.visibility && <span className="pcu-title__meta">{VIS_LABEL[p.visibility] ?? p.visibility}{p.owner ? ` · ${p.owner}` : ''}</span>}
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}

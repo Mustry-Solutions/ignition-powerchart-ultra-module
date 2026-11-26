@@ -3,7 +3,10 @@ import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+import { clusterFlags, NoteFlag } from '../chart/flags';
 import { Geometry, hit, timeAt } from '../chart/layout';
+
+export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 
 echarts.use([LineChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
@@ -27,7 +30,8 @@ export interface TraceView {
 export interface CanvasHandlers {
     onSize(width: number, height: number): void;
     onHover(t: number | null): void;
-    onClickTime(t: number, add: boolean): void;
+    /** rect: the plot (or lane, after the plots) clicked in, -1 when none. */
+    onClickTime(t: number, add: boolean, rect?: number): void;
     onBoxZoom(start: number, end: number): void;
     onPan(deltaMs: number, done: boolean): void;
     onWheelZoom(factor: number, anchor: number): void;
@@ -57,15 +61,6 @@ interface Props extends CanvasHandlers {
     onFlag?(id: string): void;
 }
 
-export interface NoteFlag {
-    id: string;
-    x: number;
-    y: number;
-    color: string;
-    text: string;
-    /** Opens the note (it can be changed); else only its text shows. */
-    open: boolean;
-}
 
 type Drag =
     | { kind: 'box'; x0: number; x1: number; pointer: number }
@@ -75,7 +70,10 @@ type Drag =
 
 interface State {
     box: { x0: number; x1: number } | null;
+    /** The flag cluster whose list of notes is open. */
+    flagList: string | null;
 }
+
 
 const CLICK_PX = 5;
 /** Height of one row of x-trace time badges. */
@@ -95,7 +93,7 @@ function badgeTop(axisTop: number, row: number): number {
  * pinch to zoom, drag or wheel on a y axis to scale it, click to place an x-trace.
  */
 export class ChartCanvas extends React.Component<Props, State> {
-    state: State = { box: null };
+    state: State = { box: null, flagList: null };
     private host: HTMLDivElement | null = null;
     private chart: echarts.ECharts | null = null;
     private resize: ResizeObserver | null = null;
@@ -254,12 +252,14 @@ export class ChartCanvas extends React.Component<Props, State> {
                 const b = timeAt(g, Math.max(d.x0, d.x1), this.props.start, this.props.end);
                 this.props.onBoxZoom(a, b);
             } else if (!moved && g) {
-                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey);
+                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey,
+                    hit([...g.plots, ...g.lanes], p.x, p.y));
             }
         } else if (d.kind === 'pan') {
             if (moved) this.props.onPan(0, true);
             else if (g && this.inPlots(p.x, p.y)) {
-                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey);
+                this.props.onClickTime(timeAt(g, p.x, this.props.start, this.props.end), e.altKey || e.ctrlKey || e.metaKey,
+                    hit([...g.plots, ...g.lanes], p.x, p.y));
             }
         } else if (d.kind === 'axis') {
             this.props.onAxisDrag(d.key, p.y - d.y0, d.height, d.at, d.move, true);
@@ -354,7 +354,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                             onClick={(e) => { e.stopPropagation(); this.props.onRemoveTrace(tr.t); }}>×</button>
                     )}
                 </div>
-                {tr.boxes.map((b, k) => (
+                {!place.hidden && tr.boxes.map((b, k) => (
                     <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}${place.compact ? ' pcu-trace__box--compact' : ''}`}
                         style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
                             : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
@@ -379,6 +379,15 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (!g) return { nodes: null, bottom: 0 };
         const all = (this.props.hover ? [...this.props.traces, this.props.hover] : this.props.traces)
             .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
+        // Pinned traces outside the range: a chip at that edge says they are still there.
+        const outside = (side: 'left' | 'right') => this.props.traces.filter((tr) => side === 'left' ? tr.x < g.plotLeft - 1 : tr.x > g.plotLeft + g.plotWidth + 1);
+        const edgeChips = (['left', 'right'] as const).filter((side) => outside(side).length).map((side) => (
+            <span key={`edge-${side}`} className={`pcu-trace-edge pcu-trace-edge--${side}`} data-testid="pcu-trace-edge"
+                style={side === 'left' ? { left: g.plotLeft + 4, top: (g.plots[0]?.top ?? 0) + 4 } : { right: g.width - g.plotLeft - g.plotWidth + 4, top: (g.plots[0]?.top ?? 0) + 4 }}
+                title={`${outside(side).length === 1 ? 'A pinned trace is' : `${outside(side).length} pinned traces are`} ${side === 'left' ? 'before' : 'after'} this range: ${outside(side).map((tr) => tr.header).join(', ')}`}>
+                {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? 'pinned trace' : `${outside(side).length} pinned traces`}{side === 'right' ? ' ▸' : ''}
+            </span>
+        ));
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         // Time badges centred on their lines, moved apart (on further rows when crowded) and
         // kept inside the canvas, with their remove buttons; the value boxes keep off them.
@@ -405,7 +414,7 @@ export class ChartCanvas extends React.Component<Props, State> {
             if (!tr.pinned) return;
             bottom = Math.max(bottom, places[i].bottom + 4);
         });
-        return { nodes: all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i], labels[i])),
+        return { nodes: [...edgeChips, ...all.map((tr, i) => this.renderTrace(tr, tr.pinned ? `t${tr.t}` : 'hover', places[i], badges[i], labels[i]))],
             bottom };
     }
 
@@ -435,16 +444,41 @@ export class ChartCanvas extends React.Component<Props, State> {
                                 <button type="button" className="pcu-axis-auto" data-testid="pcu-axis-auto" data-axis={a.axis.key}
                                     title={`${a.axis.unit || 'This axis'} is scaled by hand: click for automatic`}
                                     onPointerDown={(e) => e.stopPropagation()}
-                                    onClick={(e) => { e.stopPropagation(); this.props.onAxisReset(a.axis.key); }}>Auto</button>
+                                    onClick={(e) => { e.stopPropagation(); this.props.onAxisReset(a.axis.key); }}>Manual ↺</button>
                             )}
                         </div>
                     ))}
-                    {(this.props.flags ?? []).map((f) => (
-                        <button key={f.id} type="button" className={`pcu-flag${f.open ? '' : ' pcu-flag--static'}`} data-testid="pcu-note-flag"
-                            title={f.text} aria-label={`Note: ${f.text}`} style={{ left: f.x - 5, top: f.y, color: f.color }}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => { e.stopPropagation(); if (f.open) this.props.onFlag?.(f.id); }} />
-                    ))}
+                    {clusterFlags(this.props.flags ?? []).map((c) => {
+                        const f = c[0];
+                        const many = c.length > 1;
+                        const key = c.map((x) => x.id).join('|');
+                        return (
+                            <React.Fragment key={key}>
+                                <button type="button" className={`pcu-flag${f.open || many ? '' : ' pcu-flag--static'}${many ? ' pcu-flag--many' : ''}`}
+                                    data-testid="pcu-note-flag" data-count={c.length}
+                                    title={many ? `${c.length} notes here: click to list them\n\n${c.map((x) => x.text.split('\n')[0]).join('\n')}` : f.text}
+                                    aria-label={many ? `${c.length} notes` : `Note: ${f.text}`} style={{ left: f.x - (many ? 8 : 5), top: f.y, color: f.color }}
+                                    onPointerDown={(e) => e.stopPropagation()}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (many) this.setState({ flagList: this.state.flagList === key ? null : key });
+                                        else if (f.open) this.props.onFlag?.(f.id);
+                                    }}>{many ? c.length : null}</button>
+                                {many && this.state.flagList === key && (
+                                    <div className="pcu-flaglist" role="menu" data-testid="pcu-note-list" style={{ left: Math.max(4, f.x - 120), top: f.y + 18 }}
+                                        onPointerDown={(e) => e.stopPropagation()}>
+                                        {c.map((x) => (
+                                            <button key={x.id} type="button" role="menuitem" disabled={!x.open}
+                                                onClick={(e) => { e.stopPropagation(); this.setState({ flagList: null }); this.props.onFlag?.(x.id); }}>
+                                                <span className="pcu-flaglist__dot" style={{ background: x.color }} />
+                                                <span className="pcu-flaglist__text">{x.text}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </React.Fragment>
+                        );
+                    })}
                     {box && g && (
                         <div className="pcu-box" style={{ left: Math.min(box.x0, box.x1), width: Math.abs(box.x1 - box.x0),
                             top: g.plots[0]?.top ?? g.lanes[0]?.top ?? 0, height: g.timeAxis.top - (g.plots[0]?.top ?? g.lanes[0]?.top ?? 0) }} />

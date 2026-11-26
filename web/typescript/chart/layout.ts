@@ -36,6 +36,10 @@ export interface Geometry {
 export const AXIS_WIDTH = 58;
 export const LANE_HEIGHT = 24;
 export const LANE_GAP = 4;
+/** Room above each lane for its pen's name. */
+export const LANE_LABEL = 13;
+/** Tallest lane, when a chart has only lanes and room to spare. */
+export const MAX_LANE = 44;
 export const PLOT_GAP = 14;
 export const TOP = 26;
 export const BOTTOM = 40;
@@ -47,10 +51,14 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
     const rightCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'right').map((a) => a.slot + 1));
     const left = SIDE_PAD + Math.max(leftCount * AXIS_WIDTH, laneLabelWidth, layout.axes.length ? 0 : 8);
-    const right = SIDE_PAD + rightCount * AXIS_WIDTH;
+    // (No right axis: room for the last time label to stay whole.)
+    const right = SIDE_PAD + (rightCount ? rightCount * AXIS_WIDTH : 18);
     const plotWidth = Math.max(40, width - left - right);
-    const lanesHeight = layout.lanes.length * (LANE_HEIGHT + LANE_GAP);
     const analog = layout.axes.length > 0 ? layout.plots : 0;
+    // Lanes only: they share the height (up to MAX_LANE each) instead of leaving it empty.
+    const laneH = analog || !layout.lanes.length ? LANE_HEIGHT
+        : Math.max(LANE_HEIGHT, Math.min(MAX_LANE, Math.floor((height - TOP - BOTTOM) / layout.lanes.length) - LANE_GAP - LANE_LABEL));
+    const lanesHeight = layout.lanes.length * (laneH + LANE_GAP + LANE_LABEL);
     const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
     const plotHeight = analog ? Math.max(MIN_PLOT, Math.floor(avail / analog)) : 0;
@@ -66,8 +74,8 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     }
     const lanes: Rect[] = [];
     for (let i = 0; i < layout.lanes.length; i++) {
-        lanes.push({ left, top: y + LANE_GAP / 2, width: plotWidth, height: LANE_HEIGHT });
-        y += LANE_HEIGHT + LANE_GAP;
+        lanes.push({ left, top: y + LANE_LABEL + LANE_GAP / 2, width: plotWidth, height: laneH });
+        y += laneH + LANE_GAP + LANE_LABEL;
     }
     const axes: AxisBox[] = layout.axes.map((axis) => {
         const plot = plots[axis.plot] ?? plots[0];
@@ -119,7 +127,8 @@ export function arrange(pens: AxisPen[], start: number, end: number, stacked: bo
     let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
-    if (!stacked && layout.axes.length > 1 && g.plotWidth < Math.max(120, width * 0.45)) {
+    // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
+    if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2))) {
         layout = layoutAxes(pens, start, end, true, manual);
         g = geometry(width, height, layout, laneLabel);
     }
