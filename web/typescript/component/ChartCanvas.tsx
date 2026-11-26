@@ -3,7 +3,7 @@ import * as echarts from 'echarts/core';
 import { CustomChart, LineChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { clusterFlags, flagX, NoteFlag } from '../chart/flags';
+import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
 import { shortNames } from '../chart/names';
 import { Geometry, hit, timeAt } from '../chart/layout';
 
@@ -97,6 +97,9 @@ const UNDER_LABELS = 27;
  * Shift-drag (or the pan tool, or one finger) to pan, wheel to zoom around the pointer,
  * pinch to zoom, drag or wheel on a y axis to scale it, click to place an x-trace.
  */
+/** Flags closer than this merge: a finger needs a flag 40 px wide, a mouse 26. */
+const flagGap = () => (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 40 : FLAG_GAP);
+
 export class ChartCanvas extends React.Component<Props, State> {
     state: State = { box: null, flagList: null };
     private host: HTMLDivElement | null = null;
@@ -127,7 +130,16 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (prev.option !== this.props.option) this.apply();
         // A note list closes when the user moves the range; Live creeping forward leaves it open.
         const span = this.props.end - this.props.start;
-        if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) this.setState({ flagList: null });
+        if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) {
+            this.setState({ flagList: null });
+        } else if (this.state.flagList && prev.flags !== this.props.flags) {
+            // The open list takes on its group's notes as they change, so it follows the group while
+            // any of its notes is still on screen (not only the ones it opened with).
+            const open = this.state.flagList;
+            const group = clusterFlags(this.props.flags ?? [], flagGap()).find((c) => c.some((x) => open.includes(x.id)));
+            const ids = group?.map((x) => x.id);
+            if (ids && ids.join('|') !== open.join('|')) this.setState({ flagList: ids });
+        }
     }
 
     /** A note list closes on a pointer anywhere else (a dialog opening is such a pointer too). */
@@ -506,7 +518,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         </div>
                     ))}
                     {(() => {
-                        const clusters = clusterFlags(this.props.flags ?? []);
+                        const clusters = clusterFlags(this.props.flags ?? [], flagGap());
                         // (The open list belongs to the first group with one of its notes, so a group that gains or
                         // loses a note as Live moves keeps its list open.)
                         const open = this.state.flagList;
