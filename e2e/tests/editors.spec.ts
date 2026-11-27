@@ -207,22 +207,22 @@ test.describe('the pen brought forward', () => {
         await expect(plot).toHaveAttribute('data-emphasis', pressure);
         // Chart settings in its place: no pen is brought forward any more, nor after it closes.
         await page.getByTestId('pcu-pen-editor-done').click();
-        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await expect(plot).not.toHaveAttribute('data-emphasis');
         await row(page, 'Line1/Pressure').getByTestId('pcu-pen-edit').click();
         await expect(plot).toHaveAttribute('data-emphasis', pressure);
         await page.getByTestId('pcu-pen-editor-done').click();
         await page.getByTestId('pcu-view').click();
         await page.getByTestId('pcu-settings-open').click();
         await expect(page.getByTestId('pcu-settings')).toBeVisible();
-        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await expect(plot).not.toHaveAttribute('data-emphasis');
         await page.getByTestId('pcu-settings-done').click();
-        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await expect(plot).not.toHaveAttribute('data-emphasis');
         // The mouse on a legend item brings its pen forward; on the plot, no more.
         await page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).hover();
         await expect(plot).toHaveAttribute('data-emphasis', await idOf('Line1/Flow'));
         const box = (await plot.boundingBox())!;
         await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4);
-        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await expect(plot).not.toHaveAttribute('data-emphasis');
     });
 });
 
