@@ -31,6 +31,27 @@ export function shiftDay(day: DayKey, n: number): DayKey {
     return dayKey(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
 
+/**
+ * The day a key moves the calendar's focus to: the arrows a day or a week, Home and End the week's
+ * Monday and Sunday, Page Up and Page Down a month (with Shift a year), kept within the month's
+ * days (31 January and Page Down: 28 or 29 February). Null for any other key.
+ */
+export function dayByKey(day: DayKey, key: string, shift = false): DayKey | null {
+    const [y, m, d] = day.split('-').map(Number);
+    const steps: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    if (key in steps) return shiftDay(day, steps[key]);
+    if (key === 'Home' || key === 'End') {
+        const weekday = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; // Monday 0
+        return shiftDay(day, key === 'Home' ? -weekday : 6 - weekday);
+    }
+    if (key === 'PageUp' || key === 'PageDown') {
+        const to = addMonths({ year: y, month: m }, (key === 'PageUp' ? -1 : 1) * (shift ? 12 : 1));
+        const last = new Date(Date.UTC(to.year, to.month, 0)).getUTCDate();
+        return dayKey(to.year, to.month, Math.min(d, last));
+    }
+    return null;
+}
+
 /** The day an instant falls on in the zone. */
 export function dayOf(t: number, tz: string): DayKey {
     const w = wallTime(t, tz);

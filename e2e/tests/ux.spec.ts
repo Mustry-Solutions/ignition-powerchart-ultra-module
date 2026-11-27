@@ -54,8 +54,14 @@ test.describe('time picker', () => {
         await page.getByTestId('pcu-range').click();
         await expressionMode(page);
         await page.getByTestId('pcu-tp-from').fill('yesterday morning');
-        await page.getByTestId('pcu-tp-apply').click();
-        await expect(page.getByTestId('pcu-tp-panel').getByRole('alert')).toContainText('is not a time');
+        // Under its field, with what an expression is made of; the field is marked; To still says what it is.
+        await expect(page.getByTestId('pcu-tp-from-error')).toContainText('is not a time');
+        await expect(page.getByTestId('pcu-tp-from-error')).toContainText('e.g. now-6h');
+        await expect(page.getByTestId('pcu-tp-from')).toHaveAttribute('aria-invalid', 'true');
+        await expect(page.getByTestId('pcu-tp-to-resolved')).not.toBeEmpty();
+        await expect(page.getByTestId('pcu-tp-apply')).toBeDisabled();
+        await page.getByTestId('pcu-tp-from').press('Enter');
+        await expect(page.getByTestId('pcu-tp-panel')).toBeVisible();
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
     });
@@ -198,4 +204,65 @@ test('one time range on the dashboard moves every tile', async ({ page }) => {
     await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 24 hours$/ }).click();
     await expect(range.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
     for (let i = 0; i < 4; i++) await expect.poll(async () => Number(await charts.nth(i).getAttribute('data-span'))).toBe(24 * 3_600_000);
+});
+
+test.describe('time picker by keyboard', () => {
+    test('the calendar and the quick ranges are one Tab stop each, the focus stays in the panel, Apply waits for a valid range', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-range').click();
+        const panel = page.getByTestId('pcu-tp-panel');
+        await expect(page.getByTestId('pcu-tp-from-date')).toBeFocused();
+        const at = () => page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? '');
+        // From the From date to Apply in a dozen Tabs, the calendar one of them.
+        let tabs = 0;
+        let day = 0;
+        while ((await at()) !== 'pcu-tp-apply' && tabs < 20) {
+            await page.keyboard.press('Tab');
+            tabs++;
+            if ((await at()) === 'pcu-tp-day') day++;
+        }
+        expect(tabs).toBeLessThanOrEqual(12);
+        expect(day).toBe(1);
+        // The focus stays in the panel: Tab from Apply goes round to the quick ranges.
+        await page.keyboard.press('Tab');
+        await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-testid="pcu-tp-panel"]'))).toBe(true);
+        // The arrows move through the calendar's days; Enter picks.
+        await page.locator('[data-testid=pcu-tp-day][tabindex="0"]').focus();
+        const from = await page.evaluate(() => document.activeElement?.getAttribute('data-day'));
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowUp');
+        const moved = await page.evaluate(() => document.activeElement?.getAttribute('data-day'));
+        expect(moved).not.toBe(from);
+        await page.keyboard.press('PageUp');
+        await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).toBe('pcu-tp-day');
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('ArrowRight');
+        await page.keyboard.press('Enter');
+        // The quick list's check follows the range being picked: none of them now.
+        await expect(panel.locator('[data-testid=pcu-tp-quick-item][aria-checked=true]')).toHaveCount(0);
+        await expect(page.getByTestId('pcu-tp-apply')).toBeEnabled();
+        await page.keyboard.press('Escape');
+        await expect(panel).toHaveCount(0);
+    });
+});
+
+test.describe('time picker on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('quick ranges and a range of your own, one section open at a time', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-range').click();
+        const panel = page.getByTestId('pcu-tp-panel');
+        await expect(panel).toHaveAttribute('data-layout', 'sheet');
+        // Last 8 hours is a quick range: those are open.
+        await expect(page.getByTestId('pcu-tp-section-quick')).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByTestId('pcu-tp-quick-item').first()).toBeVisible();
+        await expect(page.getByTestId('pcu-calendar')).toHaveCount(0);
+        await page.getByTestId('pcu-tp-section-custom').click();
+        await expect(page.getByTestId('pcu-tp-section-custom')).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByTestId('pcu-tp-quick-item')).toHaveCount(0);
+        await expect(page.getByTestId('pcu-calendar')).toBeVisible();
+        // The range's days are scrolled into view.
+        await expect(panel.locator('.pcu-tp__day--end, .pcu-tp__day--start').last()).toBeInViewport();
+    });
 });

@@ -7,6 +7,7 @@
 import * as React from 'react';
 import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
 import { browserTimeZone, validTimeZone } from '../chart/format';
+import { FromTo, RangeSource, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
@@ -76,6 +77,26 @@ function absolute(t: number, tz: string): string {
 export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps>, State> {
     private ticker = 0;
     private mounted = false;
+    /** From and To as last written to the props. */
+    private written: FromTo | null = null;
+
+    /**
+     * How the charts bound to this component reach it: a zoom, pan or range picked in one of them
+     * (or in its sync group) is written here too, so this shows what they show and whatever is
+     * bound to start and end follows.
+     */
+    private source: RangeSource = {
+        written: () => this.written ?? this.fromTo(),
+        reflect: (t: SharedTime) => {
+            const next = { start: t.start, end: t.end, live: t.live, expr: t.expr ? { ...t.expr } : undefined };
+            if (timeKey(t) === timeKey(sharedTime(this.state))) return this.written ?? this.fromTo();
+            const out = this.fromTo(next);
+            if (this.mounted) this.setState(next);
+            return out;
+        }
+    };
+
+    private scope: object | null = null;
 
     constructor(props: ComponentProps<TimeRangeProps>) {
         super(props);
@@ -103,6 +124,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         this.mounted = true;
         this.write();
         this.syncTicker();
+        this.scope = (this.props.store as unknown as { view?: { page?: object } }).view?.page ?? null;
+        if (this.scope) rangeSources.add(this.scope, this.source);
     }
 
     componentDidUpdate(prev: ComponentProps<TimeRangeProps>, prevState: State): void {
@@ -124,6 +147,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
 
     componentWillUnmount(): void {
         this.mounted = false;
+        if (this.scope) rangeSources.remove(this.scope, this.source);
         window.clearInterval(this.ticker);
     }
 
@@ -141,8 +165,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     }
 
     /** From and To as the range should be written: the expressions as picked, else absolute times. */
-    private fromTo(): { from: string; to: string } {
-        const s = this.state;
+    private fromTo(s: Pick<State, 'start' | 'end' | 'live' | 'expr'> = this.state): FromTo {
         if (s.expr) return { from: s.expr.from, to: s.expr.to };
         if (s.live) {
             const minutes = Math.max(1, Math.round((s.end - s.start) / 60_000));
@@ -154,6 +177,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     private write() {
         const s = this.state;
         const { from, to } = this.fromTo();
+        this.written = { from, to };
         const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
         const value: RangeValue = { from, to, start: s.start, end: s.end, live: s.live, label };
         const w = this.props.store.props;

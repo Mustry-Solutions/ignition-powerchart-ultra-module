@@ -4,7 +4,7 @@ import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
-import { segments, stateColor } from '../chart/discrete';
+import { segments, stateColor, TRUE_COLOR } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
 import { buildOption, clipPoints } from '../chart/options';
@@ -226,7 +226,12 @@ describe('discrete lanes', () => {
 
     test('state colours: off grey, on the pen colour, others the palette', () => {
         expect(stateColor(0, '#123456', undefined, ['#a'])).toBe('#c8c7c1');
-        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe('#0e2a45');
+        // True is the same on every chart, whatever the pen's own colour (its place on the chart).
+        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor('true', '#eb6834', undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor(true as unknown as number, '#1baf7a', undefined, ['#a'])).toBe(stateColor(1, '#2a78d6', undefined, ['#a']));
+        // A colour set for True (the configuration's, the chart's) still wins.
+        expect(stateColor(1, '#123456', undefined, ['#a'], { True: '#2e7d32' })).toBe('#2e7d32');
         // A named state keeps its place in the pen's states, whatever range is shown.
         expect(stateColor(3, '#1', { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
         // Text states keep one colour too, also when another state shows first.
@@ -655,5 +660,21 @@ describe('a comparison line cut where its read ends', () => {
         const segs = segments(lane, 0, 24 * H, 10 * H);
         expect(segs).toHaveLength(1);
         expect(segs[0].end).toBe(10 * H);
+    });
+});
+
+describe('a bar\'s trace box', () => {
+    test('may be wider, to say what the bar is and its period; short of room it shows the value only', () => {
+        const bar = { top: 100, chars: 60, valueChars: 20, wide: true };
+        const [wide] = placeTraces([{ x: 100, boxes: [bar] }], 1200, 1190, 30, 400);
+        expect(wide.compact).toBe(false);
+        expect(wide.maxWidth).toBeGreaterThan(260);
+        expect(wide.maxWidth).toBeLessThanOrEqual(440);
+        // A line pen's box keeps the usual cap.
+        const [line] = placeTraces([{ x: 100, boxes: [{ top: 100, chars: 60 }] }], 1200, 1190, 30, 400);
+        expect(line.maxWidth).toBeLessThanOrEqual(260);
+        // Little room: the value alone.
+        const [narrow] = placeTraces([{ x: 100, boxes: [bar] }], 340, 330, 30, 400);
+        expect(narrow.compact).toBe(true);
     });
 });

@@ -58,21 +58,27 @@ export function distinctStates(d: PenData): Value[] {
     return seen;
 }
 
+/** A boolean's colours when none are set: true a deep teal, false a quiet grey, on every chart alike. */
+export const TRUE_COLOR = '#1f7a8c';
+export const FALSE_COLOR = '#c8c7c1';
+
 /**
- * Colour of a state, the same whatever range is shown: off/false/0 is a quiet grey,
- * on/true/1 the pen colour, a state named in the pen's states its place in that list,
- * other numbers their value and other text a hash of it, each into the palette.
+ * Colour of a state, the same whatever range is shown and whatever the pen's place on the chart:
+ * off/false/0 is a quiet grey, on/true/1 a deep teal, a state named in the pen's states its place
+ * in that list, other numbers their value and other text a hash of it, each into the palette.
+ * (The pen colour is kept as a parameter for callers; a boolean no longer takes the pen's colour, which made True blue
+ * on one chart and green on the next.)
  */
-export function stateColor(v: Value, penColor: string, states: Record<string, string> | undefined, palette: string[],
+export function stateColor(v: Value, _penColor: string, states: Record<string, string> | undefined, palette: string[],
     colors?: Record<string, string>): string {
     // A colour set for the state (by its value or its label) comes first.
     const set = colorFor(v, states, colors);
     if (set) return set;
     if (v === 0 || v === '0' || v === false as unknown as Value || (typeof v === 'string' && /^(false|off)$/i.test(v))) {
-        return '#c8c7c1';
+        return FALSE_COLOR;
     }
-    if (v === 1 || v === '1' || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
-        return shade(penColor, 0.2);
+    if (v === 1 || v === '1' || v === true as unknown as Value || (typeof v === 'string' && /^(true|on)$/i.test(v))) {
+        return TRUE_COLOR;
     }
     return palette[stateIndex(v, states) % palette.length];
 }

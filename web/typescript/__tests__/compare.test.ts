@@ -43,7 +43,8 @@ describe('comparisons from other times', () => {
         expect(list).toHaveLength(MAX_COMPARISONS);
         expect(list.map((c) => c.shift)).toEqual([week, DAY, 2 * DAY, 3 * DAY]);
         const old = comparisonsOf({ start: START, compare: null, compareShifts: [START - Date.UTC(2025, 11, 31, 23, 0, 30)] }, BXL);
-        expect(old[0].label).toBe('From 1 Jan 00:00:30');
+        // (To the minute: the seconds are in the tooltip.)
+        expect(old[0].label).toBe('From 1 Jan 00:00');
         const lastYear = comparisonsOf({ start: START, compare: null, compareShifts: [START - Date.UTC(2025, 10, 20, 7)] }, BXL);
         expect(lastYear[0].tag).toBe('20 Nov 2025 08:00');
     });
@@ -71,6 +72,16 @@ describe('comparisons from other times', () => {
         expect([...red].sort((a, b) => a - b)).toEqual(red);
         expect(compareColor('red', 1)).toBe('red');
         expect(new Set(COMPARE_DASHES.map((d) => d.join()))).toHaveProperty('size', 4);
+        // Shades far enough apart to tell by eye: at least 25 steps of red between neighbours.
+        red.slice(1).forEach((r, i) => expect(r - red[i]).toBeGreaterThanOrEqual(25));
+    });
+
+    test('in the legend\'s head, the ones past its width fold into "+N"', () => {
+        const { foldComparisons } = require('../chart/compare') as typeof import('../chart/compare');
+        expect(foldComparisons([150, 150, 150], 500, 30)).toBe(3);
+        expect(foldComparisons([150, 150, 150], 400, 30)).toBe(2);
+        expect(foldComparisons([150, 150, 150], 200, 30)).toBe(1);
+        expect(foldComparisons([150, 150, 150], 100, 30)).toBe(0);
     });
 
     test('a step lane splits into strips while they are thick enough', () => {

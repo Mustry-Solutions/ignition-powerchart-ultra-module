@@ -101,11 +101,16 @@ test('on a phone a pinned trace\'s values take the legend\'s place', async ({ br
     await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(7);
     await expect(page.getByTestId('pcu-legend-sheet')).toContainText('[default]PowerChartDemo/Line1/Mode');
     await page.getByTestId('pcu-legend-sheet-close').click();
+    // No pencils on a phone's legend: the labels get the room, whole folders only ("…" for each run left out).
+    await expect(page.getByTestId('pcu-legend-edit')).toHaveCount(0);
+    for (const label of await legend.locator('.pcu-legend__label').allTextContents()) expect(label).not.toMatch(/^…[^/]/);
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + 100);
     const readout = page.getByTestId('pcu-readout');
     await expect(readout).toBeVisible();
     await expect(legend).toHaveCount(0);
+    // The readout takes the legend's room: the plot keeps its height.
+    await expect.poll(async () => Math.abs((await page.getByTestId('pcu-plot').boundingBox())!.height - plot.height)).toBeLessThan(2);
     // Every visible pen with its value; no boxes on the plot.
     await expect(page.getByTestId('pcu-readout-row')).toHaveCount(7);
     await expect(page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-readout-value')).toHaveText(/[\d,.]+ m³\/h/);

@@ -18,12 +18,14 @@ test('a pen as bars per hour: the period and what a bar is, kept in the link', a
     // The default range is 8 hours: 8 or 9 bars (the hour now is still running).
     await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/^(8|9) bars, sum per hour( \(the last one so far\))?$/, { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => decodeURIComponent(location.hash))).toContain('pcu=');
-    // The legend says what a bar is; the x-trace says it before the value, the period in its tooltip.
+    // The legend says what a bar is; the x-trace says it before the value with the bar's period.
     await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' })).toContainText(/sum per hour|sum\/h/);
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
     const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' });
-    await expect(box).toContainText(/^sum\s*[\d,.]+ m³\/h/);
+    // A rate added up is no amount in m³/h (nor m³): the box says what it is, with the bar's period.
+    await expect(box).toContainText(/^sum of stored values \d\d:\d\d to (\d\d:\d\d|now)(, partly outside the view)?\s*[\d,.]+/);
+    await expect(box).not.toContainText('m³/h');
     await expect(box).toHaveAttribute('title', /\nSum of \d\d:\d\d to (\d\d:\d\d|now, so far)$/);
     await page.mouse.move(1, 1);
     // Every 15 minutes, the median.

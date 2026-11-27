@@ -48,12 +48,23 @@ activation, no fee per gateway.
   and time fields for Grafana-style expressions (`now-6h`, `now-1d/d` for
   yesterday 00:00, `now/w` for this week, `now/d+6h` for today 06:00). The last
   ranges you applied are listed under Recent. Enter applies, Escape cancels.
+  By keyboard the calendar and the quick ranges are one Tab stop each: the arrow
+  keys move a day or a week (Home and End to the week's Monday and Sunday, Page Up
+  and Page Down a month, with Shift a year) and Enter picks; Tab stays in the
+  panel until it closes. A From or To that does not read is marked, says why under
+  its field (with what an expression is made of), and Apply waits until it reads.
+  The quick range that is the range being picked is the one checked. On a phone
+  the quick ranges and a custom range are two sections, one open at a time; the
+  custom range opens on the range's days.
   Next to the button: back and forward by half the range, zoom out, and Live;
   Lock the span is in the picker (a click on a day then moves the whole range
   there). Live appends new values as they arrive; it never re-queries the
   window, so values on screen do not move.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
-  months in the chart's time zone, with the date written where the day changes.
+  months in the chart's time zone, with the date written where the day changes. A
+  tick on the range's very start or end (Yesterday's midnights) is labelled on every
+  chart, its label drawn inward. A dashboard tile keeps the row with the date: its
+  plots get shorter rather than run under the legend.
 - **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
   to pan, scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
   down to scale it around the point you grabbed, Shift-drag it to move it, and
@@ -62,7 +73,9 @@ activation, no fee per gateway.
   pen shows its value in its own unit and number format; boxes never overlap
   and stay at their timestamp while you pan. Hover shows the same readout.
 - **Boolean, string and state pens** as step lanes with the state's text, in
-  colours per state set on the gateway, per chart or in a binding.
+  colours per state set on the gateway, per chart or in a binding. Unset, a
+  boolean's True is a deep teal and False grey on every chart, whatever the pen's
+  place.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
 - **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
   setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
@@ -112,8 +125,8 @@ activation, no fee per gateway.
   mouse wheel scrolls the page. A tile with a range of its own says it at its top
   right ("Last 24 hours"); one that follows a `range` prop leaves that to the
   Time Range component.
-- **Mobile**: the side panel becomes a drawer, controls wrap, touch pans and
-  pinches. The legend has rows a finger can hit, and a tap on the chart pins a
+- **Mobile**: the side panel becomes a drawer (and starts closed on a screen under
+  about 900 px wide), controls wrap, touch pans and pinches. The legend has rows a finger can hit, and a tap on the chart pins a
   trace whose values take the legend's place.
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
   range and export size come from the gateway configuration and are checked on
@@ -275,7 +288,8 @@ tag path (or the name set on the chart).
 
 **Layout.** Pens are in the Pens tab's order, step lanes last, and a hidden pen
 keeps its place. Columns are as wide as the widest label needs (150 to 260 px), at
-least two from 340 px wide. The legend shows up to three rows (two below a
+least two from 340 px wide, but never so narrow that a label would lose more than
+whole folders: then there are fewer (one on a narrow phone). The legend shows up to three rows (two below a
 component height of 560 px, one below 340 px); with more pens the last cell says
 **+N more**, which opens every pen in place (up to half the component's height,
 then it scrolls) and folds back with Show fewer.
@@ -284,13 +298,15 @@ then it scrolls) and folds back with Show fewer.
 dot, or a lane's state colours), `ƒ` for a calculated pen and a chain for a bound
 one, the label, the unit, and for bars per period what a bar is (`sum per hour`,
 shortened to `sum/h` in a narrow column). Pointing at an item brings that pen
-forward on the chart and fades the others. Click to hide or show a pen;
+forward on the chart and fades the others (with the mouse, or moving to it with the
+arrow keys; a tap does not, and the pointer on the plot or an editor closing ends it). Click to hide or show a pen;
 Alt-click to show only that pen, and again to show every pen. A pen with an error
 has a ⚠ (the tooltip says what), a pen with no data in the range a hollow
 swatch. The arrow keys move through the items, Space or Enter toggles one.
 
-**Head.** The shared folders on the left; comparisons ("1 day earlier"), the
-alarm count and a notes error on the right.
+**Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
+08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
+fold into "+N", whose tooltip names them.
 
 **Dashboard tiles** (`display: "clean"`): the same grid with static items, two
 rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
@@ -298,17 +314,20 @@ rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
 lanes are not listed: each lane's header on the plot names it and carries its
 colour key. A tile of only step lanes has no legend.
 
-**Phone** (a component under 600 px wide): two columns of rows a finger can hit;
-"+N more" opens a Pens sheet with every pen, its whole path and a checkbox. Tap
+**Phone** (a component under 600 px wide): two columns of rows a finger can hit
+(one when two would cut a label), with no pencils: the room is the labels'. "+N
+more" opens a Pens sheet with every pen, its whole path, a checkbox and a pencil
+for its settings. Tap
 the chart to pin a trace: its values replace the legend (the time, ‹ › between
 pinned traces, × to remove it), each pen's label with its value in its unit and
-format. Removing the last trace brings the legend back.
+format. The readout takes the legend's room (its rows scroll), so the plot keeps its
+size. Removing the last trace brings the legend back.
 
 ## Editors
 
 A pen's settings open from its name in the Pens tab, or from the pencil on its
-legend entry (shown on hover and focus with a mouse, always on a phone or touch
-screen; Tab from a focused legend entry reaches it too). **Chart settings** is
+legend entry (shown on hover and focus with a mouse, always on a touch screen; Tab
+from a focused legend entry reaches it too; on a phone from the Pens sheet). **Chart settings** is
 at the foot of the View menu. A calculated pen's expression opens from its
 settings (or **+ Calculated pen** in the Tags tab), comparisons from View > Other
 times… or from Chart settings.
@@ -321,7 +340,8 @@ times… or from Chart settings.
   with **‹ Chart** to go back.
 - **Live**: every change applies at once (calculated pens apply with Add or
   Apply, as a half-typed expression is not a pen). The pen being edited is
-  brought forward on the chart and marked in the legend.
+  brought forward on the chart and marked in the legend while its settings are
+  open; nothing stays brought forward once they close.
 - **A pen's settings**: colour and whether it is shown; Show as, with the
   **Bars** settings or the **State colours** of a step lane; name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
@@ -452,7 +472,14 @@ pen. On a live chart, and on a range that ends later than now, the bars are read
 
 Only good and uncertain values count. The sum adds the values *as stored*: right for amounts
 logged per event (a count, a batch weight); for a rate such as m³/h, which a historian stores
-more often when it changes faster, pick the average.
+more often when it changes faster, pick the average. A sum of a rate (a unit per second, minute,
+hour, day, ...) is shown without a unit, as "sum of stored values": it is neither m³/h nor m³. A
+count has no unit either.
+
+A plot with bars always shows zero, as a bar's height is its value. The period that has not ended
+yet is left out of the automatic range while finished bars are in view, so it never squashes
+them. The x-trace says what a bar is and its period ("sum of 08:00 to 09:00"), and "partly
+outside the view" for a bar whose period reaches beyond the range on screen.
 
 In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 `"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;
@@ -515,7 +542,7 @@ picker moves every chart; bind queries to its `start` and `end`.
 
 | Prop | Default | Meaning |
 |---|---|---|
-| `from`, `to` | `now-8h`, `now` | The range, as in the time picker. Written back when the user picks one; set them to move it. |
+| `from`, `to` | `now-8h`, `now` | The range, as in the time picker. Written back when the user picks one, or when a chart bound to it zooms or pans (see *Synchronised charts*); set them to move it. |
 | `timeZone` | `""` | IANA zone for the range. Empty: the browser's. |
 | `maxRangeDays` | `366` | Longest range that can be picked. |
 | `quickRanges` | the 12 above | The quick ranges, as on the chart (see *Quick ranges*). |
@@ -540,7 +567,8 @@ their time:
 Each chart keeps its own pens, axes, plots and options; only time is shared. A chart that
 cannot show as long a range as the group (its configuration's maximum range) shows the
 latest part of it, also after Back or Reset and as a live range moves on, while the group
-keeps the whole range (in what it shares and in the zoom history). The charts may be anywhere on the page, in embedded views too. It all
+keeps the whole range (in what it shares and in the zoom history). Its range says so:
+"Last 7 days, limited by configuration". The charts may be anywhere on the page, in embedded views too. It all
 happens in the browser, so hovering costs the gateway
 nothing; charts on another page or in another tab are not synchronised.
 
@@ -549,7 +577,12 @@ takes on the group's time and traces. The first chart of a group brings its own.
 
 **With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
 group whenever that range changes, also when it joins (it takes the traces pinned there). A zoom or pan in the group moves that
-chart too; the next range picked in the Time Range moves them all again. Bind one chart of
+chart too, and the chart writes that range back to the Time Range: it then shows the group's
+range (a zoom as "27 Nov, 17:00 to 18:46", Live off; Back brings "Last 8 hours" back), and its
+`from`, `to`, `start`, `end` and `value` follow, so whatever else is bound to it shows the same
+time. The next range picked in the Time Range moves them all again. (A chart finds its Time
+Range by the From and To it was given; two Time Ranges on a page with the same From and To are
+not told apart, and neither is written to.) Bind one chart of
 the group (or all, to the same Time Range) and leave the others unbound.
 
 Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles

@@ -7,11 +7,13 @@ import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregat
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
-import { COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, comparisonsOf, parseCompareTimes, shiftForward, shiftTo } from '../chart/compare';
+import {
+    COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, comparisonsOf, foldComparisons, parseCompareTimes, shiftForward, shiftTo
+} from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
-import { arrange, Geometry, xOf, yOf } from '../chart/layout';
-import { barQualifier, barValueChoice, barValueWord, periodWords } from '../chart/bars';
+import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
+import { barClipped, barQualifier, barTraceWord, barUnit, barValueChoice, barValueWord, periodWords } from '../chart/bars';
 import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
 import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
@@ -28,7 +30,9 @@ import {
 import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
-import { Clip, clipOf, followTime, fullTime, joinPlan, SharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
+import {
+    Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
+} from '../chart/sync';
 import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
@@ -95,13 +99,22 @@ interface Reading {
     text: string;
     muted: boolean;
     held: boolean;
+    /** Before the value: what it is (a bar: "sum of 08:00 to 09:00"). */
     word?: string;
+    /** The same, short, where there is little room (the phone readout): "sum". */
+    shortWord?: string;
     note: string;
     color: string;
     y?: number;
     /** Beyond a limit: its mark (▲ above, ▼ below), level name, colour and the words for a tooltip. */
     limit?: { mark: string; name: string; color: string; words: string };
 }
+
+/**
+ * Below this width (px) the side panel starts closed: it would be a drawer over the chart, or leave
+ * the chart too little room beside it.
+ */
+const PANEL_DOCKS = 900;
 
 /** What is known about a reading, in one bracket: " (uncertain, interpolated)". */
 const marks = (list: Array<string | false | null | undefined>): string => {
@@ -208,7 +221,10 @@ interface State {
     alarmList: boolean;
     /** A pen pointed out in the legend for a moment. */
     flashPen: string | null;
-    /** The pen pointed at in the legend: emphasised on the chart. */
+    /**
+     * The pen the mouse points at in the legend (or the keyboard moved to there): emphasised on the
+     * chart. Only while pointed at: the pen whose settings are open is emphasised from the editor.
+     */
     pointPen: string | null;
     /** On a phone, the pinned trace the readout shows (else the newest). */
     readoutPin?: number;
@@ -451,6 +467,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Trace boxes' text, measured in their font (11 px). */
     private measureTrace = textMeasurer('11px "Noto Sans", "Segoe UI", system-ui, sans-serif');
+    private measureHead = textMeasurer('12px "Noto Sans", "Segoe UI", system-ui, sans-serif');
 
     componentWillUnmount(): void {
         this.mounted = false;
@@ -516,6 +533,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.state.phase !== 'ready') return;
         if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.joinGroup();
         else this.shareWithGroup();
+        if (prevState.phase === 'ready') this.reflectRange(prevState.chart);
         const chart = this.state.chart;
         if (JSON.stringify(prev.props.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
         const keys = new Set(this.comparisons().map((c) => c.key));
@@ -927,6 +945,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (p.kind === 'tag') return this.info(p)?.unit ?? '';
         if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.unit ?? '';
         return '';
+    }
+
+    /**
+     * The unit of what the chart shows of a pen: its own, except for bars per period whose values
+     * have none (a count, a rate added up; see barUnit).
+     */
+    private shownUnit(p: PenState): string {
+        const unit = this.penUnit(p);
+        return p.bars && this.barsKeyOf(p) ? barUnit(unit, p.bars.value) : unit;
     }
 
     private penFormat(p: PenState): string {
@@ -2184,7 +2211,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Opens a pen's settings (the pen is pointed out on the chart while they are open). */
     private openPenEditor = (id: string) => {
-        this.setState({ dialog: { kind: 'pen', id }, dialogError: null, pointPen: id });
+        this.setState({ dialog: { kind: 'pen', id }, dialogError: null, pointPen: null });
     };
 
     /** The previous or next pen's settings, in the legend's order. */
@@ -2192,14 +2219,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.state.dialog;
         if (d?.kind !== 'pen') return;
         const next = stepPen(this.state.chart.pens.map((x) => x.id), d.id, dir);
-        if (next) this.setState({ dialog: { kind: 'pen', id: next }, pointPen: next });
+        if (next) this.setState({ dialog: { kind: 'pen', id: next } });
     };
 
     private closeEditor = () => {
         const d = this.state.dialog;
         const back = d && (d.kind === 'calc' || d.kind === 'compare') ? d.back : undefined;
-        this.setState({ dialog: back ?? null, dialogBusy: false, dialogError: null,
-            pointPen: back?.kind === 'pen' ? back.id : d?.kind === 'pen' ? null : this.state.pointPen });
+        // (Nothing stays pointed out: the focus going back to the legend or the Pens tab is no pointing.)
+        this.setState({ dialog: back ?? null, dialogBusy: false, dialogError: null, pointPen: null });
     };
 
     // ----- sync group and URL key -----
@@ -2361,6 +2388,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The pointer is at a time on this chart (null: it left): the group's other charts show it too. */
     private onHover = (t: number | null) => {
         if (t !== this.state.hoverT) this.setState({ hoverT: t });
+        // (The pointer on the plot points at no pen in the legend any more.)
+        if (t !== null && this.state.pointPen !== null) this.setState({ pointPen: null });
         const g = this.group;
         if (g) syncGroups.shareHover(g.scope, g.name, this.syncMember, t);
     };
@@ -2371,6 +2400,44 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The range prop last followed, so each change of it moves the chart once. */
     private followed = '';
+    /** The time the range prop last moved this chart to, and the time last written back to its Time Range. */
+    private rangeKey = '';
+    private reflectedKey = '';
+    /** The range prop as it was before this chart wrote its time back: a late copy of it is ignored. */
+    private staleRange = '';
+    private rangeSource: RangeSource | null = null;
+
+    /**
+     * A chart bound to a Time Range component writes its time back to it when that time changes
+     * otherwise (a zoom, pan, Back, a range picked, the group's time): the Time Range then says
+     * what the charts show, and so do its start and end. Its From and To come back as the range
+     * prop, which is then no change.
+     */
+    private reflectRange(prevChart: ChartState) {
+        const r = this.props.props.range;
+        if (!r || !(r.from || r.to)) return;
+        const t = this.fullOf(this.state.chart);
+        const key = timeKey(t);
+        if (key === this.reflectedKey) return;
+        // (The Time Range's own time, or no change at all, such as the clock moving a live range on.)
+        if (key === this.rangeKey || key === timeKey(this.fullOf(prevChart))) return;
+        const scope = this.pageScope();
+        if (!this.rangeSource || !rangeSources.has(scope, this.rangeSource)) this.rangeSource = rangeSources.find(scope, r.from, r.to);
+        if (!this.rangeSource) return;
+        this.reflectedKey = key;
+        const w = this.rangeSource.reflect(t);
+        const next = JSON.stringify([w.from, w.to, undefined, undefined]);
+        // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
+        // it is left alone until the one written now comes back.)
+        if (next !== this.followed) this.staleRange = this.followed;
+        this.followed = next;
+        this.rangeKey = key;
+    }
+
+    /** The range shown is cut to the configuration's maximum range (the group's or the Time Range's is longer). */
+    private limited(): boolean {
+        return clipShown(this.state.chart, this.clip);
+    }
 
     /**
      * A bound range (a Time Range component's value): each change moves the chart there. From and
@@ -2380,21 +2447,36 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.state.phase !== 'ready') return;
         const r = this.props.props.range;
         const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
-        if (key === this.followed) return;
+        if (key === this.followed) {
+            this.staleRange = '';
+            return;
+        }
+        if (key === this.staleRange) return;
+        this.staleRange = '';
         this.followed = key;
+        // (The Time Range this value came from: the one on the page that wrote this From and To.)
+        if (r.from || r.to) this.rangeSource = rangeSources.find(this.pageScope(), r.from, r.to) ?? this.rangeSource;
         const now = this.now();
         if (r.from || r.to) {
             const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', this.tz, now, this.maxRange);
-            if (res.ok) this.onRange(res.start, res.end, res.live, res.expr);
+            if (res.ok) this.onBoundRange(res.start, res.end, res.live, res.expr);
         } else if (r.start !== undefined && r.end !== undefined && r.end > r.start) {
-            this.onRange(r.start, Math.min(r.end, now), r.end >= now - 1000);
+            this.onBoundRange(r.start, Math.min(r.end, now), r.end >= now - 1000);
         }
     }
 
-    private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
+    private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr): ChartState => {
         const next = { ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr };
         this.setChart(next, { keepExpr: true });
         this.clip = clipOf(next, { start, end, live, expr });
+        return next;
+    };
+
+    /** The bound range moved the chart: that is the Time Range's own time, not one to write back. */
+    private onBoundRange = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
+        const next = this.onRange(start, end, live, expr);
+        this.rangeKey = timeKey(this.fullOf(next));
+        this.reflectedKey = this.rangeKey;
     };
 
     /** A range kept as expressions, evaluated now (when a chart or link opens). */
@@ -2999,7 +3081,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return chart.pens.map((p) => ({
             id: p.id,
             name: fullLabel(this.labelOf(p.id)),
-            unit: this.penUnit(p),
+            unit: this.shownUnit(p),
             format: this.penFormat(p) || undefined,
             color: p.color,
             dash: penDash(chart.pens, p),
@@ -3049,11 +3131,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return {
                 id: p.id, unit: p.unit, side: st.axis, visible: p.visible, discrete: p.discrete, plot: st.plot,
                 data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step',
-                limits: p.limits?.levels.map((l) => l.value)
+                limits: p.limits?.levels.map((l) => l.value), bars: p.style === 'bar' && !p.discrete ? { now: Date.now() } : undefined
             };
         });
+        // (A dashboard tile does not scroll: its plots may be shorter, so the date under the time axis stays in view.)
         const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
-            this.state.size.h, chart.plotMode ?? 'unit');
+            this.state.size.h, chart.plotMode ?? 'unit', this.props.props.display === 'clean' ? TILE_MIN_PLOT : undefined);
         // (Each step lane's header: its label and the colour key of its states, fitted to the lane.)
         const headed = pens.map((p) => {
             const lane = layout.lanes.indexOf(p.id);
@@ -3135,18 +3218,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (The gateway says "average", "minimum" ...; the box says it short: avg, min, max.)
         const spec = this.state.chart.pens.find((x) => x.id === p.id)?.bars;
         const what = spec?.value ?? ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
-        const word = spec ? barValueWord(spec.value) : what;
         if (k < 0) return { s: null, text: 'no data', muted: true, held: false, note: 'No bar at this time', color: p.color };
         const v = d.v[k];
         const now = Date.now();
+        const chart = this.state.chart;
         // The period that holds now is still filling: "so far".
         const partial = ends[k] > now;
         const parts = shortDateParts(d.t[k], ends[k], this.tz);
         const at = (x: number) => formatShort(x, this.tz, parts === 'none' && ends[k] - d.t[k] < 86_400_000 ? 'none' : 'date').replace(/:00$/, '');
+        const period = `${at(d.t[k])} to ${partial ? 'now' : at(ends[k])}`;
+        // The box says what the bar is and its period ("sum of 08:00 to 09:00"), and whether its
+        // period reaches beyond the view: the value then holds values not on screen.
+        const penUnit = this.penUnit(chart.pens.find((x) => x.id === p.id) ?? ({} as PenState));
+        const lead = spec ? barTraceWord(spec.value, penUnit) : `${what} of`;
+        const clipped = barClipped(d.t[k], partial ? Math.min(ends[k], now) : ends[k], chart.start, chart.end);
+        const word = `${lead} ${period}${clipped ? ', partly outside the view' : ''}`;
+        const shortWord = spec && spec.value === 'sum' && !p.unit && penUnit ? 'sum of stored values' : spec ? barValueWord(spec.value) : what;
         const names: Record<string, string> = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Minimum', max: 'Maximum', count: 'Count' };
-        const note = `${names[what] ?? what} of ${at(d.t[k])} to ${partial ? 'now, so far' : at(ends[k])}`;
-        const text = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, what === 'count' ? undefined : p.unit) : v === null ? 'bad quality' : String(v);
-        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, note, color: p.color };
+        const note = `${names[what] ?? what} of ${at(d.t[k])} to ${partial ? 'now, so far' : at(ends[k])}`
+            + `${clipped ? '\nThe period reaches beyond the view: its value includes values outside it.' : ''}`;
+        const value = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, p.unit || undefined) : v === null ? 'bad quality' : String(v);
+        const text = value + marks([partial && 'so far']);
+        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, shortWord, note,
+            color: p.color };
     }
 
     private traceView(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
@@ -3476,15 +3570,31 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = s.chart;
         const items: React.ReactNode[] = [];
         if (pens.some((x) => x.visible)) {
-            comparisons.forEach((c) => items.push(
+            const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
+            // As many as the head has room for beside the shared folders (and the alarm count); the
+            // rest in "+N", whose tooltip names them. The head never runs off the legend.
+            const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
+            const prefix = clean ? '' : this.penLabels().prefix;
+            const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
+            const widths = comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14);
+            const shown = foldComparisons(widths, room, 44);
+            comparisons.slice(0, shown).forEach((c) => items.push(
                 <span key={c.key} className="pcu-legend__compare" data-testid="pcu-legend-compare" data-key={c.key}
-                    title={`The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}, `
-                        + 'drawn in a lighter shade on the same axes, in this dash'}>
+                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash`}>
                     <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
                         compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
                     {c.label}
                 </span>
             ));
+            if (shown < comparisons.length) {
+                const rest = comparisons.slice(shown);
+                items.push(
+                    <span key="compare-more" className="pcu-legend__compare pcu-legend__compare--more" data-testid="pcu-legend-compare-more"
+                        tabIndex={0} title={rest.map((c) => `${c.label}: ${what(c).toLowerCase()}`).join('\n')}>
+                        {shown === 0 ? `${comparisons.length} comparisons` : `+${rest.length}`}
+                    </span>
+                );
+            }
         }
         if (s.alarmError && chart.alarms) {
             items.push(<span key="alarm-error" className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>);
@@ -3521,6 +3631,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * On a phone, a pinned trace's values in the legend's place: the pens in legend order, each
      * with its label and its reading at the trace's time.
      */
+    /** The legend's height as last drawn: a phone's readout takes the same, so the plot does not jump. */
+    private legendH = 0;
+
     private renderReadout(pens: RenderPen[]) {
         const chart = this.state.chart;
         const traces = chart.traces.filter((t) => t >= chart.start && t <= chart.end).sort((a, b) => a - b);
@@ -3536,15 +3649,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
             const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
             const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;
-            return { pen: lp, value, word: r?.word, noReading: !r || r.s === null || r.s.v === null,
+            // (The short word in the narrow value column: the bar's period is in the row's tooltip.)
+            return { pen: lp, value, word: r?.shortWord ?? r?.word, noReading: !r || r.s === null || r.s.v === null,
                 state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,
                 ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
         });
         const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
         return (
-            <Readout time={formatShort(t, this.tz, 'date').replace(/^(\d+ \w+) /, `${formatLong(t, this.tz).slice(0, 3)} $1, `)}
+            // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
+            <Readout time={formatLong(t, this.tz)}
                 index={index} count={traces.length} rows={rows} width={this.state.areaSize.w || this.state.size.w}
-                height={Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
+                // (Its rows scroll within: the legend's room, at least the time and two rows.)
+                height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
                 onPrev={() => go(index - 1)} onNext={() => go(index + 1)} onClose={() => this.onRemoveTrace(t)} />
         );
     }
@@ -3651,6 +3767,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
         const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1, comparisons);
         const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
+        // (Shown cut to the configuration's maximum range: the label says the range shown, and why.)
+        const limited = this.limited();
         return (
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
@@ -3666,8 +3784,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     starred={!!s.saved?.starred} stars={s.saved?.stars ?? null} canStar={!!s.user.canStar}
                     onStar={() => { if (s.saved) this.onStar(s.saved.id, !s.saved.starred, 'title'); }}
-                    start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}
-                    quickRanges={p.quickRanges}
+                    start={chart.start} end={chart.end} live={chart.live} expr={limited ? undefined : chart.expr} limited={limited}
+                    spanLock={chart.spanLock} quickRanges={p.quickRanges}
                     plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
                     autoStacked={this.optionCache?.autoStacked}
                     compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}
@@ -3679,7 +3797,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
                     tz={this.tz} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
-                    exporting={!!s.exporting} narrow={s.size.w < 640}
+                    // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
+                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
                     onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
                     onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
@@ -3756,14 +3875,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={s.pointPen}
+                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={s.pointPen ?? editingPen}
                                 penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
-                                    // A phone opens on the chart: the panel, which would cover it, starts closed.
+                                    // A phone or a narrow screen opens on the chart: the panel, which would cover
+                                    // half of it there (a drawer below about 900 px), starts closed.
                                     const first = !this.sized;
                                     this.sized = true;
-                                    this.setState((st) => ({ size: { w, h }, panelOpen: first && window.innerWidth < 640 ? false : st.panelOpen }));
+                                    const room = Math.min(window.innerWidth, s.rootSize.w || window.innerWidth);
+                                    this.setState((st) => ({ size: { w, h }, panelOpen: first && room < PANEL_DOCKS ? false : st.panelOpen }));
                                 }}
                                 onHover={this.onHover} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
                                 onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
@@ -3771,7 +3892,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {/* A tile says its range, fixed; one that follows a Time Range component leaves that to it. */}
                             {clean && !followsRange && chart.pens.length > 0 && (
                                 <span className="pcu-range-tag" data-testid="pcu-range-tag">
-                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), chart.expr, p.quickRanges)}</span>
+                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges)}
+                                    {limited ? ', limited by configuration' : ''}</span>
                             )}
                             {chart.pens.length === 0 && s.phase === 'ready' && (
                                 <div className="pcu-empty" data-testid="pcu-empty">
@@ -3804,10 +3926,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     width={areaW - (mode === 'clean' ? 12 : 16)} expandMax={Math.round(rootH * 0.5) - 30}
                                     popMax={Math.round(rootH * 0.7)} head={head} error={error}
                                     onToggle={(id) => this.changePen(id, { visible: !chart.pens.find((x) => x.id === id)?.visible })}
-                                    onSolo={this.soloPen} editing={editingPen}
+                                    onSolo={this.soloPen} editing={editingPen} onHeight={(h) => { this.legendH = h; }}
                                     onEdit={p.readOnly || clean ? undefined : this.openPenEditor}
-                                    // (A pen whose settings are open stays pointed out when the pointer leaves the legend.)
-                                    onPoint={(id) => { const to = id ?? editingPen; if (to !== s.pointPen) this.setState({ pointPen: to }); }} />
+                                    // (The pen whose settings are open is pointed out by the editor, not by this.)
+                                    onPoint={(id) => { if (id !== s.pointPen) this.setState({ pointPen: id }); }} />
                             );
                         })()}
                     </div>

@@ -5,6 +5,46 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Chart, legend and time picker (UX review)
+
+- A pen stays brought forward only while its settings are open or the mouse points at it in the
+  legend (or the arrow keys move to it there). Opening Chart settings over a pen's settings, a
+  tap on a touch screen, or the focus going back to the legend no longer left every other pen
+  washed out. The pointer on the plot ends it too.
+- Bars: a plot with bars shows zero on its axis; the period still filling is left out of the
+  automatic range while finished bars are in view. A sum of a rate (m³/h, kg/min, ...) has no
+  unit and says "sum of stored values"; a count has none either. The x-trace says what a bar is
+  and its period ("sum of 08:00 to 09:00"), and "partly outside the view" for a bar cut by the
+  view's edge; such a box may be wider, and short of room shows the value only.
+- Synchronised charts and the Time Range: a chart bound to a Time Range writes the time of its
+  group back to it after a zoom, pan, Back or range picked, so the Time Range shows what the
+  charts show (and its `from`, `to`, `start`, `end` and `value` follow). A chart cut to its
+  configuration's maximum range says "Last 7 days, limited by configuration" instead of the
+  group's "Last 30 days".
+- Time picker by keyboard: the calendar and the quick ranges are one Tab stop each (arrow keys,
+  Home, End, Page Up and Page Down in the calendar), Tab stays in the panel, From to Apply is
+  about a dozen Tabs instead of 71. A From or To that does not read is marked (red edge,
+  `aria-invalid`), says why under its field with a hint on expressions, and Apply is disabled
+  until it reads; the other field keeps saying what it stands for. The quick range checked
+  follows the range being picked.
+- Time picker on a phone: Quick ranges and Custom range are two sections, one open at a time;
+  the custom range opens scrolled to the range's days. The time zone's offset is easier to read.
+- Phone legend: whole folders only (fewer columns when two would cut a label), no pencils (a
+  pen's settings open from the Pens sheet or the Pens tab). The readout of a pinned trace takes
+  the legend's room and scrolls, so the plot keeps its height.
+- Dashboard tiles keep the date under the time axis (shorter plots instead of a scroll); a tick
+  on the range's very start or end is labelled on every chart, drawn inward, so tiles with the
+  same range agree.
+- The legend's head folds comparisons that do not fit into "+N"; their labels are to the minute
+  ("From 27 Nov 03:46"), and their shades are further apart.
+- The toolbar keeps its layout while an editor is open (it follows the component's width, not
+  the chart's); the narrow toolbar's eye button says "View".
+- The side panel starts closed on a screen under about 900 px wide (it covered half the chart).
+- A boolean's True is a deep teal and False grey on every chart, whatever the pen's place on it
+  (True was blue, green or purple); state colours set on the gateway, the chart or a binding win.
+- The "pinned trace" chip at a plot's edge no longer covers the axis's unit; a trace's time reads
+  the same on a phone as on a desktop ("Fri 27 Nov 2026 18:14:43").
+
 ### Pen limits
 
 - Up to four limits per pen, HiHi, Hi, Lo and LoLo, in the pen's settings (a Limits section): drawn

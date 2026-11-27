@@ -64,7 +64,8 @@ export function shiftForward(d: PenData, shift: number): PenData {
 export const COMPARE_DASHES: number[][] = [[6, 4], [2, 3], [10, 3, 2, 3], [1, 2]];
 
 /** How much lighter than the pen each comparison is drawn (mixed with white). */
-const COMPARE_LIGHTEN = [0.3, 0.42, 0.52, 0.6];
+// (Far enough apart to tell comparisons by their shade too, not only by their dash.)
+const COMPARE_LIGHTEN = [0.18, 0.4, 0.56, 0.68];
 
 /** One earlier period the chart is compared with. */
 export interface Comparison {
@@ -92,10 +93,11 @@ export interface CompareCurve {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 20 Nov 08:00 (with the seconds when they are not 0, the year when it is not the chart's). */
-export function compareTime(t: number, tz: string, ref: number): string {
+export function compareTime(t: number, tz: string, ref: number, seconds = false): string {
     const w = wallTime(t, tz);
     const year = wallTime(ref, tz).year !== w.year ? ` ${w.year}` : '';
-    return `${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}${w.second ? `:${pad(w.second)}` : ''}`;
+    // (To the minute in labels: a batch start's seconds made the legend's head run off; the tooltip has them.)
+    return `${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}${seconds && w.second ? `:${pad(w.second)}` : ''}`;
 }
 
 /**
@@ -128,7 +130,7 @@ export function comparisonsOf(chart: { start: number; compare: CompareOffset | n
 export function shiftTo(t: number, start: number, tz: string): { ok: true; shift: number } | { ok: false; error: string } {
     if (!Number.isFinite(t)) return { ok: false, error: 'That is not a time.' };
     if (t >= start) {
-        return { ok: false, error: `${compareTime(t, tz, start)} is not before the chart's start (${compareTime(start, tz, start)}): `
+        return { ok: false, error: `${compareTime(t, tz, start, true)} is not before the chart's start (${compareTime(start, tz, start, true)}): `
             + 'a comparison starts earlier than the chart.' };
     }
     return { ok: true, shift: start - t };
@@ -180,4 +182,20 @@ export function compareChip(list: Comparison[]): string | null {
     if (list.length > 1) return `${list.length} periods`;
     const c = list[0];
     return c.source === 'preset' ? COMPARE_SHORT[c.key as CompareOffset] : c.tag;
+}
+
+/**
+ * How many of the comparisons the legend's head shows in `room` px, each `widths` wide: all when
+ * they fit, else as many as fit beside the "+N" that stands for the rest (`more` px wide).
+ */
+export function foldComparisons(widths: number[], room: number, more: number): number {
+    if (widths.reduce((a, b) => a + b, 0) <= room) return widths.length;
+    let used = more;
+    let n = 0;
+    for (const w of widths) {
+        if (used + w > room) break;
+        used += w;
+        n++;
+    }
+    return n;
 }

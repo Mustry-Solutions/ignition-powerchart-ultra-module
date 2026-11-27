@@ -191,3 +191,66 @@ export function joinPlan(g: GroupSnapshot, followsRange: boolean): { time: 'take
         traces: g.others > 0 && g.traces !== null ? 'take' : 'bring'
     };
 }
+
+/**
+ * A chart showing a cut of the group's range: true while the range it shows is the cut it took
+ * (not one picked since).
+ */
+export function clipShown(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, clip: Clip | null): boolean {
+    return !!clip && clip.shown === shownKey(chart);
+}
+
+/** From and To as a Time Range component writes them. */
+export interface FromTo {
+    from: string;
+    to: string;
+}
+
+/**
+ * A Time Range component on a page, as the charts bound to it see it. Bindings carry its value
+ * to the charts but nothing back; this carries the charts' time back, so the Time Range shows
+ * what they show after a zoom, a pan or a range picked in one of them.
+ */
+export interface RangeSource {
+    /** From and To as it last wrote them. */
+    written(): FromTo;
+    /** Shows this time and writes it to its props (unless it shows it already); From and To as written. */
+    reflect(t: SharedTime): FromTo;
+}
+
+/**
+ * The Time Range components of each page. A chart finds the one its range prop came from by
+ * From and To: the one on its page that wrote them. Two that wrote the same From and To cannot
+ * be told apart, and neither is taken.
+ */
+export class RangeSources {
+    private scopes = new WeakMap<object, Set<RangeSource>>();
+
+    add(scope: object, source: RangeSource): void {
+        let set = this.scopes.get(scope);
+        if (!set) {
+            set = new Set();
+            this.scopes.set(scope, set);
+        }
+        set.add(source);
+    }
+
+    remove(scope: object, source: RangeSource): void {
+        this.scopes.get(scope)?.delete(source);
+    }
+
+    has(scope: object, source: RangeSource): boolean {
+        return !!this.scopes.get(scope)?.has(source);
+    }
+
+    find(scope: object, from: string | undefined, to: string | undefined): RangeSource | null {
+        const found = [...(this.scopes.get(scope) ?? [])].filter((s) => {
+            const w = s.written();
+            return w.from === (from ?? '') && w.to === (to ?? '');
+        });
+        return found.length === 1 ? found[0] : null;
+    }
+}
+
+/** The Time Range components of every page in this browser window. */
+export const rangeSources = new RangeSources();
