@@ -103,14 +103,14 @@ test.describe('readings', () => {
     test('a range ending later than now (Today) shows its readings, not a load that never ends', async ({ page }) => {
         await openChart(page);
         await page.getByTestId('pcu-range').click();
-        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Today$/ }).click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Today so far$/ }).click();
         // (Its latest value, read at the trace near the end of what has been read.)
         await expect(page.getByTestId('pcu-range-label')).toHaveText(/Today/);
         const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
         const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' });
         await expect(async () => {
-            await page.mouse.move(plot.x + 4, plot.y + plot.height * 0.5);
-            await page.mouse.move(plot.x + plot.width * 0.02, plot.y + plot.height * 0.5);
+            await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+            await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5);
             await expect(box).toContainText(/[\d,.]+ m³\/h/, { timeout: 1000 });
         }).toPass({ timeout: 15_000 });
     });

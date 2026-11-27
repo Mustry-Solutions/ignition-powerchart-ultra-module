@@ -3242,7 +3242,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.data.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)
         const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
-        const narrow = s.size.w < 520 && s.panelOpen;
+        // (From the component's own width: the canvas's width depends on whether the panel overlays it,
+        // so judging by it flipped between the two on every frame.)
+        const narrow = s.panelOpen && (s.rootSize.w ? s.rootSize.w - p.panel.width < 520 : s.size.w < 520);
         const clean = p.display === 'clean';
         const phone = this.isPhone();
         const labels = this.penLabels();

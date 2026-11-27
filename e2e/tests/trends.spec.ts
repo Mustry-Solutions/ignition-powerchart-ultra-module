@@ -326,7 +326,7 @@ test('a live chart refreshes its alarms on their own, without reading history ag
 test('slices without stored values are left out, not drawn as numbers', async ({ page }) => {
     await openChart(page);
     // A year of which only the last month has demo history: about a twelfth of the slices.
-    await preset(page, '1y');
+    await setRange(page, 'now-1y', 'now');
     await openTab(page, 'pens');
     const pen = page.getByTestId('pcu-pen').first();
     await expect(pen).toContainText('aggregated to the chart width');
