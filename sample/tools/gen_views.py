@@ -109,6 +109,12 @@ def dashboard():
         t["props"]["style"]["minHeight"] = "240px"
         # Every tile follows the time range at the top of the dashboard.
         t["propConfig"]["props.range"] = {"binding": {"type": "property", "config": {"path": "/root/bar/timeRange.props.value"}}}
+    # One tile with a range of its own, which it says at its top right: the last 24 hours.
+    own = dashboard_tile("day", ["[default]PowerChartDemo/Line1/Pressure", "[default]PowerChartDemo/Line2/Pressure",
+                                 "[default]PowerChartDemo/Line1/Temperature", "[default]PowerChartDemo/Tank/Level"], "1d")
+    own["position"] = {"grow": 1, "shrink": 1, "basis": "560px"}
+    own["props"]["style"]["minHeight"] = "240px"
+    tiles.append(own)
     grid = {"type": "ia.container.flex", "version": 0, "meta": {"name": "grid"}, "position": {"grow": 1, "basis": "400px"},
             "props": {"direction": "row", "wrap": "wrap", "alignContent": "stretch",
                       "style": {"gap": "12px", "padding": "12px", "overflowY": "auto"}},

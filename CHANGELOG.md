@@ -25,6 +25,46 @@ All notable changes to PowerChart Ultra. The format follows
   click on the calendar, days that would make the range too long are disabled.
 - Typed times take `24:00` as the end of a day (the next day 00:00).
 
+### The legend
+
+- The legend is under the time axis, a grid of columns as wide as the pens'
+  labels need, up to three rows and then "+N more" (in place in a full chart, in
+  a popover on a dashboard tile, in a Pens sheet on a phone). It works with 20
+  pens.
+- No values and no time in the legend: hovering no longer changes its items'
+  width, so it no longer jumps. Values are in the x-trace boxes; the time is the
+  trace's badge.
+- Pens are named by their tag path, not the tag's tooltip: the folders all pens
+  share are said once in the legend's head, each pen shows the rest, and a label
+  short of room leaves out folders from its start but never the tag name, its
+  folder or the folder that tells two pens apart. The same labels in the x-trace,
+  step lane headers, the Pens tab (with the whole path), alarm list, notes,
+  calculated pens and export columns.
+- Swatches drawn as the pen is (dash, area, bars, points, a lane's colours); a
+  hollow swatch for a pen without data in the range, ⚠ for an error.
+- Pointing at a pen in the legend brings it forward on the chart and fades the
+  others. Alt-click shows only that pen (again: every pen). Arrow keys move
+  through the legend.
+- Step lanes carry their state colour key in their header on the plot; a
+  dashboard tile no longer lists them in its legend.
+- A dashboard tile with its own range says it at its top right ("Last 24
+  hours"); tiles that follow a Time Range component do not. The sample dashboard
+  has a fifth tile with its own range.
+- On a phone, a pinned trace's values take the legend's place, with ‹ › between
+  pinned traces and × to remove one; no value boxes cover the plot.
+- Bars per period say what a bar is: "sum per hour" in the legend, "sum 1,154
+  pcs" in the x-trace with the period in its tooltip ("Sum of 09:00 to 10:00",
+  "so far" for the period still filling).
+
+### Bars per period
+
+- A tag pen shown as bars can have one bar per so many minutes, hours, days, weeks or
+  months, on the chart's clock and calendar, each the sum, average, median, minimum,
+  maximum or count of the values stored in its period (Pens tab, the pen's settings,
+  Bars). Read by the gateway from the historian's aggregates, or the stored values when it
+  cannot (and for a median). The period still running is drawn lighter and read again
+  every 30 seconds.
+
 ### Dashboards
 
 - PowerChart Ultra Time Range: the time picker as a component of its own, writing `from`,

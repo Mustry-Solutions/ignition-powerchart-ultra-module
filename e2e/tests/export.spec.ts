@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import { expect, openChart, preset, test } from './helpers';
 
-test('CSV export has pen names with units and real timestamps', async ({ page }) => {
+test('CSV export has tag paths with units and real timestamps', async ({ page }) => {
     await openChart(page);
     await preset(page, '1h');
     await page.getByTestId('pcu-export').click();
@@ -9,7 +9,7 @@ test('CSV export has pen names with units and real timestamps', async ({ page })
     expect(download.suggestedFilename()).toMatch(/^trend \d{4}-\d{2}-\d{2} \d{4}\.csv$/);
     const text = fs.readFileSync((await download.path())!, 'utf8').replace(/^﻿/, '');
     const lines = text.trim().split('\r\n');
-    expect(lines[0]).toMatch(/^Timestamp \([^)]+\),Line 1 outlet flow \(m³\/h\),Line 1 discharge pressure \(bar\)/);
+    expect(lines[0]).toMatch(/^Timestamp \([^)]+\),\[default\]PowerChartDemo\/Line1\/Flow \(m³\/h\),\[default\]PowerChartDemo\/Line1\/Pressure \(bar\)/);
     expect(lines[1]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2},/);
     // Raw: about one stored point per minute per pen, plus live values.
     expect(lines.length).toBeGreaterThan(55);
