@@ -2517,8 +2517,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The time the range prop last moved this chart to, and the time last written back to its Time Range. */
     private rangeKey = '';
     private reflectedKey = '';
-    /** The range prop as it was before this chart wrote its time back: a late copy of it is ignored. */
-    private staleRange = '';
+    /**
+     * The range prop as it was before each time this chart wrote its time back, until the last one
+     * written comes back: a late copy of any of them is ignored (they arrive in order).
+     */
+    private staleRanges: string[] = [];
     private rangeSource: RangeSource | null = null;
 
     /**
@@ -2543,7 +2546,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const next = JSON.stringify([w.from, w.to, undefined, undefined]);
         // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
         // it is left alone until the one written now comes back.)
-        if (next !== this.followed) this.staleRange = this.followed;
+        if (next !== this.followed) this.staleRanges.push(this.followed);
         this.followed = next;
         this.rangeKey = key;
     }
@@ -2562,11 +2565,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const r = this.props.props.range;
         const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
         if (key === this.followed) {
-            this.staleRange = '';
+            this.staleRanges = [];
             return;
         }
-        if (key === this.staleRange) return;
-        this.staleRange = '';
+        if (this.staleRanges.includes(key)) return;
+        this.staleRanges = [];
         this.followed = key;
         // (The Time Range this value came from: the one on the page that wrote this From and To.)
         if (r.from || r.to) this.rangeSource = rangeSources.find(this.pageScope(), r.from, r.to) ?? this.rangeSource;
