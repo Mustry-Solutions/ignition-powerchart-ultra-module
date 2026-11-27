@@ -4,6 +4,8 @@ import { COMPARE_DASHES, compareColor, Comparison } from '../chart/compare';
 import { formatInput, formatLong, fromInputValue, wallTime } from '../chart/format';
 import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
+import { EditorBox } from '../chart/editor';
+import { EditorSheet } from './Sheet';
 import { MonthCalendar } from './TimePicker';
 
 interface ModalProps {
@@ -268,6 +270,9 @@ interface CalcProps {
     initial: CalcValues;
     editing: boolean;
     validate(expr: string): string | null;
+    box: EditorBox;
+    /** Opened from another editor: what its back button names. */
+    backLabel?: string;
     onSubmit(v: CalcValues): void;
     onClose(): void;
 }
@@ -316,9 +321,11 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
             </select></label>
         );
         return (
-            <Modal title={this.props.editing ? 'Calculated pen' : 'Add a calculated pen'} onClose={this.props.onClose} testId="pcu-calc-dialog"
+            <EditorSheet title={this.props.editing ? 'Calculated pen' : 'Add a calculated pen'} box={this.props.box} onClose={this.props.onClose}
+                backLabel={this.props.backLabel} testId="pcu-calc-dialog" returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-add-calc]')}
                 footer={<>
                     <button type="button" className="pcu-btn" onClick={this.props.onClose}>Cancel</button>
+                    <span className="pcu-spacer" />
                     {!error && !s.name.trim() && <span className="pcu-muted pcu-small" data-testid="pcu-calc-name-needed">Name the pen to add it.</span>}
                     <button type="button" className="pcu-btn pcu-btn--primary" disabled={!!error || !s.name.trim()} data-testid="pcu-dialog-ok"
                         onClick={() => this.props.onSubmit({ name: s.name.trim(), unit: s.unit.trim(), expr: s.expr.trim() })}>
@@ -365,7 +372,7 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                         onKeyDown={(e) => { if (e.key === 'Enter' && !error && s.name.trim()) this.props.onSubmit({ name: s.name.trim(), unit: s.unit.trim(), expr: s.expr.trim() }); }} /></label>
                     <label>Unit <input className="pcu-input" value={s.unit} data-testid="pcu-calc-unit" onChange={(e) => this.setState({ unit: e.target.value, autoUnit: false })} /></label>
                 </div>
-            </Modal>
+            </EditorSheet>
         );
     }
 }
@@ -503,6 +510,9 @@ interface CompareProps {
     onAdd(t: number): string | null;
     onRemove(c: Comparison): void;
     onClear(): void;
+    box: EditorBox;
+    /** Opened from another editor: what its back button names. */
+    backLabel?: string;
     onClose(): void;
 }
 
@@ -552,7 +562,8 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
         const dayBefore = wallTime(Date.UTC(startW.year, startW.month - 1, startW.day - 1, 12), 'UTC');
         const removable = p.comparisons.some((c) => c.source !== 'binding');
         return (
-            <Modal title="Compare with other times" onClose={p.onClose} testId="pcu-compare-dialog" returnFocus='[data-testid="pcu-view"]' footer={<>
+            <EditorSheet title="Compare with other times" box={p.box} onClose={p.onClose} testId="pcu-compare-dialog" backLabel={p.backLabel}
+                returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-view]')} footer={<>
                 <button type="button" className="pcu-btn" data-testid="pcu-compare-clear" disabled={!removable}
                     title={removable ? undefined : 'No comparison to take off'} onClick={p.onClear}>Clear comparisons</button>
                 <span className="pcu-spacer" />
@@ -616,7 +627,7 @@ export class CompareDialog extends React.Component<CompareProps, CompareState> {
                             error: null, calendar: false })}
                         hint="The day; the time is the chart's start time, which you can change." />
                 )}
-            </Modal>
+            </EditorSheet>
         );
     }
 }

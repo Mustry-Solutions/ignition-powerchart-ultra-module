@@ -28,9 +28,14 @@ activation, no fee per gateway.
   only. Drag an axis to move it, scroll on it to scale it, double-click it to go
   back to automatic.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
-  the **Plots** menu in one click. To lay plots out by hand, pick a plot for a
-  pen in the Pens tab (or drag the pen onto another plot, or onto "new plot");
-  the Pens tab lists the pens plot by plot.
+  the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
+  pen's settings (or drag the pen in the Pens tab onto another plot, or onto
+  "new plot"); the Pens tab lists the pens plot by plot.
+- **Editors beside the chart** (see [Editors](#editors)): a pen's settings, chart
+  settings, a calculated pen and comparisons open in the side panel's place, so
+  the chart stays in view and shows every change at once. Step to the previous or
+  next pen without closing. On a phone an editor takes the whole component, with
+  a back button to the chart.
 - **One time model, one time picker**: the range button says what is shown
   ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens a range
   picker: the quick ranges (your own list, see `quickRanges`) beside From and To
@@ -260,6 +265,39 @@ the chart to pin a trace: its values replace the legend (the time, ‹ › betwe
 pinned traces, × to remove it), each pen's label with its value in its unit and
 format. Removing the last trace brings the legend back.
 
+## Editors
+
+A pen's settings open from its name in the Pens tab, or from the pencil on its
+legend entry (shown on hover and focus with a mouse, always on a phone or touch
+screen; Tab from a focused legend entry reaches it too). **Chart settings** is
+at the foot of the View menu. A calculated pen's expression opens from its
+settings (or **+ Calculated pen** in the Tags tab), comparisons from View > Other
+times… or from Chart settings.
+
+- **Where**: on a desktop, a sheet at the left of the chart in the side panel's
+  place. With the panel open the chart keeps its size; with it closed the chart
+  makes room. Either way no axis and none of the latest values are covered. A
+  component too narrow for both (under about 740 px) gets the sheet over the
+  chart's left. Under 600 px wide (a phone) the editor takes the whole component,
+  with **‹ Chart** to go back.
+- **Live**: every change applies at once (calculated pens apply with Add or
+  Apply, as a half-typed expression is not a pen). The pen being edited is
+  brought forward on the chart and marked in the legend.
+- **A pen's settings**: colour and whether it is shown; Show as, with the
+  **Bars** settings or the **State colours** of a step lane; name, unit and
+  number format (left empty, the pen keeps its own, shown in grey); plot, axis
+  and its place in the legend; its expression for a calculated pen; and **Remove
+  from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
+  previous and next pen in the legend's order without closing.
+- **Chart settings**: plots, comparisons (with Other times…), data point
+  markers, the min/max band, notes, alarms and whether a click adds a trace:
+  everything that changes how the whole chart is drawn and that the Plots and
+  View menus set one click at a time. The time range, zoom and the saved chart's
+  actions keep their own controls, as they are things you do, not settings.
+- **Keyboard**: the focus stays in the editor (Tab wraps) and the toolbar waits
+  while it is open; Escape closes it, and the focus goes back to what opened it
+  (the row or legend pencil of the pen last edited).
+
 ## Component props
 
 | Prop | Default | Meaning |
@@ -329,7 +367,7 @@ read when it changes, so it can be bound.
 
 ### Comparisons
 
-View > Compare with has the presets (1 day, 1 week or 1 year earlier) and
+View > Compare with (or **Chart settings**) has the presets (1 day, 1 week or 1 year earlier) and
 Other times…, where you add earlier start times, typed as in the time picker
 (`2026-11-20 08:00`, `now-3d`) or picked on a calendar. A chart compares with
 at most four periods at once, the preset counting as one. Each comparison
@@ -353,7 +391,7 @@ dialog lists them as "from the view".
 
 ## Bars per period
 
-A tag pen shown as bars (Pens tab, the pen's settings, Show as: Bars) has a **Bars** setting:
+A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setting:
 
 - **One bar per**: Automatic (a bar per point as the chart reads the pen, the average of its
   slice when the range holds more points than the chart is wide), or a number and a unit:
