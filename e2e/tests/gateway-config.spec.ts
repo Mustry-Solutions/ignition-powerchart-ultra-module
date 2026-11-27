@@ -89,7 +89,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await page.getByRole('button', { name: 'Show Advanced' }).click();
     await field(page, 'config.maxPens').fill('500');
     await field(page, 'config.adminRole').click();
-    await expect(page.getByText('Maximum Pens must be from 1 to 100.')).toBeVisible();
+    await expect(page.getByText('Maximum Pens must be a whole number from 1 to 100, or empty for no limit.')).toBeVisible();
     await field(page, 'config.maxPens').fill('4');
     // The gateway refuses the default configuration's tables: two configurations never share charts.
     await field(page, 'config.tablePrefix').fill('pcu_');
@@ -121,8 +121,13 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await expect(field(page, 'config.maxPens')).toHaveValue('4');
     await expect(field(page, 'config.stateColors')).toHaveValue('Auto = #2e7d32\nCleaning = #2f6fb0');
     await field(page, 'config.saveRoles').fill('Engineer\nLead');
+    // A limit left empty is no limit (and empty is how a new configuration starts).
+    await expect(field(page, 'config.maxRangeDays')).toHaveValue('');
+    await field(page, 'config.maxPens').fill('');
     await page.getByRole('button', { name: 'Save Changes' }).click();
     await expect(toast(page)).toContainText('Changes saved');
+    const cleared = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
+    expect(cleared.json.config.maxPens ?? null).toBeNull();
     expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`)).json.config.saveRoles)
         .toEqual(['Engineer', 'Lead']);
     // Unsaved changes: the drawer asks before it closes.

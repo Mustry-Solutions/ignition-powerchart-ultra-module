@@ -327,7 +327,11 @@
             },
             "props": {
               "from": "now-8h",
-              "to": "now"
+              "to": "now",
+              "value": {
+                "from": "now-8h",
+                "to": "now"
+              }
             }
           }
         ]

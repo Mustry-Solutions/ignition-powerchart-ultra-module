@@ -28,6 +28,7 @@ System.register(
     var TYPE = "com.mustrysolutions.powerchartultra/configuration";
     var API = "/data/powerchart-ultra";
     var LISTS = ["saveRoles", "shareRoles", "historianProviders", "browseRoots", "noteRoles", "stateColors"];
+    var LIMITS = ["maxPens", "maxRangeDays", "maxExportPoints"];
     return {
       setters: [
         function (m) { React = m.default || m; },
@@ -45,6 +46,11 @@ System.register(
           var config = Object.assign({}, values.config);
           LISTS.forEach(function (k) {
             if (Array.isArray(config[k])) { config[k] = config[k].join("\n"); }
+          });
+          // (A limit as text: empty is no limit.)
+          LIMITS.forEach(function (k) {
+            if (typeof config[k] === "number") { config[k] = String(config[k]); }
+            else if (config[k] === null || config[k] === undefined) { config[k] = ""; }
           });
           return Object.assign({}, values, { config: config });
         }
@@ -164,7 +170,8 @@ System.register(
               if (!ctx) { return; }
               var values = ctx.getValues();
               var config = values && values.config;
-              if (config && LISTS.some(function (k) { return Array.isArray(config[k]); })) {
+              if (config && (LISTS.some(function (k) { return Array.isArray(config[k]); })
+                  || LIMITS.some(function (k) { return typeof config[k] === "number" || config[k] === null; }))) {
                 ctx.reset(asFormValues(values));
               }
             });

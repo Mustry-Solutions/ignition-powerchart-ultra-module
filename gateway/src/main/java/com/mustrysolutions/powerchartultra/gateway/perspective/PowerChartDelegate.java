@@ -173,7 +173,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** The configuration's pen limit now, for live subscriptions made under an older one. */
     private int liveMaxPens() {
-        return services.configurations().find(configName).map(a -> a.config().maxPens()).orElse(0);
+        return services.configurations().find(configName).map(a -> a.config().penLimit()).orElse(0);
     }
 
     private Session session() {
@@ -333,8 +333,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             if (a.problem() != null) {
                 c.addProperty("problem", a.problem());
             }
+            // (Unset limits go as null: no limit.)
             c.addProperty("maxPens", cfg.maxPens());
-            c.addProperty("maxRangeMs", cfg.maxRangeMillis());
+            c.addProperty("maxRangeMs", cfg.maxRangeDays() == null ? null : cfg.maxRangeMillis());
             c.addProperty("maxExportPoints", cfg.maxExportPoints());
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
             c.addProperty("restrictedRoots", !cfg.browseRoots().isEmpty());
@@ -408,7 +409,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         ChartConfiguration cfg = configuration().config();
         PathRules rules = cfg.pathRules();
         List<String> paths = strings(req, "paths");
-        if (paths.size() > cfg.maxPens() * 2 + 10) {
+        if (paths.size() > (long) cfg.penLimit() * 2 + 10) {
             throw new IllegalArgumentException("Too many tags.");
         }
         JsonObject items = new JsonObject();
@@ -485,7 +486,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (start <= 0 || end <= start) {
             throw new IllegalArgumentException("The time range is not valid.");
         }
-        if (end - start > cfg.maxRangeMillis() + 60_000) {
+        // (Subtracted, not added: with no limit the maximum is Long.MAX_VALUE, which would wrap.)
+        if (end - start - 60_000 > cfg.maxRangeMillis()) {
             throw new IllegalArgumentException("The time range is longer than the " + cfg.maxRangeDays()
                 + " days this chart allows.");
         }
@@ -514,8 +516,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         ChartConfiguration cfg = configuration().config();
         long seq = lng(req, "seq", 0);
         List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.maxPens()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        if (pens.size() > cfg.penLimit()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
         }
         long start = lng(req, "start", 0);
         // Never past the gateway's own now: a browser clock that runs ahead would otherwise
@@ -586,8 +588,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private JsonObject bars(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.maxPens()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        if (pens.size() > cfg.penLimit()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
         }
         long start = lng(req, "start", 0);
         long end = Math.min(lng(req, "end", 0), Math.max(start + 1, System.currentTimeMillis()));
@@ -694,8 +696,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (paths.isEmpty()) {
             throw new IllegalArgumentException("Nothing to export.");
         }
-        if (paths.size() > cfg.maxPens()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        if (paths.size() > cfg.penLimit()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
         }
         long start = lng(req, "start", 0);
         long end = lng(req, "end", 0);
@@ -712,7 +714,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 .ifPresent(e -> exports.remove(e.getKey()));
         }
         String token = ChartService.newId();
-        exports.put(token, new ExportSession(start, end, List.copyOf(tags), cfg.maxExportPoints()));
+        exports.put(token, new ExportSession(start, end, List.copyOf(tags), cfg.exportLimit()));
         JsonObject out = new JsonObject();
         out.addProperty("token", token);
         out.addProperty("pens", tags.size());
@@ -745,8 +747,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         try {
             cfg = configuration().config();
             checkRange(cfg, x.start, x.end);
-            if (x.tags.size() > cfg.maxPens()) {
-                throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+            if (x.tags.size() > cfg.penLimit()) {
+                throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
             }
             checkedTag(cfg, x.tags.get(pen).full());
         } catch (Exception e) {
@@ -781,7 +783,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 out.add(t, page.value(i), page.quality(i));
             }
             x.used += out.size();
-            long budget = Math.min(x.budget, cfg.maxExportPoints());
+            long budget = Math.min(x.budget, cfg.exportLimit());
             if (x.used > budget) {
                 exports.remove(token);
                 throw new IllegalArgumentException("More than " + budget
@@ -842,8 +844,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private JsonObject live(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.maxPens()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        if (pens.size() > cfg.penLimit()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
         }
         Map<String, TagRef> want = new LinkedHashMap<>();
         JsonArray refused = new JsonArray();
@@ -872,7 +874,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         checkRange(cfg, start, end);
         List<TagRef> tags = new ArrayList<>();
         for (String p : strings(req, "paths")) {
-            if (tags.size() >= cfg.maxPens()) {
+            if (tags.size() >= cfg.penLimit()) {
                 break;
             }
             try {
@@ -900,7 +902,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         checkRange(cfg, start, end);
         List<TagRef> tags = new ArrayList<>();
         for (String p : strings(req, "paths")) {
-            if (tags.size() >= cfg.maxPens()) {
+            if (tags.size() >= cfg.penLimit()) {
                 break;
             }
             try {
@@ -1024,8 +1026,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             throw new ChartException(Code.INVALID, "The chart state is not valid.");
         }
         List<JsonObject> pens = objects(state, "pens");
-        if (pens.size() > cfg.maxPens()) {
-            throw new ChartException(Code.INVALID, "A chart here has at most " + cfg.maxPens() + " pens.");
+        if (pens.size() > cfg.penLimit()) {
+            throw new ChartException(Code.INVALID, "A chart here has at most " + cfg.penLimit() + " pens.");
         }
         PathRules rules = cfg.pathRules();
         for (JsonObject pen : pens) {

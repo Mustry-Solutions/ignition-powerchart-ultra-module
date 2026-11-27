@@ -121,7 +121,10 @@ def dashboard():
             "children": tiles}
     # The time range of the whole dashboard: one picker, its value bound to every tile's range.
     time_range = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "timeRange"},
-                  "position": {"shrink": 0}, "props": {"from": "now-8h", "to": "now"}}
+                  "position": {"shrink": 0},
+                  # (value starts as from and to, so the tiles bound to it have a range before the
+                  # component has started; else they would show a binding error for a moment.)
+                  "props": {"from": "now-8h", "to": "now", "value": {"from": "now-8h", "to": "now"}}}
     bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
            "props": {"direction": "row", "justify": "flex-end", "alignItems": "center",
                      "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},

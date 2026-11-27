@@ -10,9 +10,6 @@
   "browseRoots": [
     "[default]PowerChartTimescale"
   ],
-  "maxPens": 20,
-  "maxRangeDays": 366,
   "alarmJournal": "",
-  "maxExportPoints": 2000000,
   "noteRoles": []
 }
