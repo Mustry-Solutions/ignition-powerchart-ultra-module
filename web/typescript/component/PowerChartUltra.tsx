@@ -10,6 +10,7 @@ import { calculate, CalcError, evaluationOrder, parse, references } from '../cha
 import { COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, comparisonsOf, parseCompareTimes, shiftForward, shiftTo } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
+import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { barQualifier, barValueChoice, barValueWord, periodWords } from '../chart/bars';
 import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
@@ -155,6 +156,12 @@ interface Notice {
     text: string;
 }
 
+/** A toast's button and what it does. */
+interface ToastAction {
+    label: string;
+    run(): void;
+}
+
 interface State {
     phase: 'starting' | 'ready' | 'failed';
     failure: string | null;
@@ -164,6 +171,8 @@ interface State {
     saved: SavedChart | null;
     notice: Notice | null;
     toast: string | null;
+    /** The toast's button (Undo), if it has one. */
+    toastAction?: ToastAction | null;
     data: Record<string, PenResult>;
     /** Pens shown as one bar per period: their bars, with the read they are for. */
     barData: Record<string, PenResult & { spec: string }>;
@@ -255,6 +264,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private mounted = false;
     private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
     private calcCache: { key: unknown[]; result: Record<string, PenResult> } = { key: [], result: {} };
+    /** The layout the chart last picked by itself, and when a pen was last added (see announceAutoStack). */
+    private lastAutoStacked: 'narrow' | 'many' | undefined;
+    private penAddedAt = 0;
     private optionCache: { key: unknown[]; option: Record<string, unknown> | null; layout: AxisLayout | null;
         geometry: Geometry | null; autoStacked?: 'narrow' | 'many' } = { key: [], option: null, layout: null, geometry: null };
     private dragAxisStart: Record<string, { min: number; max: number }> = {};
@@ -496,6 +508,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
         this.applyFocusIntent();
+        this.announceAutoStack();
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) {
             this.routeId = this.requestedChartId() || null;
@@ -1986,15 +1999,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     };
 
-    private toast(text: string) {
-        this.setState({ toast: text });
-        window.setTimeout(() => { if (this.mounted && this.state.toast === text) this.setState({ toast: null }); }, 3500);
+    /** A short message at the bottom of the chart; with an action (Undo), a button in it, and longer. */
+    private toast(text: string, action?: ToastAction) {
+        this.setState({ toast: text, toastAction: action ?? null });
+        window.setTimeout(() => {
+            if (this.mounted && this.state.toast === text) this.setState({ toast: null, toastAction: null });
+        }, action ? 8000 : 3500);
     }
 
     /** Whether the chart has as many pens as the configuration allows (and says so). */
     private atPenLimit(): boolean {
         const max = this.state.config?.maxPens ?? Infinity;
-        if (this.state.chart.pens.length < max) return false;
+        if (this.state.chart.pens.length < max) {
+            // (A pen is on its way: a layout the chart then picks by itself is announced, see announceAutoStack.)
+            this.penAddedAt = Date.now();
+            return false;
+        }
         this.toast(`A chart here has at most ${max} pens.`);
         return true;
     }
@@ -2521,13 +2541,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private onPlots = (layout: PlotLayout) => {
-        const c = this.state.chart;
+        const { onePlot, ...c } = this.state.chart;
+        void onePlot;
         if (layout === 'single') {
-            this.setState({ chart: { ...c, stacked: false } });
+            // (Picked by hand: kept with more than three units, see arrange.)
+            this.setState({ chart: { ...c, stacked: false, onePlot: true } });
             return;
         }
         this.setState({ chart: { ...c, stacked: true, plotMode: layout === 'unit' ? undefined : layout } });
     };
+
+    /**
+     * A pen just added brought a fourth unit, and the chart went from one plot to a plot per unit
+     * by itself: it says so, with Undo (one plot, kept).
+     */
+    private announceAutoStack() {
+        const now = this.optionCache.autoStacked;
+        const before = this.lastAutoStacked;
+        this.lastAutoStacked = now;
+        if (now !== 'many' || before === 'many' || Date.now() - this.penAddedAt > 10_000) return;
+        this.penAddedAt = 0;
+        this.toast('More than three units: shown a plot per unit.', { label: 'Undo', run: () => this.onPlots('single') });
+    }
 
     /** Puts a pen in a plot of its own choosing: the chart's plots become "as set per pen". */
     private onPenPlot = (id: string, plot: number) => {
@@ -2543,7 +2578,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const now = current.get(p.id) ?? Math.min(p.plot ?? 1, shown);
             return { ...p, plot: p.id === id ? Math.min(plot, shown + 1) : now };
         });
-        this.setState({ chart: { ...c, pens, stacked: true, plotMode: 'custom' } });
+        this.setState({ chart: { ...c, pens, stacked: true, plotMode: 'custom', onePlot: undefined } });
     };
 
     private onRemoveTrace = (t: number) => {
@@ -3053,7 +3088,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             };
         });
         const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
-            this.state.size.h, chart.plotMode ?? 'unit');
+            this.state.size.h, chart.plotMode ?? 'unit', !!chart.onePlot);
         // (Each step lane's header: its label and the colour key of its states, fitted to the lane.)
         const headed = pens.map((p) => {
             const lane = layout.lanes.indexOf(p.id);
@@ -3429,7 +3464,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private legendPens(pens: RenderPen[], data: Record<string, PenResult>, clean: boolean): LegendPen[] {
         const chart = this.state.chart;
         const ordered = [...pens.filter((x) => !x.discrete), ...pens.filter((x) => x.discrete)];
-        const lanes = ordered.some((x) => x.discrete);
+        // The phone's Pens sheet heads its pens as the Pens tab does: by plot, step lanes, hidden.
+        const plotOf = new Map<string, number>();
+        const plotUnits = new Map<number, string[]>();
+        this.optionCache.layout?.axes.forEach((a) => {
+            a.penIds.forEach((id) => plotOf.set(id, a.plot + 1));
+            if (a.unit) plotUnits.set(a.plot + 1, [...(plotUnits.get(a.plot + 1) ?? []), a.unit]);
+        });
+        const groupOf = (pen: RenderPen) => penGroup({ discrete: pen.discrete, plot: pen.visible ? plotOf.get(pen.id) ?? 0 : 0,
+            plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ') });
+        const grouped = showGroups(this.optionCache.layout?.plots ?? 1, new Set(ordered.map((x) => groupOf(x).key)).size);
         return ordered.filter((x) => !(clean && x.discrete)).map((pen) => {
             const st = chart.pens.find((x) => x.id === pen.id)!;
             const r = data[pen.id];
@@ -3458,7 +3502,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.discrete ? 'lane' as const : pen.style ?? 'line',
                 laneColors, unit: pen.discrete ? '' : pen.unit, visible: pen.visible, error, noData, flash: this.state.flashPen === pen.id, tip,
                 qualifier: bars ? { long: barQualifier(bars), short: barQualifier(bars, true) } : undefined,
-                group: lanes ? (pen.discrete ? 'Step lanes' : 'Plots') : undefined
+                ...(grouped ? { group: groupOf(pen).title, groupUnits: groupOf(pen).units, groupOrder: groupOf(pen).order } : {})
             };
         });
     }
@@ -3812,7 +3856,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         })()}
                     </div>
                 </div>
-                {s.toast && <div className="pcu-toast" role="status" data-testid="pcu-toast">{s.toast}</div>}
+                {s.toast && <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}`} role="status" data-testid="pcu-toast">{s.toast}
+                    {s.toastAction && <button type="button" className="pcu-toast__action" data-testid="pcu-toast-action"
+                        onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{s.toastAction.label}</button>}
+                </div>}
                 {this.renderDialog()}
             </div>
         );
@@ -3891,8 +3938,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onAdd={this.addComparison} onRemove={this.removeComparison} onClear={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                 onClose={close} />;
         }
-        const pens = chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p),
-            discrete: this.penDiscrete(p) }));
+        // (Named as in the legend, with the path the name stands for.)
+        const pens = chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: fullLabel(this.labelOf(p.id)), unit: this.penUnit(p),
+            discrete: this.penDiscrete(p), source: p.kind === 'calc' ? undefined : this.penSource(p) }));
         const edit = d.editId ? chart.pens.find((p) => p.id === d.editId) : undefined;
         return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close} box={box}
             backLabel={d.back ? 'Pen' : undefined}

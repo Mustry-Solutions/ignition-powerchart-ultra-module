@@ -214,6 +214,14 @@ public final class ChartService {
         } catch (Exception e) {
             throw storage("delete the chart", e);
         }
+        // The one who deleted it knows it is gone: their own star goes with it. Everyone else
+        // keeps theirs, which says the chart was removed. (The chart is deleted either way: a
+        // star that could not be taken off stays and can be taken off by hand.)
+        try {
+            store.unstar(user.source(), user.userName(), id);
+        } catch (Exception ignored) {
+            // Favourites unavailable: their own problem is shown in the chart list.
+        }
     }
 
     private ChartRecord editable(ChartUser user, String id) throws ChartException {

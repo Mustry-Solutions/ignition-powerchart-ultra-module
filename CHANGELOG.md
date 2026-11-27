@@ -216,6 +216,31 @@ All notable changes to PowerChart Ultra. The format follows
   colour set keep their automatic one. The colours follow into the legend and the
   x-trace.
 
+### UX round three: editors, side panel, favourites, sample and gateway page
+
+- The sample project hides Perspective's app bar toggle, which floated over the chart's
+  bottom right on a phone and covered a pen's Done button and a chart's star. The component
+  keeps its editors' footers and the last rows of its side panel clear of anything the page
+  floats over them, and of the device's safe area.
+- Favourites: the empty state is one sentence with the star in it; a row shows its owner on
+  a line of its own under the title; a phone's star is a 44 px target. Deleting a chart takes
+  off the deleter's own star (others keep theirs, which says the chart was removed). Shared
+  with me shows owners with a person icon, not a folder's.
+- The tag tree names a tag as the legend names its pen, its tooltip in grey beside it; search
+  results too.
+- One plot rule in the Plots menu and Chart settings: a fourth unit switches one plot to a plot
+  per unit and says so, with Undo; One plot picked by hand is kept with any number of units;
+  only a chart too narrow for the axes side by side cannot have one plot.
+- Calculated pen editor: Input A and Input B, each with its pen's whole path; a worked example
+  of the calculation picked; the expression reference folded away. Pen settings say that
+  changes show on the chart at once.
+- The phone's Pens sheet heads its pens as the Pens tab does (Plot 1 with its units, Step
+  lanes, Hidden), not "Plots".
+- The sample configuration colours booleans: True purple, False grey.
+- Gateway page: changing the database connection or table prefix of a configuration with saved
+  charts is refused once with what happens to them (they no longer show); Save again to
+  change it. The two fields' descriptions say so.
+
 ### UX round two
 
 - Time picker after Grafana's: the range in words, From and To with relative
