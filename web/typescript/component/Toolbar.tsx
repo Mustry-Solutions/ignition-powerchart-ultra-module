@@ -4,6 +4,8 @@ import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
 import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
+import { starIcon } from './Star';
+import { starAction, starsText } from '../chart/favourites';
 
 /** How the chart's pens share plots, as the Plots menu offers it. */
 export type PlotLayout = 'single' | PlotMode;
@@ -16,6 +18,13 @@ export interface ToolbarProps {
     visibility: string | null;
     /** The roles a chart shared with roles is shared with. */
     roles?: string[];
+    /** The session user starred the saved chart on screen. */
+    starred?: boolean;
+    /** How many people starred it: a shared chart only, else null. */
+    stars?: number | null;
+    /** The session user may star charts (else the star says why not). */
+    canStar?: boolean;
+    onStar?(): void;
     actions: Actions;
     readOnly: boolean;
     start: number;
@@ -267,6 +276,23 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         );
     }
 
+    /** The saved chart's star beside its title, with the count of a shared chart. */
+    private renderStar() {
+        const p = this.props;
+        const starred = !!p.starred;
+        const canStar = !!p.canStar;
+        const count = starsText(p.stars);
+        return (
+            <button type="button" className={`pcu-star pcu-star--title${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}`}
+                data-testid="pcu-star" aria-pressed={canStar ? starred : undefined}
+                aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${count ? `. ${count}` : ''}`}
+                title={[starAction(starred, canStar), count].filter(Boolean).join('\n')} onClick={p.onStar}>
+                {starIcon(starred)}
+                {!!p.stars && <span className="pcu-star__count" data-testid="pcu-star-count" aria-hidden="true">{p.stars.toLocaleString('en')}</span>}
+            </button>
+        );
+    }
+
     private renderPlots() {
         const p = this.props;
         const shown: PlotLayout = p.autoStacked ? 'unit' : p.plots;
@@ -372,6 +398,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             testId: 'pcu-panel-toggle', active: p.panelOpen, icon: true })}
                     <div className="pcu-title" data-testid="pcu-title">
                         <span className="pcu-title__text">{p.title}</span>
+                        {p.saved && p.onStar && this.renderStar()}
                         {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
                         {p.changed && <span className="pcu-badge" data-testid="pcu-changed"
                             title="The chart on screen differs from the saved one">Changed</span>}

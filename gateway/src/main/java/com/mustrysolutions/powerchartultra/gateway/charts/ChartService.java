@@ -31,6 +31,9 @@ public final class ChartService {
      */
     public static final int MAX_STATE = 60_000;
 
+    /** Most charts one user keeps starred in a configuration. */
+    public static final int MAX_FAVOURITES = 500;
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] ID_CHARS =
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".toCharArray();
@@ -39,6 +42,12 @@ public final class ChartService {
     public record Access(boolean canEdit, boolean canShare, boolean mine) {}
 
     public record Opened(ReadStatus status, ChartRecord chart, Access access) {}
+
+    /**
+     * A chart in the user's favourites: {@code chart} only when the user may open it, else
+     * the status says why not (removed, no access, not found) and nothing else of it is told.
+     */
+    public record Favourite(String chartId, ReadStatus status, ChartRecord chart, long starredAt) {}
 
     /** Changes to a chart; null leaves a field as it is. */
     public record Patch(String title, String folder, Visibility visibility, List<String> shareRoles, String state) {}
@@ -214,6 +223,135 @@ public final class ChartService {
             throw new ChartException(Code.FORBIDDEN, "Only the owner or an admin can change this chart.");
         }
         return o.chart();
+    }
+
+    // ----- favourites -----
+
+    /**
+     * Stars a chart the user may open, or takes the star off. Anonymous sessions cannot star.
+     * Taking a star off needs no access to the chart: a star on a chart that was deleted or
+     * is no longer shared with the user is theirs to remove.
+     */
+    public void star(ChartUser user, String id, boolean on) throws ChartException {
+        if (!user.authenticated()) {
+            throw new ChartException(Code.FORBIDDEN, "Sign in to star charts.");
+        }
+        if (id == null || id.isBlank() || id.length() > 64) {
+            throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
+        }
+        String chartId = id.trim();
+        if (!on) {
+            try {
+                store.unstar(user.source(), user.userName(), chartId);
+            } catch (Exception e) {
+                throw storage("take the star off", e);
+            }
+            return;
+        }
+        Opened o = open(user, chartId);
+        switch (o.status()) {
+            case NOT_FOUND -> throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
+            case REMOVED -> throw new ChartException(Code.REMOVED, "This chart was deleted.");
+            case NO_ACCESS -> throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
+            default -> { }
+        }
+        try {
+            if (store.isStarred(user.source(), user.userName(), chartId)) {
+                return;
+            }
+            if (store.stars(user.source(), user.userName()).size() >= MAX_FAVOURITES) {
+                throw new ChartException(Code.INVALID, "You have " + MAX_FAVOURITES
+                    + " favourites already: take the star off one first.");
+            }
+            store.star(user.source(), user.userName(), chartId, clock.getAsLong());
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("star the chart", e);
+        }
+    }
+
+    /**
+     * The user's favourites: the charts they may open by title, then the stars whose chart
+     * they can no longer open, the newest first. Empty for an anonymous session.
+     */
+    public List<Favourite> favourites(ChartUser user) throws ChartException {
+        if (!user.authenticated()) {
+            return List.of();
+        }
+        try {
+            java.util.Map<String, ChartRecord> charts = new java.util.HashMap<>();
+            for (ChartRecord r : store.starredCharts(user.source(), user.userName())) {
+                charts.put(r.id(), r);
+            }
+            List<Favourite> open = new ArrayList<>();
+            List<Favourite> closed = new ArrayList<>();
+            for (ChartStore.Star star : store.stars(user.source(), user.userName())) {
+                ChartRecord r = charts.get(star.chartId());
+                ReadStatus status = permissions.readStatus(user, r);
+                if (status == ReadStatus.OK) {
+                    open.add(new Favourite(star.chartId(), status, r, star.createdAt()));
+                } else {
+                    closed.add(new Favourite(star.chartId(), status, null, star.createdAt()));
+                }
+            }
+            open.sort(Comparator.comparing((Favourite f) -> f.chart().title(), String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(Favourite::chartId));
+            open.addAll(closed);
+            return open;
+        } catch (Exception e) {
+            throw storage("read your favourites", e);
+        }
+    }
+
+    /** Ids of the charts the user starred (empty when anonymous). */
+    public java.util.Set<String> starredIds(ChartUser user) throws ChartException {
+        if (!user.authenticated()) {
+            return java.util.Set.of();
+        }
+        try {
+            java.util.Set<String> out = new java.util.HashSet<>();
+            store.stars(user.source(), user.userName()).forEach(s -> out.add(s.chartId()));
+            return out;
+        } catch (Exception e) {
+            throw storage("read your favourites", e);
+        }
+    }
+
+    public boolean isStarred(ChartUser user, String id) throws ChartException {
+        if (!user.authenticated()) {
+            return false;
+        }
+        try {
+            return store.isStarred(user.source(), user.userName(), id);
+        } catch (Exception e) {
+            throw storage("read your favourites", e);
+        }
+    }
+
+    /** How many users starred each chart that has a star. */
+    public java.util.Map<String, Integer> starCounts() throws ChartException {
+        try {
+            return store.starCounts();
+        } catch (Exception e) {
+            throw storage("count the stars", e);
+        }
+    }
+
+    public int starCount(String id) throws ChartException {
+        try {
+            return store.starCount(id);
+        } catch (Exception e) {
+            throw storage("count the stars", e);
+        }
+    }
+
+    /**
+     * The star count to show with a chart: only for a shared chart, where it says how many
+     * people keep it; null for a private one. Never who starred it.
+     */
+    public static Integer shownStars(ChartRecord chart, int count) {
+        return chart.visibility() == Visibility.PRIVATE ? null : count;
     }
 
     static String cleanTitle(String title) throws ChartException {

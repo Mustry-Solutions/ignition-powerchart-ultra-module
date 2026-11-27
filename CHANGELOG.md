@@ -5,6 +5,18 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Favourites
+
+- Star a chart you can open (your own, or one shared with you) from the Charts tab or
+  beside the chart's title. Favourites is the first section of the Charts tab. Anonymous
+  sessions cannot star, and the star says so.
+- Shared charts show how many people starred them (a count, never who); the chart list
+  sorts by name or by most starred.
+- A star whose chart was deleted or is no longer shared with you stays and says why
+  ("Removed chart", "No access"), never the chart's title, until you take it off.
+- Stars are kept in a new table, `<prefix>favourite`, created on the first start after the
+  upgrade beside each configuration's chart table; saved charts are untouched.
+
 ### Configuration
 
 - Maximum pens, maximum range and maximum export points may be left empty: no limit. A new
