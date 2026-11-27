@@ -4008,6 +4008,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 limitsNotApplied={this.limitsApplyTo(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
+                onLimitsDiscarded={(text) => this.mounted && this.toast(text)}
                 onChange={(patch) => this.changePen(d.id, patch)} onPlot={(plot) => this.onPenPlot(d.id, plot)}
                 onMove={(dir) => this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
                 onRemove={() => { this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
