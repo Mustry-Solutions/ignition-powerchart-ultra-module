@@ -12,7 +12,7 @@ test('an unsaved chart travels as a link', async ({ page, browser }) => {
     const link = page.url();
     const other = await sessionAs(browser, null, '/trends');
     await other.page.goto(link);
-    await expect(other.page.getByTestId('pcu-legend')).toContainText('Buffer tank level');
+    await expect(other.page.getByTestId('pcu-legend')).toContainText('Tank/Level');
     await expect(other.page.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
     await expect(other.page.getByTestId('pcu-plots')).toContainText('3 plots');
     await other.context.close();
@@ -30,7 +30,7 @@ test('after New on a missing chart, a pasted link opens as an unsaved chart', as
     await expect(page).toHaveURL(/\/trends(#.*)?$/);
     const state = encodeStateForTest(['[default]PowerChartDemo/Tank/Level']);
     await page.goto(`${SESSION}/trends#pcu=${state}`);
-    await expect(page.getByTestId('pcu-legend')).toContainText(/Buffer tank level|Level/);
+    await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
     await expect(page).toHaveURL(/#pcu=/);
     await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
 });

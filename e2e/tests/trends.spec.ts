@@ -5,7 +5,7 @@ test.describe('trend basics', () => {
     test('opens with raw history, units in the legend and a 24-hour time axis', async ({ page }) => {
         await openChart(page);
         const legend = page.getByTestId('pcu-legend');
-        await expect(legend.getByText('Line 1 outlet flow')).toBeVisible();
+        await expect(legend.getByText('Line1/Flow')).toBeVisible();
         await expect(legend).toContainText('m³/h');
         await expect(legend).toContainText('bar');
         await openTab(page, 'pens');
@@ -32,16 +32,16 @@ test.describe('trend basics', () => {
         await expect(hit).toHaveAttribute('aria-pressed', 'false');
         await hit.click();
         await expect(hit).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.getByTestId('pcu-legend')).toContainText('Buffer tank level');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
         await page.getByTestId('pcu-search').fill('');
         await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
         const flow = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
         await expect(flow).toHaveAttribute('aria-pressed', 'true');
         // A click on a tag already on the chart leaves it there; unticking takes it off.
         await flow.click();
-        await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
         await flow.getByTestId('pcu-tag-check').click();
-        await expect(page.getByTestId('pcu-legend')).not.toContainText('Line 1 outlet flow');
+        await expect(page.getByTestId('pcu-legend')).not.toContainText('Line1/Flow');
     });
 
     test('box zoom, back, reset; presets and live', async ({ page }) => {
@@ -89,8 +89,8 @@ test.describe('trend basics', () => {
         await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.4);
         const boxes = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
         await expect(boxes).toHaveCount(2);
-        await expect(boxes.filter({ hasText: 'Line 1 outlet flow' })).toContainText('m³/h');
-        await expect(boxes.filter({ hasText: 'discharge pressure' })).toContainText('bar');
+        await expect(boxes.filter({ hasText: 'Line1/Flow' })).toContainText('m³/h');
+        await expect(boxes.filter({ hasText: 'Line1/Pressure' })).toContainText('bar');
         const time = await page.locator('.pcu-trace--pinned .pcu-trace__label').innerText();
         expect(time).toMatch(/\d{2}:\d{2}:\d{2}/);
         // Panning moves the trace with its timestamp.
@@ -110,12 +110,14 @@ test.describe('trend basics', () => {
         await openChart(page);
         await toggleTag(page, '[default]PowerChartDemo/Line1/Mode');
         await toggleTag(page, '[default]PowerChartDemo/Line1/PumpRunning');
-        await expect(page.getByTestId('pcu-legend')).toContainText(/Line 1 operating mode\s*(Auto|Manual|Cleaning)/);
-        await expect(page.getByTestId('pcu-legend')).toContainText(/pump P-101 running\s*(True|False)/);
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Mode');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/PumpRunning');
         const plot = await page.getByTestId('pcu-plot').boundingBox();
         await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.3);
-        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'operating mode' }))
+        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Line1/Mode' }))
             .toContainText(/Auto|Manual|Cleaning/);
+        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Line1/PumpRunning' }))
+            .toContainText(/True|False/);
         await plots(page, 'unit');
         await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
     });
@@ -140,7 +142,7 @@ test.describe('trend basics', () => {
         await expect(page.locator('.pcu-main--narrow')).toBeVisible();
         await page.getByLabel('Close the side panel').click();
         await expect(page.locator('.pcu-panel')).toHaveCount(0);
-        await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     });
 });
 
@@ -153,8 +155,10 @@ test('x-trace values stay on screen on a phone, also near the left edge', async 
     const width = (await plot.boundingBox())!.width;
     for (const dx of [0.25, 0.5, 0.92]) {
         await plot.click({ position: { x: width * dx, y: 120 } });
-        const boxes = page.getByTestId('pcu-trace-box');
-        await expect(boxes.first()).toBeVisible();
+        // (On a phone a pinned trace's values are in the readout under the chart.)
+        const boxes = page.getByTestId('pcu-readout-row');
+        await expect(boxes).toHaveCount(2);
+        await expect(boxes.first().getByTestId('pcu-readout-value')).toHaveText(/[\d,.]+ m³\/h/);
         const rects = await boxes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.right]));
         for (const [left, right] of rects) {
             expect(left).toBeGreaterThanOrEqual(0);
@@ -214,7 +218,7 @@ test('pinned x-traces close together keep every value readable', async ({ page }
     const six = ['Line1/Flow', 'Line1/Pressure', 'Line1/Temperature', 'Tank/Level', 'Line1/Mode', 'Line1/PumpRunning'].map((p) => root + p);
     await openChart(page, `/trends#pcu=${encodeStateForTest(six)}`);
     const plot = page.getByTestId('pcu-plot');
-    await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     const width = (await plot.boundingBox())!.width;
     await plot.click({ position: { x: width * 0.5, y: 150 } });
     await plot.click({ position: { x: width * 0.5 + 30, y: 150 }, modifiers: ['Alt'] });

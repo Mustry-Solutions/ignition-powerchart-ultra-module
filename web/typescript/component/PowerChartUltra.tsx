@@ -11,8 +11,9 @@ import { COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, co
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
+import { barQualifier, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, UNCERTAIN, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, PenStyle, sameChart
@@ -25,6 +26,7 @@ import { parseTime as parseTimeExpr, RangeExpr, rangeLabel, resolveRange, spanWo
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
+import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { ExportTooLarge, runExport } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
@@ -161,10 +163,13 @@ interface State {
     alarmList: boolean;
     /** A pen pointed out in the legend for a moment. */
     flashPen: string | null;
-    /** On a phone, every pen in the legend (else the first three and a count). */
-    legendAll: boolean;
-    /** On a phone, the pinned trace the legend reads (else the newest). */
-    legendPin?: number;
+    /** The pen pointed at in the legend: emphasised on the chart. */
+    pointPen: string | null;
+    /** On a phone, the pinned trace the readout shows (else the newest). */
+    readoutPin?: number;
+    /** The component's own size and its plot area's (the legend's width and rows follow them). */
+    rootSize: { w: number; h: number };
+    areaSize: { w: number; h: number };
     /** A click adds a trace instead of moving it (the View menu; Alt-click does it at any time). */
     multiPin: boolean;
 }
@@ -217,7 +222,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, legendAll: false, multiPin: false
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, multiPin: false,
+            rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
     }
 
@@ -335,6 +341,65 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The default chart shown after a denied link: not written to the address. */
     private urlHold: ChartState | null = null;
 
+    // ----- sizes and labels for the legend -----
+
+    private areaObserver: ResizeObserver | null = null;
+    private area: HTMLDivElement | null = null;
+
+    /** The plot area, observed: the legend's width and rows follow it and the component's size. */
+    private setArea = (el: HTMLDivElement | null) => {
+        if (el === this.area) return;
+        this.areaObserver?.disconnect();
+        this.area = el;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const read = () => {
+            const root = el.closest('[data-testid="pcu-root"]') as HTMLElement | null;
+            const rootSize = { w: Math.round(root?.clientWidth ?? el.clientWidth), h: Math.round(root?.clientHeight ?? el.clientHeight) };
+            const areaSize = { w: Math.round(el.clientWidth), h: Math.round(el.clientHeight) };
+            const s = this.state;
+            if (rootSize.w !== s.rootSize.w || rootSize.h !== s.rootSize.h || areaSize.w !== s.areaSize.w || areaSize.h !== s.areaSize.h) {
+                this.setState({ rootSize, areaSize });
+            }
+        };
+        this.areaObserver = new ResizeObserver(() => read());
+        this.areaObserver.observe(el);
+        const root = el.closest('[data-testid="pcu-root"]');
+        if (root) this.areaObserver.observe(root);
+        read();
+    };
+
+    /** A phone (the component narrower than 600 px): touch-sized legend, the readout for a pinned trace. */
+    private isPhone(): boolean {
+        const w = this.state.rootSize.w || this.state.size.w;
+        return w > 0 && w < 600 && this.props.props.display !== 'clean';
+    }
+
+    private labelCache: { key: unknown[]; value: { prefix: string; labels: Map<string, PenLabel> } } = { key: [], value: { prefix: '', labels: new Map() } };
+
+    /** Every pen's label (chart/names.ts) and the folders the path pens share: one rule everywhere. */
+    private penLabels(): { prefix: string; labels: Map<string, PenLabel> } {
+        const chart = this.state.chart;
+        const bound = this.boundPens();
+        const key = [chart.pens, bound, this.state.tagInfo];
+        if (key.every((k, i) => k === this.labelCache.key[i])) return this.labelCache.value;
+        const value = labelModel(chart.pens.map((p) => ({ id: p.id, kind: p.kind, path: p.path, name: p.name, expr: p.expr, ref: p.ref,
+            boundName: p.kind === 'bound' ? bound.find((b) => b.id === p.ref)?.name : undefined })), (ref) => this.resolvePen(chart.pens, ref)?.id);
+        this.labelCache = { key, value };
+        return value;
+    }
+
+    private labelOf(id: string): PenLabel {
+        return this.penLabels().labels.get(id) ?? { kind: 'named', rel: [], keep: new Set(), text: id, full: id };
+    }
+
+    /** The shortest label that still tells a pen apart: lists, notes, expressions. */
+    private shortLabel(p: PenState): string {
+        return shortestLabel(this.labelOf(p.id));
+    }
+
+    /** Trace boxes' text, measured in their font (11 px). */
+    private measureTrace = textMeasurer('11px "Noto Sans", "Segoe UI", system-ui, sans-serif');
+
     componentWillUnmount(): void {
         this.mounted = false;
         window.removeEventListener('hashchange', this.onHashChange);
@@ -349,6 +414,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.notesTicker);
         window.clearInterval(this.futureTicker);
         window.clearTimeout(this.barsTimer);
+        this.areaObserver?.disconnect();
         if (this.liveRetry) clearTimeout(this.liveRetry);
         if (this.liveKey) {
             this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
@@ -1531,7 +1597,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private pathName(path: string): string {
         const pen = this.state.chart.pens.find((p) => p.path && p.path.toLowerCase() === path.toLowerCase());
-        return pen ? this.penName(pen) : path;
+        return pen ? this.shortLabel(pen) : path;
     }
 
     /** The pen a historian note belongs to. */
@@ -1551,7 +1617,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Tag pens a note can be put on: their tags' historians keep it. */
     private notePens(): NotePen[] {
         return this.state.chart.pens.filter((p) => p.kind === 'tag' && p.path)
-            .map((p) => ({ id: p.id, name: this.penName(p), color: p.color, path: p.path! }));
+            .map((p) => ({ id: p.id, name: fullLabel(this.labelOf(p.id)), color: p.color, path: p.path! }));
     }
 
     private saveNote = async (v: { penId: string | null; text: string; time: number; endTime: number | null; color: string }) => {
@@ -2516,7 +2582,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const msg = await runExport({
                 kind,
                 tags,
-                pens: visible.map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p), source: this.penSource(p),
+                // (Columns named by the tag's whole path, or the name set on the chart.)
+                pens: visible.map((p) => ({ id: p.id, name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.penUnit(p), source: this.penSource(p),
                     kind: p.kind, data: p.kind === 'bound' ? boundOf(p) : undefined })),
                 calculate: (raw) => {
                     const inputs: Record<string, PenResult> = {};
@@ -2553,7 +2620,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         return chart.pens.map((p) => ({
             id: p.id,
-            name: this.penName(p),
+            name: fullLabel(this.labelOf(p.id)),
             unit: this.penUnit(p),
             format: this.penFormat(p) || undefined,
             color: p.color,
@@ -2607,14 +2674,37 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
         const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
             this.state.size.h, chart.plotMode ?? 'unit');
+        // (Each step lane's header: its label and the colour key of its states, fitted to the lane.)
+        const headed = pens.map((p) => {
+            const lane = layout.lanes.indexOf(p.id);
+            return lane >= 0 && g.lanes[lane] ? { ...p, laneHead: this.laneHead(p, g.lanes[lane].width) } : p;
+        });
         const option = buildOption({
             // (Drawn up to the time the data was read, the same cutoff the readings use, not the
             // clock at drawing: else "last read" moved whenever anything redrew.)
-            pens, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now(), this.state.loaded?.asOf ?? Infinity), tz: this.tz,
+            pens: headed, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now(), this.state.loaded?.asOf ?? Infinity), tz: this.tz,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms
         });
         this.optionCache = { key, option, layout, geometry: g, autoStacked };
         return this.optionCache;
+    }
+
+    private measureLane = textMeasurer('10px sans-serif');
+    private measureLaneBold = textMeasurer('600 10px sans-serif');
+
+    /**
+     * A step lane's header: the pen's label and the colour key of the states in its data (up to
+     * five, then "+2"), fitted to the lane's width; the key gives way before the label does.
+     */
+    private laneHead(p: RenderPen, width: number): NonNullable<RenderPen['laneHead']> {
+        const states = p.data ? distinctStates(p.data).filter((v) => v !== null) : [];
+        let key = states.slice(0, 5).map((v) => ({ text: formatValue(v, p.format, undefined, p.states),
+            color: stateColor(v, p.color, p.states, STATE_PALETTE, p.stateColors) }));
+        const keyWidth = (list: typeof key) => list.reduce((n, k) => n + 8 + 3 + 8 + this.measureLane(k.text), 0) + (states.length > list.length ? 30 : 0);
+        const label = this.labelOf(p.id);
+        const want = Math.min(this.measureLaneBold(fullLabel(label)), 140);
+        while (key.length && width - keyWidth(key) < want) key = key.slice(0, -1);
+        return { label: fitLabel(label, width - keyWidth(key) - 4, this.measureLaneBold).text, key, more: states.length - key.length };
     }
 
     /** A comparison's x-trace box id (the first keeps the one it always had). */
@@ -2622,12 +2712,58 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return c.index === 0 ? `${penId}:cmp` : `${penId}:cmp${c.index}`;
     }
 
+    /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
+    private reading(p: RenderPen, t: number): { s: Sample | null; text: string; muted: boolean; held: boolean; word?: string; note: string;
+        color: string; y?: number } {
+        const chart = this.state.chart;
+        // Bars per period: the bar under the time, said with what it is ("sum") and its period.
+        const bar = p.data?.ends ? this.barAt(p, t) : null;
+        if (bar) return bar;
+        const { s, held: held0, estimated: est0, stored, future, heldSince } = this.readAt(p, t);
+        const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
+        // (A point read from aggregated data is a bucket's average, and says so.)
+        const average = !pending && !!s && s.v !== null && this.fromAverages(p.data, s);
+        const held = held0 && !pending;
+        const estimated = est0 && !pending;
+        const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? this.badText(p.data, s, t, 'bad quality')
+            : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
+        // (A sparse pen read from a stored point near the trace: that point's own time.)
+        const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
+            average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
+            stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
+            heldSince !== undefined && !pending && `held from ${this.sampleWhen(heldSince, t)}`]);
+        const color = p.discrete && s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color;
+        return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : this.sampleNote(p, t), color };
+    }
+
+    /** The bar of a pen shown as one bar per period that holds a time, or null. */
+    private barAt(p: RenderPen, t: number): ReturnType<PowerChartUltra['reading']> | null {
+        const d = p.data!;
+        const ends = d.ends!;
+        let k = -1;
+        for (let i = 0; i < d.t.length; i++) if (d.t[i] <= t && t < ends[i]) { k = i; break; }
+        // (The gateway says "average", "minimum" ...; the box says it short: avg, min, max.)
+        const what = ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
+        const word = what;
+        if (k < 0) return { s: null, text: 'no data', muted: true, held: false, note: 'No bar at this time', color: p.color };
+        const v = d.v[k];
+        const now = Date.now();
+        // The period that holds now is still filling: "so far".
+        const partial = ends[k] > now;
+        const parts = shortDateParts(d.t[k], ends[k], this.tz);
+        const at = (x: number) => formatShort(x, this.tz, parts === 'none' && ends[k] - d.t[k] < 86_400_000 ? 'none' : 'date').replace(/:00$/, '');
+        const names: Record<string, string> = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Minimum', max: 'Maximum', count: 'Count' };
+        const note = `${names[what] ?? what} of ${at(d.t[k])} to ${partial ? 'now, so far' : at(ends[k])}`;
+        const text = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, what === 'count' ? undefined : p.unit) : v === null ? 'bad quality' : String(v);
+        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, note, color: p.color };
+    }
+
     private traceView(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
         const chart = this.state.chart;
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
-        type Item = { id: string; y: number; height: number; name: string; value: string; color: string; muted?: boolean;
-            tag?: string; home?: [number, number] };
+        type Item = { id: string; y: number; height: number; name: string; short: string; value: string; color: string; muted?: boolean;
+            tag?: string; word?: string; title: string; home?: [number, number] };
         const byPlot = new Map<number, Item[]>();
         const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
@@ -2636,31 +2772,25 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (r) item.home = [r.top, r.top + r.height];
             byPlot.get(plot)!.push(item);
         };
+        const phone = this.isPhone();
         for (const p of pens) {
             // (A pen whose current data has not come still shows its comparison.)
             const curves = p.compare ?? [];
             if (!p.visible || (!p.data && !curves.length)) continue;
-            const { s, held: held0, estimated: est0, stored, future, heldSince } = this.readAt(p, t);
-            const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
-            // (A point read from aggregated data is a bucket's average, and says so.)
-            const average = !pending && !!s && s.v !== null && this.fromAverages(p.data, s);
-            const held = held0 && !pending;
-            const estimated = est0 && !pending;
-            const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? this.badText(p.data, s, t, 'bad quality')
-                : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-            // (A sparse pen read from a stored point near the trace: that point's own time.)
-            const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
-                average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
-                stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
-                heldSince !== undefined && !pending && `held from ${this.sampleWhen(heldSince, t)}`]);
+            const label = this.labelOf(p.id);
+            // The same label as the legend, fitted to a box; the shortest one when boxes crowd.
+            const name = fitLabel(label, 170, this.measureTrace).text;
+            const short = shortestLabel(label);
+            const r0 = this.reading(p, t);
+            const title = `${label.full}: ${r0.word ? `${r0.word} ` : ''}${r0.text}${r0.note ? `\n${r0.note}` : ''}`;
             if (p.discrete) {
-                // (On a phone a lane's box would cover the lane it reads: its state is in the legend.)
-                if (this.state.size.w < 600) continue;
+                // (On a phone a lane's box would cover the lane it reads: its state is in the readout.)
+                if (phone) continue;
                 const lane = layout.lanes.indexOf(p.id);
                 const r = g.lanes[lane];
                 // (Its swatch is the state's own colour in the lane.)
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name: p.name, value: valueText + quality,
-                    color: s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: s === null || s.v === null });
+                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name, short, value: r0.text, title,
+                    color: r0.color, muted: r0.s === null || r0.s.v === null });
                 // Each earlier period's state in a box of its own: its strip is too thin for a label
                 // (or, with many comparisons on a low lane, not drawn at all).
                 if (r) curves.forEach((cv) => {
@@ -2669,29 +2799,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
                     add(1000 + lane, { id: this.compareBoxId(p.id, cv), y: r.top + r.height / 2 + 1 + cv.index, height: 20,
                         // (In the state's colour, as its lane and the current box are.)
-                        name: `${cv.tag} · ${p.name}`, value: was, color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag: cv.tag });
+                        name: `${cv.tag} · ${name}`, short, value: was, title: `${cv.tag} · ${label.full}: ${was}`,
+                        color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag: cv.tag });
                 });
                 continue;
             }
             const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
             if (!axis) continue;
             const r = g.plots[axis.plot];
+            const s = r0.s;
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             if (p.data) {
                 add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                    name: p.name, value: valueText + quality, color: p.color, muted: s === null || s.v === null || held });
+                    name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted });
             }
             for (const cv of curves) {
                 const c = sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
                 // (A bad earlier reading says so, as the current one does.)
                 if (c && (typeof c.v === 'number' || c.v === null)) {
                     const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
+                    // (An average says so here too, as the current value does.)
+                    const value = typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
+                        cv.data.mode === 'agg' && `avg of ${spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000)}`])
+                        : 'bad quality';
                     add(axis.plot, { id: this.compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)), height: 20,
-                        name: `${cv.tag} · ${p.name}`,
-                        // (An average says so here too, as the current value does.)
-                        value: typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
-                            cv.data.mode === 'agg' && `avg of ${spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000)}`])
-                            : 'bad quality', color: compareColor(p.color, cv.index), muted: true, tag: cv.tag });
+                        name: `${cv.tag} · ${name}`, short, value, title: `${cv.tag} · ${label.full}: ${value}`,
+                        color: compareColor(p.color, cv.index), muted: true, tag: cv.tag });
                 }
             }
         }
@@ -2704,8 +2837,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const maxY = Math.max(...rects.map((r) => r.top + r.height)) + 2;
             layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
-                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, value: it.value, color: it.color, muted: it.muted, tag: it.tag,
-                    home: it.home });
+                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, short: it.short, value: it.value, word: it.word, title: it.title,
+                    color: it.color, muted: it.muted, tag: it.tag, home: it.home });
             });
         }
         const span = chart.end - chart.start;
@@ -2772,35 +2905,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { s, held, estimated, stored, heldSince };
     }
 
-    private legendValue(p: RenderPen): string {
-        if (!p.data || !p.data.t.length) return '';
-        // A bad value is not shown as a reading; an uncertain one says so.
-        const show = (v: Value, q: number, more: Array<string | false> = []): string => q === BAD ? 'Bad quality'
-            : v === null ? '' : formatValue(v, p.format, p.discrete ? undefined : p.unit, p.states)
-                + marks([q === UNCERTAIN && 'uncertain', ...more]);
-        const { start, end } = this.state.chart;
-        const inView = (x: number | null) => x !== null && x >= start && x <= end;
-        // While the pointer is over the chart, the values there (the legend says when); else
-        // the latest ones. A pinned trace shows its own values in its boxes.
-        const t = inView(this.state.hoverT) ? this.state.hoverT : this.pinnedReadAt();
-        const read = (at: number, snap = true) => {
-            const r = this.readAt(p, at, snap);
-            if (r.future) return 'no reading yet';
-            if (!r.s) return '';
-            if (r.s.q === BAD || r.s.v === null) return this.badText(p.data, r.s, at, 'Bad quality');
-            return show(r.s.v, r.s.q, [r.held && `held from ${this.sampleWhen(r.s.t, at)}`, r.estimated && 'interpolated',
-                this.fromAverages(p.data, r.s) && !!p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
-                r.heldSince !== undefined && `held from ${this.sampleWhen(r.heldSince, at)}`]);
-        };
-        // (Data from the last query that does not cover this range yet is not a reading for it.)
-        if (this.pendingRead() && this.state.chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') return '…';
-        if (t !== null) return read(t);
-        if (p.data.heldUntil !== undefined && p.data.heldUntil < this.state.chart.end) return '';
-        // Every pen at one time, the range's end (now when live, the read's time for a range ending
-        // later): the value its line shows there.
-        return read(this.restingAt(p), false);
-    }
-
     /** Flags for the notes on screen, at the top of the plot of each note's pen. */
     private noteFlags(g: Geometry | null, layout: AxisLayout | null): NoteFlag[] {
         if (!g || !layout) return [];
@@ -2821,7 +2925,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
             const editable = n.id.startsWith('h:') && this.canNote();
             out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
-                text: `${n.text}\n${when}${pen ? `\nOn ${this.penName(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${this.noteSource(n.id)}`}`, open: editable });
+                text: `${n.text}\n${when}${pen ? `\nOn ${this.shortLabel(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${this.noteSource(n.id)}`}`, open: editable });
         }
         return out;
     }
@@ -2861,7 +2965,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     onClick={() => this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined)}
                                     onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined); }}>
                                     <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
-                                    <td className="pcu-alarmlist__pen">{pen ? this.penName(pen) : a.path}</td>
+                                    <td className="pcu-alarmlist__pen">{pen ? this.shortLabel(pen) : a.path}</td>
                                     <td className="pcu-alarmlist__prio">{a.priority}</td>
                                     <td className="pcu-alarmlist__from">{formatShort(a.active, this.tz, 'date')}</td>
                                     <td className={a.clear ? 'pcu-alarmlist__cleared' : 'pcu-alarmlist__active'}>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
@@ -2886,100 +2990,30 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /**
-     * The clean legend's column width: room for the longest pen name and a value, so names are
-     * not cut where the tile has room. It follows the names only, never the values, so hovering
-     * does not change how the legend wraps.
+     * Where a reading comes from, for a trace box's tooltip: a stored value at its time, a value read
+     * off the line between two, a bucket's average, a live value.
      */
-    private legendColumns(pens: RenderPen[]): React.CSSProperties {
-        const longest = pens.reduce((n, x) => (this.keyStates(x).length ? n : Math.max(n, x.name.length)), 0);
-        return { ['--pcu-legend-col' as string]: `${Math.round(Math.min(440, Math.max(190, longest * 7 + 120)))}px` };
-    }
-
-    /** A step lane's states on a dashboard tile, for the key: up to five, or none with fewer than two. */
-    private keyStates(pen: RenderPen): Value[] {
-        if (!pen.discrete || !pen.data) return [];
-        const states = distinctStates(pen.data).slice(0, 5);
-        return states.length < 2 ? [] : states;
-    }
-
-    /**
-     * On a dashboard tile: a step lane's states and their colours. The state the legend reads is
-     * marked in the key, which then stands for the value as well.
-     */
-    private stateKey(pen: RenderPen, states: Value[], now: string) {
-        return (
-            <span className="pcu-legend__states" data-testid="pcu-state-key">
-                {states.map((v) => {
-                    const text = formatValue(v, pen.format, undefined, pen.states);
-                    return (
-                        <span key={String(v)} className={`pcu-legend__state${text === now ? ' pcu-legend__state--now' : ''}`}
-                            data-testid={text === now ? 'pcu-state-now' : undefined}>
-                            <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) }} />
-                            {text}
-                        </span>
-                    );
-                })}
-            </span>
-        );
-    }
-
-    /** A legend swatch: the pen's line, or for a step lane the colours of its states. */
-    private swatchStyle(pen: RenderPen): React.CSSProperties {
-        // (The swatch looks like what is drawn: a line, a filled area, a bar or a dot.)
-        if (!pen.discrete && pen.style === 'area') return { borderColor: pen.color, background: `${pen.color}40`, height: 8 };
-        if (!pen.discrete && pen.style === 'bar') return { borderColor: 'transparent', background: pen.color, height: 9, width: 7, borderRadius: '2px 2px 0 0' };
-        if (!pen.discrete && pen.style === 'points') return { borderColor: 'transparent', background: pen.color, height: 7, width: 7, borderRadius: '50%' };
-        if (!pen.discrete || !pen.data) return { borderColor: pen.color };
-        const colors = [...new Set(distinctStates(pen.data).slice(0, 4).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))];
-        if (!colors.length) return { borderColor: pen.color, background: pen.color };
-        const step = 100 / colors.length;
-        const stops = colors.map((c, i) => `${c} ${i * step}% ${(i + 1) * step}%`).join(', ');
-        return { borderColor: 'transparent', background: `linear-gradient(to right, ${stops})`, height: 8, borderTopWidth: 0 };
-    }
-
-    /**
-     * The time a pen's resting legend value is read at: live, its newest point (a value that was
-     * there, not one read off the line); else the range's end, or the read's time for a range
-     * ending later than now.
-     */
-    private restingAt(p: RenderPen): number {
-        const c = this.state.chart;
-        // (Live: up to now, not the range's end, which a wide live chart moves only now and then:
-        // its newest point is often past it.)
-        if (c.live && p.data && p.data.t.length) {
-            const [, b] = windowOf(p.data.t, c.start, Date.now() + 1000);
-            if (b > 0) return p.data.t[b - 1];
-        }
-        return Math.min(c.end, Date.now(), c.live ? Infinity : this.state.loaded?.asOf ?? Infinity);
-    }
-
-    /** Where the legend's value comes from, for its tooltip: the same read as the value itself. */
-    private legendSampleTime(p: RenderPen): string {
-        const h = this.state.hoverT;
-        const { start, end } = this.state.chart;
+    private sampleNote(p: RenderPen, t: number): string {
         if (!p.data) return '';
-        // The same read as the value shown: where the pointer is, else the range's end.
-        const hovering = h !== null && h >= start && h <= end;
-        const pin = this.pinnedReadAt();
-        const r = this.readAt(p, hovering ? h! : pin ?? this.restingAt(p), hovering || pin !== null);
-        if (r.future) return '\nNo reading yet at this time';
+        const r = this.readAt(p, t);
+        if (r.future) return 'No reading yet at this time';
         if (!r.s) return '';
         // What a point on the line is, point by point: a live value (after the last history read,
         // whatever came before), a bucket's average (aggregated data) or a stored value.
         const agg = p.data.mode === 'agg';
         // (An aggregated point is the average of a span, said with the span's length.)
         const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
-        const what = (t: number, many: boolean) => t > this.lastReadEnd && this.state.chart.live
+        const what = (x: number, many: boolean) => x > this.lastReadEnd && this.state.chart.live
             ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
             : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
         if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {
-            return `\nRead off the line between ${what(r.s.between[0], false)} at ${formatLong(r.s.between[0], this.tz)} and ${what(r.s.between[1], false)} at ${formatLong(r.s.between[1], this.tz)}`;
+            return `Read off the line between ${what(r.s.between[0], false)} at ${formatLong(r.s.between[0], this.tz)} and ${what(r.s.between[1], false)} at ${formatLong(r.s.between[1], this.tz)}`;
         }
         if (r.s.interpolated && r.s.between) {
-            return `\nRead off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
+            return `Read off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
         }
         const v = what(r.s.t, false);
-        return `\n${v[0].toUpperCase()}${v.slice(1)}${v.endsWith('up to') ? '' : ' at'} ${formatLong(r.s.t, this.tz)}`;
+        return `${v[0].toUpperCase()}${v.slice(1)}${v.endsWith('up to') ? '' : ' at'} ${formatLong(r.s.t, this.tz)}`;
     }
 
     /**
@@ -2999,31 +3033,122 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return loading > 0 && loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
     }
 
-    /**
-     * On a phone, where the trace boxes leave the step lanes to the legend: with a trace pinned
-     * and no pointer, the legend reads the newest pinned trace's time, step states included.
-     */
-    private pinnedReadAt(): number | null {
-        const c = this.state.chart;
-        if (this.state.size.w >= 600 || !c.traces.length) return null;
-        const picked = this.state.legendPin;
-        const t = picked !== undefined && c.traces.includes(picked) ? picked : c.traces[c.traces.length - 1];
-        return t >= c.start && t <= c.end ? t : null;
+    /** The legend's pens, in the Pens tab's order (step lanes last; a hidden pen keeps its place). */
+    private legendPens(pens: RenderPen[], data: Record<string, PenResult>, clean: boolean): LegendPen[] {
+        const chart = this.state.chart;
+        const ordered = [...pens.filter((x) => !x.discrete), ...pens.filter((x) => x.discrete)];
+        const lanes = ordered.some((x) => x.discrete);
+        return ordered.filter((x) => !(clean && x.discrete)).map((pen) => {
+            const st = chart.pens.find((x) => x.id === pen.id)!;
+            const r = data[pen.id];
+            const d = r?.data;
+            const label = this.labelOf(pen.id);
+            const info = this.info(st);
+            const infoError = st.kind === 'tag' && st.path ? this.state.tagInfo[st.path.toLowerCase()] : undefined;
+            const error = r?.error?.message ?? (infoError && 'error' in infoError ? infoError.error : undefined);
+            const noData = pen.visible && !!d && !this.pendingRead() && (!d.t.length || d.t[0] > chart.end);
+            const bars = st.bars && this.barsKeyOf(st) ? st.bars : undefined;
+            const laneColors = pen.discrete && d
+                ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))]
+                : undefined;
+            const source = label.kind === 'path' ? label.full
+                : label.kind === 'named' ? `${label.text}\nName set on this chart. Tag: ${st.path ?? ''}`
+                    : label.kind === 'bound' ? `Bound pen "${label.text}" (binding ${st.ref ?? ''})`
+                        : st.name ? `${st.name}\n${this.penSource(st)}` : `Calculated: ${label.text}`;
+            const tip = [source,
+                info?.friendlyName && info.friendlyName !== label.text ? `Tag tooltip: ${info.friendlyName}` : '',
+                pen.unit && !pen.discrete ? `Unit: ${pen.unit}` : '',
+                bars ? `One bar per ${barQualifier(bars).split(' per ')[1]}: the ${barQualifier(bars).split(' per ')[0]} of its values` : '',
+                error ? `Error: ${error}` : '',
+                noData ? 'No data in this range' : '',
+                d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : ''].filter(Boolean).join('\n');
+            return {
+                id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.discrete ? 'lane' as const : pen.style ?? 'line',
+                laneColors, unit: pen.discrete ? '' : pen.unit, visible: pen.visible, error, noData, flash: this.state.flashPen === pen.id, tip,
+                qualifier: bars ? { long: barQualifier(bars), short: barQualifier(bars, true) } : undefined,
+                group: lanes ? (pen.discrete ? 'Step lanes' : 'Plots') : undefined
+            };
+        });
     }
 
-    /** What time the legend's values are from: the pointer's, a pinned trace's on a phone, or the latest. */
-    private legendWhen(): string {
-        const { start, end, live } = this.state.chart;
-        const h = this.state.hoverT;
-        if (h !== null && h >= start && h <= end) return `At ${formatShort(h, this.tz, shortDateParts(start, end, this.tz))}`;
-        const pin = this.pinnedReadAt();
-        if (pin !== null) return `Pinned, at ${formatShort(pin, this.tz, shortDateParts(start, end, this.tz))}`;
-        // A dashboard tile names its range instead (it has no time picker to show it).
-        if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr, this.props.props.quickRanges);
-        // (A range that ends later than now: the latest values there are, said as such.)
-        // (The time the values were read, not the clock: they do not change until the next read.)
-        if (!live && end > Date.now()) return `Latest, at ${formatShort(Math.min(Date.now(), this.state.loaded?.asOf ?? Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
-        return live ? 'Latest' : `At ${formatShort(Math.min(end, Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
+    /** Alt-click in the legend: only this pen; again on the only one shown: every pen. */
+    private soloPen = (id: string) => {
+        const pens = this.state.chart.pens;
+        const alone = pens.every((x) => (x.id === id ? x.visible : !x.visible));
+        this.updatePens((ps) => ps.map((x) => ({ ...x, visible: alone ? true : x.id === id })));
+    };
+
+    /** The legend's head, right of the prefix: comparisons, the alarm count, errors. */
+    private legendHead(pens: RenderPen[], comparisons: Comparison[], clean: boolean): React.ReactNode {
+        const s = this.state;
+        const chart = s.chart;
+        const items: React.ReactNode[] = [];
+        if (pens.some((x) => x.visible)) {
+            comparisons.forEach((c) => items.push(
+                <span key={c.key} className="pcu-legend__compare" data-testid="pcu-legend-compare" data-key={c.key}
+                    title={`The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}, `
+                        + 'drawn in a lighter shade on the same axes, in this dash'}>
+                    <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
+                        compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
+                    {c.label}
+                </span>
+            ));
+        }
+        if (s.alarmError && chart.alarms) {
+            items.push(<span key="alarm-error" className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>);
+        }
+        if (!s.alarmError && chart.alarms && s.config?.alarms) {
+            items.push(
+                <span key="alarms" className="pcu-alarms-wrap">
+                    <button type="button" className="pcu-link pcu-legend__alarms" data-testid="pcu-alarm-count" disabled={s.alarms.length === 0}
+                        aria-expanded={s.alarmList}
+                        title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Click for the list of alarm periods'}
+                        onClick={() => this.setState({ alarmList: !s.alarmList })}>
+                        {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
+                        {s.alarmsTruncated ? ', more not shown' : ''}{s.alarms.length ? ' ▾' : ''}
+                    </button>
+                    {s.alarmList && s.alarms.length > 0 && this.renderAlarmList()}
+                </span>
+            );
+        }
+        if (s.notesError && s.showNotes && !clean) {
+            items.push(<span key="notes-error" className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>);
+        }
+        return items.length ? items : null;
+    }
+
+    /** Rows the folded legend shows, by the component's height (spec: 3, 2 or 1; clean 2 or 1; phone 3). */
+    private legendRows(mode: LegendMode): number {
+        const h = this.state.rootSize.h || this.state.size.h + 120;
+        if (mode === 'phone') return 3;
+        if (mode === 'clean') return h >= 340 ? 2 : 1;
+        return h >= 560 ? 3 : h >= 340 ? 2 : 1;
+    }
+
+    /**
+     * On a phone, a pinned trace's values in the legend's place: the pens in legend order, each
+     * with its label and its reading at the trace's time.
+     */
+    private renderReadout(pens: RenderPen[]) {
+        const chart = this.state.chart;
+        const traces = chart.traces.filter((t) => t >= chart.start && t <= chart.end).sort((a, b) => a - b);
+        if (!traces.length) return null;
+        const picked = this.state.readoutPin;
+        const index = picked !== undefined && traces.includes(picked) ? traces.indexOf(picked) : traces.length - 1;
+        const t = traces[index];
+        const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible).map((lp) => {
+            const pen = pens.find((x) => x.id === lp.id)!;
+            const r = pen.data ? this.reading(pen, t) : null;
+            return { pen: lp, value: r ? r.text : 'no data', word: r?.word, noReading: !r || r.s === null || r.s.v === null,
+                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title: r?.note };
+        });
+        const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
+        return (
+            <Readout time={formatShort(t, this.tz, 'date').replace(/^(\d+ \w+) /, `${formatLong(t, this.tz).slice(0, 3)} $1, `)}
+                index={index} count={traces.length} rows={rows} width={this.state.areaSize.w || this.state.size.w}
+                height={Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
+                onPrev={() => go(index - 1)} onNext={() => go(index + 1)} onClose={() => this.onRemoveTrace(t)} />
+        );
     }
 
     render() {
@@ -3093,7 +3218,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const style = this.penStyle(pen);
             return {
                 showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
-                pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
+                // (Named as in the legend, the whole path under it.)
+                pen, name: fullLabel(this.labelOf(pen.id)), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
                 plot: pen.visible && !this.penDiscrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
@@ -3103,7 +3229,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const noteRows: NoteRow[] = [
             ...(s.showNotes ? s.hnotes : []).map((n) => {
                 const pen = this.notePen(n);
-                return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.penName(pen) : n.path,
+                return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.shortLabel(pen) : n.path,
                     color: pen?.color, historian: true };
             }),
             ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
@@ -3115,6 +3241,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
         const narrow = s.size.w < 520 && s.panelOpen;
         const clean = p.display === 'clean';
+        const phone = this.isPhone();
+        const labels = this.penLabels();
+        // (A range prop bound to a Time Range component: the tile follows it, which says the range.)
+        const followsRange = Object.keys(p.range ?? {}).length > 0;
         return (
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
@@ -3190,85 +3320,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
                             onRefreshCharts={() => this.loadCharts()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
-                    <div className="pcu-plot-area">
-                        {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}${clean && s.size.w >= 520 ? ' pcu-legend--wide' : ''}`}
-                            data-testid="pcu-legend"
-                            style={clean ? this.legendColumns(pens) : undefined}>
-                            {pens.some((x) => x.visible) && <span className="pcu-legend__when" data-testid="pcu-legend-when"
-                                title="The values in the legend are from this time: where the pointer is, else the latest">{this.legendWhen()}</span>}
-                            {/* (Everything after the time: in a wide tile a block beside it, else part of the legend's own flow.) */}
-                            <div className="pcu-legend__rest">
-                            {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
-                            {(() => {
-                                // On a phone a long legend would squeeze the plots: three pens and a count, the rest on a tap.
-                                const fold = !clean && s.size.w < 600 && pens.length > 4 && !s.legendAll;
-                                return pens.filter((_, k) => !fold || k < 3);
-                            })().map((pen) => {
-                                const r = data[pen.id];
-                                const v = pen.visible ? this.legendValue(pen) : '';
-                                if (clean) {
-                                    // (A step lane with a key: the key has the colours and marks the state now, so
-                                    // neither a swatch nor the value repeats them, and the item takes a whole row.)
-                                    const states = this.keyStates(pen);
-                                    const keyed = states.length > 0 && (!v || states.some((x) => formatValue(x, pen.format, undefined, pen.states) === v));
-                                    return (
-                                        <span key={pen.id} className={`pcu-legend__item pcu-legend__item--static${keyed ? ' pcu-legend__item--keyed' : ''}`}
-                                            data-testid="pcu-legend-item" data-id={pen.id}
-                                            title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}${this.legendSampleTime(pen)}`}>
-                                            {!keyed && <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />}
-                                            <span className="pcu-legend__name">{pen.name}</span>
-                                            {v && !keyed && <span className="pcu-legend__value">{v}</span>}
-                                            {keyed && this.stateKey(pen, states, v)}
-                                            {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
-                                        </span>
-                                    );
-                                }
-                                return (
-                                    <button key={pen.id} type="button" className={`pcu-legend__item${pen.visible ? '' : ' pcu-legend__item--off'}${s.flashPen === pen.id ? ' pcu-legend__item--flash' : ''}`}
-                                        aria-pressed={pen.visible} data-testid="pcu-legend-item" data-id={pen.id}
-                                        title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}${this.legendSampleTime(pen)}\nClick to ${pen.visible ? 'hide' : 'show'}`}
-                                        onClick={() => this.changePen(pen.id, { visible: !pen.visible })}>
-                                        <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />
-                                        <span className="pcu-legend__name">{pen.name}</span>
-                                        {v && <span className="pcu-legend__value">{v}</span>}
-                                        {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
-                                        {r?.data?.truncated && <span className="pcu-legend__error" title="More data than the chart reads at once: zoom in for every point">…</span>}
-                                    </button>
-                                );
-                            })}
-                            {!clean && s.size.w < 600 && pens.length > 4 && (
-                                <button type="button" className="pcu-link pcu-legend__more" data-testid="pcu-legend-more" aria-expanded={s.legendAll}
-                                    onClick={() => this.setState({ legendAll: !s.legendAll })}>
-                                    {s.legendAll ? 'Fewer pens ▴' : `${pens.length - 3} more pens ▾`}</button>
-                            )}
-                            {pens.some((x) => x.visible) && comparisons.map((c) => (
-                                <span key={c.key} className="pcu-legend__item pcu-legend__item--static" data-testid="pcu-legend-compare"
-                                    data-key={c.key}
-                                    title={`The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}, `
-                                        + 'drawn in a lighter shade on the same axes, in this dash'}>
-                                    <svg className="pcu-legend__dash" viewBox="0 0 22 4" width="22" height="4" aria-hidden="true">
-                                        <line x1="0" y1="2" x2="22" y2="2" stroke={compareColor('#52514e', c.index)} strokeWidth="2"
-                                            strokeDasharray={COMPARE_DASHES[c.index % COMPARE_DASHES.length].join(' ')} />
-                                    </svg>
-                                    <span className="pcu-legend__name">{c.label}</span>
-                                </span>
-                            ))}
-                            {s.alarmError && chart.alarms && <span className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>}
-                            {!s.alarmError && chart.alarms && s.config?.alarms && (
-                                <span className="pcu-alarms-wrap">
-                                    <button type="button" className="pcu-link pcu-legend__alarms" data-testid="pcu-alarm-count" disabled={s.alarms.length === 0}
-                                        aria-expanded={s.alarmList}
-                                        title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Click for the list of alarm periods'}
-                                        onClick={() => this.setState({ alarmList: !s.alarmList })}>
-                                        {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
-                                        {s.alarmsTruncated ? ', more not shown' : ''}{s.alarms.length ? ' ▾' : ''}
-                                    </button>
-                                    {s.alarmList && s.alarms.length > 0 && this.renderAlarmList()}
-                                </span>
-                            )}
-                            {s.notesError && s.showNotes && !clean && <span className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>}
-                            </div>
-                        </div>}
+                    <div className="pcu-plot-area" ref={this.setArea}>
                         {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}
                         {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
                             <span>Tap or click the chart where the note goes.</span>
@@ -3283,8 +3335,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live}
-                                onSelectTrace={s.size.w < 600 ? (t) => this.setState({ legendPin: t }) : undefined} penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
+                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={s.pointPen}
+                                penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
                                     // A phone opens on the chart: the panel, which would cover it, starts closed.
@@ -3295,6 +3347,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 onHover={(t) => this.setState({ hoverT: t })} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
                                 onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
                                 onAxisReset={this.onAxisReset} onBack={this.onBack} onRemoveTrace={this.onRemoveTrace} />
+                            {/* A tile says its range, fixed; one that follows a Time Range component leaves that to it. */}
+                            {clean && !followsRange && chart.pens.length > 0 && (
+                                <span className="pcu-range-tag" data-testid="pcu-range-tag">
+                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), chart.expr, p.quickRanges)}</span>
+                            )}
                             {chart.pens.length === 0 && s.phase === 'ready' && (
                                 <div className="pcu-empty" data-testid="pcu-empty">
                                     {p.readOnly ? 'No pens on this chart.' : 'Add tags from the side panel to start a trend.'}
@@ -3308,6 +3365,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             )}
                             {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
                         </div>
+                        {(() => {
+                            // On a phone a pinned trace's values take the legend's place.
+                            const readout = phone ? this.renderReadout(pens) : null;
+                            if (readout) return readout;
+                            if (clean && !p.legend) return null;
+                            const mode: LegendMode = clean ? 'clean' : phone ? 'phone' : 'full';
+                            const legendPens = this.legendPens(pens, data, clean);
+                            const head = this.legendHead(pens, comparisons, clean);
+                            const error = clean && s.notice?.kind === 'error' ? s.notice.text : null;
+                            // (A tile of only step lanes has no legend: each lane's header names it.)
+                            if (!legendPens.length && !head && !error && !(mode !== 'clean' && labels.prefix)) return null;
+                            const areaW = s.areaSize.w || s.size.w;
+                            const rootH = s.rootSize.h || s.size.h;
+                            return (
+                                <Legend pens={legendPens} prefix={labels.prefix} mode={mode} rows={this.legendRows(mode)}
+                                    width={areaW - (mode === 'clean' ? 12 : 16)} expandMax={Math.round(rootH * 0.5) - 30}
+                                    popMax={Math.round(rootH * 0.7)} head={head} error={error}
+                                    onToggle={(id) => this.changePen(id, { visible: !chart.pens.find((x) => x.id === id)?.visible })}
+                                    onSolo={this.soloPen} onPoint={(id) => { if (id !== s.pointPen) this.setState({ pointPen: id }); }} />
+                            );
+                        })()}
                     </div>
                 </div>
                 {s.toast && <div className="pcu-toast" role="status" data-testid="pcu-toast">{s.toast}</div>}

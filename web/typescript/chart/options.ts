@@ -30,7 +30,19 @@ export interface RenderPen {
     states?: Record<string, string>;
     /** Colours set for its states (the binding, the chart and the configuration, merged). */
     stateColors?: Record<string, string>;
+    /**
+     * A step lane's header: its label fitted to the lane, and the colour key of the states in its
+     * data (up to five, then how many more).
+     */
+    laneHead?: { label: string; key: Array<{ text: string; color: string }>; more: number };
 }
+
+/**
+ * Pointing at a pen in the legend: that pen stands out (ECharts emphasis, focus on its series),
+ * every other series fades to 18%.
+ */
+const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
+const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
 
 export interface AlarmEvent {
     path: string;
@@ -280,6 +292,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     id,
                     name,
                     type: 'custom',
+                    emphasis: EMPHASIS,
                     xAxisIndex: g.plots.length + lane,
                     yAxisIndex: laneAxis[lane],
                     silent: true,
@@ -305,7 +318,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                             type: 'rect',
                             shape: { x: x0, y, width: w, height: h, r: 2 },
                             style: { fill: bad ? 'rgba(208,59,59,0.18)' : fill, stroke: bad ? '#d03b3b' : '#fcfcfb',
-                                lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity }
+                                lineWidth: 1, lineDash: bad ? [3, 2] : undefined, opacity },
+                            blur: { style: { opacity: 0.18 * opacity } }
                         }];
                         const tx = x0 + 4;
                         if (h >= 10 && x1 - tx > text.length * 6.5 + 4) {
@@ -352,6 +366,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
             series.push({ id: `band:${pen.id}`, type: 'line', xAxisIndex: axis.plot, yAxisIndex: yi, data: span,
                 stack, stackStrategy: 'all', symbol: 'none', lineStyle: { opacity: 0 }, areaStyle: { color: alpha(pen.color, 0.18) },
+                blur: { areaStyle: { opacity: 0.2 } },
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
         const style = pen.style ?? 'line';
@@ -384,7 +399,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             data: marks ? marks.data : points,
             animation: false,
             silent: true,
-            emphasis: { disabled: true },
+            emphasis: EMPHASIS,
+            blur: BLUR,
             z: style === 'area' ? 2 : 3,
             markArea: bad.length ? {
                 silent: true,
@@ -413,6 +429,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 // Each comparison its own dash and a lighter shade of the pen's colour.
                 lineStyle: { color: compareColor(pen.color, c.index), width: 1.5,
                     type: COMPARE_DASHES[c.index % COMPARE_DASHES.length], opacity: 0.9 },
+                emphasis: EMPHASIS,
+                blur: BLUR,
                 z: 2
             });
         }
@@ -522,20 +540,30 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             data: [],
             silent: true,
             animation: false,
+            // (Notes and alarms stay as they are while a pen is pointed at.)
+            blur: { lineStyle: { opacity: 1 }, itemStyle: { opacity: 1 } },
             markLine: markLines.length ? { symbol: 'none', silent: true, animation: false, data: markLines } : undefined,
             markArea: markAreas.length ? { silent: true, animation: false, data: markAreas } : undefined
         });
     });
 
-    // Each step lane says whose it is, at its left end, over a light patch so states stay readable.
+    // Each step lane says whose it is above its left end (never over a state), with the colour key of
+    // its states after the label: 8 px squares and the states' names.
     const graphic = layout.lanes.map((id, i) => {
         const pen = input.pens.find((p) => p.id === id);
         const r = g.lanes[i];
         if (!pen || !r) return null;
-        // Above the lane, so it never hides a state.
+        const head = pen.laneHead;
+        const esc = (t: string) => t.replace(/[{}|]/g, ' ');
+        const key = head ? head.key.map((k, j) => `  {k${j}|}{t|${esc(k.text)}}`).join('') + (head.more ? `  {t|+${head.more}}` : '') : '';
+        const rich: Record<string, unknown> = {
+            l: { fill: INK.secondary, font: '600 10px sans-serif' },
+            t: { fill: INK.secondary, font: '10px sans-serif', padding: [0, 0, 0, 3] }
+        };
+        head?.key.forEach((k, j) => { rich[`k${j}`] = { backgroundColor: k.color, width: 8, height: 8, borderRadius: 2 }; });
         return {
             type: 'text', silent: true, z: 100, left: r.left, top: r.top - 13,
-            style: { text: pen.name, fill: INK.secondary, font: '600 10px sans-serif', width: r.width, overflow: 'truncate' }
+            style: { text: `{l|${esc(head?.label ?? pen.name)}}${key}`, rich, width: r.width, overflow: 'truncate' }
         };
     }).filter(Boolean);
     return {
