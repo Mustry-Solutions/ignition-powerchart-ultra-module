@@ -68,7 +68,11 @@ System.register(
           }
         }, {
           header: "DESCRIPTION",
-          fieldName: "description"
+          fieldName: "description",
+          // (The grid's cells break anywhere, which splits words in a sentence: this one wraps between words.)
+          cell: function (p) {
+            return h("span", { style: { wordBreak: "normal", overflowWrap: "anywhere" } }, p.row.originalValue.description || "");
+          }
         }, {
           header: "DATABASE",
           fieldName: "config.databaseConnection",

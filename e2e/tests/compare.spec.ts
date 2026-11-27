@@ -59,8 +59,13 @@ test('comparisons with times of your own: legend, x-trace, a link, and clearing 
     };
     await check(true);
 
-    // The link keeps them (and the pinned trace).
+    // The link keeps them (and the pinned trace), once the address has caught up with the chart.
     await expect(page).toHaveURL(/#pcu=/);
+    await expect.poll(async () => {
+        const before = await page.evaluate(() => location.hash);
+        await page.waitForTimeout(500);
+        return before === await page.evaluate(() => location.hash);
+    }).toBe(true);
     await page.reload();
     await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
