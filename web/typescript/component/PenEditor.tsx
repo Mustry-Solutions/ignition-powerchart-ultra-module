@@ -23,6 +23,8 @@ export interface PenEditorProps {
     limits: ResolvedLimits | null;
     /** Limits were switched on: their tag is read again now. */
     onLimitsShown(): void;
+    /** Why the pen's limits are not drawn on it as it is drawn now, if so. */
+    limitsNotApplied?: string;
     onChange(patch: Partial<PenState>): void;
     onPlot(plot: number): void;
     onMove(dir: -1 | 1): void;
@@ -174,7 +176,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
         const r = p.row;
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
-            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} />;
+            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} />;
     }
 
     /**

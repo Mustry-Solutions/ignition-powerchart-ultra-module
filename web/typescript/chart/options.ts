@@ -8,7 +8,10 @@ import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compar
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { formatValue } from './format';
 import { Geometry } from './layout';
-import { LIMIT_FILL, LIMIT_INK, LIMIT_NAMES, limitBands, limitBreach, Limit, limitPieces, ResolvedLimits } from './limits';
+import {
+    LIMIT_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, limitBreach, Limit, limitPieces, layoutLimitLabels,
+    ResolvedLimits
+} from './limits';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
@@ -233,75 +236,125 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
     return points > 0 && points <= plotWidth / 10;
 }
 
+/** A pen's limits as drawn on its axis: the lines on the plot, the bands, and its labels (laid out per plot, see limitLabelTops). */
+interface LimitDrawing {
+    lines: Limit[];
+    bands: Array<{ level: Limit['level']; from: number; to: number }>;
+    /** Labels: their rich text (labels of one pen too close together share one), where each would sit, its width. */
+    labels: Array<{ id: string; texts: string[]; want: number; width: number; top?: number }>;
+}
+
 /**
- * A pen's limits on its axis, as a series of their own (no data): lines with their level and value
- * at the plot's left end (away from the newest values), and bands beyond them in the levels' fills.
- * HiHi and LoLo are drawn heavier than Hi and Lo. A limit off the axis's range is not drawn; its
- * label sits at that edge with an arrow ("HiHi 1,000 ↑"). On an axis several pens share, each
- * label starts with a square in its pen's colour.
+ * A pen's limits on its axis: dashed lines with their level and value at the plot's left end (away
+ * from the newest values), and bands beyond them in the levels' fills. HiHi and LoLo are drawn
+ * heavier than Hi and Lo. A limit off the axis's range is not drawn; its label sits at that edge with
+ * an arrow ("HiHi 1,000 ↑"). On an axis several pens share, each label starts with a square in its
+ * pen's colour. A high limit's label sits above its line, a low one's below. Where (pixels from the
+ * plot's top) is settled for all labels of a plot together, see buildOption.
  */
-export function limitSeries(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; max: number; plot: number }, yi: number, plotHeight: number,
-    shared: boolean): Record<string, unknown> {
+function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; max: number }, plotHeight: number,
+    shared: boolean): LimitDrawing {
     const { min, max } = axis;
     const lines = lim.draw !== 'band';
     const bands = lim.draw !== 'line';
-    const px = (v: number) => ((v - min) / Math.max(1e-12, max - min)) * plotHeight;
+    const h = LIMIT_LABEL_HEIGHT;
+    const yOf = (v: number) => plotHeight - ((v - min) / Math.max(1e-300, max - min)) * plotHeight;
+    const plain = (l: Limit, arrow = '') => `${LIMIT_NAMES[l.level]} ${formatValue(l.value, pen.format)}${arrow}`;
     const text = (l: Limit, arrow = '') => `${shared ? '{s|■} ' : ''}{n|${LIMIT_NAMES[l.level]}} ${formatValue(l.value, pen.format)}${arrow}`;
-    const rich = { s: { color: pen.color, fontSize: 10 }, n: { color: INK.secondary, fontSize: 10, fontWeight: 600 } };
-    const marks: any[] = [];
+    const out: LimitDrawing = { lines: [], bands: bands ? limitBands(lim.levels, min, max) : [], labels: [] };
     // (From the outermost in, per side: a label closer than 13 px to one already placed joins that
-    // one, "HiHi 88.0 · Hi 82.0", so none overlap and none is lost on a low plot.)
-    const placed: Array<{ y: number; texts: string[] }> = [];
-    const room = (y: number, t: string): { texts: string[] } | null => {
-        const near = placed.find((p) => Math.abs(p.y - y) < 13);
+    // one, "HiHi 88.0 · Hi 82.0", so a pen's labels stay few on a low plot.)
+    const placed: Array<{ at: number; label: LimitDrawing['labels'][number] }> = [];
+    const add = (at: number, want: number, t: string, words: string) => {
+        const width = words.length * 6 + (shared ? 12 : 0) + 8;
+        const near = placed.find((p) => Math.abs(p.at - at) < h);
         if (near) {
-            near.texts.push(t);
-            return null;
+            near.label.texts.push(t);
+            near.label.width += width + 10;
+            return;
         }
-        const own = { y, texts: [t] };
-        placed.push(own);
-        return own;
+        const label = { id: `${pen.id}:${placed.length}`, texts: [t], want, width };
+        placed.push({ at, label });
+        out.labels.push(label);
     };
     const outward = lim.levels.slice().sort((a, b) => {
         const high = (l: Limit) => l.level === 'hi' || l.level === 'hihi';
         return high(a) === high(b) ? (high(a) ? b.value - a.value : a.value - b.value) : high(a) ? -1 : 1;
     });
     for (const l of outward) {
+        if (!lines) continue;
         const high = l.level === 'hi' || l.level === 'hihi';
-        const heavy = l.level === 'hihi' || l.level === 'lolo';
-        // (The label's text is read when drawn: labels that join it are in by then.)
-        const label = (own: { texts: string[] }, position: string) => ({ show: true, formatter: () => own.texts.join(' · '), position,
-            color: INK.secondary, fontSize: 10, rich, backgroundColor: 'rgba(252,252,251,0.85)', padding: [0, 3], borderRadius: 2, distance: 2 });
         if (l.value > max || l.value < min) {
-            // Off the axis: its label at the edge it is beyond (when the line is drawn).
+            // Off the axis: its label at the edge it is beyond, inside the plot.
             const above = l.value > max;
-            const own = lines ? room(above ? plotHeight : 0, text(l, above ? ' ↑' : ' ↓')) : null;
-            if (own) marks.push({ yAxis: above ? max : min, lineStyle: { opacity: 0 }, label: label(own, above ? 'insideStartBottom' : 'insideStartTop') });
+            add(above ? 0 : plotHeight, above ? 1 : plotHeight - h - 1, text(l, above ? ' ↑' : ' ↓'), plain(l, ' ↑'));
             continue;
         }
-        if (!lines) continue;
-        const own = room(px(l.value), text(l));
-        marks.push({ yAxis: l.value, lineStyle: { color: LIMIT_INK[l.level], width: heavy ? 1.5 : 1, type: heavy ? [10, 3] : [5, 4] },
-            label: own ? label(own, high ? 'insideStartTop' : 'insideStartBottom') : { show: false } });
+        out.lines.push(l);
+        const y = yOf(l.value);
+        add(y, high ? y - 1 - h : y + 1, text(l), plain(l));
     }
-    const areas = bands ? limitBands(lim.levels, min, max).map((b) => [
-        { yAxis: b.from, itemStyle: { color: LIMIT_FILL[b.level] } }, { yAxis: b.to }]) : [];
-    return {
+    return out;
+}
+
+/**
+ * The limits of a pen as series of their own that fade with it when another pen is pointed at
+ * (custom series, whose shapes take part in ECharts' blur, unlike mark lines): `limits:` the bands
+ * and lines under the pen's line, `limitlabels:` the labels above it. Each also says what it draws
+ * in `pcuLimits`, for checks that cannot read the canvas.
+ */
+function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: number; plot: number }, yi: number,
+    start: number): Record<string, unknown>[] {
+    const fade = { style: { opacity: 0.18 } };
+    const rich = { s: { fill: pen.color, fontSize: 10 }, n: { fill: INK.secondary, fontSize: 10, fontWeight: 600 } };
+    const base = {
+        type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi, data: [[start, axis.min]], encode: { x: 0, y: 1 },
+        silent: true, animation: false, emphasis: EMPHASIS, clip: false
+    };
+    const shapes = {
+        ...base,
         id: `limits:${pen.id}`,
         name: `${pen.name} limits`,
-        type: 'line',
-        xAxisIndex: axis.plot,
-        yAxisIndex: yi,
-        data: [],
-        silent: true,
-        animation: false,
-        emphasis: EMPHASIS,
-        blur: { lineStyle: { opacity: 0.18 } },
         z: 1,
-        markLine: marks.length ? { symbol: 'none', silent: true, animation: false, data: marks,
-            blur: { lineStyle: { opacity: 0.18 }, label: { opacity: 0.18 } } } : undefined,
-        markArea: areas.length ? { silent: true, animation: false, data: areas, blur: { itemStyle: { opacity: 0.18 } } } : undefined
+        pcuLimits: { lines: d.lines.map((l) => l.value), bands: d.bands.length },
+        renderItem: (params: any, api: any) => {
+            const cs = params.coordSys as { x: number; y: number; width: number; height: number };
+            const y = (v: number) => api.coord([start, v])[1];
+            const children: any[] = d.bands.map((b) => ({
+                type: 'rect', shape: { x: cs.x, y: y(b.to), width: cs.width, height: Math.max(0, y(b.from) - y(b.to)) },
+                style: { fill: LIMIT_FILL[b.level] }, emphasis: { style: { fill: LIMIT_FILL[b.level] } }, blur: fade
+            }));
+            for (const l of d.lines) {
+                const heavy = l.level === 'hihi' || l.level === 'lolo';
+                // (On the half pixel, so a 1 px line is crisp.)
+                const at = Math.round(y(l.value)) + 0.5;
+                const style = { stroke: LIMIT_INK[l.level], lineWidth: heavy ? 1.5 : 1, lineDash: heavy ? [10, 3] : [5, 4], fill: null };
+                // (Its pen pointed at: the limit keeps its colour, it does not light up.)
+                children.push({ type: 'line', shape: { x1: cs.x, y1: at, x2: cs.x + cs.width, y2: at }, style, emphasis: { style }, blur: fade });
+            }
+            return { type: 'group', children };
+        }
     };
+    const labels = {
+        ...base,
+        id: `limitlabels:${pen.id}`,
+        name: `${pen.name} limit labels`,
+        z: 4,
+        pcuLimits: { labels: d.labels.filter((l) => l.top !== undefined).map((l) => ({ text: l.texts.join(' · '), top: l.top, height: LIMIT_LABEL_HEIGHT })) },
+        renderItem: (params: any) => {
+            const cs = params.coordSys as { x: number; y: number; width: number; height: number };
+            return {
+                type: 'group',
+                children: d.labels.filter((l) => l.top !== undefined).map((l) => ({
+                    type: 'text', x: cs.x + 3, y: cs.y + l.top!,
+                    style: { text: l.texts.join(' · '), rich, fill: INK.secondary, fontSize: 10, verticalAlign: 'top',
+                        backgroundColor: 'rgba(252,252,251,0.85)', padding: [1, 3, 0, 3], borderRadius: 2 },
+                    blur: fade
+                }))
+            };
+        }
+    };
+    return [shapes, labels];
 }
 
 export function buildOption(input: RenderInput): Record<string, unknown> {
@@ -401,6 +454,41 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     layout.lanes.forEach((_, i) => {
         laneAxis.push(yAxis.length);
         yAxis.push({ type: 'value', gridIndex: g.plots.length + i, min: 0, max: 1, show: false });
+    });
+
+    // Limits: each pen's drawn on its axis, then the labels of each plot laid out together (every pen
+    // and axis of the plot), so none covers another, and clear of the note flags at the top of the plot
+    // where a flag sits above them.
+    const limitDraw = new Map<string, LimitDrawing>();
+    for (const pen of input.pens) {
+        const axis = !pen.discrete && pen.visible && pen.limits?.levels.length ? layout.axes.find((a) => a.penIds.includes(pen.id)) : undefined;
+        if (!axis || (!pen.data && !pen.compare?.length)) continue;
+        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
+    }
+    g.plots.forEach((plot, i) => {
+        const here = input.pens.filter((p) => limitDraw.has(p.id) && layout.axes.find((a) => a.penIds.includes(p.id))?.plot === i);
+        const labels = here.flatMap((p) => limitDraw.get(p.id)!.labels);
+        if (!labels.length) return;
+        // (Flags as the chart puts them: a note on a pen on that pen's plot, any other on the first.)
+        const pxPerMs = g.plotWidth / Math.max(1, end - start);
+        const reach = Math.max(...labels.map((l) => l.width)) + 3 + 20;
+        const flagged = input.notes.some((n) => {
+            if ((n.t2 ?? n.t) < start || n.t > end) return false;
+            const lane = n.penId !== undefined ? layout.lanes.indexOf(n.penId) : -1;
+            const onPlot = n.penId === undefined || lane >= 0 ? (n.penId === undefined ? 0 : -1)
+                : layout.axes.find((a) => a.penIds.includes(n.penId!))?.plot ?? 0;
+            return onPlot === i && (Math.max(n.t, start) - start) * pxPerMs < reach;
+        });
+        const byId = new Map(labels.map((l) => [l.id, l]));
+        for (const spot of layoutLimitLabels(labels, plot.height, flagged ? LIMIT_FLAG_ROOM : 0)) {
+            const first = byId.get(spot.ids[0])!;
+            first.top = spot.top;
+            for (const id of spot.ids.slice(1)) {
+                // (Too many for a low plot: joined to the one before.)
+                first.texts.push(...byId.get(id)!.texts);
+                byId.get(id)!.top = undefined;
+            }
+        }
     });
 
     const series: Record<string, unknown>[] = [];
@@ -512,7 +600,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held) : null;
         if (rects) {
             series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : []));
-            if (lim) series.push(limitSeries(pen, lim, axis, yi, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
+            if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
             continue;
         }
         // (A colour set here would win over the visual map's: left out when the limits colour the line.
@@ -551,7 +639,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         });
         }
         // (Bars have theirs pushed with them, above.)
-        if (lim) series.push(limitSeries(pen, lim, axis, yi, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
+        if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
         for (const c of curves) {
             series.push({
                 // (The first keeps the id it always had.)

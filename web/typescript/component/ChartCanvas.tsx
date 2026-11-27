@@ -216,13 +216,12 @@ export class ChartCanvas extends React.Component<Props, State> {
      * (For checks from outside, which cannot read the canvas.)
      */
     private limitsDrawn(): string | undefined {
-        const series = (this.props.option?.series ?? []) as Array<{ id?: string; markLine?: { data: Array<{ yAxis: number; lineStyle?: { opacity?: number } }> };
-            markArea?: { data: unknown[] } }>;
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number } }>;
         const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
         const parts = series.filter((x) => x.id?.startsWith('limits:')).map((x) => {
             const pen = x.id!.slice('limits:'.length);
-            const lines = (x.markLine?.data ?? []).filter((m) => m.lineStyle?.opacity !== 0).map((m) => m.yAxis).sort((a, b) => b - a);
-            return `${pen}:lines=${lines.join('/')};bands=${x.markArea?.data.length ?? 0}${coloured.has(`pen:${pen}`) ? ';coloured' : ''}`;
+            const lines = (x.pcuLimits?.lines ?? []).slice().sort((a, b) => b - a);
+            return `${pen}:lines=${lines.join('/')};bands=${x.pcuLimits?.bands ?? 0}${coloured.has(`pen:${pen}`) ? ';coloured' : ''}`;
         });
         return parts.length ? parts.join(' ') : undefined;
     }

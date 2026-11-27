@@ -4,8 +4,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.inductiveautomation.ignition.common.alarming.config.AlarmConfiguration;
 import com.inductiveautomation.ignition.common.alarming.config.AlarmDefinition;
@@ -17,58 +19,84 @@ import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
 /**
- * Reads the properties of tags the chart needs (unit, format, data type, history, engineering
- * range and alarms) through the session's tag manager, so tag security applies: one batch for
- * the tags, then one for the mode, enabled and setpoints of their alarms
- * ({@code <tag>/Alarms/<alarm>.setpointA}, the value in force, also when the setpoint is bound).
- * Results are kept for a minute per reader (one reader per chart on screen).
+ * Reads the properties of tags the chart needs through the session's tag manager, so tag
+ * security applies. Three reads, each only as wide as its use:
+ *
+ * <ul>
+ *   <li>{@link #readAll}: what browsing and pens show (name, unit, format, data type, history,
+ *       engineering range), one batch for the tags, kept for a minute;</li>
+ *   <li>{@link #historyProvider}: the one property an authorization check needs, always from the tag;</li>
+ *   <li>{@link #readLimits}: the limits of tags whose pens show them, only when asked: the tags'
+ *       alarms, then the mode, enabled and setpoints of every alarm
+ *       ({@code <tag>/Alarms/<alarm>.setpointA}, the value in force, also when the setpoint is
+ *       bound) in batches of {@link #ALARM_BATCH} alarms, at most {@link #MAX_ALARMS} per tag.
+ *       Reads of one tag that overlap share one read.</li>
+ * </ul>
+ *
+ * <p>A result is kept only when it is newer than what is kept (a slow read that started first
+ * never replaces a later one) and was started after the last {@link #clear}. One reader per
+ * chart on screen.
  */
 public final class TagInfoReader {
 
     private static final String[] PROPS = {"engUnit", "formatString", "dataType", "historyEnabled",
-        "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh", "alarms"};
+        "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh"};
+    private static final String[] LIMIT_PROPS = {"engLow", "engHigh", "alarms"};
     private static final String[] ALARM_PROPS = {"mode", "enabled", "setpointA", "setpointB"};
-    /** Most alarms of one tag read for its limits. */
-    static final int MAX_ALARMS = 20;
+    /** Alarms read in one batch (four properties each). */
+    static final int ALARM_BATCH = 50;
+    /** Most alarms of one tag read for its limits; a tag with more says its limits are incomplete. */
+    static final int MAX_ALARMS = 500;
     private static final long TTL_MS = 60_000;
 
-    private record Cached(TagInfo info, long at) {}
+    /** A tag's limits as read: the levels its alarms give, its engineering range, whether alarms were left out. */
+    public record LimitInfo(Map<String, TagLimits.Limit> limits, Double engLow, Double engHigh, boolean truncated) {}
+
+    private record Entry<T>(T value, long at, long version) {}
 
     private final TagManager tags;
-    private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    private final Map<String, Entry<TagInfo>> infoCache = new ConcurrentHashMap<>();
+    private final Map<String, Entry<LimitInfo>> limitCache = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<LimitInfo>> limitReads = new ConcurrentHashMap<>();
+    /** Orders reads: each takes the next number when it starts. */
+    private final AtomicLong clock = new AtomicLong();
+    /** Reads started at or before this number were started before the last clear and are not kept. */
+    private volatile long clearedAt;
 
     public TagInfoReader(TagManager tags) {
         this.tags = tags;
     }
 
-    /** Forgets everything read, after a configuration change. */
+    /** Forgets everything read, after a configuration change; reads under way are then not kept. */
     public void clear() {
-        cache.clear();
-    }
-
-    /** Reads the tag's info from the tag itself, not the cache: for authorization checks. */
-    public TagInfo readFresh(TagRef tag) throws Exception {
-        return readAll(List.of(tag), true).get(tag.full().toLowerCase());
+        clearedAt = clock.get();
+        infoCache.clear();
+        limitCache.clear();
     }
 
     public TagInfo read(TagRef tag) throws Exception {
-        return readAll(List.of(tag)).get(tag.full().toLowerCase());
+        return readAll(List.of(tag)).get(key(tag));
     }
 
-    /** Info per tag, keyed by the lower-case full path. */
+    /**
+     * The tag's history provider, read from the tag itself now (never the cache): for checks of
+     * the allowed historians before and after a history read. Empty when it cannot be read.
+     */
+    public String historyProvider(TagRef tag) throws Exception {
+        List<QualifiedValue> v = tags.readAsync(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
+            .get(30, TimeUnit.SECONDS);
+        return v.isEmpty() ? "" : str(v.get(0));
+    }
+
+    /** Info per tag, keyed by the lower-case full path, without limits (see {@link #readLimits}). */
     public Map<String, TagInfo> readAll(List<TagRef> refs) throws Exception {
-        return readAll(refs, false);
-    }
-
-    /** With {@code fresh}, every tag is read from the tag itself and the cache is not asked. */
-    public Map<String, TagInfo> readAll(List<TagRef> refs, boolean fresh) throws Exception {
         Map<String, TagInfo> out = new LinkedHashMap<>();
         List<TagRef> missing = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (TagRef r : refs) {
-            Cached c = fresh ? null : cache.get(r.full().toLowerCase());
+            Entry<TagInfo> c = infoCache.get(key(r));
             if (c != null && now - c.at < TTL_MS) {
-                out.put(r.full().toLowerCase(), c.info);
+                out.put(key(r), c.value);
             } else {
                 missing.add(r);
             }
@@ -76,6 +104,7 @@ public final class TagInfoReader {
         if (missing.isEmpty()) {
             return out;
         }
+        long version = clock.incrementAndGet();
         List<TagPath> paths = new ArrayList<>();
         for (TagRef r : missing) {
             for (String p : PROPS) {
@@ -83,7 +112,6 @@ public final class TagInfoReader {
             }
         }
         List<QualifiedValue> values = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
-        Map<String, Map<String, TagLimits.Limit>> limits = readLimits(missing, values);
         for (int i = 0; i < missing.size(); i++) {
             TagRef r = missing.get(i);
             int b = i * PROPS.length;
@@ -98,30 +126,98 @@ public final class TagInfoReader {
             TagInfo info = new TagInfo(r.full(), name, tooltip.isEmpty() ? name : tooltip,
                 doc, str(values.get(b)), str(values.get(b + 1)), exists ? dataType.getValue().toString() : "",
                 bool(values.get(b + 3)), str(values.get(b + 4)), exists, num(values.get(b + 8)), num(values.get(b + 9)),
-                limits.getOrDefault(r.full().toLowerCase(), Map.of()));
-            cache.put(r.full().toLowerCase(), new Cached(info, now));
-            out.put(r.full().toLowerCase(), info);
+                null, false);
+            keep(infoCache, key(r), info, now, version);
+            out.put(key(r), info);
         }
         return out;
     }
 
     /**
-     * The limits each tag's alarms give, by lower-case path: the alarms' mode, enabled and
-     * setpoints read in one batch. A tag without alarms (or one whose alarms cannot be read) has none.
+     * The limits of these tags, by lower-case path: from the cache (a minute) unless {@code fresh}.
+     * A tag that is being read already is not read again: this waits for that read.
      */
-    private Map<String, Map<String, TagLimits.Limit>> readLimits(List<TagRef> refs, List<QualifiedValue> values) {
-        Map<String, Map<String, TagLimits.Limit>> out = new LinkedHashMap<>();
+    public Map<String, LimitInfo> readLimits(List<TagRef> refs, boolean fresh) throws Exception {
+        Map<String, LimitInfo> out = new LinkedHashMap<>();
+        Map<String, CompletableFuture<LimitInfo>> waiting = new LinkedHashMap<>();
+        List<TagRef> mine = new ArrayList<>();
+        Map<String, CompletableFuture<LimitInfo>> mineFutures = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        for (TagRef r : refs) {
+            String k = key(r);
+            if (out.containsKey(k) || waiting.containsKey(k) || mineFutures.containsKey(k)) {
+                continue;
+            }
+            Entry<LimitInfo> c = fresh ? null : limitCache.get(k);
+            if (c != null && now - c.at < TTL_MS) {
+                out.put(k, c.value);
+                continue;
+            }
+            CompletableFuture<LimitInfo> f = new CompletableFuture<>();
+            CompletableFuture<LimitInfo> running = limitReads.putIfAbsent(k, f);
+            if (running != null) {
+                waiting.put(k, running);
+            } else {
+                mine.add(r);
+                mineFutures.put(k, f);
+            }
+        }
+        if (!mine.isEmpty()) {
+            long version = clock.incrementAndGet();
+            try {
+                Map<String, LimitInfo> read = readLimitsNow(mine);
+                for (TagRef r : mine) {
+                    String k = key(r);
+                    LimitInfo li = read.getOrDefault(k, new LimitInfo(Map.of(), null, null, false));
+                    keep(limitCache, k, li, System.currentTimeMillis(), version);
+                    out.put(k, li);
+                    mineFutures.get(k).complete(li);
+                }
+            } catch (Exception e) {
+                mineFutures.values().forEach(f -> f.completeExceptionally(e));
+                throw e;
+            } finally {
+                mineFutures.forEach(limitReads::remove);
+            }
+        }
+        for (Map.Entry<String, CompletableFuture<LimitInfo>> w : waiting.entrySet()) {
+            try {
+                out.put(w.getKey(), w.getValue().get(60, TimeUnit.SECONDS));
+            } catch (java.util.concurrent.ExecutionException e) {
+                // (The read this waited for failed: that tag's limits are not known this time.)
+            }
+        }
+        return out;
+    }
+
+    /** Keeps a read's result unless something newer is kept, or the read started before the last clear. */
+    private <T> void keep(Map<String, Entry<T>> cache, String k, T value, long at, long version) {
+        cache.compute(k, (x, old) -> version <= clearedAt || (old != null && old.version > version)
+            ? old : new Entry<>(value, at, version));
+    }
+
+    private Map<String, LimitInfo> readLimitsNow(List<TagRef> refs) throws Exception {
         List<TagPath> paths = new ArrayList<>();
+        for (TagRef r : refs) {
+            for (String p : LIMIT_PROPS) {
+                paths.add(TagPathParser.parse(r.full() + "." + p));
+            }
+        }
+        List<QualifiedValue> values = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
+        // Every alarm of every tag (to MAX_ALARMS each), read in batches.
         List<String> owners = new ArrayList<>();
         List<String> names = new ArrayList<>();
+        List<TagPath> alarmPaths = new ArrayList<>();
+        Map<String, Boolean> truncated = new LinkedHashMap<>();
         for (int i = 0; i < refs.size(); i++) {
-            QualifiedValue qv = values.get(i * PROPS.length + 10);
+            QualifiedValue qv = values.get(i * LIMIT_PROPS.length + 2);
             if (qv == null || !qv.getQuality().isGood() || !(qv.getValue() instanceof AlarmConfiguration conf)) {
                 continue;
             }
             int n = 0;
             for (AlarmDefinition def : conf.getDefinitions()) {
-                if (n++ >= MAX_ALARMS) {
+                if (n >= MAX_ALARMS) {
+                    truncated.put(key(refs.get(i)), true);
                     break;
                 }
                 List<TagPath> props = new ArrayList<>();
@@ -132,19 +228,24 @@ public final class TagInfoReader {
                 } catch (Exception e) {
                     continue; // (A name the path syntax cannot carry.)
                 }
-                paths.addAll(props);
-                owners.add(refs.get(i).full().toLowerCase());
+                n++;
+                alarmPaths.addAll(props);
+                owners.add(key(refs.get(i)));
                 names.add(def.getName());
             }
         }
-        if (paths.isEmpty()) {
-            return out;
-        }
-        List<QualifiedValue> read;
-        try {
-            read = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
-        } catch (Exception e) {
-            return out;
+        List<QualifiedValue> read = new ArrayList<>();
+        int step = ALARM_BATCH * ALARM_PROPS.length;
+        for (int from = 0; from < alarmPaths.size(); from += step) {
+            List<TagPath> batch = alarmPaths.subList(from, Math.min(alarmPaths.size(), from + step));
+            try {
+                read.addAll(tags.readAsync(new ArrayList<>(batch)).get(30, TimeUnit.SECONDS));
+            } catch (Exception e) {
+                // (A batch that cannot be read counts as alarms that cannot be read: none of them set a level.)
+                for (int k = 0; k < batch.size(); k++) {
+                    read.add(null);
+                }
+            }
         }
         Map<String, List<TagLimits.Alarm>> alarms = new LinkedHashMap<>();
         for (int k = 0; k < names.size(); k++) {
@@ -152,11 +253,36 @@ public final class TagInfoReader {
             QualifiedValue mode = read.get(b);
             alarms.computeIfAbsent(owners.get(k), x -> new ArrayList<>()).add(new TagLimits.Alarm(names.get(k),
                 mode != null && mode.getQuality().isGood() ? TagLimits.modeName(mode.getValue()) : null,
-                read.get(b + 1) == null || !read.get(b + 1).getQuality().isGood() || bool(read.get(b + 1)),
-                num(read.get(b + 2)), num(read.get(b + 3))));
+                enabled(read.get(b + 1)), num(read.get(b + 2)), num(read.get(b + 3))));
         }
-        alarms.forEach((path, list) -> out.put(path, TagLimits.fromAlarms(list)));
+        Map<String, LimitInfo> out = new LinkedHashMap<>();
+        for (int i = 0; i < refs.size(); i++) {
+            String k = key(refs.get(i));
+            int b = i * LIMIT_PROPS.length;
+            List<TagLimits.Alarm> list = alarms.get(k);
+            out.put(k, new LimitInfo(list == null ? Map.of() : TagLimits.fromAlarms(list), num(values.get(b)),
+                num(values.get(b + 1)), truncated.getOrDefault(k, false)));
+        }
         return out;
+    }
+
+    /** An alarm counts as enabled only when its enabled property reads as true (not when it cannot be read). */
+    static boolean enabled(QualifiedValue qv) {
+        if (qv == null || !qv.getQuality().isGood() || qv.getValue() == null) {
+            return false;
+        }
+        Object v = qv.getValue();
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        if (v instanceof Number n) {
+            return n.doubleValue() != 0;
+        }
+        return "true".equalsIgnoreCase(v.toString().trim());
+    }
+
+    private static String key(TagRef r) {
+        return r.full().toLowerCase();
     }
 
     private static Double num(QualifiedValue qv) {
