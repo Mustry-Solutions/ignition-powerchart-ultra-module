@@ -172,9 +172,71 @@ describe('bars per period', () => {
         const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
         const H = 3_600_000;
         const r = barRects({ t: [0, H, 3 * H], v: [5, 7, 2], ends: [H, 2 * H, 4 * H] }, 0, 3.5 * H, 3.2 * H, 800);
-        expect(r).toEqual([[0, H, 5, 0], [H, 2 * H, 7, 0], [3 * H, 4 * H, 2, 1]]);
+        expect(r).toEqual([[0, H, 5, 0, 0], [H, 2 * H, 7, 0, 0], [3 * H, 4 * H, 2, 1, 0]]);
         // (A period that ends before the range starts is left out.)
-        expect(barRects({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H, Infinity, 800)).toEqual([[H, 2 * H, 2, 0]]);
+        expect(barRects({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H, Infinity, 800)).toEqual([[H, 2 * H, 2, 0, 0]]);
+    });
+
+    test('a fixed range in the past: its edge bars are cut by the view, left and right alike, none still running', () => {
+        const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
+        const H = 3_600_000;
+        const d = { t: [5 * H, 6 * H, 7 * H, 8 * H, 9 * H], v: [1, 2, 3, 4, 5], ends: [6 * H, 7 * H, 8 * H, 9 * H, 10 * H] };
+        // View 05:20 to 09:20, the clock at 23:00.
+        const r = barRects(d, 5.33 * H, 9.33 * H, 9.33 * H, 800, Infinity, 23 * H);
+        expect(r.map((x) => [x[3], x[4]])).toEqual([[0, 1], [0, 0], [0, 0], [0, 0], [0, 2]]);
+        // Live, the view ending now (09:20): the last bar is still filling, not cut.
+        const live = barRects(d, 5.33 * H, 9.33 * H, 9.33 * H, 800, Infinity, 9.33 * H, true);
+        expect(live.map((x) => [x[3], x[4]])).toEqual([[0, 1], [0, 0], [0, 0], [0, 0], [1, 0]]);
+    });
+
+    test('a bar beyond the plot gets a cap with its value, "so far" while it fills', () => {
+        const { barOverflows } = require('../chart/bars') as typeof import('../chart/bars');
+        const { capText } = require('../chart/options') as typeof import('../chart/options');
+        const H = 3_600_000;
+        const rects: Array<[number, number, number, number, number]> = [[0, H, 7000, 0, 0], [H, 2 * H, 102138.9, 1, 0], [2 * H, 3 * H, -5, 0, 0]];
+        expect(barOverflows(rects, 0, 8000)).toEqual([[H, 2 * H, 102138.9, 1, 1], [2 * H, 3 * H, -5, 0, -1]]);
+        expect(barOverflows(rects, -10, 200000)).toEqual([]);
+        expect(capText(102138.9, 1, true, '#,##0.0')).toBe('▲ 102,138.9 so far');
+        expect(capText(-5, -1, false, '0', 'kg')).toBe('▼ -5 kg');
+    });
+
+    test('the cap is drawn over the lines, the bars under them', () => {
+        const H = 3_600_000;
+        const bars: PenData = { mode: 'raw', t: [0, H], v: [10, 500], ends: [H, 2 * H] };
+        const line: PenData = { mode: 'raw', t: [0, H, 2 * H], v: [1, 2, 3] };
+        const pens: RenderPen[] = [
+            { id: 'b', name: 'B', unit: 'kg', color: '#2a78d6', dash: 'solid', line: 'linear', visible: true, discrete: false, data: bars, style: 'bar' },
+            { id: 'l', name: 'L', unit: 'bar', color: '#e8590c', dash: 'solid', line: 'linear', visible: true, discrete: false, data: line }
+        ];
+        // The bar still filling (500) is left out of the axis: it reaches beyond the plot.
+        const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto' as const, visible: true, discrete: false, data: p.data,
+            bars: p.style ? { now: 1.5 * H } : undefined })), 0, 1.5 * H, false, {});
+        const g = geometry(900, 500, layout);
+        const option = buildOption({ pens, layout, geometry: g, start: 0, end: 1.5 * H, until: 1.5 * H, now: 1.5 * H, live: true, tz: 'UTC',
+            markers: 'auto', band: false, notes: [], alarms: [] });
+        const series = option.series as any[];
+        const z = (id: string) => series.find((x) => x.id === id)?.z;
+        expect(z('pen:b')).toBeLessThan(z('pen:l'));
+        expect(z('barcap:b')).toBeGreaterThan(z('pen:l'));
+        expect(series.find((x) => x.id === 'barcap:b').data).toEqual([[H, 2 * H, 500, 1, 1]]);
+    });
+
+    test('a bar\'s period in the same words for every bar', () => {
+        const { barPeriodWords } = require('../chart/bars') as typeof import('../chart/bars');
+        const H = 3_600_000;
+        const t = Date.UTC(2026, 10, 27, 4);
+        const tz = 'Europe/Brussels';
+        const now = Date.UTC(2026, 10, 27, 22, 20);
+        expect(barPeriodWords(t, t + H, now, tz)).toBe('27 Nov 05:00 to 06:00');
+        expect(barPeriodWords(Date.UTC(2026, 10, 27, 22), Date.UTC(2026, 10, 27, 23), now, tz)).toBe('27 Nov 23:00 to now');
+        expect(barPeriodWords(Date.UTC(2026, 10, 26, 22), Date.UTC(2026, 10, 26, 23), now, tz)).toBe('26 Nov 23:00 to 27 Nov 00:00');
+        // Whole days by their dates.
+        const day = Date.UTC(2026, 10, 25, 23);
+        expect(barPeriodWords(day, day + 24 * H, now, tz)).toBe('26 Nov');
+        expect(barPeriodWords(day - 48 * H, day + 24 * H, now, tz)).toBe('24 Nov to 26 Nov');
+        expect(barPeriodWords(day + 24 * H, day + 48 * H, now, tz)).toBe('27 Nov to now');
+        // Another year than the chart's says so.
+        expect(barPeriodWords(Date.UTC(2025, 11, 31, 10), Date.UTC(2025, 11, 31, 11), now, tz, now)).toBe('31 Dec 2025 11:00 to 12:00');
     });
 
     test('the pen setting is kept with the chart and in the link, nonsense left out', () => {
@@ -250,5 +312,11 @@ describe('bars on their axis and in the trace', () => {
         expect(barClipped(8 * H, 9 * H, 8.5 * H, 12 * H)).toBe(true);
         expect(barClipped(9 * H, 10 * H, 8.5 * H, 12 * H)).toBe(false);
         expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H)).toBe(true);
+        // The bar still filling on a live chart: nothing after the view yet, so not cut.
+        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H, 11.5 * H + 300, true)).toBe(false);
+        // Nor on a fixed range that ends after now.
+        expect(barClipped(11 * H, 12 * H, 8.5 * H, 12 * H, 11.5 * H)).toBe(false);
+        // A fixed range that ended before now: the values after its end are there.
+        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H, 20 * H)).toBe(true);
     });
 });
