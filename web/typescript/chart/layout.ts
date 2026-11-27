@@ -47,8 +47,14 @@ export const BOTTOM = 56;
 export const SIDE_PAD = 10;
 /** Smallest analog plot; with more plots and lanes than fit, the chart grows and scrolls. */
 export const MIN_PLOT = 60;
+/** Smallest analog plot on a dashboard tile, which does not scroll: its plots fit its height. */
+export const TILE_MIN_PLOT = 24;
 
-export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0): Geometry {
+/**
+ * minPlot: the smallest analog plot. A dashboard tile, which does not scroll, passes a smaller one
+ * than MIN_PLOT so its plots fit its height and the time axis keeps the row with the date.
+ */
+export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0, minPlot = MIN_PLOT): Geometry {
     const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
     const rightCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'right').map((a) => a.slot + 1));
     const left = SIDE_PAD + Math.max(leftCount * AXIS_WIDTH, laneLabelWidth, layout.axes.length ? 0 : 8);
@@ -62,7 +68,7 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     const lanesHeight = layout.lanes.length * (laneH + LANE_GAP + LANE_LABEL);
     const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
-    const plotHeight = analog ? Math.max(MIN_PLOT, Math.floor(avail / analog)) : 0;
+    const plotHeight = analog ? Math.max(minPlot, Math.floor(avail / analog)) : 0;
     const plots: Rect[] = [];
     // Lanes only: the block of lanes in the middle of the height, not stuck at the top.
     let y = analog || !layout.lanes.length ? TOP : TOP + Math.max(0, Math.floor((height - TOP - BOTTOM - lanesHeight) / 2));
@@ -125,17 +131,17 @@ export function hit(rects: Rect[], x: number, y: number): number {
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
     manual: Record<string, AxisScale>, width: number, height: number,
-    mode: PlotMode = 'unit'): { layout: AxisLayout; geometry: Geometry; autoStacked?: 'narrow' | 'many' } {
+    mode: PlotMode = 'unit', minPlot = MIN_PLOT): { layout: AxisLayout; geometry: Geometry; autoStacked?: 'narrow' | 'many' } {
     let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
-    let g = geometry(width, height, layout, laneLabel);
+    let g = geometry(width, height, layout, laneLabel, minPlot);
     // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
     // (And more than three units anywhere: a plot per unit reads better than two scales a side.)
     if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2)
         || layout.axes.length > 3)) {
         const reason = layout.axes.length > 3 ? 'many' : 'narrow';
         layout = layoutAxes(pens, start, end, true, manual);
-        g = geometry(width, height, layout, laneLabel);
+        g = geometry(width, height, layout, laneLabel, minPlot);
         return { layout, geometry: g, autoStacked: reason };
     }
     return { layout, geometry: g };

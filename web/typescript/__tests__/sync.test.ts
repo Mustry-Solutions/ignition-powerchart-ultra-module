@@ -260,3 +260,41 @@ describe('url keys', () => {
         expect(keys.claim(page, 'pcu', claimant())).toBe(true);
     });
 });
+
+describe('the Time Range a chart is bound to', () => {
+    const { RangeSources, clipShown, clipOf } = require('../chart/sync') as typeof import('../chart/sync');
+    const source = (from: string, to: string) => {
+        let w = { from, to };
+        const seen: Array<{ start: number; end: number; live: boolean }> = [];
+        return { seen, written: () => w, reflect: (t: { start: number; end: number; live: boolean }) => { seen.push(t); w = { from: String(t.start), to: String(t.end) }; return w; } };
+    };
+
+    test('is found by the From and To it wrote, on the chart\'s own page', () => {
+        const sources = new RangeSources();
+        const page = {};
+        const other = {};
+        const a = source('now-8h', 'now');
+        const b = source('now-1d/d', 'now-1d/d');
+        sources.add(page, a);
+        sources.add(page, b);
+        sources.add(other, source('now-7d', 'now'));
+        expect(sources.find(page, 'now-8h', 'now')).toBe(a);
+        expect(sources.find(page, 'now-1d/d', 'now-1d/d')).toBe(b);
+        expect(sources.find(page, 'now-7d', 'now')).toBeNull();
+        // Two that wrote the same range cannot be told apart: neither is taken.
+        sources.add(page, source('now-8h', 'now'));
+        expect(sources.find(page, 'now-8h', 'now')).toBeNull();
+        sources.remove(page, a);
+        expect(sources.has(page, a)).toBe(false);
+    });
+
+    test('a chart cut to its maximum range knows it while it shows the cut', () => {
+        const full = { start: 0, end: 30, live: true, expr: { from: 'now-30d', to: 'now' } };
+        const cut = { start: 23, end: 30, live: true, expr: { from: 'now-30d', to: 'now' } };
+        const clip = clipOf(cut, full);
+        expect(clipShown(cut, clip)).toBe(true);
+        // A range picked since (shorter, its own) is no cut.
+        expect(clipShown({ start: 28, end: 30, live: true }, clip)).toBe(false);
+        expect(clipShown(full, clipOf(full, full))).toBe(false);
+    });
+});

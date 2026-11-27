@@ -43,8 +43,8 @@ test('the pen limit and range limit come from the configuration', async ({ page 
     await page.getByTestId('pcu-tp-mode').click();
     await page.getByTestId('pcu-tp-from').fill('now-30d');
     await page.getByTestId('pcu-tp-to').fill('now');
-    await page.getByTestId('pcu-tp-apply').click();
     await expect(page.getByTestId('pcu-tp-panel').getByRole('alert')).toContainText('At most 7 days');
+    await expect(page.getByTestId('pcu-tp-apply')).toBeDisabled();
 });
 
 test('a configuration written from the browser is ignored', async ({ page }) => {

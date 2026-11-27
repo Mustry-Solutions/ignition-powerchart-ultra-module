@@ -177,20 +177,67 @@ test.describe('on a phone', () => {
         await expect(row(page, 'Line1/Pressure').getByTestId('pcu-pen-edit')).toBeFocused();
     });
 
-    test('the legend\'s pencil shows on every item, and the settings open over everything', async ({ page }) => {
+    test('the legend has no pencils (its room is the labels\'), and the settings open over everything', async ({ page }) => {
         await openChart(page);
-        const pencils = page.getByTestId('pcu-legend-edit');
-        await expect(pencils.first()).toBeVisible();
-        await pencils.first().click();
+        await expect(page.getByTestId('pcu-legend-item').first()).toBeVisible();
+        await expect(page.getByTestId('pcu-legend-edit')).toHaveCount(0);
+        // A pen's settings from the Pens tab, back to the chart: nothing stays brought forward.
+        await openTab(page, 'pens');
+        await row(page, 'Line1/Flow').getByTestId('pcu-pen-edit').click();
         await expect(page.getByTestId('pcu-pen-editor')).toHaveAttribute('data-placement', 'takeover');
         await page.getByTestId('pcu-sheet-back').click();
         await expect(page.getByTestId('pcu-pen-editor')).toHaveCount(0);
-        await expect(pencils.first()).toBeFocused();
         // Chart settings too, from the View menu.
         await page.getByTestId('pcu-view').click();
         await page.getByTestId('pcu-settings-open').click();
         await expect(page.getByTestId('pcu-settings')).toHaveAttribute('data-placement', 'takeover');
         await page.getByTestId('pcu-sheet-back').click();
         await expect(page.getByTestId('pcu-settings')).toHaveCount(0);
+    });
+});
+
+test.describe('the pen brought forward', () => {
+    test('only while its settings are open or the mouse points at it in the legend', async ({ page }) => {
+        await openChart(page);
+        const plot = page.getByTestId('pcu-plot');
+        const idOf = async (name: string) => (await page.getByTestId('pcu-legend-item').filter({ hasText: name }).getAttribute('data-id'))!;
+        const pressure = await idOf('Line1/Pressure');
+        await openTab(page, 'pens');
+        await row(page, 'Line1/Pressure').getByTestId('pcu-pen-edit').click();
+        await expect(plot).toHaveAttribute('data-emphasis', pressure);
+        // Chart settings in its place: no pen is brought forward any more, nor after it closes.
+        await page.getByTestId('pcu-pen-editor-done').click();
+        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await row(page, 'Line1/Pressure').getByTestId('pcu-pen-edit').click();
+        await expect(plot).toHaveAttribute('data-emphasis', pressure);
+        await page.getByTestId('pcu-pen-editor-done').click();
+        await page.getByTestId('pcu-view').click();
+        await page.getByTestId('pcu-settings-open').click();
+        await expect(page.getByTestId('pcu-settings')).toBeVisible();
+        await expect(plot).toHaveAttribute('data-emphasis', '');
+        await page.getByTestId('pcu-settings-done').click();
+        await expect(plot).toHaveAttribute('data-emphasis', '');
+        // The mouse on a legend item brings its pen forward; on the plot, no more.
+        await page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }).hover();
+        await expect(plot).toHaveAttribute('data-emphasis', await idOf('Line1/Flow'));
+        const box = (await plot.boundingBox())!;
+        await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4);
+        await expect(plot).toHaveAttribute('data-emphasis', '');
+    });
+});
+
+test.describe('at 760 px wide', () => {
+    test.use({ viewport: { width: 760, height: 900 } });
+
+    test('the side panel starts closed, and an open editor leaves the toolbar as it was', async ({ page }) => {
+        await openChart(page);
+        await expect(page.getByTestId('pcu-tab-tags')).toBeHidden();
+        const toolbar = page.locator('.pcu-toolbar');
+        await expect(toolbar).not.toHaveClass(/pcu-toolbar--narrow/);
+        await openTab(page, 'pens');
+        await row(page, 'Line1/Flow').getByTestId('pcu-pen-edit').click();
+        await expect(page.getByTestId('pcu-pen-editor')).toBeVisible();
+        await expect(toolbar).not.toHaveClass(/pcu-toolbar--narrow/);
+        await expect(page.getByTestId('pcu-view')).toContainText('View');
     });
 });

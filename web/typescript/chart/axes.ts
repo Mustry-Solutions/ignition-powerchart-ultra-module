@@ -22,6 +22,13 @@ export interface AxisPen {
     plot?: number;
     /** The values of the limits it shows: auto-range takes in those near the data (see limitsInView). */
     limits?: number[];
+    /**
+     * Drawn as bars, at the time `now`: its axis takes in zero (a bar's height is its value, and an
+     * axis from 119.8 made 1% look like three times as much), and a bar whose period has not ended
+     * yet is left out of the range while finished bars are in view (a period still filling must not
+     * squash the others).
+     */
+    bars?: { now: number };
 }
 
 /**
@@ -54,7 +61,7 @@ export interface AxisLayout {
 }
 
 /** Min and max of a pen's numeric values in [start, end], band included. */
-export function extent(d: PenData, start: number, end: number, linear = true): [number, number] | null {
+export function extent(d: PenData, start: number, end: number, linear = true, barsNow?: number): [number, number] | null {
     // Not past where its values are held to (a comparison's read, a binding's cover): the
     // line is cut there, so a row after it does not size the axis.
     const held = d.heldUntil ?? Infinity;
@@ -64,10 +71,15 @@ export function extent(d: PenData, start: number, end: number, linear = true): [
     if (b < d.t.length && d.t[b] <= held) b++;
     let lo = Infinity;
     let hi = -Infinity;
+    // (Bars per period: the bar still filling counts only when no finished one is in view.)
+    const ends = barsNow !== undefined ? d.ends : undefined;
+    let finished = false;
+    for (let i = a; ends && i < b; i++) if (ends[i] > start && ends[i] <= barsNow!) finished = true;
     for (let i = a; i < b; i++) {
         if (d.q && d.q[i] === 2) {
             continue; // bad values are gaps on screen, so they do not size the axis either
         }
+        if (ends && (ends[i] <= start || (finished && ends[i] > barsNow!))) continue;
         const v = d.v[i];
         if (typeof v === 'number' && Number.isFinite(v)) {
             lo = Math.min(lo, v);
@@ -165,12 +177,17 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
             let hi = -Infinity;
             for (const p of visible) {
                 for (const d of [p.data, ...(p.extra ?? [])]) {
-                    const e = d ? extent(d, start, end, p.linear !== false) : null;
+                    const e = d ? extent(d, start, end, p.linear !== false, p.bars?.now) : null;
                     if (e) {
                         lo = Math.min(lo, e[0]);
                         hi = Math.max(hi, e[1]);
                     }
                 }
+            }
+            // (Bars stand on zero: the axis shows it, whatever their values.)
+            if (lo <= hi && visible.some((p) => p.bars)) {
+                lo = Math.min(lo, 0);
+                hi = Math.max(hi, 0);
             }
             const limits = visible.flatMap((p) => p.limits ?? []);
             if (limits.length) {

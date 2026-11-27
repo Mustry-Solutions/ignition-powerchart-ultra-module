@@ -31,6 +31,8 @@ export interface ToolbarProps {
     end: number;
     live: boolean;
     expr?: RangeExpr;
+    /** The range is cut to the configuration's maximum range (its group's or Time Range's is longer). */
+    limited?: boolean;
     spanLock: boolean;
     plots: PlotLayout;
     /** Stacked by the chart itself: too narrow for its unit axes side by side. */
@@ -325,8 +327,11 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const p = this.props;
         return (
             <div className="pcu-menu">
-                {this.button(p.narrow ? ICON.view : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
-                    { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', icon: p.narrow, ariaLabel: 'View', title: 'Comparison, data points, band, notes, alarms' })}
+                {/* (Narrow, the eye says "View" too: an eye alone was a riddle, and a phone shows no tooltip.) */}
+                {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text">View</span></>
+                    : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
+                    { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: 'View',
+                        title: 'View: comparisons, data points, min/max band, notes, alarms and chart settings' })}
                 {this.state.menu === 'view' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
@@ -427,7 +432,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title: p.panMode ? 'Drag moves the time (Shift-drag zooms a box). Click for box zoom.'
                                 : 'Drag zooms into a box (Shift-drag moves the time). Click to drag-move instead.', testId: 'pcu-panmode' })}
                     </div>}
-                    <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock}
+                    <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
                         compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}
                         onSpanLock={p.onSpanLock} />
                 </div>

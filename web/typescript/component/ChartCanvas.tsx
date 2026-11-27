@@ -14,6 +14,9 @@ echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, Grap
     CanvasRenderer]);
 
 /** A value beyond a limit: ▲ (above) or ▼ (below), the level ("Hi") and its colour. */
+/** How far inside the plot's edge a "pinned trace" chip sits, px. */
+const EDGE_INSET = 10;
+
 export interface TraceLimit {
     mark: string;
     name: string;
@@ -542,7 +545,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         title={b.title} data-testid="pcu-trace-box" data-id={b.id}>
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
-                        {b.word && <span className="pcu-trace__qual">{b.word}</span>}
+                        {b.word && !place.compact && <span className="pcu-trace__qual">{b.word}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
                         {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
                         <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>
@@ -584,7 +587,9 @@ export class ChartCanvas extends React.Component<Props, State> {
                     const from = step ? Math.round(centred / step) * step : centred;
                     this.props.onBoxZoom(from, from + span);
                 }}
-                style={side === 'left' ? { left: g.plotLeft, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) } : { right: g.width - g.plotLeft - g.plotWidth, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }}
+                // (Inside the plot's edges by a few px: an axis's unit sits just beyond them, at the same height.)
+                style={side === 'left' ? { left: g.plotLeft + EDGE_INSET, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }
+                    : { right: g.width - g.plotLeft - g.plotWidth + EDGE_INSET, top: Math.max(0, (g.plots[0]?.top ?? 0) - 18) }}
                 title={`${outside(side).length === 1 ? 'A pinned trace is' : `${outside(side).length} pinned traces are`} ${side === 'left' ? 'before' : 'after'} this range: ${outside(side).map((tr) => tr.header).join(', ')}`}>
                 {side === 'left' ? '◂ ' : ''}{outside(side).length === 1 ? 'pinned trace' : `${outside(side).length} pinned traces`}{side === 'right' ? ' ▸' : ''}
             </button>
@@ -610,9 +615,9 @@ export class ChartCanvas extends React.Component<Props, State> {
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
             boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0)
                 + (b.limit ? b.limit.name.length + 2 : 0),
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.word ? b.word.length + 1 : 0)
-                    + (b.limit ? b.limit.name.length + 2 : 0),
-                home: b.home })) })),
+                // (A box short of room leaves out what a bar is: the value with the pen's short name.)
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.limit ? b.limit.name.length + 2 : 0),
+                home: b.home, wide: !!b.word })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
         all.forEach((tr, i) => {
@@ -664,7 +669,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-limits={this.limitsDrawn()} data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-emphasis={this.props.emphasis ?? ''} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}

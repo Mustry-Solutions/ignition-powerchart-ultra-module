@@ -161,3 +161,26 @@ describe('the panel in words', () => {
         expect(opensAsExpression({ from: 'now/d+6h', to: 'now/d+14h' }, QUICK_RANGES)).toBe(true);
     });
 });
+
+describe('the calendar by keyboard', () => {
+    const { dayByKey } = require('../chart/rangePicker') as typeof import('../chart/rangePicker');
+    test('arrows move a day or a week, across months', () => {
+        expect(dayByKey('2026-11-27', 'ArrowRight')).toBe('2026-11-28');
+        expect(dayByKey('2026-11-30', 'ArrowRight')).toBe('2026-12-01');
+        expect(dayByKey('2026-11-02', 'ArrowUp')).toBe('2026-10-26');
+        expect(dayByKey('2026-12-28', 'ArrowDown')).toBe('2027-01-04');
+    });
+    test('Home and End go to the week\'s Monday and Sunday', () => {
+        // Friday 27 November 2026.
+        expect(dayByKey('2026-11-27', 'Home')).toBe('2026-11-23');
+        expect(dayByKey('2026-11-27', 'End')).toBe('2026-11-29');
+        expect(dayByKey('2026-11-23', 'Home')).toBe('2026-11-23');
+    });
+    test('Page Up and Page Down go a month (Shift: a year), within the month\'s days', () => {
+        expect(dayByKey('2026-11-27', 'PageUp')).toBe('2026-10-27');
+        expect(dayByKey('2026-01-31', 'PageDown')).toBe('2026-02-28');
+        expect(dayByKey('2028-03-31', 'PageUp')).toBe('2028-02-29');
+        expect(dayByKey('2026-11-27', 'PageDown', true)).toBe('2027-11-27');
+        expect(dayByKey('2026-11-27', 'Enter')).toBeNull();
+    });
+});

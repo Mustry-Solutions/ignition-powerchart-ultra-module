@@ -2,7 +2,8 @@ import { colorFor, parseStateColors, stateColor, STATE_PALETTE } from '../chart/
 import { normalizeState } from '../chart/state';
 import { compact } from '../chart/urlState';
 import { parseBoundPens } from '../chart/boundPens';
-import { layoutAxes } from '../chart/axes';
+import { AxisPen, layoutAxes } from '../chart/axes';
+import { PenData } from '../chart/series';
 import { geometry } from '../chart/layout';
 import { buildOption, RenderPen } from '../chart/options';
 import { showAsPatch } from '../chart/showAs';
@@ -198,5 +199,56 @@ describe('words for bars per period', () => {
         expect(barQualifier({ every: 15, unit: 'minute', value: 'avg' }, true)).toBe('avg/15 min');
         expect(periodWords({ every: 1, unit: 'day' })).toBe('day');
         expect(barValueWord('max')).toBe('max');
+    });
+});
+
+describe('bars on their axis and in the trace', () => {
+    const { barUnit, barTraceWord, isRate, barClipped } = require('../chart/bars') as typeof import('../chart/bars');
+    const H = 3_600_000;
+    // Hourly bars from 08:00 (as hours from 0): 08, 09, 10 finished, 11 still running at 11:30.
+    const data: PenData = { mode: 'raw', t: [8 * H, 9 * H, 10 * H, 11 * H], v: [120, 121, 122, 400], ends: [9 * H, 10 * H, 11 * H, 12 * H] };
+    const pen = (bars?: { now: number }): AxisPen => ({ id: 'a', unit: 'kg', side: 'auto' as const, visible: true, discrete: false, data, bars });
+
+    test('a plot with bars keeps zero on its axis', () => {
+        const line = layoutAxes([pen()], 8 * H, 11.5 * H, false, {}).axes[0];
+        expect(line.min).toBeGreaterThanOrEqual(100);
+        const bars = layoutAxes([pen({ now: 11.5 * H })], 8 * H, 11.5 * H, false, {}).axes[0];
+        expect(bars.min).toBe(0);
+        expect(bars.max).toBeGreaterThanOrEqual(122);
+    });
+
+    test('the bar still filling is left out of the range while finished bars are in view', () => {
+        const bars = layoutAxes([pen({ now: 11.5 * H })], 8 * H, 11.5 * H, false, {}).axes[0];
+        expect(bars.max).toBeLessThan(400);
+        // Only the running bar in view: it sizes the axis.
+        const alone = layoutAxes([pen({ now: 11.5 * H })], 11.1 * H, 11.5 * H, false, {}).axes[0];
+        expect(alone.max).toBeGreaterThanOrEqual(400);
+        // A finished bar cut by the view's start still counts.
+        const cut = layoutAxes([pen({ now: 11.5 * H })], 10.5 * H, 11.5 * H, false, {}).axes[0];
+        expect(cut.max).toBeGreaterThanOrEqual(122);
+        expect(cut.max).toBeLessThan(400);
+    });
+
+    test('a rate added up has no unit and says it is a sum of stored values', () => {
+        expect(isRate('m³/h')).toBe(true);
+        expect(isRate('kg/min')).toBe(true);
+        expect(isRate('l/s')).toBe(true);
+        expect(isRate('units per hour')).toBe(true);
+        expect(isRate('kg')).toBe(false);
+        expect(isRate('m/s²')).toBe(false);
+        expect(isRate('')).toBe(false);
+        expect(barUnit('m³/h', 'sum')).toBe('');
+        expect(barUnit('m³/h', 'avg')).toBe('m³/h');
+        expect(barUnit('kg', 'sum')).toBe('kg');
+        expect(barUnit('kg', 'count')).toBe('');
+        expect(barTraceWord('sum', 'm³/h')).toBe('sum of stored values');
+        expect(barTraceWord('sum', 'kg')).toBe('sum of');
+        expect(barTraceWord('avg', 'm³/h')).toBe('avg of');
+    });
+
+    test('a bar whose period reaches beyond the view', () => {
+        expect(barClipped(8 * H, 9 * H, 8.5 * H, 12 * H)).toBe(true);
+        expect(barClipped(9 * H, 10 * H, 8.5 * H, 12 * H)).toBe(false);
+        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H)).toBe(true);
     });
 });

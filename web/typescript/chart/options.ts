@@ -310,12 +310,18 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     const step = chooseStep(end - start, g.plotWidth, g.plotWidth < 420 ? Math.max(44, Math.min(90, g.plotWidth / 5)) : 90);
     const tickTimes = ticks(start, end, step, tz);
     // A label is centred on its tick; one that would run off the canvas is left out (its
-    // tick and grid line stay) rather than cut off. The labels are made for the ticks that
+    // tick and grid line stay) rather than cut off. A tick on the range's very start or end (a
+    // day, Yesterday's midnights) has its label drawn inward from it instead, so every chart of
+    // that range shows it, whatever room its axes leave. The labels are made for the ticks that
     // keep one, so the first label shown carries the date.
+    const atStart = tickTimes.length > 0 && tickTimes[0] === start;
+    const atEnd = tickTimes.length > 0 && tickTimes[tickTimes.length - 1] === end;
     const fits = (t: number, text: string) => {
         const x = g.plotLeft + ((t - start) / (end - start)) * g.plotWidth;
-        const half = (Math.max(...text.split('\n').map((l) => l.length)) * 6.2) / 2 + 2;
-        return x - half >= 0 && x + half <= g.width;
+        const w = Math.max(...text.split('\n').map((l) => l.length)) * 6.2 + 4;
+        if (atStart && t === start) return x + w <= g.width;
+        if (atEnd && t === end) return x - w >= 0;
+        return x - w / 2 >= 0 && x + w / 2 <= g.width;
     };
     let labelled = tickTimes;
     let tickLabels = labels(labelled, step, tz);
@@ -347,7 +353,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             color: INK.secondary,
             fontSize: 11,
             lineHeight: 14,
-            hideOverlap: true
+            hideOverlap: true,
+            ...(atStart ? { alignMinLabel: 'left' } : {}),
+            ...(atEnd ? { alignMaxLabel: 'right' } : {})
         },
         splitLine: { show: true, lineStyle: { color: INK.grid, width: 1 } },
         axisPointer: { show: true, label: { show: false } }

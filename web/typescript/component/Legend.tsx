@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { FittedLabel, fitLabel, fullLabel, PenLabel, textMeasurer } from '../chart/names';
+import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 
 /** How a pen is drawn, for its swatch. */
 export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
@@ -55,6 +55,8 @@ interface Props {
     onEdit?(id: string): void;
     /** The pen whose settings are open: marked. */
     editing?: string | null;
+    /** Told the legend's height when it changes (a phone's readout takes the same room, so the plot keeps its size). */
+    onHeight?(px: number): void;
 }
 
 interface State {
@@ -175,8 +177,19 @@ export class Legend extends React.Component<Props, State> {
         }
     }
 
+    private height = 0;
+
+    private tellHeight() {
+        const h = this.root?.offsetHeight ?? 0;
+        if (h && h !== this.height) {
+            this.height = h;
+            this.props.onHeight?.(h);
+        }
+    }
+
     componentDidMount(): void {
         this.readFont();
+        this.tellHeight();
         document.addEventListener('pointerdown', this.onOutside, true);
         document.addEventListener('keydown', this.onEscape, true);
     }
@@ -187,6 +200,7 @@ export class Legend extends React.Component<Props, State> {
     }
 
     componentDidUpdate(prev: Props): void {
+        this.tellHeight();
         if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
             this.setState({ expanded: false, pop: false, sheet: false });
@@ -221,12 +235,12 @@ export class Legend extends React.Component<Props, State> {
     }
 
     /**
-     * The edit button shows beside every item on a phone or a touch screen (no pointer to hover
-     * with); with a mouse it shows over the item's end on hover and focus.
+     * The edit button shows beside every item on a touch screen (no pointer to hover with); with a
+     * mouse it shows over the item's end on hover and focus. A phone's legend has none: its room
+     * goes to the labels, and a pen's settings open from the Pens sheet ("+N more" or the side panel).
      */
     private editAlways(): boolean {
-        if (!this.props.onEdit || this.props.mode === 'clean') return false;
-        if (this.props.mode === 'phone') return true;
+        if (!this.props.onEdit || this.props.mode === 'clean' || this.props.mode === 'phone') return false;
         return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
     }
 
@@ -247,7 +261,12 @@ export class Legend extends React.Component<Props, State> {
         const natural = Math.max(lo, widest);
         const oneRow = pens.length * (natural + GAP) - GAP <= W;
         const col = Math.min(Math.round(oneRow ? natural : Math.max(lo, Math.min(hi, widest))), Math.floor((W - GAP * (minCols - 1)) / minCols));
-        const cols = Math.max(1, Math.floor((W + GAP) / (Math.min(col, W) + GAP)));
+        let cols = Math.max(1, Math.floor((W + GAP) / (Math.min(col, W) + GAP)));
+        // Fewer columns while a pen's label would lose more than whole folders: the tag name, its
+        // folder and the folder that tells pens apart must fit (one column on a narrow phone).
+        const least = Math.max(0, ...pens.map((p) => (p.label.kind === 'path' ? m(shortestLabel(p.label)) : Math.min(m(p.label.text), 60))
+            + this.chrome(p, p.qualifier?.short, pad)));
+        while (cols > 1 && (W - GAP * (cols - 1)) / cols < least) cols--;
         const cell = (W - GAP * (cols - 1)) / cols;
         const items = new Map<string, { fit: FittedLabel; qualifier?: string }>();
         for (const p of pens) {
@@ -274,6 +293,10 @@ export class Legend extends React.Component<Props, State> {
         e.preventDefault();
         this.setState({ focus: next });
         items[next].focus();
+        // (Moving through the items with the keys points at each pen in turn, as the mouse does.)
+        const id = items[next].getAttribute('data-legend-key');
+        const pen = this.props.pens.find((x) => x.id === id);
+        this.props.onPoint(pen?.visible ? pen.id : null);
     };
 
     private tip(p: LegendPen): string {
@@ -296,9 +319,11 @@ export class Legend extends React.Component<Props, State> {
                 {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
             </>
         );
+        // Only a mouse points: a tap on a touch screen enters an item but never leaves it, which
+        // would keep the pen forward after the finger lifted.
         const point = {
-            onMouseEnter: () => this.props.onPoint(p.visible ? p.id : null),
-            onMouseLeave: () => this.props.onPoint(null)
+            onPointerEnter: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') this.props.onPoint(p.visible ? p.id : null); },
+            onPointerLeave: (e: React.PointerEvent) => { if (e.pointerType === 'mouse') this.props.onPoint(null); }
         };
         if (mode === 'clean') {
             return (
@@ -315,7 +340,7 @@ export class Legend extends React.Component<Props, State> {
             </button>
         );
         const onEdit = this.props.onEdit;
-        if (!onEdit || wide) return toggle;
+        if (!onEdit || wide || mode === 'phone') return toggle;
         // The item and its edit button: Tab goes from the focused item to its button, then on.
         const editing = this.props.editing === p.id;
         return (
@@ -374,6 +399,7 @@ export class Legend extends React.Component<Props, State> {
                 {pens.length > 0 && (
                     <div className="pcu-legend__grid" role={mode === 'clean' ? undefined : 'group'} aria-label="Pens"
                         onKeyDown={mode === 'clean' ? undefined : this.onGridKey}
+                        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.props.onPoint(null); }}
                         style={{ gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`, gridAutoRows: rowH, rowGap: gap,
                             maxHeight: expanded ? Math.max(folded, this.props.expandMax) : folded }}>
                         {shown.map((p, i) => {

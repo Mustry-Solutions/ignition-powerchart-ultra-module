@@ -79,11 +79,15 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
     return a.top < b.top + b.height && b.top < a.top + a.height;
 }
 
+/** The widest trace box, px; a box that says what a bar is and its period: WIDE_BOX. */
+export const BOX = 260;
+export const WIDE_BOX = 440;
+
 /** One x-trace for placement: its line's x and its boxes (top, text lengths for the width). */
 export interface TraceIn {
     x: number;
     /** chars: value and name; valueChars: the value alone (a box short of room shows only that). */
-    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number] }>;
+    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number]; wide?: boolean }>;
     /** A pinned trace is placed before the hover trace, which moves around them. */
     pinned?: boolean;
 }
@@ -147,8 +151,10 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const leftBound = Math.max(2, ...others.filter((x) => x <= tr.x).map((x) => x + 4));
         const rightBound = Math.min(width - 2, ...others.filter((x) => x > tr.x).map((x) => x - 4));
         const room = (left: boolean) => (left ? tr.x - 8 - leftBound : rightBound - tr.x - 8);
-        const full = (b: TraceIn['boxes'][number]) => Math.min(260, b.chars * 6.6 + 34);
-        const short = (b: TraceIn['boxes'][number]) => Math.min(260, (b.valueChars ?? b.chars) * 6 + 22);
+        // (A box that says what a bar is and its period may be wider; short of room, it shows the value only.)
+        const cap = (b: TraceIn['boxes'][number]) => (b.wide ? WIDE_BOX : BOX);
+        const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), b.chars * 6.6 + 34);
+        const short = (b: TraceIn['boxes'][number]) => Math.min(cap(b), (b.valueChars ?? b.chars) * 6 + 22);
         const rects = (left: boolean, compact: boolean, dy: number, space: number): R[] | null => {
             const ws = tr.boxes.map((b) => (compact ? short(b) : full(b)));
             if (ws.some((w) => w > space)) return null;
@@ -169,7 +175,7 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         // Right of the line, unless the left has more room near the right edge, or another
         // pinned line is close on the right (each trace then uses the room on its left, so
         // a row of close traces shares the room between them).
-        const need = Math.max(0, ...tr.boxes.map((b) => Math.min(260, b.chars * 6.6 + 34)));
+        const need = Math.max(0, ...tr.boxes.map(full));
         const crowded = isPinned(tr) && room(false) < need;
         const preferLeft = (tr.x + 252 > plotRight || crowded) && room(true) > Math.min(room(false), 60);
         const sides = [preferLeft, !preferLeft];
@@ -227,7 +233,8 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             continue;
         }
         placed.push(...pick.rs);
-        out[i] = { left: pick.left, compact: pick.compact, dy: pick.dy, maxWidth: Math.max(40, Math.min(260, pick.maxWidth)),
+        out[i] = { left: pick.left, compact: pick.compact, dy: pick.dy,
+            maxWidth: Math.max(40, Math.min(Math.max(BOX, ...tr.boxes.map(cap)), pick.maxWidth)),
             bottom: Math.max(-Infinity, ...pick.rs.map((r) => r.y1)) };
     }
     return out;

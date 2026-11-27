@@ -134,9 +134,16 @@ test.describe('synchronised charts', () => {
             await expect(r).toHaveAttribute('data-span', String(3600_000));
             await expect(r).toHaveAttribute('data-live', 'true');
         }
-        // A zoom in the group after that moves the chart that follows the Time Range too; the next pick wins again.
+        // A zoom in the group after that moves the chart that follows the Time Range too, and the Time
+        // Range says so: the zoomed range, not Live; Back puts "Last 1 hour" back in it. The next pick wins again.
         await boxZoom(page, tank, 0.4, 0.7);
         await expect.poll(() => range(line1)).toEqual(await range(tank));
+        await expect(picker.getByTestId('pcu-range-label')).not.toHaveText('Last 1 hour');
+        await expect(picker.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+        await expect(picker.getByTestId('pcu-range-label')).toHaveText(await tank.getByTestId('pcu-range-label').innerText());
+        await tank.getByTestId('pcu-back').click();
+        await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 1 hour');
+        await expect(picker.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'true');
         await picker.getByTestId('pcu-range').click();
         await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 24 hours$/ }).click();
         for (const r of [line1, tank, plantTile]) await expect(r).toHaveAttribute('data-span', String(24 * 3600_000));
@@ -186,6 +193,8 @@ test.describe('synchronised charts', () => {
         for (const r of [line1, tank]) await expect(r).toHaveAttribute('data-span', String(30 * DAY));
         // The embedded tile's configuration allows 7 days: it shows the latest 7.
         await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
+        // And says so, not the group's "Last 30 days".
+        await expect(plantTile.getByTestId('pcu-range-tag')).toHaveText('Last 7 days, limited by configuration');
         await expect(plantTile).toHaveAttribute('data-live', 'true');
         // Its next live tick (once a minute at this span) keeps to it, and the gateway reads it.
         const end = await plantTile.getAttribute('data-end');
