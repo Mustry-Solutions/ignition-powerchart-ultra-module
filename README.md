@@ -54,7 +54,7 @@ activation, no fee per gateway.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
-  one is uncertain); uncertain values are marked in the readout and the legend.
+  one is uncertain); uncertain values are marked in the x-trace.
   A time with nothing stored is drawn as a line between its neighbours, as the
   historian stores values on change: an outage shows as a gap only when bad
   quality was stored for it. (A historian whose Count aggregate counts only good
@@ -74,7 +74,7 @@ activation, no fee per gateway.
   earlier starts you give (View > Compare with > Other times…, or the
   `compareTo` prop), up to four at once. Each comparison is the chart's span from
   its start, lined up with the chart's start, drawn in its own dash and a lighter
-  shade of the pen's colour, with its own legend entry and x-trace values.
+  shade of the pen's colour, with its own entry in the legend's head and x-trace values.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
   and notes. A note is put on a pen at a time (or over a period) and stored in
   that pen's historian as an 8.3 annotation, the same record
@@ -83,11 +83,15 @@ activation, no fee per gateway.
   are seen by every chart and script. Any historian that keeps annotations works
   (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
   from the Pens tab. Annotations you bind (batches, shifts, ...) show too.
-- **Clean display** for dashboards (`display: "clean"`): only the plot, the
-  legend with the latest values and the hover values; no buttons, no time
-  selection, no zoom, and the mouse wheel scrolls the page.
+- **Legend** under the chart, naming every pen by its tag path (see *Legend*).
+- **Clean display** for dashboards (`display: "clean"`): only the plot, its
+  legend and the hover values; no buttons, no time selection, no zoom, and the
+  mouse wheel scrolls the page. A tile with a range of its own says it at its top
+  right ("Last 24 hours"); one that follows a `range` prop leaves that to the
+  Time Range component.
 - **Mobile**: the side panel becomes a drawer, controls wrap, touch pans and
-  pinches.
+  pinches. The legend has rows a finger can hit, and a tap on the chart pins a
+  trace whose values take the legend's place.
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
   range and export size come from the gateway configuration and are checked on
   the gateway for every request. A typed or edited link cannot reach other tags.
@@ -189,6 +193,63 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
 
+## Legend
+
+The legend sits under the time axis, across the plot. It holds no values and no
+time: values are in the x-trace boxes (and, on a phone, in the readout of a
+pinned trace), the time is the trace's badge on the time axis. Its size depends
+only on the pens and the width, so pointing at the chart or live data never
+moves it.
+
+**Labels.** A tag pen is named by its tag path, not its tooltip: real tags are
+often called `PV`, `SP` or `OUT`. The folders every pen shares are said once, at
+the left of the legend's head (`[default]Plant/Area2/`); each pen shows the rest
+(`Line1/Mixer/TIC101/PV`). The prefix always leaves a pen its tag name and folder.
+Where a label does not fit, folders are left out from the start of the path, one
+at a time, each run written `…` (`Line1/…/TIC101/PV`), but never the tag name, its
+folder, or the folder that tells two pens apart (`Line1` and `Line2` above). The
+tag name is the last thing ever cut. Pens from more than one tag provider have the
+provider as their first folder.
+
+The same label is used in the x-trace boxes, the step lanes' headers, the Pens
+tab (with the whole path under it), the phone readout, the alarm list, notes and
+calculated pens, which name their inputs by their shortest label
+(`derivative(Line1/…/TIC101/PV, 3600)`). A name set on the chart is used as
+typed; a bound pen is named by its binding's `name`. The tag's tooltip is in the
+legend item's tooltip and the Tags tab. CSV and Excel columns carry the whole
+tag path (or the name set on the chart).
+
+**Layout.** Pens are in the Pens tab's order, step lanes last, and a hidden pen
+keeps its place. Columns are as wide as the widest label needs (150 to 260 px), at
+least two from 340 px wide. The legend shows up to three rows (two below a
+component height of 560 px, one below 340 px); with more pens the last cell says
+**+N more**, which opens every pen in place (up to half the component's height,
+then it scrolls) and folds back with Show fewer.
+
+**Items.** A swatch drawn as the pen is (a line in its dash, an area, bars, a
+dot, or a lane's state colours), `ƒ` for a calculated pen and a chain for a bound
+one, the label, the unit, and for bars per period what a bar is (`sum per hour`,
+shortened to `sum/h` in a narrow column). Pointing at an item brings that pen
+forward on the chart and fades the others. Click to hide or show a pen;
+Alt-click to show only that pen, and again to show every pen. A pen with an error
+has a ⚠ (the tooltip says what), a pen with no data in the range a hollow
+swatch. The arrow keys move through the items, Space or Enter toggles one.
+
+**Head.** The shared folders on the left; comparisons ("1 day earlier"), the
+alarm count and a notes error on the right.
+
+**Dashboard tiles** (`display: "clean"`): the same grid with static items, two
+rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
+"+N more" opens every pen in a popover over the tile, which keeps its size. Step
+lanes are not listed: each lane's header on the plot names it and carries its
+colour key. A tile of only step lanes has no legend.
+
+**Phone** (a component under 600 px wide): two columns of rows a finger can hit;
+"+N more" opens a Pens sheet with every pen, its whole path and a checkbox. Tap
+the chart to pin a trace: its values replace the legend (the time, ‹ › between
+pinned traces, × to remove it), each pen's label with its value in its unit and
+format. Removing the last trace brings the legend back.
+
 ## Component props
 
 | Prop | Default | Meaning |
@@ -206,7 +267,7 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
-| `legend` | `true` | In the clean display: show the pen names and latest values above the plot. |
+| `legend` | `true` | In the clean display: show the legend under the plot. |
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
