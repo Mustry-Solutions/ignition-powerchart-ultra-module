@@ -842,9 +842,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (The width comes from the longest pen name, set by the component; never wider than the legend.)
 .pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
     gap: 0 10px; align-items: center; }
-// In a wide tile the time the values are from has a narrow column of its own, not a pen's whole one.
-.pcu-legend.pcu-legend--clean.pcu-legend--wide {
-    grid-template-columns: 120px repeat(auto-fill, minmax(min(calc(100% - 130px), var(--pcu-legend-col, 190px)), 1fr)); }
+// What follows the time is part of the legend's own flow...
+.pcu-legend__rest { display: contents; }
+// ...except in a wide tile: there the time the values are from has a narrow column of its own,
+// and the pens their columns in a block beside it, row after row.
+.pcu-legend.pcu-legend--clean.pcu-legend--wide { grid-template-columns: 120px minmax(0, 1fr); align-items: start; }
+.pcu-legend--wide > .pcu-legend__when { align-self: start; margin-top: 1px; }
+.pcu-legend--wide > .pcu-legend__rest { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
+    gap: 0 10px; align-items: center; min-width: 0; }
 .pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
 // (A long reading, such as "interpolated, avg of 4 minutes" while hovering, is cut before the name is.)

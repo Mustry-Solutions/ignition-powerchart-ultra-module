@@ -158,6 +158,28 @@ test.describe('ways to show a pen', () => {
     });
 });
 
+test('a wide tile\'s legend: the time in a narrow column, every pen beside it, also on later rows', async ({ page }) => {
+    // (At this width every tile is wide enough for the time's own column.)
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.goto('/data/perspective/client/powerchart/dashboard');
+    const legends = page.locator('.pcu-legend--wide');
+    await expect(legends.first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    let rows = 0;
+    for (const legend of await legends.all()) {
+        const when = (await legend.getByTestId('pcu-legend-when').boundingBox())!;
+        const tops = new Set<number>();
+        for (const item of await legend.getByTestId('pcu-legend-item').all()) {
+            const b = (await item.boundingBox())!;
+            expect(b.x).toBeGreaterThanOrEqual(when.x + when.width);
+            tops.add(Math.round(b.y));
+        }
+        rows = Math.max(rows, tops.size);
+    }
+    // (The state tile's lanes on two rows: the case that broke, where a later row started under the time.)
+    expect(rows).toBeGreaterThan(1);
+});
+
 test('one time range on the dashboard moves every tile', async ({ page }) => {
     await page.goto('/data/perspective/client/powerchart/dashboard');
     const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
