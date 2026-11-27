@@ -501,37 +501,146 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pcu-ink-3); }
 .pcu-live--on .pcu-live__dot { background: #1baf7a; box-shadow: 0 0 0 3px rgba(27, 175, 122, 0.2); animation: pcu-pulse 2s ease-in-out infinite; }
 @keyframes pcu-pulse { 50% { box-shadow: 0 0 0 5px rgba(27, 175, 122, 0.08); } }
+// ----- The time picker panel (TimePicker.tsx), after the Mustry range picker -----
+// Quick ranges beside From and To and a calendar of two months, or one; a sheet on a phone.
 .pcu-tp__panel {
+    --pcu-accent-soft: #e6effb;
+    --pcu-accent-ink: #184f95;
     position: absolute;
     top: 34px;
     right: 0;
     z-index: 40;
     display: grid;
-    grid-template-columns: minmax(260px, 1fr) 210px;
-    grid-template-areas: "title title" "abs quick" "foot foot";
-    gap: 0;
-    width: 540px;
-    max-width: calc(100vw - 16px);
+    grid-template-areas: "ranges main" "foot foot";
     background: #fff;
     border: 1px solid var(--pcu-line);
     border-radius: 8px;
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.16);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+    color: var(--pcu-ink);
+    font-size: 13px;
+    overflow: auto;
+    &:focus { outline: none; }
 }
-.pcu-tp__abs { grid-area: abs; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; border-right: 1px solid var(--pcu-line); }
-.pcu-tp__quick { grid-area: quick; padding: 10px; display: flex; flex-direction: column; gap: 6px; max-height: 420px; }
-.pcu-tp__quick .pcu-tp__list { overflow: auto; flex: 1 1 auto; }
-.pcu-tp__foot { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px;
-    border-top: 1px solid var(--pcu-line); background: var(--pcu-surface); border-radius: 0 0 8px 8px; font-size: 12px; }
-.pcu-tp__field { display: grid; gap: 3px; }
-.pcu-tp__label { font-size: 12px; color: var(--pcu-ink-2); }
-.pcu-tp__input { display: flex; gap: 4px; .pcu-input { flex: 1 1 auto; font-variant-numeric: tabular-nums; } }
+.pcu-tp__panel--two { width: 772px; grid-template-columns: 200px minmax(0, 1fr); }
+.pcu-tp__panel--one { width: 536px; grid-template-columns: 188px minmax(0, 1fr); }
+.pcu-tp__panel--two.pcu-tp__panel--bare { width: 572px; }
+.pcu-tp__panel--one.pcu-tp__panel--bare { width: 348px; }
+.pcu-tp__panel--bare { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "foot"; }
+
+// (As high as the panel's main side, scrolling when longer: its own height does not count.)
+.pcu-tp__ranges { grid-area: ranges; display: flex; flex-direction: column; gap: 1px; min-width: 0; overflow: auto; contain: size;
+    padding: 10px 8px; border-right: 1px solid var(--pcu-line); }
+.pcu-tp__heading { padding: 4px 8px 6px; font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.pcu-tp__range { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 4px; flex: 0 0 auto; height: 30px;
+    padding: 0 8px 0 4px; border: 0; border-radius: 5px; background: transparent; color: var(--pcu-ink); text-align: left; white-space: nowrap;
+    cursor: pointer;
+    &:hover { background: var(--pcu-surface-2); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
+    &[aria-checked="true"] { font-weight: 600; }
+    &[aria-disabled="true"] { color: var(--pcu-ink-3); cursor: not-allowed; &:hover { background: transparent; } } }
+.pcu-tp__rangetext { overflow: hidden; text-overflow: ellipsis; }
+.pcu-tp__check { font-size: 14px; font-weight: 700; text-align: center; }
+.pcu-tp__warn { font-size: 12px; color: #9b6a00; }
+.pcu-live__dot.pcu-tp__dot { width: 6px; height: 6px; background: #1baf7a; }
+.pcu-tp__sep { flex: 0 0 auto; height: 1px; margin: 8px 6px; background: var(--pcu-line); }
+.pcu-tp__search.pcu-input { flex: 0 0 auto; height: 30px; margin-bottom: 4px; }
+.pcu-tp__none { padding: 6px 8px; color: var(--pcu-ink-2); }
+
+.pcu-tp__main { grid-area: main; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px 10px; }
+.pcu-tp__edges { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.pcu-tp__panel--one .pcu-tp__edges, .pcu-tp__panel--sheet .pcu-tp__edges { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.pcu-tp__edge { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pcu-tp__label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--pcu-ink-2); }
+.pcu-tp__mode { padding: 0; border: 0; background: transparent; color: var(--pcu-accent-ink); font-size: 12px; text-decoration: underline;
+    cursor: pointer; white-space: nowrap; }
+.pcu-tp__inputs { display: flex; align-items: center; gap: 4px; }
+.pcu-tp__panel .pcu-input { height: 32px; min-width: 0; font-variant-numeric: tabular-nums; }
+.pcu-tp__panel .pcu-tp__date { flex: 0 0 auto; width: 112px; }
+.pcu-tp__panel .pcu-tp__time { flex: 0 0 auto; width: 64px; text-align: center; }
+.pcu-tp__panel .pcu-tp__expr { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+.pcu-tp__panel .pcu-tp__input--now:not(:focus) { background: var(--pcu-surface-2); color: var(--pcu-ink-3); }
+.pcu-tp__now { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; height: 32px; padding: 0 10px; border: 1px solid var(--pcu-line);
+    border-radius: 16px; background: #fff; white-space: nowrap; cursor: pointer;
+    &:hover { background: var(--pcu-surface-2); }
+    &[aria-pressed="true"] { border-color: #86b6ef; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); font-weight: 600; } }
+.pcu-tp__resolved { min-height: 16px; overflow: hidden; color: var(--pcu-ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis; white-space: nowrap; }
+.pcu-tp__rel { color: var(--pcu-ink-2); font-size: 11.5px; line-height: 1.45;
+    code { padding: 0 4px; border-radius: 3px; background: var(--pcu-surface-2); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 11.5px; } }
+
+.pcu-tp__calendar { display: flex; flex-direction: column; gap: 4px; }
+// (The month names sit over their grids; the arrows at the ends of the row.)
+.pcu-tp__monthshead { position: relative; display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; align-items: center; gap: 24px;
+    height: 28px; }
+.pcu-tp__monthname { font-size: 13.5px; font-weight: 600; text-align: center; }
+.pcu-tp__nav { position: absolute; top: 0; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent;
+    color: var(--pcu-ink-2); font-size: 18px; line-height: 1; cursor: pointer;
+    &:hover { background: var(--pcu-surface-2); }
+    &:first-child { left: 0; }
+    &:last-child { right: 0; } }
+.pcu-tp__months { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 24px; }
+.pcu-tp__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 2px; }
+.pcu-tp__dow { height: 20px; color: var(--pcu-ink-3); font-size: 11px; line-height: 20px; text-align: center; }
+.pcu-tp__day { height: 32px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--pcu-ink); font-size: 13px;
+    font-variant-numeric: tabular-nums; cursor: pointer;
+    &:hover { background: var(--pcu-surface-2); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
+    &--today { box-shadow: inset 0 0 0 1px var(--pcu-accent); }
+    &--future { color: var(--pcu-ink-3); }
+    &--in, &--in:hover { border-radius: 0; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); }
+    &--preview, &--preview:hover { border-radius: 0; background: #f0f5fc; box-shadow: inset 0 1px 0 #c9dcf3, inset 0 -1px 0 #c9dcf3; }
+    &--start, &--end, &--start:hover, &--end:hover { background: var(--pcu-accent); color: #fff; font-weight: 600; }
+    &--start { border-radius: 6px 0 0 6px; }
+    &--end { border-radius: 0 6px 6px 0; }
+    &--start.pcu-tp__day--end { border-radius: 6px; }
+    &--off, &--off:hover { background: transparent; color: #c9c7bf; cursor: not-allowed; } }
+
+.pcu-tp__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 29px; padding-top: 8px;
+    border-top: 1px solid var(--pcu-surface-2); color: var(--pcu-ink-2); font-size: 12px;
+    .pcu-spacer { flex: 1 1 auto; } }
+.pcu-tp__what { font-variant-numeric: tabular-nums; }
+.pcu-tp__span { flex: 0 0 auto; padding: 0 8px; border-radius: 9px; background: var(--pcu-surface-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pcu-tp__hint { color: var(--pcu-accent-ink); }
+.pcu-tp__error { color: #9b2424; }
+
+.pcu-tp__foot { grid-area: foot; display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 7px 12px 7px 16px;
+    border-top: 1px solid var(--pcu-line); border-radius: 0 0 8px 8px; background: var(--pcu-surface); color: var(--pcu-ink-2); font-size: 12px;
+    .pcu-spacer { flex: 1 1 auto; }
+    .pcu-btn { height: 30px; padding: 0 12px; }
+    .pcu-btn--primary { color: #fff; } }
+.pcu-tp__zone { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.pcu-tp__offset { color: var(--pcu-ink-3); }
+.pcu-tp__foot .pcu-tp__lockspan { color: var(--pcu-ink); font-size: 13px; white-space: nowrap; }
+
+// The sheet (a phone, or a short touch screen): the whole width at the bottom, over a scrim.
+.pcu-tp__scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.28); }
+.pcu-tp__panel--sheet { position: fixed; top: auto; right: 0; bottom: 0; left: 0; width: auto; max-height: 92vh;
+    grid-template-columns: minmax(0, 1fr); grid-template-areas: "title" "ranges" "main" "foot"; border-radius: 12px 12px 0 0;
+    .pcu-tp__ranges { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; overflow: visible; contain: none;
+        padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--pcu-surface-2); }
+    .pcu-tp__range { display: flex; justify-content: center; gap: 6px; height: 40px; padding: 0 10px; border: 1px solid var(--pcu-line);
+        border-radius: 20px; text-align: center;
+        &[aria-checked="true"] { border-color: #86b6ef; background: var(--pcu-accent-soft); color: var(--pcu-accent-ink); } }
+    .pcu-tp__more { grid-column: 1 / -1; border-style: dashed; color: var(--pcu-accent-ink); }
+    .pcu-tp__main { padding: 12px; }
+    .pcu-input { height: 40px; font-size: 14px; }
+    .pcu-tp__date { flex: 1 1 auto; width: auto; }
+    .pcu-tp__time { width: 76px; }
+    .pcu-tp__now { height: 40px; border-radius: 20px; }
+    .pcu-tp__monthshead { height: 40px; }
+    .pcu-tp__nav { width: 40px; height: 40px; }
+    .pcu-tp__day { height: 40px; font-size: 14px; }
+    .pcu-tp__foot { position: sticky; bottom: 0; flex-wrap: wrap; gap: 8px 14px; padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+        border-radius: 0;
+        .pcu-spacer { flex: 0 0 100%; height: 0; }
+        .pcu-btn { flex: 1 1 0; justify-content: center; height: 40px; } } }
+.pcu-tp__title { grid-area: title; position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between;
+    height: 48px; padding: 0 4px 0 14px; border-bottom: 1px solid var(--pcu-surface-2); background: #fff;
+    .pcu-h { margin: 0; color: var(--pcu-ink); font-size: 14px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+    .pcu-icon { width: 44px; min-width: 44px; height: 44px; font-size: 20px; } }
 .pcu-tp__cal { border: 1px solid var(--pcu-line); background: #fff; width: 32px; display: inline-flex; align-items: center; justify-content: center; }
 .pcu-icon--on { background: #e6effb; color: #184f95; }
-.pcu-tp__hint { margin: 0; line-height: 1.45; }
-.pcu-tp__list { list-style: none; margin: 0; padding: 0;
-    button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 5px 8px; border-radius: 5px; cursor: pointer;
-        &:hover { background: var(--pcu-surface-2); } }
-    .pcu-tp__on { background: #e6effb; color: #184f95; font-weight: 600; } }
 .pcu-input.pcu-invalid { border-color: #d03b3b; background: #fdecec; }
 .pcu-cal { border: 1px solid var(--pcu-line); border-radius: 6px; padding: 8px; }
 .pcu-cal__head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; margin-bottom: 6px; }
@@ -563,9 +672,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend__item--static { cursor: default; &:hover { background: transparent; } }
 
 @media (max-width: 640px) {
-    .pcu-tp__panel { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; max-width: none; max-height: 85vh; overflow: auto;
-        grid-template-columns: 1fr; grid-template-areas: "title" "abs" "quick" "foot"; border-radius: 12px 12px 0 0; }
-    .pcu-tp__abs { border-right: 0; border-bottom: 1px solid var(--pcu-line); }
     .pcu-tp__button { min-width: 0; max-width: 180px; }
     .pcu-toolbar--narrow .pcu-btn__text { display: none; }
 }
@@ -616,7 +722,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-btn__chip { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
 .pcu-chart__vis { color: var(--pcu-ink-2); display: inline-flex; } .pcu-folder__name { display: flex; align-items: center; gap: 5px; }
 .pcu-tab:focus:not(:focus-visible), .pcu-btn:focus:not(:focus-visible), .pcu-tree__row:focus:not(:focus-visible) { outline: none; }
-.pcu-tp__quick .pcu-input { height: 30px; flex: 0 0 auto; }
 .pcu-tp__dur { font-size: 11px; color: var(--pcu-ink-2); background: var(--pcu-surface-2); border-radius: 8px; padding: 0 6px; flex: 0 0 auto; }
 
 @media (max-width: 640px) {
@@ -690,7 +795,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-flag--many { width: 24px; height: 20px; font-size: 11px; line-height: 20px; margin-top: 6px; }
     .pcu-legend__item { min-height: 40px; }
 }
-.pcu-tp__resolved { padding: 0; font-variant-numeric: tabular-nums; }
 .pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
 .pcu-btn[aria-label^="Save: "] { color: var(--pcu-ink-3); }
 .pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: #0b0b0b; }
@@ -730,8 +834,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
 }
 .pcu-menu__sheethead { display: none; }
-.pcu-tp__title { grid-area: title; display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 0 14px;
-    .pcu-h { margin: 0; } }
 @media (max-width: 640px) {
     .pcu-menu__sheethead { display: flex; justify-content: flex-end; position: sticky; top: -4px; z-index: 1; margin: -4px -4px 0; padding: 2px; background: #fff; }
 }
@@ -753,11 +855,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-menu__sheettitle { flex: 1 1 auto; align-self: center; padding-left: 10px; font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
 .pcu-alarmlist:focus { outline: none; }
-@media (max-width: 640px) {
-    // The time picker sheet: clear of a status dock at the bottom, its title and × always in view.
-    .pcu-tp__panel { padding-bottom: 56px; }
-    .pcu-tp__title { position: sticky; top: 0; z-index: 2; background: #fff; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--pcu-surface-2); }
-}
 @media (max-width: 640px), (pointer: coarse) {
     // Close buttons in sheets and the panel: a real 40 px box (a hit area drawn outside would be clipped).
     .pcu-tp__title .pcu-icon, .pcu-menu__sheethead .pcu-icon, .pcu-alarmlist__head .pcu-icon, .pcu-flaglist__head .pcu-icon,
@@ -767,9 +864,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-legend__more { justify-self: start; padding: 2px 4px; font-size: 12px; min-height: 32px; }
 @media (max-width: 640px) {
-    // The quick ranges grow with the sheet: one scroll, not a list scrolling inside it.
-    .pcu-tp__quick { max-height: none; }
-    .pcu-tp__quick .pcu-tp__list { overflow: visible; }
     // Menu rows a finger can hit.
     .pcu-menu__list button { min-height: 40px; }
 }
@@ -801,7 +895,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-toolbar--narrow .pcu-toolbar__row:first-child > .pcu-spacer { flex: 1 1 auto; }
     // The calendar buttons and quick ranges a finger or mouse can hit on a small screen.
     .pcu-tp__cal { min-height: 36px; min-width: 36px; }
-    .pcu-tp__quick button, .pcu-tp__list button, [data-testid="pcu-tp-quick-item"] { min-height: 36px; }
 }
 // The note hint above the flags, with a Cancel a finger can reach (Escape is not on a phone).
 .pcu-hint--note { z-index: 8; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
