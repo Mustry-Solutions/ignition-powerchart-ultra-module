@@ -27,6 +27,19 @@ export const LIMIT_FILL: Record<LimitLevel, string> = {
     hihi: 'rgba(194,90,43,0.085)', hi: 'rgba(250,178,25,0.10)', lo: 'rgba(250,178,25,0.10)', lolo: 'rgba(194,90,43,0.085)'
 };
 
+/**
+ * The shade between a limit and the line where the line is beyond it: the limit's ink, light, so a
+ * value beyond a limit shows by an area as well as by the line's colour (on an amber or orange pen
+ * the line's colour hardly changes). Beyond HiHi the line is also beyond Hi: the shades add up.
+ */
+export const LIMIT_EXCURSION_FILL: Record<LimitLevel, string> = {
+    hihi: 'rgba(194,90,43,0.26)', hi: 'rgba(166,111,0,0.20)', lo: 'rgba(166,111,0,0.20)', lolo: 'rgba(194,90,43,0.26)'
+};
+/** A halo along the line where it is beyond a limit (under it, wider), so the line reads thicker there. */
+export const LIMIT_EXCURSION_HALO: Record<LimitLevel, string> = {
+    hihi: 'rgba(194,90,43,0.42)', hi: 'rgba(166,111,0,0.36)', lo: 'rgba(166,111,0,0.36)', lolo: 'rgba(194,90,43,0.42)'
+};
+
 /** What the chart keeps of a pen's limits, saved with the chart and in its link. */
 export interface PenLimits {
     /** Not shown (also for a bound pen whose binding passes limits). */
@@ -292,18 +305,132 @@ export function limitBands(levels: Limit[], min: number, max: number): Array<{ l
     return out;
 }
 
-/** What is wrong with the order of the levels, such as "HiHi is below Hi", or null. */
-export function limitOrderProblem(levels: Limit[]): string | null {
-    const at = (l: LimitLevel) => levels.find((x) => x.level === l)?.value;
-    const order: LimitLevel[] = ['hihi', 'hi', 'lo', 'lolo'];
-    for (let i = 0; i < order.length; i++) {
-        for (let j = i + 1; j < order.length; j++) {
-            const a = at(order[i]);
-            const b = at(order[j]);
-            if (a !== undefined && b !== undefined && a < b) return `${LIMIT_NAMES[order[i]]} is below ${LIMIT_NAMES[order[j]]}`;
+/** Two levels out of order: `above` must not be below `below` (HiHi under Hi, Lo over Hi, ...). */
+export interface LimitConflict {
+    above: Limit;
+    below: Limit;
+}
+
+/**
+ * Every pair of levels out of order, neighbours first (HiHi and Hi, Hi and Lo, Lo and LoLo, then
+ * those one apart, ...), from the top down, so the first is the one to name.
+ */
+export function limitConflicts(levels: Limit[]): LimitConflict[] {
+    const at = (l: LimitLevel) => levels.find((x) => x.level === l);
+    const out: LimitConflict[] = [];
+    for (let d = 1; d < LIMIT_LEVELS.length; d++) {
+        for (let i = 0; i + d < LIMIT_LEVELS.length; i++) {
+            const a = at(LIMIT_LEVELS[i]);
+            const b = at(LIMIT_LEVELS[i + d]);
+            if (a && b && a.value < b.value) out.push({ above: a, below: b });
         }
     }
-    return null;
+    return out;
+}
+
+/** What is wrong with the order of the levels, such as "HiHi is below Hi", or null. */
+export function limitOrderProblem(levels: Limit[]): string | null {
+    const c = limitConflicts(levels)[0];
+    return c ? `${LIMIT_NAMES[c.above.level]} is below ${LIMIT_NAMES[c.below.level]}` : null;
+}
+
+/**
+ * The conflicts a typed value takes part in: those the chart does not take on (it keeps the last
+ * limits in order, on the plot and in the link, while the typed ones are not). A conflict between
+ * two levels of the tag or binding is theirs to put right and is drawn as it is.
+ */
+export function typedConflicts(levels: Limit[]): LimitConflict[] {
+    return limitConflicts(levels).filter((c) => c.above.typed || c.below.typed);
+}
+
+/**
+ * What a level in a conflict is told beside its field, such as "must be above Hi 82.0" (its first
+ * conflict), by level. `fmt` formats a value as the pen does.
+ */
+export function conflictNotes(conflicts: LimitConflict[], fmt: (v: number) => string): Partial<Record<LimitLevel, string>> {
+    const out: Partial<Record<LimitLevel, string>> = {};
+    for (const c of conflicts) {
+        out[c.above.level] ??= `must be above ${LIMIT_NAMES[c.below.level]} ${fmt(c.below.value)}`;
+        out[c.below.level] ??= `must be below ${LIMIT_NAMES[c.above.level]} ${fmt(c.above.value)}`;
+    }
+    return out;
+}
+
+/** The levels of a pen's limits that a change can put out of order (the values, and the engineering range as HiHi and LoLo). */
+export const LEVEL_KEYS_OF_LIMITS: Array<keyof PenLimits> = ['hihi', 'hi', 'lo', 'lolo', 'eng'];
+
+/**
+ * A change to a pen's limits in its settings, checked: `apply` the limits to keep on the chart
+ * (unchanged in their levels while the change puts a typed level out of order, though a change of
+ * how they are drawn still applies), and `held` the limits as typed while they are out of order
+ * (null when the change is taken on as a whole).
+ */
+export function checkLimitChange(kept: PenLimits, next: PenLimits, source: LimitSource | undefined, shownByDefault: boolean):
+    { apply: PenLimits; held: PenLimits | null } {
+    const resolved = resolveLimits(next, source, shownByDefault);
+    if (!resolved || !typedConflicts(resolved.levels).length) return { apply: next, held: null };
+    const apply: PenLimits = { ...next };
+    for (const k of LEVEL_KEYS_OF_LIMITS) {
+        if (kept[k] === undefined) delete apply[k];
+        else (apply as Record<string, unknown>)[k] = kept[k];
+    }
+    return { apply, held: next };
+}
+
+/** A stretch of a pen's line beyond a limit, as a closed shape from the limit out to the line: [time, value] corners. */
+export interface LimitExcursion {
+    level: LimitLevel;
+    points: Array<[number, number]>;
+}
+
+/**
+ * Where a pen's line goes beyond its limits, as shapes between each limit and the line (shaded
+ * under the line in the limit's colour, so a value beyond a limit shows by more than the line's
+ * colour, also on a pen whose own colour is close to the limit's). Per level, strictly beyond it;
+ * an excursion beyond HiHi is also beyond Hi, so its shades add up. `points` are the line's points
+ * (null: a gap, where a shape ends); `step`: the line holds each value to the next point.
+ */
+export function limitExcursions(points: Array<[number, number | null]>, levels: Limit[], step = false): LimitExcursion[] {
+    // (A stepped line as the straight one it draws: each value held to the next point, then the jump.)
+    const line: Array<[number, number | null]> = [];
+    points.forEach((p, i) => {
+        const prev = points[i - 1];
+        if (step && prev && prev[1] !== null && p[1] !== null && p[0] > prev[0]) line.push([p[0], prev[1]]);
+        line.push(p);
+    });
+    const out: LimitExcursion[] = [];
+    for (const l of levels) {
+        const high = isHigh(l.level);
+        const c = l.value;
+        const beyond = (v: number) => (high ? v > c : v < c);
+        // (Where the segment from a to b crosses the limit.)
+        const cross = (a: [number, number], b: [number, number]): [number, number] => [a[0] + ((c - a[1]) / (b[1] - a[1])) * (b[0] - a[0]), c];
+        let run: Array<[number, number]> | null = null;
+        const close = () => {
+            if (run && run[run.length - 1][0] > run[0][0]) out.push({ level: l.level, points: [[run[0][0], c], ...run, [run[run.length - 1][0], c]] });
+            run = null;
+        };
+        for (let i = 0; i < line.length; i++) {
+            const [t, v] = line[i];
+            if (v === null) {
+                close();
+                continue;
+            }
+            const prev = line[i - 1];
+            const from: [number, number] | undefined = prev && prev[1] !== null ? [prev[0], prev[1]] : undefined;
+            if (beyond(v)) {
+                // (Starts where the line crosses the limit, or at its first point after a gap.)
+                if (!run) run = from ? [cross(from, [t, v])] : [];
+                run.push([t, v]);
+            } else if (run) {
+                // (Ends where the line crosses back.)
+                run.push(cross(from!, [t, v]));
+                close();
+            }
+        }
+        close();
+    }
+    return out;
 }
 
 /**
@@ -337,8 +464,8 @@ export function inheritsLevels(own: PenLimits | undefined): boolean {
     return LIMIT_LEVELS.some((l) => own[l] === undefined);
 }
 
-/** A limit label's height on the chart (10 px text and its padding). */
-export const LIMIT_LABEL_HEIGHT = 13;
+/** A limit label's height on the chart (10 px text in a chip: its padding and border). */
+export const LIMIT_LABEL_HEIGHT = 15;
 /** The room at the top of a plot kept for note flags (on a phone the tallest), clear of limit labels. */
 export const LIMIT_FLAG_ROOM = 20;
 
@@ -350,7 +477,7 @@ export const LIMIT_FLAG_ROOM = 20;
  */
 export function layoutLimitLabels(items: Array<{ id: string; want: number }>, height: number, minTop = 0): Array<{ ids: string[]; top: number }> {
     const h = LIMIT_LABEL_HEIGHT;
-    const gap = 1;
+    const gap = 2;
     const maxTop = Math.max(minTop, height - h);
     const groups = items.slice().sort((a, b) => a.want - b.want)
         .map((i) => ({ ids: [i.id], want: Math.max(minTop, Math.min(maxTop, i.want)) }));
