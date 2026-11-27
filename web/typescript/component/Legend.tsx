@@ -149,14 +149,21 @@ export class Legend extends React.Component<Props, State> {
     private layoutCache: { key: string; value: Layout } | null = null;
     private measureCache: { font: string; measure: (s: string) => number } | null = null;
 
-    componentDidMount(): void {
-        // The legend's own font, read once: labels are measured in it.
-        const grid = this.root?.querySelector('.pcu-legend__grid') ?? this.root;
-        if (grid && typeof getComputedStyle === 'function') {
-            const cs = getComputedStyle(grid);
+    /**
+     * The font labels are drawn in (an item's label, which is larger on a phone than in the grid),
+     * read when the legend appears and when its mode changes: labels are measured in it.
+     */
+    private readFont() {
+        const el = this.root?.querySelector('.pcu-legend__label') ?? this.root?.querySelector('.pcu-legend__grid') ?? this.root;
+        if (el && typeof getComputedStyle === 'function') {
+            const cs = getComputedStyle(el);
             const font = cs.fontSize && cs.fontFamily ? `${cs.fontWeight || 400} ${cs.fontSize} ${cs.fontFamily}` : '';
             if (font && font !== this.state.font) this.setState({ font });
         }
+    }
+
+    componentDidMount(): void {
+        this.readFont();
         document.addEventListener('pointerdown', this.onOutside, true);
         document.addEventListener('keydown', this.onEscape, true);
     }
@@ -167,6 +174,7 @@ export class Legend extends React.Component<Props, State> {
     }
 
     componentDidUpdate(prev: Props): void {
+        if (prev.mode !== this.props.mode || (!prev.pens.length && this.props.pens.length)) this.readFont();
         if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
             this.setState({ expanded: false, pop: false, sheet: false });
         }
@@ -196,7 +204,7 @@ export class Legend extends React.Component<Props, State> {
         const m = this.measure();
         const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
         return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
-            + (p.error ? 6 + 14 : 0) + 2;
+            + (p.error ? 6 + 14 : 0) + 4;
     }
 
     /** Columns and each label fitted to its cell; laid out again only when what it depends on changes. */
@@ -301,6 +309,8 @@ export class Legend extends React.Component<Props, State> {
             <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
                 aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
                 onClick={() => {
+                    // (The items move under the pointer: none may stay emphasised by a leave that never comes.)
+                    this.props.onPoint(null);
                     if (mode === 'full') this.setState({ expanded: !expanded });
                     else if (mode === 'clean') this.setState({ pop: !s.pop });
                     else this.setState({ sheet: true });
@@ -310,7 +320,8 @@ export class Legend extends React.Component<Props, State> {
         );
         return (
             <div ref={(el) => { this.root = el; }} className={`pcu-legend pcu-legend--${mode}${expanded ? ' pcu-legend--expanded' : ''}`}
-                data-testid="pcu-legend" data-cols={layout.cols} data-rows={rows}>
+                data-testid="pcu-legend" data-cols={layout.cols} data-rows={rows}
+                onMouseLeave={() => this.props.onPoint(null)}>
                 {hasHead && (
                     <div className="pcu-legend__head">
                         {prefixShown && (

@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
-import { periodBars, periodEnds, spacedMarks } from './marks';
+import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import { chooseStep, labels, ticks } from './timeAxis';
@@ -42,6 +42,58 @@ export interface RenderPen {
  * every other series fades to 18%.
  */
 const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
+
+/**
+ * A pen's bars, drawn as rectangles in time by the chart itself (a custom series): ECharts' own
+ * bars widen the axis they sit on to make room, which would move them off their times. Each bar
+ * reaches from zero (or the bottom of the plot when the axis does not show zero) to its value; one
+ * whose period has not ended yet is lighter, with a dashed edge.
+ */
+function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number]>,
+    bad: Array<[number, number]>, start: number, end: number): Record<string, unknown> {
+    const fill = alpha(pen.color, 0.85);
+    return {
+        id: `pen:${pen.id}`,
+        name: pen.name,
+        type: 'custom',
+        xAxisIndex: plot,
+        yAxisIndex: yi,
+        // (The value sets the y axis's range; the two times are the bar's edges.)
+        encode: { x: [0, 1], y: 2 },
+        data: rects,
+        clip: true,
+        animation: false,
+        silent: true,
+        emphasis: EMPHASIS,
+        z: 3,
+        renderItem: (params: any, api: any) => {
+            const cs = params.coordSys as { x: number; y: number; width: number; height: number };
+            const a = api.coord([api.value(0), api.value(2)]);
+            const b = api.coord([api.value(1), 0]);
+            const bottom = cs.y + cs.height;
+            const base = Math.max(cs.y, Math.min(bottom, b[1]));
+            const w = b[0] - a[0];
+            // (A small gap between neighbours, while a bar is wide enough to keep one.)
+            const gap = w > 6 ? 1.5 : 0;
+            const running = api.value(3) === 1;
+            return {
+                type: 'rect',
+                shape: { x: a[0] + gap, y: Math.min(a[1], base), width: Math.max(1, w - 2 * gap), height: Math.abs(base - a[1]),
+                    r: w > 8 ? [2, 2, 0, 0] : 0 },
+                style: running
+                    ? { fill: alpha(pen.color, 0.4), stroke: pen.color, lineWidth: 1, lineDash: [3, 2] }
+                    : { fill },
+                blur: { style: { opacity: 0.18 } }
+            };
+        },
+        markArea: bad.length ? {
+            silent: true,
+            itemStyle: { color: 'rgba(208,59,59,0.10)', borderColor: 'rgba(208,59,59,0.5)', borderWidth: 0 },
+            label: { show: false },
+            data: bad.map(([a, b]) => [{ xAxis: Math.max(a, start) }, { xAxis: Math.min(b, end) }])
+        } : undefined
+    };
+}
 const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
 
 export interface AlarmEvent {
@@ -370,25 +422,19 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
         const style = pen.style ?? 'line';
-        // (Bars and points are the stored points only, not the line's last value held on to the end,
-        // at one spacing, so a live tail of close values draws as the history before it.)
-        // (Bars per period from the gateway: each across its own period, in the middle of it.)
-        const periods = style === 'bar' && pen.data.ends ? periodBars(pen.data, start, end) : null;
-        const periodEndsOf = periods ? periodEnds(pen.data, start, end) : null;
-        const marks = periods ?? (style === 'bar' || style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null);
-        // Bars as wide as the room between marks allows (thin when they are many), never wider than
-        // 24 px; a bar per period fills most of its period.
-        const barWidth = !marks ? 1 : periods
-            ? Math.max(1, Math.min(160, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.8))
-            : Math.max(1, Math.min(24, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.7));
+        // (Points are the stored points only, not the line's last value held on to the end, at one
+        // spacing, so a live tail of close values draws as the history before it. Bars likewise, as
+        // rectangles in time: see barRects.)
+        const marks = style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
+        const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held) : null;
+        if (rects) {
+            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end));
+            continue;
+        }
         series.push({
             id: `pen:${pen.id}`,
             name: pen.name,
-            ...(style === 'bar'
-                ? { type: 'bar', barWidth, barGap: '-100%', itemStyle: { color: alpha(pen.color, 0.85), borderRadius: [2, 2, 0, 0] },
-                    // (A bar reaches from the bottom of the plot when the axis does not show zero.)
-                    large: marks!.data.length > 2000 }
-                : style === 'points'
+            ...(style === 'points'
                     ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { color: pen.color } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
                         connectNulls: false, sampling: undefined, lineStyle: { color: pen.color, width: 2, type: pen.dash },
@@ -397,10 +443,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            // (A period that has not ended yet is drawn lighter, with a dashed edge: its bar still grows.)
-            data: periods ? periods.data.map((d, k) => (periodEndsOf![k] > input.until
-                ? { value: d, itemStyle: { opacity: 0.45, borderColor: pen.color, borderWidth: 1, borderType: 'dashed' } } : d))
-                : marks ? marks.data : points,
+            data: marks ? marks.data : points,
             animation: false,
             silent: true,
             emphasis: EMPHASIS,

@@ -70,9 +70,10 @@ describe('ways to show a pen', () => {
         expect(seriesOf(undefined).areaStyle).toBeUndefined();
         expect(seriesOf('area').areaStyle).toBeDefined();
         const bars = seriesOf('bar');
-        expect(bars.type).toBe('bar');
+        // (Drawn by the chart itself, as rectangles in time, so the axis is not widened.)
+        expect(bars.type).toBe('custom');
         // (Not the line's last value held on to the end of the range: three stored points, three bars.)
-        expect(bars.data).toEqual([[0, 1], [10, 3], [20, 2]]);
+        expect(bars.data.map((r: number[]) => [(r[0] + r[1]) / 2, r[2]])).toEqual([[0, 1], [10, 3], [20, 2]]);
         expect(seriesOf('points').type).toBe('scatter');
     });
 
@@ -166,14 +167,13 @@ describe('note labels', () => {
 });
 
 describe('bars per period', () => {
-    test('each bar sits in the middle of its period, as wide as most of it', () => {
-        const { periodBars } = require('../chart/marks') as typeof import('../chart/marks');
+    test('a bar per period spans its period exactly, the one still running marked', () => {
+        const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
         const H = 3_600_000;
-        const m = periodBars({ t: [0, H, 3 * H], v: [5, 7, 2], ends: [H, 2 * H, 4 * H] }, 0, 3.5 * H);
-        expect(m.data).toEqual([[H / 2, 5], [1.5 * H, 7], [3.5 * H, 2]]);
-        expect(m.step).toBe(H);
+        const r = barRects({ t: [0, H, 3 * H], v: [5, 7, 2], ends: [H, 2 * H, 4 * H] }, 0, 3.5 * H, 3.2 * H, 800);
+        expect(r).toEqual([[0, H, 5, 0], [H, 2 * H, 7, 0], [3 * H, 4 * H, 2, 1]]);
         // (A period that ends before the range starts is left out.)
-        expect(periodBars({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H).data).toEqual([[1.5 * H, 2]]);
+        expect(barRects({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H, Infinity, 800)).toEqual([[H, 2 * H, 2, 0]]);
     });
 
     test('the pen setting is kept with the chart and in the link, nonsense left out', () => {
