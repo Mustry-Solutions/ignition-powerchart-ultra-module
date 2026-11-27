@@ -3141,8 +3141,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible).map((lp) => {
             const pen = pens.find((x) => x.id === lp.id)!;
             const r = pen.data ? this.reading(pen, t) : null;
-            return { pen: lp, value: r ? r.text : 'no data', word: r?.word, noReading: !r || r.s === null || r.s.v === null,
-                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title: r?.note };
+            // (The value only, in the narrow column; how it was read, such as "avg of 1 minute",
+            // goes in the row's tooltip.)
+            const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
+            const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
+            const title = [how?.[1], r?.note].filter(Boolean).join('. ') || undefined;
+            return { pen: lp, value, word: r?.word, noReading: !r || r.s === null || r.s.v === null,
+                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title };
         });
         const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
         return (
