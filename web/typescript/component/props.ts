@@ -8,6 +8,8 @@ export interface InitialPen {
     color?: string;
     unit?: string;
     format?: string;
+    /** Its limits from the start (as a pen's limits in the chart state). */
+    limits?: unknown;
 }
 
 export interface PowerChartProps {

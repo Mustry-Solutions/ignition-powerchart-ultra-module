@@ -68,6 +68,10 @@
                             },
                             "format": {
                                 "type": "string"
+                            },
+                            "limits": {
+                                "type": "object",
+                                "description": "Its limits, shown from the start: {} for the tag's (its alarm setpoints), or values such as {\"hi\": 80, \"hihi\": 90}, \"draw\": \"line\", \"band\" or \"both\", \"eng\": true for its engineering range as HiHi and LoLo. See the README."
                             }
                         }
                     },
@@ -133,6 +137,10 @@
                     },
                     "data": {
                         "description": "Rows of timestamp and value: a list of objects, a list of [t, value] pairs, or a dataset."
+                    },
+                    "limits": {
+                        "type": "object",
+                        "description": "Its limits, such as {\"lo\": 6.9, \"hi\": 7.3, \"lolo\": 6.8, \"hihi\": 7.4, \"draw\": \"both\"}. Shown until the chart turns them off."
                     }
                 }
             },

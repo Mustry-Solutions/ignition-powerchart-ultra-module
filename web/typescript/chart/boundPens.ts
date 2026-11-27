@@ -10,7 +10,10 @@
  *  - a list of [t, value] or [t, value, quality] pairs;
  *  - a dataset as Perspective sends it ({ columns, rows } or { $columns, data }): the first
  *    date or number column is the time, the first other column the value.
+ *
+ * A pen can pass its limits beside its data: limits: { "lo": 6.9, "hi": 7.3, "draw": "band" }.
  */
+import { boundLimitsOf, LimitSource } from './limits';
 import { BAD, GOOD, PenData, UNCERTAIN, Value } from './series';
 
 export interface BoundPenDef {
@@ -34,6 +37,11 @@ export interface BoundPenDef {
      * query of the visible range. The chart then knows when the rows have not caught up.
      */
     covers?: { start: number; end: number };
+    /**
+     * Its limits, when the binding passes them: `limits: {"lolo": 6.8, "lo": 6.9, "hi": 7.3,
+     * "hihi": 7.4, "draw": "both"}` (keys in any case, `HiHi`, `high`, `LL` ...).
+     */
+    limits?: LimitSource;
 }
 
 const T_KEYS = ['t', 'ts', 'time', 'timestamp', 't_stamp', 'tstamp', 'date', 'datetime'];
@@ -305,7 +313,8 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             visible: o.visible !== false,
             data,
             skipped,
-            covers: coverOf(o.start, o.end)
+            covers: coverOf(o.start, o.end),
+            ...(boundLimitsOf(o.limits) ? { limits: boundLimitsOf(o.limits) } : {})
         });
     });
     return out;

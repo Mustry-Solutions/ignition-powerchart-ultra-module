@@ -75,6 +75,7 @@ export function compact(state: ChartState): Record<string, unknown> {
             if (p.bars !== undefined) o.bars = p.bars;
             if (p.stateColors !== undefined) o.stateColors = p.stateColors;
             if (p.plot !== undefined) o.plot = p.plot;
+            if (p.limits !== undefined) o.limits = p.limits;
             return o;
         })
     };
