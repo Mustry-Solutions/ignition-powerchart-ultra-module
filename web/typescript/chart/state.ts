@@ -3,6 +3,8 @@
  * encoded in the URL. Pure; no DOM.
  */
 
+import { limitsOf, PenLimits } from './limits';
+
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
@@ -61,6 +63,11 @@ export interface PenState {
     stateColors?: Record<string, string>;
     /** The plot the pen is in (1 = top) when the chart's plots are arranged by hand. */
     plot?: number;
+    /**
+     * Its limits (HiHi, Hi, Lo, LoLo), shown when set: each typed here or taken from the tag or
+     * binding. Unset: a tag or calculated pen shows none, a bound pen its binding's.
+     */
+    limits?: PenLimits;
 }
 
 export interface Note {
@@ -286,6 +293,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         if (typeof p.plot === 'number' && Number.isFinite(p.plot)) {
             pen.plot = Math.max(1, Math.min(MAX_PLOTS, Math.round(p.plot)));
         }
+        const limits = limitsOf(p.limits);
+        // (Switched off is what a tag or calculated pen is without limits: kept for a bound pen only.)
+        if (limits && !(limits.off && kind !== 'bound')) pen.limits = limits;
         seen.add(id);
         pens.push(pen);
     }

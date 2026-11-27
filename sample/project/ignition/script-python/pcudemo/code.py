@@ -7,8 +7,10 @@ It does all that only on a gateway started with the environment variable
 PCU_DEMO=1 (the dev stack in this repository): the demo users have a published
 password, so a gateway that merely imports the sample project gets none of them.
 
-setupExtras() then writes a few notes through system.historian.storeAnnotations and, on a
-gateway with the Mustry TimescaleDB historian, the same demo tags with history there.
+setupExtras() then gives demo tags limits (engineering ranges and alarms with setpoints, which
+the chart shows as a pen's HiHi, Hi, Lo and LoLo), writes a few notes through
+system.historian.storeAnnotations and, on a gateway with the Mustry TimescaleDB historian, the same
+demo tags with history there.
 
 labPens() and batchNotes() feed the bound-pen and annotation examples from the
 PostgreSQL tables in ops/db/init.sql (database connection "powerchart").
@@ -215,6 +217,25 @@ TS_ROOT = "[default]PowerChartTimescale"
 TS_MODULE = "com.mustrysolutions.timescaledb"
 NOTES_DONE = "[default]_PowerChartDemoNotes"
 TS_DONE = "[default]_PowerChartDemoTimescale"
+LIMITS_DONE = "[default]_PowerChartDemoLimits"
+
+
+def _limit_tags():
+	"""
+	Engineering ranges and alarms for pen limits, merged into the demo tags. The tank level has
+	four alarms (Hi, HiHi, Lo, LoLo by their setpoints) and runs through all of them; the line 1
+	temperature has one Outside Setpoints alarm, which gives a Lo and a Hi.
+	"""
+	level = {"name": "Level", "engLow": 0.0, "engHigh": 100.0, "alarms": [
+		{"name": "High level", "mode": "AboveValue", "setpointA": 82.0, "priority": "High", "label": "Tank level high"},
+		{"name": "High high level", "mode": "AboveValue", "setpointA": 88.0, "priority": "Critical",
+			"label": "Tank level high high"},
+		{"name": "Low level", "mode": "BelowValue", "setpointA": 42.0, "priority": "Medium", "label": "Tank level low"},
+		{"name": "Low low level", "mode": "BelowValue", "setpointA": 36.0, "priority": "High", "label": "Tank level low low"}]}
+	temperature = {"name": "Temperature", "engLow": 40.0, "engHigh": 80.0, "alarms": [
+		{"name": "Out of band", "mode": "OutsideValues", "setpointA": 58.0, "setpointB": 66.0, "priority": "Medium",
+			"label": "Product temperature out of band"}]}
+	return [("Tank", level), ("Line1", temperature)]
 
 
 def _has_module(module_id):
@@ -298,6 +319,11 @@ def setupExtras():
 		if not (core.quality.isGood() and core.value == VERSION):
 			return
 		now = system.date.toMillis(system.date.now()) - 60000
+		if not _done(LIMITS_DONE):
+			_mark(LIMITS_DONE)
+			for folder, tag in _limit_tags():
+				system.tag.configure("%s/%s" % (ROOT, folder), [tag], "m")
+			LOG.info("PowerChart demo limits ready")
 		if not _done(NOTES_DONE):
 			_mark(NOTES_DONE)
 			_notes(ROOT, now)
@@ -356,8 +382,10 @@ def labPens(output):
 			"q": 192 if r["approved"] else "Uncertain"})
 	return [
 		# start and end say which range the rows cover, so the chart knows when they lag.
+		# limits: the pH spec (Lo and Hi) and the action limits (LoLo and HiHi), as a band and lines.
 		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
-			"start": long(start), "end": long(end), "data": pens["pH"]},
+			"start": long(start), "end": long(end), "data": pens["pH"],
+			"limits": {"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}},
 		# The same rows as a dataset, the shape a query binding returns by default.
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
 			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["t_stamp", "value"],

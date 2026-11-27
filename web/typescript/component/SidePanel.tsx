@@ -18,6 +18,10 @@ export interface TagNodeInfo {
     discrete: boolean;
     history: boolean;
     historyProvider: string;
+    /** Its engineering range (EngLow, EngHigh), when the high is above the low. */
+    eng?: { low: number; high: number };
+    /** The limits its alarms give (the gateway's TagLimits), by level. */
+    limits?: Partial<Record<'hihi' | 'hi' | 'lo' | 'lolo', { value: number; alarm: string }>>;
 }
 
 export interface TagNode {

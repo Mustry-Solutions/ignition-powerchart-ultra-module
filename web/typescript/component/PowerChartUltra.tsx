@@ -15,6 +15,7 @@ import { barQualifier, barValueChoice, barValueWord, periodWords } from '../char
 import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
 import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
+import { LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsOf, LimitSource, ResolvedLimits, resolveLimits } from '../chart/limits';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -86,6 +87,20 @@ interface SavedChart {
     /** How many people starred it: a shared chart only, else null. */
     stars: number | null;
     state: ChartState;
+}
+
+/** A pen's reading at a time, as the trace boxes and the phone readout say it. */
+interface Reading {
+    s: Sample | null;
+    text: string;
+    muted: boolean;
+    held: boolean;
+    word?: string;
+    note: string;
+    color: string;
+    y?: number;
+    /** Beyond a limit: its mark (▲ above, ▼ below), level name, colour and the words for a tooltip. */
+    limit?: { mark: string; name: string; color: string; words: string };
 }
 
 /** What is known about a reading, in one bracket: " (uncertain, interpolated)". */
@@ -272,6 +287,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
             if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
         }, 5_000);
+        // Limits read from a tag follow it: its alarm setpoints and engineering range are read
+        // again every 15 seconds while a pen shows them (see refreshLimits).
+        this.limitsTicker = window.setInterval(() => this.refreshLimits(), 15_000);
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
@@ -449,6 +467,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.alarmTicker);
         window.clearInterval(this.notesTicker);
         window.clearInterval(this.futureTicker);
+        window.clearInterval(this.limitsTicker);
         window.clearTimeout(this.barsTimer);
         this.areaObserver?.disconnect();
         if (this.liveRetry) clearTimeout(this.liveRetry);
@@ -579,8 +598,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const pens: PenState[] = [];
         for (const ip of init.pens) {
             if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
+            const limits = limitsOf(ip.limits);
             pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
-                format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear' });
+                format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear',
+                ...(limits && !limits.off ? { limits } : {}) });
         }
         // Bound pens marked visible start on the chart, within the pen limit (and ones whose
         // binding answers later join it then, see componentDidUpdate).
@@ -931,6 +952,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return undefined;
     }
 
+    /** The limits a pen's source offers: its tag's alarm setpoints and engineering range, or its binding's. */
+    private penLimitSource(p: PenState): LimitSource | undefined {
+        if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.limits;
+        if (p.kind !== 'tag' || !p.path) return undefined;
+        const raw = this.state.tagInfo[p.path.toLowerCase()];
+        // (A tag that could not be read offers nothing; one not read yet is still undefined.)
+        if (raw && 'error' in raw) return { levels: {} };
+        const i = this.info(p);
+        if (!i) return undefined;
+        const levels: LimitSource['levels'] = {};
+        for (const [k, v] of Object.entries(i.limits ?? {})) {
+            if (v && typeof v.value === 'number') levels[k as LimitLevel] = { value: v.value, from: `alarm ${v.alarm}` };
+        }
+        return { levels, ...(i.eng ? { eng: i.eng } : {}) };
+    }
+
+    /** A numeric pen's limits as drawn, or null when it shows none. */
+    private penLimits(p: PenState): ResolvedLimits | null {
+        if (this.penDiscrete(p)) return null;
+        return resolveLimits(p.limits, this.penLimitSource(p), p.kind === 'bound');
+    }
+
     private penSource(p: PenState): string {
         if (p.kind === 'tag') return p.path ?? '';
         if (p.kind === 'bound') return `Bound: ${p.ref}`;
@@ -944,25 +987,44 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- tag info, history, live -----
 
-    private async refreshTagInfo(chart: ChartState): Promise<void> {
-        const paths = chart.pens.filter((p) => p.kind === 'tag' && p.path && !this.state.tagInfo[p.path.toLowerCase()])
+    private async refreshTagInfo(chart: ChartState, fresh?: string[]): Promise<void> {
+        const paths = fresh ?? chart.pens.filter((p) => p.kind === 'tag' && p.path && !this.state.tagInfo[p.path.toLowerCase()])
             .map((p) => p.path!);
         if (!paths.length) return;
         try {
-            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string }> }>('tagInfo', { paths });
+            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string }> }>('tagInfo',
+                fresh ? { paths, fresh: true } : { paths });
             if (!this.mounted) return;
             // Merged into the latest state: replies to overlapping requests can land in one batch.
             this.setState((s) => {
+                let changed = false;
                 const tagInfo = { ...s.tagInfo };
                 for (const [path, i] of Object.entries(r.items)) {
-                    tagInfo[path.toLowerCase()] = i.error ? { error: i.message ?? i.error } : i;
+                    const next = i.error ? { error: i.message ?? i.error } : i;
+                    // (A fresh read that says the same keeps the info as it was, so nothing redraws.)
+                    if (JSON.stringify(tagInfo[path.toLowerCase()]) === JSON.stringify(next)) continue;
+                    tagInfo[path.toLowerCase()] = next;
+                    changed = true;
                 }
-                return { tagInfo };
+                return changed ? { tagInfo } : null;
             });
         } catch {
             // Pens still show with their path; history requests report their own errors.
         }
     }
+
+    /**
+     * Tag pens whose limits are on read their tag's info again, from the tag itself: its alarm
+     * setpoints and engineering range are configuration that rarely changes, or a setpoint bound to
+     * an operator's tag. Every 15 seconds keeps them close behind the tag at the cost of one small
+     * batch read per chart, and only while a pen shows them (the gateway reads fresh at most every 5 s).
+     */
+    private refreshLimits = (paths?: string[]) => {
+        const chart = this.state.chart;
+        if (!this.mounted || this.state.phase !== 'ready' || document.hidden) return;
+        const list = paths ?? chart.pens.filter((p) => p.kind === 'tag' && p.path && p.visible && p.limits && !p.limits.off).map((p) => p.path!);
+        if (list.length) this.refreshTagInfo(chart, [...new Set(list)]);
+    };
 
     /** Tag pens whose data is needed: visible ones, and inputs of visible calculated pens. */
     private neededTagPens(chart: ChartState): PenState[] {
@@ -1572,6 +1634,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private notesReadAt = 0;
     private notesTicker = 0;
     private futureTicker = 0;
+    private limitsTicker = 0;
 
     private notePaths(chart: ChartState): string[] {
         // (Hidden pens too: hiding a pen's line does not hide what was noted on it.)
@@ -2947,7 +3010,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             data: data[p.id]?.data,
             compare: this.compareData()[p.id],
             states: this.penStates(p),
-            stateColors: this.penStateColors(p)
+            stateColors: this.penStateColors(p),
+            limits: this.penLimits(p) ?? undefined
         }));
     }
 
@@ -2984,7 +3048,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const st = chart.pens.find((x) => x.id === p.id)!;
             return {
                 id: p.id, unit: p.unit, side: st.axis, visible: p.visible, discrete: p.discrete, plot: st.plot,
-                data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step'
+                data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step',
+                limits: p.limits?.levels.map((l) => l.value)
             };
         });
         const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
@@ -3028,8 +3093,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
-    private reading(p: RenderPen, t: number): { s: Sample | null; text: string; muted: boolean; held: boolean; word?: string; note: string;
-        color: string; y?: number } {
+    private reading(p: RenderPen, t: number): Reading {
+        const r = this.readingOf(p, t);
+        // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
+        const v = r.s?.v;
+        const over = typeof v === 'number' && p.limits && !p.discrete ? limitBreach(v, p.limits.levels) : null;
+        if (!over) return r;
+        const high = over.level === 'hi' || over.level === 'hihi';
+        const words = `${high ? 'above' : 'below'} ${LIMIT_NAMES[over.level]} ${formatValue(over.value, p.format, p.unit)}`;
+        return { ...r, limit: { mark: high ? '▲' : '▼', name: LIMIT_NAMES[over.level], color: LIMIT_INK[over.level], words } };
+    }
+
+    private readingOf(p: RenderPen, t: number): Reading {
         const chart = this.state.chart;
         // Bars per period: the bar under the time, said with what it is ("sum") and its period.
         const bar = p.data?.ends ? this.barAt(p, t) : null;
@@ -3052,7 +3127,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** The bar of a pen shown as one bar per period that holds a time, or null. */
-    private barAt(p: RenderPen, t: number): ReturnType<PowerChartUltra['reading']> | null {
+    private barAt(p: RenderPen, t: number): Reading | null {
         const d = p.data!;
         const ends = d.ends!;
         let k = -1;
@@ -3079,7 +3154,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
         type Item = { id: string; y: number; height: number; name: string; short: string; value: string; color: string; muted?: boolean;
-            tag?: string; word?: string; title: string; home?: [number, number] };
+            tag?: string; word?: string; title: string; home?: [number, number]; limit?: Reading['limit'] };
         const byPlot = new Map<number, Item[]>();
         const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
@@ -3098,7 +3173,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const name = fitLabel(label, 170, this.measureTrace).text;
             const short = shortestLabel(label);
             const r0 = this.reading(p, t);
-            const title = `${label.full}: ${r0.word ? `${r0.word} ` : ''}${r0.text}${r0.note ? `\n${r0.note}` : ''}`;
+            const title = `${label.full}: ${r0.word ? `${r0.word} ` : ''}${r0.text}${r0.limit ? `, ${r0.limit.words}` : ''}${r0.note ? `\n${r0.note}` : ''}`;
             if (p.discrete) {
                 // (On a phone a lane's box would cover the lane it reads: its state is in the readout.)
                 if (phone) continue;
@@ -3127,7 +3202,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             if (p.data) {
                 add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                    name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted });
+                    name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
             }
             for (const cv of curves) {
                 const c = sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
@@ -3154,7 +3229,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
                 boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, short: it.short, value: it.value, word: it.word, title: it.title,
-                    color: it.color, muted: it.muted, tag: it.tag, home: it.home });
+                    color: it.color, muted: it.muted, tag: it.tag, home: it.home,
+                    ...(it.limit ? { limit: { mark: it.limit.mark, name: it.limit.name, color: it.limit.color } } : {}) });
             });
         }
         const span = chart.end - chart.start;
@@ -3459,9 +3535,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // goes in the row's tooltip.)
             const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
             const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
-            const title = [how?.[1], r?.note].filter(Boolean).join('. ') || undefined;
+            const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;
             return { pen: lp, value, word: r?.word, noReading: !r || r.s === null || r.s.v === null,
-                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title };
+                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,
+                ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
         });
         const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
         return (
@@ -3784,7 +3861,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const i = chart.pens.findIndex((x) => x.id === d.id);
             const row = rows.find((r) => r.pen.id === d.id);
             if (i < 0 || !row || this.props.props.readOnly) return null;
+            const pen = chart.pens[i];
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
+                limitSource={this.penLimitSource(pen)} limits={this.penLimits(pen)}
+                onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
                 onChange={(patch) => this.changePen(d.id, patch)} onPlot={(plot) => this.onPenPlot(d.id, plot)}
                 onMove={(dir) => this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
                 onRemove={() => { this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}

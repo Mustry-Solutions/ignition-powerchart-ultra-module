@@ -5,6 +5,28 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Pen limits
+
+- Up to four limits per pen, HiHi, Hi, Lo and LoLo, in the pen's settings (a Limits section): drawn
+  as dashed lines with their level and value, a light band beyond them, or both. Hi and Lo are
+  amber, HiHi and LoLo a heavier burnt orange; red stays for bad quality and alarms.
+- From the tag: the setpoints of its enabled alarms (Above Setpoint alarms give Hi and HiHi, the
+  lowest Hi; Below Setpoint alarms Lo and LoLo, the highest Lo; an Outside Setpoints alarm a Lo and a
+  Hi; one alarm named as a HiHi or LoLo goes there), the setpoint in force also when it is bound.
+  Or the engineering range as HiHi and LoLo, on request. A tag pen shows none until they are switched
+  on. While shown, they are read from the tag again every 15 seconds, so a changed setpoint shows.
+- Typed: any level can be typed instead (a decimal comma works) or left out; a level left empty
+  shows the tag's value in grey with where it comes from. Levels out of order are pointed out.
+- Beyond a limit the pen's line, points or bars take the limit's colour, and an x-trace box (or the
+  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen.
+- Automatic axes take in the limits near the data; a limit far off is noted at the plot's edge
+  (`HiHi 1,000 ↑`) instead of flattening the line.
+- Bound pens pass limits in their binding (`limits: {"lo": 6.9, "hi": 7.3, "draw": "both"}`), shown
+  until the chart switches them off. `initial.pens` take `limits` too.
+- Limits are saved with the chart and kept in the link; older charts and links open as before.
+- The sample project's tank level has four alarms and an engineering range, the line 1 temperature
+  an Outside Setpoints alarm, and the lab pH bound pen limits.
+
 ### Synchronised charts
 
 - Charts with the same `syncGroup` on a page share their time: pointing at one shows the

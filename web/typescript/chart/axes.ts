@@ -3,6 +3,7 @@
  * of its unit over the visible range, unless dragged to a manual scale. Stacked charts
  * put each unit in its own plot. Discrete pens get lanes instead of an axis. Pure.
  */
+import { limitsInView } from './limits';
 import { AxisScale, PlotMode } from './state';
 import { PenData, windowOf } from './series';
 
@@ -19,6 +20,8 @@ export interface AxisPen {
     linear?: boolean;
     /** The plot the pen was put in (1 = first), for the "custom" plot layout. */
     plot?: number;
+    /** The values of the limits it shows: auto-range takes in those near the data (see limitsInView). */
+    limits?: number[];
 }
 
 /**
@@ -167,6 +170,13 @@ export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked:
                         lo = Math.min(lo, e[0]);
                         hi = Math.max(hi, e[1]);
                     }
+                }
+            }
+            const limits = visible.flatMap((p) => p.limits ?? []);
+            if (limits.length) {
+                for (const v of limitsInView(limits, lo, hi)) {
+                    lo = Math.min(lo, v);
+                    hi = Math.max(hi, v);
                 }
             }
             const m = manual[key];
