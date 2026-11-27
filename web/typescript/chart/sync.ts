@@ -48,6 +48,44 @@ export function followTime<T extends ChartState>(chart: T, time: SharedTime, now
     return next.start === chart.start && next.end === chart.end && next.live === chart.live && sameExpr ? chart : next;
 }
 
+/**
+ * A range as a chart shows it: a live one by its span (the clock moving it on keeps it the
+ * same), a fixed one by its ends.
+ */
+function shownKey(t: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>): string {
+    const expr = t.expr ? `${t.expr.from}|${t.expr.to}` : '';
+    return t.live ? `L|${t.end - t.start}|${expr}` : `F|${t.start}|${t.end}|${expr}`;
+}
+
+/** A chart showing a cut of the group's range (its maximum range is shorter), and the range it stands for. */
+export interface Clip {
+    shown: string;
+    full: SharedTime;
+}
+
+/**
+ * The clip of a chart that took on a range within its own maximum range: null when it shows
+ * the range whole.
+ */
+export function clipOf(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, full: SharedTime): Clip | null {
+    const same = full.live ? chart.live && chart.end - chart.start === full.end - full.start
+        : !chart.live && chart.start === full.start && chart.end === full.end;
+    return same ? null : { shown: shownKey(chart), full: { ...full, expr: full.expr ? { ...full.expr } : undefined } };
+}
+
+/**
+ * The time a chart stands for in its group: the group's whole range while it shows the cut of
+ * it, else its own. What it shares and keeps in the group's zoom history, so a chart with a
+ * shorter maximum range never shortens the others' range.
+ */
+export function fullTime(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, clip: Clip | null): SharedTime {
+    if (clip && clip.shown === shownKey(chart)) {
+        const f = clip.full;
+        return f.expr ? { start: f.start, end: f.end, live: f.live, expr: { ...f.expr } } : { start: f.start, end: f.end, live: f.live };
+    }
+    return sharedTime(chart);
+}
+
 /** A chart in a group: what it is told when another chart of the group changes. */
 export interface SyncMember {
     /** The group's time, with the zoom history of the chart that changed it. */

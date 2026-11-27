@@ -176,4 +176,29 @@ test.describe('synchronised charts', () => {
         await expect(first).toHaveCount(0);
         await expect(pencil1).toBeFocused();
     });
+    test('a chart with a shorter maximum range shows the latest part of the group\'s range, also on live ticks', async ({ page }) => {
+        test.setTimeout(180_000);
+        const DAY = 24 * 3600_000;
+        const { line1, tank, plantTile } = await charts(page);
+        const picker = page.getByTestId('pcu-timerange');
+        await picker.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ }).click();
+        for (const r of [line1, tank]) await expect(r).toHaveAttribute('data-span', String(30 * DAY));
+        // The embedded tile's configuration allows 7 days: it shows the latest 7.
+        await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
+        await expect(plantTile).toHaveAttribute('data-live', 'true');
+        // Its next live tick (once a minute at this span) keeps to it, and the gateway reads it.
+        const end = await plantTile.getAttribute('data-end');
+        await expect.poll(() => plantTile.getAttribute('data-end'), { timeout: 100_000 }).not.toBe(end);
+        await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
+        await expect(plantTile).not.toContainText('longer than');
+        await expect(plantTile.locator('.pcu-legend__error')).toHaveCount(0);
+        // A zoom in the group and Back: the others get the 30 days again, the tile its 7.
+        await boxZoom(page, tank, 0.85, 0.95);
+        await expect.poll(() => range(plantTile)).toEqual(await range(tank));
+        await tank.getByTestId('pcu-back').click();
+        await expect(tank).toHaveAttribute('data-span', String(30 * DAY));
+        await expect(line1).toHaveAttribute('data-span', String(30 * DAY));
+        await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
+    });
 });

@@ -262,10 +262,15 @@ export function popHistory(h: RangeHistory): { range: Range; history: RangeHisto
     return { range: h.stack[h.stack.length - 1], history: { ...h, stack: h.stack.slice(0, -1) } };
 }
 
-/** Restores a range from history; a live range comes back live at now. */
-export function restore<T extends Range>(state: T, r: Range, now: number): T {
+/**
+ * Restores a range from history; a live range comes back live at now. Within the chart's
+ * maximum range: a longer one keeps its end and loses the start (the history of a sync group
+ * keeps the group's range, which may be longer than this chart allows).
+ */
+export function restore<T extends Range>(state: T, r: Range, now: number, maxRange = Infinity): T {
+    const start = Math.max(r.start, r.end - Math.max(MIN_SPAN, maxRange));
     if (r.live) {
-        return goToNow(withRange(state, r.start, r.end, true), now);
+        return goToNow(withRange(state, start, r.end, true), now);
     }
-    return withRange(state, r.start, r.end, false);
+    return withRange(state, start, r.end, false);
 }

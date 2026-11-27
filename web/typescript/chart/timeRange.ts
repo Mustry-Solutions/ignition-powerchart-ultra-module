@@ -6,7 +6,8 @@
  * today 00:00 as From and tomorrow 00:00 as To. Pure.
  */
 import { formatInput, fromInputValue, fromWallTime, MONTHS, wallTime } from './format';
-import { DAY, HOUR } from './state';
+import { ChartState, DAY, HOUR } from './state';
+import { tick } from './timeModel';
 
 export type Unit = 's' | 'm' | 'h' | 'd' | 'w' | 'M' | 'y';
 
@@ -354,4 +355,18 @@ export function monthGrid(year: number, month: number): Array<Array<{ year: numb
         weeks.push(week);
     }
     return weeks;
+}
+
+/**
+ * The clock moved: a live range follows it, one kept as an expression (now-8h, Today so far)
+ * takes its start from the expression again, within the chart's maximum range.
+ */
+export function followClock<T extends Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>>(c: T, now: number, tz: string,
+    maxRange: number): T {
+    if (c.live && c.expr) {
+        const from = parseTime(c.expr.from, tz, now);
+        const start = from === null ? null : Math.max(from, now - maxRange);
+        if (start !== null && start < now && (start !== c.start || now !== c.end)) return { ...c, start, end: now };
+    }
+    return tick(c, now);
 }

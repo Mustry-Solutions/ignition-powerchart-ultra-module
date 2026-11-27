@@ -15,7 +15,12 @@ All notable changes to PowerChart Ultra. The format follows
 - A chart that follows a `range` prop (a Time Range component) moves its group when the
   range changes; a zoom in the group moves that chart too, until the next range.
 - The sample project's `/sync` page: two charts and an embedded tile in one group under a
-  Time Range, beside a tile in another group and one in none.
+  Time Range, beside a tile in another group and one in none. The tile's configuration
+  allows 7 days.
+- A chart whose maximum range is shorter than the group's range keeps to it also after Back
+  or Reset and on every live tick (it grew back to the group's range, which the gateway
+  then refused to read); the group keeps its whole range in what it shares and in its zoom
+  history, so that chart never shortens the others'.
 
 ### Two charts on one page
 

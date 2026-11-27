@@ -488,7 +488,8 @@ their time:
 
 Each chart keeps its own pens, axes, plots and options; only time is shared. A chart that
 cannot show as long a range as the group (its configuration's maximum range) shows the
-latest part of it. The charts may be anywhere on the page, in embedded views too. It all
+latest part of it, also after Back or Reset and as a live range moves on, while the group
+keeps the whole range (in what it shares and in the zoom history). The charts may be anywhere on the page, in embedded views too. It all
 happens in the browser, so hovering costs the gateway
 nothing; charts on another page or in another tab are not synchronised.
 
@@ -503,7 +504,8 @@ the group (or all, to the same Time Range) and leave the others unbound.
 Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles
 (`display: "clean"`) can be in a group too: they follow the group's time and show its
 hover. The sample project's `/sync` page shows it: two charts and an embedded tile in the
-group `plant` under a Time Range, beside a tile in another group and one in none.
+group `plant` under a Time Range (the tile's configuration allows 7 days), beside a tile in
+another group and one in none.
 
 ## Bound pens
 

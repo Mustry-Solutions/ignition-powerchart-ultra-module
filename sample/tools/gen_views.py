@@ -169,8 +169,9 @@ def sync_tile(name, pens, group, extra=None):
 
 def sync_tile_view():
     # An embedded view with one clean chart in the group "plant": a group reaches across embedded
-    # views on one page.
-    tile = sync_tile("tile", ["[default]PowerChartDemo/Line2/Flow"], "plant")
+    # views on one page. Its configuration allows 7 days at most: of a longer group range it
+    # shows the latest 7 days.
+    tile = sync_tile("tile", ["[default]PowerChartDemo/Line1/Temperature"], "plant", {"configuration": "restricted"})
     tile["props"]["style"] = {"backgroundColor": "#ffffff"}
     return {"custom": {}, "params": {}, "propConfig": {},
             "props": {"defaultSize": {"width": 420, "height": 260}},
@@ -208,7 +209,8 @@ def sync_page():
              "position": {"shrink": 0, "basis": "auto"},
              "props": {"direction": "row", "wrap": "wrap", "style": {"gap": "12px"}},
              "children": [
-                 column("plantTile", [caption("plantCaption", "Group plant, in an embedded view"), embedded]),
+                 column("plantTile", [caption("plantCaption", "Group plant, in an embedded view, at most 7 days"),
+                                      embedded]),
                  column("otherTile", [caption("otherCaption", "Group other: does not follow plant"),
                                       sync_tile("other", ["[default]PowerChartDemo/Tank/Level"], "other")]),
                  column("aloneTile", [caption("aloneCaption", "No group: not synchronised"),

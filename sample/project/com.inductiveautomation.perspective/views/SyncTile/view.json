@@ -29,7 +29,7 @@
           "basis": "200px"
         },
         "props": {
-          "configuration": "default",
+          "configuration": "restricted",
           "display": "clean",
           "chartUrl": "",
           "newChartUrl": "",
@@ -41,7 +41,7 @@
           "initial": {
             "pens": [
               {
-                "path": "[default]PowerChartDemo/Line2/Flow"
+                "path": "[default]PowerChartDemo/Line1/Temperature"
               }
             ],
             "span": "8h",
