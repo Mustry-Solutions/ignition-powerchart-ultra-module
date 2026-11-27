@@ -145,4 +145,22 @@ describe('note labels', () => {
         const shown = overlay.markArea.data.map((d: any) => d[0].label.show);
         expect(shown).toEqual([true, false]);
     });
+
+    test('a note at a time near the left edge, drawn from its time, keeps the next one from running over it', () => {
+        const data = { mode: 'raw' as const, t: [0, 1000], v: [1, 2] };
+        const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+            line: 'linear', data };
+        const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 1000, false, {});
+        const g = geometry(1000, 300, layout);
+        const ms = (px: number) => px * 1000 / g.plotWidth;
+        // The first at 20 px is drawn from its time (about 150 px wide); the second at 200 px is centred on its time.
+        const notes = [
+            { id: 'n1', t: ms(20), text: 'Batch OM-2026112515-1 started' },
+            { id: 'n2', t: ms(200), text: 'Batch OM-2026112604-1 started' }
+        ];
+        const option = buildOption({ pens: [pen], layout, geometry: g, start: 0, end: 1000, until: 1000,
+            tz: 'UTC', markers: 'auto', band: false, notes, alarms: [] }) as any;
+        const overlay = (option.series as any[]).find((x) => x.id === 'overlay:0');
+        expect(overlay.markLine.data.map((d: any) => d.label.show)).toEqual([true, false]);
+    });
 });
