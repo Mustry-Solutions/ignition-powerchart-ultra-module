@@ -79,6 +79,13 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     private mounted = false;
     /** From and To as last written to the props. */
     private written: FromTo | null = null;
+    /**
+     * The last From and To written, newest last, and when: one of them coming back as the props
+     * within seconds of the newest (the gateway echoes each write, also after a newer one) is no
+     * change from outside. Later, the same From and To set by a script is one.
+     */
+    private recent: string[] = [];
+    private wroteAt = 0;
 
     /**
      * How the charts bound to this component reach it: a zoom, pan or range picked in one of them
@@ -133,7 +140,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         // From and To changed from outside (a binding, a script): the picker follows them.
         if (prev.props.from !== p.from || prev.props.to !== p.to || prev.props.timeZone !== p.timeZone) {
             const mine = this.fromTo();
-            if (mine.from !== p.from || mine.to !== p.to) {
+            const echo = Date.now() - this.wroteAt < 5000 && this.recent.includes(`${p.from}\u0000${p.to}`);
+            if ((mine.from !== p.from || mine.to !== p.to) && !echo) {
                 this.setState(this.resolved(p.from, p.to));
                 return;
             }
@@ -178,6 +186,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         const s = this.state;
         const { from, to } = this.fromTo();
         this.written = { from, to };
+        this.recent = [...this.recent.filter((x) => x !== `${from}\u0000${to}`), `${from}\u0000${to}`].slice(-6);
+        this.wroteAt = Date.now();
         const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
         const value: RangeValue = { from, to, start: s.start, end: s.end, live: s.live, label };
         const w = this.props.store.props;
