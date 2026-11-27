@@ -22,12 +22,12 @@ import {
 } from '../chart/state';
 import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
-    shiftHalf, tick, zoom, zoomOut
+    shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
-import { parseTime as parseTimeExpr, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
+import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
-import { followTime, SharedTime, sharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
+import { Clip, clipOf, followTime, fullTime, SharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
 import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
@@ -1873,9 +1873,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const rangeChanged = cur.start !== next.start || cur.end !== next.end || cur.live !== next.live;
         // Moved or zoomed by hand: no longer "Today so far", just the range on screen.
         if (next.expr && rangeChanged && !opts.keepExpr) next = { ...next, expr: undefined };
+        // (The range it stands for in its sync group: the group's whole range while it shows a cut of it.)
+        const was = this.fullOf(cur);
         this.setState((s) => ({
             chart: next,
-            history: opts.history !== false && rangeChanged ? pushHistory(s.history, cur) : s.history
+            history: opts.history !== false && rangeChanged ? pushHistory(s.history, was) : s.history
         }));
     }
 
@@ -2185,6 +2187,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private group: { scope: object; name: string } | null = null;
+    /**
+     * The range this chart shows cut to its own maximum range, with the range it stands for
+     * (the group's, or a bound range's): shared and kept in the zoom history whole.
+     */
+    private clip: Clip | null = null;
+
+    private fullOf(c: ChartState): SharedTime {
+        return fullTime(c, this.clip);
+    }
     /** The time, zoom history and traces last shared with the group or taken from it. */
     private sharedKey = '';
     private sharedHistory: RangeHistory | null = null;
@@ -2237,7 +2248,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const g = this.group;
         if (!g || this.state.phase !== 'ready') return;
         const { chart, history } = this.state;
-        const t = sharedTime(chart);
+        const t = this.fullOf(chart);
         const key = timeKey(t);
         if (key !== this.sharedKey || history !== this.sharedHistory) {
             this.sharedKey = key;
@@ -2257,8 +2268,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState((s) => {
             const chart = followTime(s.chart, t, this.now(), this.maxRange);
             const h = history ?? s.history;
+            this.clip = clipOf(chart, t);
             // (Taken from the group, so not shared back to it.)
-            this.sharedKey = timeKey(sharedTime(chart));
+            this.sharedKey = timeKey(this.fullOf(chart));
             this.sharedHistory = h;
             return chart === s.chart && h === s.history ? null : { chart, history: h };
         });
@@ -2305,8 +2317,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
-    private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr) =>
-        this.setChart({ ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr }, { keepExpr: true });
+    private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
+        const next = { ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr };
+        this.setChart(next, { keepExpr: true });
+        this.clip = clipOf(next, { start, end, live, expr });
+    };
 
     /** A range kept as expressions, evaluated now (when a chart or link opens). */
     private withExpr(c: ChartState, now: number): ChartState {
@@ -2317,11 +2332,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The clock moved: a live range follows it, a calendar-bound one keeps its start there. */
     private tickChart(c: ChartState, now: number): ChartState {
-        if (c.live && c.expr) {
-            const start = parseTimeExpr(c.expr.from, this.tz, now);
-            if (start !== null && start < now && (start !== c.start || now !== c.end)) return { ...c, start, end: now };
-        }
-        return tick(c, now);
+        return followClock(c, now, this.tz, this.maxRange);
     }
     private onShift = (direction: -1 | 1) => this.setChart(shiftHalf(this.state.chart, direction, this.now()));
     private onZoomOut = () => this.setChart(zoomOut(this.state.chart, this.now(), this.maxRange));
@@ -2330,13 +2341,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onBack = () => {
         const p = popHistory(this.state.history);
         if (!p) return;
-        this.setState({ chart: restore(this.state.chart, p.range, this.now()), history: p.history });
+        // (Within this chart's maximum range; the group gets the range whole.)
+        const chart = restore(this.state.chart, p.range, this.now(), this.maxRange);
+        this.clip = clipOf(chart, p.range);
+        this.setState({ chart, history: p.history });
     };
 
     private onReset = () => {
         const home = this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
-        const next = home ? restore(chart, home, this.now()) : goToNow(chart, this.now());
+        const next = home ? restore(chart, home, this.now(), this.maxRange) : goToNow(chart, this.now());
+        this.clip = home ? clipOf(next, home) : null;
         this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
     };
 
@@ -2351,7 +2366,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const before = this.panStart;
             this.panStart = null;
             if (before && (before.start !== this.state.chart.start || before.live !== this.state.chart.live)) {
-                this.setState((s) => ({ history: pushHistory(s.history, before) }));
+                const was = this.fullOf(before);
+                this.setState((s) => ({ history: pushHistory(s.history, was) }));
             }
         }
     };

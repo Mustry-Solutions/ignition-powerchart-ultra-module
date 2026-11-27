@@ -1,6 +1,7 @@
 import { defaultState, HOUR } from '../chart/state';
-import { followTime, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
-import { emptyHistory, pushHistory, tick } from '../chart/timeModel';
+import { clipOf, followTime, fullTime, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
+import { emptyHistory, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
+import { followClock } from '../chart/timeRange';
 import { UrlKeys } from '../chart/urlKeys';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -61,6 +62,61 @@ describe('the time a sync group shares', () => {
         const moved = followTime(mine, { start: NOW - 2 * HOUR, end: NOW, live: true }, NOW, MAX);
         expect(moved.pens).toBe(mine.pens);
         expect(moved.traces).toBe(mine.traces);
+    });
+});
+
+describe('a chart with a shorter maximum range than its group', () => {
+    const DAY = 24 * HOUR;
+    const week = { start: NOW - 7 * DAY, end: NOW, live: false };
+
+    it('shows the latest part of the group\'s range and stands for all of it', () => {
+        const mine = defaultState(NOW, HOUR);
+        const shown = followTime(mine, week, NOW, DAY);
+        expect([shown.start, shown.end]).toEqual([NOW - DAY, NOW]);
+        const clip = clipOf(shown, week);
+        expect(clip).not.toBeNull();
+        // Shared on (or kept in the group's history), it is the whole week.
+        expect(fullTime(shown, clip)).toEqual(week);
+        // A range it shows whole needs no clip; one it moved to since is its own.
+        expect(clipOf(followTime(mine, { start: NOW - HOUR, end: NOW, live: false }, NOW, DAY), { start: NOW - HOUR, end: NOW, live: false })).toBeNull();
+        const moved = { ...shown, start: shown.start - HOUR, end: shown.end - HOUR };
+        expect(fullTime(moved, clip)).toEqual(sharedTime(moved));
+    });
+
+    it('Back after another change restores the group\'s full range, cut to the chart\'s own limit', () => {
+        const mine = followTime(defaultState(NOW, HOUR), week, NOW, DAY);
+        const clip = clipOf(mine, week);
+        // The next change pushes the full week, not the day this chart showed.
+        const h = pushHistory(emptyHistory(), fullTime(mine, clip));
+        const back = popHistory(h)!;
+        expect(back.range).toEqual(week);
+        // Restored here within the limit; the other charts get the whole week.
+        const restored = restore(mine, back.range, NOW, DAY);
+        expect([restored.start, restored.end, restored.live]).toEqual([NOW - DAY, NOW, false]);
+        expect(fullTime(restored, clipOf(restored, back.range))).toEqual(week);
+    });
+
+    it('a live range is restored at now within the limit', () => {
+        const r = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW, 3 * 60_000);
+        expect([r.start, r.end, r.live]).toEqual([NOW - 3 * 60_000, NOW, true]);
+        // (Without a limit, as before.)
+        const all = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW);
+        expect([all.start, all.end]).toEqual([NOW - 8 * HOUR, NOW]);
+    });
+
+    it('a live expression keeps to the limit on every tick', () => {
+        const eight = { start: NOW - 8 * HOUR, end: NOW, live: true, expr: { from: 'now-8h', to: 'now' } };
+        const mine = followTime(defaultState(NOW, HOUR), eight, NOW, 3 * 60_000);
+        expect(mine.end - mine.start).toBe(3 * 60_000);
+        const later = followClock(mine, NOW + 1000, 'UTC', 3 * 60_000);
+        expect([later.start, later.end]).toEqual([NOW + 1000 - 3 * 60_000, NOW + 1000]);
+        expect(later.expr).toEqual(eight.expr);
+        // Within the limit the expression gives the start, as before (Today so far grows).
+        const today = { ...defaultState(NOW, HOUR), expr: { from: 'now/d', to: 'now' }, start: Date.UTC(2026, 10, 27), end: NOW };
+        expect(followClock(today, NOW + HOUR, 'UTC', 366 * DAY)).toMatchObject({ start: Date.UTC(2026, 10, 27), end: NOW + HOUR });
+        // A plain live range moves on with its span.
+        const plain = defaultState(NOW, HOUR);
+        expect(followClock(plain, NOW + 1000, 'UTC', DAY)).toMatchObject({ start: NOW + 1000 - HOUR, end: NOW + 1000 });
     });
 });
 
