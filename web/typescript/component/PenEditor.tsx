@@ -23,6 +23,8 @@ export interface PenEditorProps {
     limits: ResolvedLimits | null;
     /** Limits were switched on: their tag is read again now. */
     onLimitsShown(): void;
+    /** Why the pen's limits are not drawn on it as it is drawn now, if so. */
+    limitsNotApplied?: string;
     onChange(patch: Partial<PenState>): void;
     onPlot(plot: number): void;
     onMove(dir: -1 | 1): void;
@@ -73,6 +75,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
                 footer={<>
                     <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>Remove from chart</button>
                     <span className="pcu-spacer" />
+                    <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">Changes show on the chart at once.</span>
                     <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={p.onClose}>Done</button>
                 </>}>
                 <SheetSection title="Appearance">
@@ -174,7 +177,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
         const r = p.row;
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
-            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} />;
+            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} />;
     }
 
     /**

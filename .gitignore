@@ -22,9 +22,9 @@ web/.gradle/
 ops/modules/*.modl
 
 # --- Designer write-back noise in the bind-mounted sample project ---
-# The dev gateway saves these on its own; none carry project content we keep.
+# The dev gateway saves these on its own; none carry project content we keep. (The session
+# props are kept: the sample hides Perspective's app bar toggle, which floated over the chart.)
 sample/project/**/thumbnail.png
-sample/project/com.inductiveautomation.perspective/session-props/
 sample/project/com.inductiveautomation.vision/
 
 # --- Local dev signing material (NEVER commit keystores/certs/keys) ---

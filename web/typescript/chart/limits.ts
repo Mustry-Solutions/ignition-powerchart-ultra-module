@@ -57,6 +57,8 @@ export interface LimitSource {
     eng?: { low: number; high: number };
     /** How a binding asks for its limits to be drawn. */
     draw?: LimitDraw;
+    /** A tag with more alarms than were read for its limits. */
+    truncated?: boolean;
 }
 
 export interface Limit {
@@ -87,8 +89,19 @@ export function levelOf(key: string): LimitLevel | undefined {
     return LEVEL_KEYS[key.toLowerCase().replace(/[\s_-]/g, '')];
 }
 
+/**
+ * A limit's value, the same check for every source (typed, saved, linked, a binding's, a tag's):
+ * a finite number no larger than 1e15 and, apart from zero, no smaller than 1e-12, so the
+ * axis it widens keeps bounds ECharts can divide into ticks. Anything else is no limit.
+ */
+export function limitValue(x: unknown): number | undefined {
+    if (typeof x !== 'number' || !Number.isFinite(x)) return undefined;
+    const a = Math.abs(x);
+    return a === 0 ? 0 : a >= 1e-12 && a <= 1e15 ? x : undefined;
+}
+
 function num(x: unknown): number | undefined {
-    if (typeof x === 'number') return Number.isFinite(x) && Math.abs(x) < 1e300 ? x : undefined;
+    if (typeof x === 'number') return limitValue(x);
     if (typeof x === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*$/.test(x)) return num(parseFloat(x));
     if (typeof x === 'object' && x !== null && 'value' in (x as Record<string, unknown>)) return num((x as Record<string, unknown>).value);
     return undefined;
@@ -143,34 +156,46 @@ export function resolveLimits(own: PenLimits | undefined, source: LimitSource | 
     for (const level of LIMIT_LEVELS) {
         const typed = own?.[level];
         if (typed === null) continue;
+        // (Every value is checked here as well, whatever it came through.)
         if (typeof typed === 'number') {
-            levels.push({ level, value: typed, typed: true });
+            const v = limitValue(typed);
+            if (v !== undefined) levels.push({ level, value: v, typed: true });
             continue;
         }
         if (own?.eng && source?.eng && (level === 'hihi' || level === 'lolo')) {
-            levels.push({ level, value: level === 'hihi' ? source.eng.high : source.eng.low, typed: false,
-                from: level === 'hihi' ? 'engineering high' : 'engineering low' });
+            const v = limitValue(level === 'hihi' ? source.eng.high : source.eng.low);
+            if (v !== undefined) levels.push({ level, value: v, typed: false, from: level === 'hihi' ? 'engineering high' : 'engineering low' });
             continue;
         }
         const s = source?.levels[level];
-        if (s) levels.push({ level, value: s.value, typed: false, from: s.from });
+        const v = limitValue(s?.value);
+        if (s && v !== undefined) levels.push({ level, value: v, typed: false, from: s.from });
     }
     return { levels, draw: own?.draw ?? source?.draw ?? 'line', outside: !own?.plain };
 }
 
 const isHigh = (l: LimitLevel) => l === 'hi' || l === 'hihi';
 
-/** The high limits from the lowest up, and the low ones from the highest down. */
+const isOuter = (l: LimitLevel) => l === 'hihi' || l === 'lolo';
+
+/**
+ * The high limits from the lowest up, and the low ones from the highest down; of two at one
+ * value the outer level (HiHi, LoLo) comes last, so it is the one a value beyond both is beyond.
+ */
 function sides(levels: Limit[]): { highs: Limit[]; lows: Limit[] } {
+    const outerLast = (a: Limit, b: Limit) => Number(isOuter(a.level)) - Number(isOuter(b.level));
     return {
-        highs: levels.filter((l) => isHigh(l.level)).sort((a, b) => a.value - b.value),
-        lows: levels.filter((l) => !isHigh(l.level)).sort((a, b) => b.value - a.value)
+        highs: levels.filter((l) => isHigh(l.level)).sort((a, b) => a.value - b.value || outerLast(a, b)),
+        lows: levels.filter((l) => !isHigh(l.level)).sort((a, b) => b.value - a.value || outerLast(a, b))
     };
 }
 
 /**
  * The limit a value is beyond: the outermost one it passes (above HiHi is HiHi, not Hi), or
- * null inside them. A value on a limit is inside it, as an Above Setpoint alarm is.
+ * null inside them. Beyond means strictly beyond: a value on a limit is inside it, as an Above
+ * Setpoint alarm is, on the high side and the low side alike; of two levels at one value, the
+ * outer one. Everything that tells a value beyond a limit (the line's and the points' colours,
+ * bars, the x-trace and readout) goes by this.
  */
 export function limitBreach(v: number, levels: Limit[]): Limit | null {
     if (!Number.isFinite(v)) return null;
@@ -182,44 +207,70 @@ export function limitBreach(v: number, levels: Limit[]): Limit | null {
     return out;
 }
 
+/** A piece of an ECharts piecewise visual map: the values within its bounds take its colour. */
+export interface LimitPiece {
+    gt?: number;
+    gte?: number;
+    lt?: number;
+    lte?: number;
+    color: string;
+}
+
 /**
  * Pieces for an ECharts piecewise visual map on a pen's values: the stretches beyond the limits, each
- * in the colour of the limit it is beyond (see limitBreach), from the limits' values in order, so they
+ * in the colour of the limit it is beyond, as limitBreach says for every value, the limits' own values
+ * included (a value on a limit is inside it, so a piece ends short of it with lt or gt). The pieces
  * never overlap, also when the levels are typed out of order (ECharts cannot draw overlapping pieces).
  * Values inside every limit match no piece and keep the pen's colour.
  *
  * With `extent` (the axis's min and max), the outermost pieces end a span beyond the axis instead of
  * at infinity: ECharts draws a line's colours only from pieces with two ends.
  */
-export function limitPieces(levels: Limit[], extent?: [number, number]): Array<{ gt?: number; lte?: number; color: string }> {
+export function limitPieces(levels: Limit[], extent?: [number, number]): LimitPiece[] {
     const cuts = [...new Set(levels.map((l) => l.value))].sort((a, b) => a - b);
     if (!cuts.length) return [];
-    const out: Array<{ gt?: number; lte?: number; color: string }> = [];
-    // (One stretch below the lowest value, one between each two, one above the highest, each
-    // coloured as a value inside it is.)
-    const bounds: Array<[number | undefined, number | undefined]> = [[undefined, cuts[0]]];
-    for (let i = 0; i + 1 < cuts.length; i++) bounds.push([cuts[i], cuts[i + 1]]);
-    bounds.push([cuts[cuts.length - 1], undefined]);
-    for (const [a, b] of bounds) {
-        const probe = a === undefined ? b! - 1 - Math.abs(b!) : b === undefined ? a + 1 + Math.abs(a) : (a + b) / 2;
-        const over = limitBreach(probe, levels);
-        if (!over) continue;
-        const color = LIMIT_INK[over.level];
-        const last = out[out.length - 1];
-        // (Next to a stretch of the same colour: one piece.)
-        if (last && last.color === color && last.lte === a) {
-            if (b === undefined) delete last.lte;
-            else last.lte = b;
+    // (The values in order: below the lowest cut, each cut on its own, between two cuts, above the
+    // highest; each coloured as limitBreach says for a value in it.)
+    type Part = { from?: number; to?: number; point?: number; color?: string };
+    const colorAt = (v: number) => {
+        const over = limitBreach(v, levels);
+        return over ? LIMIT_INK[over.level] : undefined;
+    };
+    const parts: Part[] = [{ to: cuts[0], color: colorAt(cuts[0] - 1 - Math.abs(cuts[0])) }];
+    cuts.forEach((c, i) => {
+        parts.push({ point: c, color: colorAt(c) });
+        const next = cuts[i + 1];
+        parts.push(next === undefined ? { from: c, color: colorAt(c + 1 + Math.abs(c)) } : { from: c, to: next, color: colorAt((c + next) / 2) });
+    });
+    const out: LimitPiece[] = [];
+    let run: { color: string; first: Part; last: Part } | null = null;
+    const close = () => {
+        if (!run) return;
+        const { first, last, color } = run;
+        const piece: LimitPiece = { color };
+        if (first.point !== undefined) piece.gte = first.point;
+        else if (first.from !== undefined) piece.gt = first.from;
+        if (last.point !== undefined) piece.lte = last.point;
+        else if (last.to !== undefined) piece.lt = last.to;
+        out.push(piece);
+        run = null;
+    };
+    for (const p of parts) {
+        if (run && p.color === run.color) {
+            run.last = p;
             continue;
         }
-        out.push({ ...(a !== undefined ? { gt: a } : {}), ...(b !== undefined ? { lte: b } : {}), color });
+        close();
+        if (p.color) run = { color: p.color, first: p, last: p };
     }
-    if (extent && out.length && !(out.length === 1 && out[0].gt === undefined && out[0].lte === undefined)) {
+    close();
+    const bounded = (p: LimitPiece) => p.gt !== undefined || p.gte !== undefined || p.lt !== undefined || p.lte !== undefined;
+    if (extent && out.length && !(out.length === 1 && !bounded(out[0]))) {
         const reach = Math.max(extent[1] - extent[0], Math.abs(cuts[cuts.length - 1] - cuts[0]), 1);
         const first = out[0];
         const last = out[out.length - 1];
-        if (first.gt === undefined) first.gt = Math.min(extent[0], cuts[0]) - reach;
-        if (last.lte === undefined) last.lte = Math.max(extent[1], cuts[cuts.length - 1]) + reach;
+        if (first.gt === undefined && first.gte === undefined) first.gt = Math.min(extent[0], cuts[0]) - reach;
+        if (last.lt === undefined && last.lte === undefined) last.lte = Math.max(extent[1], cuts[cuts.length - 1]) + reach;
     }
     return out;
 }
@@ -273,4 +324,49 @@ export function parseLimitInput(text: string): number | undefined {
     // (One comma and no point is a decimal comma; commas with a point group thousands.)
     const norm = s.includes('.') ? s.replace(/,/g, '') : /^[-+]?\d*,\d+$/.test(s) ? s.replace(',', '.') : s;
     return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(norm) ? num(parseFloat(norm)) : undefined;
+}
+
+/** Whether the limits of a pen drawn so apply: not to bars of a count or a sum per period, which are in other units. */
+export function limitsApply(style: string | undefined, bars: { value: string } | undefined): boolean {
+    return !(style === 'bar' && bars && (bars.value === 'count' || bars.value === 'sum'));
+}
+
+/** Whether a pen's limits take a level from its source (the tag or binding): shown, and a level neither typed nor off. */
+export function inheritsLevels(own: PenLimits | undefined): boolean {
+    if (!own || own.off) return false;
+    return LIMIT_LEVELS.some((l) => own[l] === undefined);
+}
+
+/** A limit label's height on the chart (10 px text and its padding). */
+export const LIMIT_LABEL_HEIGHT = 13;
+/** The room at the top of a plot kept for note flags (on a phone the tallest), clear of limit labels. */
+export const LIMIT_FLAG_ROOM = 20;
+
+/**
+ * Tops for the limit labels of one plot (pixels from its top), all its pens and axes together: each
+ * as near the top it asks for (`want`) as the others allow, never covering another, all between
+ * `minTop` and the plot's bottom. When the plot is too low for all of them, the closest ones join
+ * into one label (its ids in order), so none is lost.
+ */
+export function layoutLimitLabels(items: Array<{ id: string; want: number }>, height: number, minTop = 0): Array<{ ids: string[]; top: number }> {
+    const h = LIMIT_LABEL_HEIGHT;
+    const gap = 1;
+    const maxTop = Math.max(minTop, height - h);
+    const groups = items.slice().sort((a, b) => a.want - b.want)
+        .map((i) => ({ ids: [i.id], want: Math.max(minTop, Math.min(maxTop, i.want)) }));
+    const fits = Math.max(1, Math.floor((maxTop - minTop) / (h + gap)) + 1);
+    while (groups.length > fits) {
+        let k = 0;
+        for (let i = 1; i + 1 < groups.length; i++) {
+            if (groups[i + 1].want - groups[i].want < groups[k + 1].want - groups[k].want) k = i;
+        }
+        groups[k].ids.push(...groups[k + 1].ids);
+        groups.splice(k + 1, 1);
+    }
+    const tops: number[] = [];
+    groups.forEach((g, i) => tops.push(i ? Math.max(g.want, tops[i - 1] + h + gap) : g.want));
+    for (let i = groups.length - 1; i >= 0; i--) {
+        tops[i] = Math.min(tops[i], i === groups.length - 1 ? maxTop : tops[i + 1] - h - gap);
+    }
+    return groups.map((g, i) => ({ ids: g.ids, top: Math.max(minTop, tops[i]) }));
 }

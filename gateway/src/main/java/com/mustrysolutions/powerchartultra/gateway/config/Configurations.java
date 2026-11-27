@@ -52,6 +52,7 @@ public final class Configurations {
         handler.startup();
         apply(handler.getResources());
         ConfigurationRules.existing(this::resources);
+        ConfigurationRules.savedCharts(this::savedCharts);
         ConfigurationStatus.source(this::status);
         started = true;
         executor().execute(this::moveLegacyDescriptions);
@@ -99,12 +100,26 @@ public final class Configurations {
         started = false;
         ConfigurationStatus.source(null);
         ConfigurationRules.existing(null);
+        ConfigurationRules.savedCharts(null);
         handler.shutdown();
         active.clear();
         probes.clear();
         java.util.concurrent.ExecutorService p = prober;
         if (p != null) {
             p.shutdownNow();
+        }
+    }
+
+    /** Saved charts the running configuration with this name shows; -1 when it does not run or cannot count. */
+    private int savedCharts(String name) {
+        Active a = find(name).orElse(null);
+        if (a == null || a.charts() == null) {
+            return -1;
+        }
+        try {
+            return a.charts().countLive();
+        } catch (Exception e) {
+            return -1;
         }
     }
 

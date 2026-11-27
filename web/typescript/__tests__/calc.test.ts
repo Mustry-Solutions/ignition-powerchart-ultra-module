@@ -1,4 +1,4 @@
-import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import { PenData } from '../chart/series';
 
 const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
@@ -78,5 +78,17 @@ describe('calculated pens', () => {
         const s = calculate('{a} + {b}', (n) => (n === 'a' ? a : b));
         expect(s.q).toEqual([0, 1, 0]);
         expect(calculate('scale({b}, 2)', () => b).q).toBeUndefined();
+    });
+});
+
+describe('the ready-made calculations', () => {
+    test('each leads with a worked example in the pens\' names and unit', () => {
+        const ex = (label: string, u = 'm³/h') => CALC_PRESETS.find((p) => p.label === label)!.example('Line1/Flow', 'Line2/Flow', u);
+        expect(ex('Derivative (per hour)')).toBe('How fast Line1/Flow changes each hour: rising from 100 m³/h to 112 m³/h in 30 minutes gives 24 m³/h/h.');
+        expect(ex('Difference')).toBe('Line1/Flow minus Line2/Flow at each moment: 100 m³/h and 40 m³/h give 60 m³/h.');
+        expect(ex('Sum', '')).toBe('Line1/Flow plus Line2/Flow at each moment: 100 and 40 give 140.');
+        expect(ex('Scale')).toContain('Change the 1 in the expression to your factor.');
+        // Every preset has one, and none uses a dash for punctuation.
+        CALC_PRESETS.forEach((p) => expect(p.example('A', 'B', 'bar')).not.toMatch(/[\u2013\u2014]/));
     });
 });

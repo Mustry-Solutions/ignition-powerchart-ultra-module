@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { watchCover } from './overlays';
 import { EditorBox, editorKey } from '../chart/editor';
 import { openerNow, traps } from './focusTrap';
 
@@ -69,6 +70,7 @@ export class EditorSheet extends React.Component<SheetProps> {
     private box: HTMLDivElement | null = null;
     private opener: HTMLElement | null = null;
     private root: HTMLElement | null = null;
+    private unwatch: () => void = () => undefined;
 
     componentDidMount(): void {
         // (One editor opened from another, such as a calculated pen's expression from its settings,
@@ -81,6 +83,8 @@ export class EditorSheet extends React.Component<SheetProps> {
         const body = this.box?.querySelector<HTMLElement>('.pcu-sheet__body');
         (tabStops(body ?? null)[0] ?? tabStops(this.box)[0] ?? this.box)?.focus();
         document.addEventListener('focusin', this.keepFocus, true);
+        // (Its footer rises above anything the page floats over the sheet's bottom edge.)
+        this.unwatch = watchCover(() => this.box, () => this.box);
     }
 
     componentDidUpdate(): void {
@@ -94,6 +98,7 @@ export class EditorSheet extends React.Component<SheetProps> {
     }
 
     componentWillUnmount(): void {
+        this.unwatch();
         document.removeEventListener('focusin', this.keepFocus, true);
         traps.remove(this);
         const opener = this.opener;

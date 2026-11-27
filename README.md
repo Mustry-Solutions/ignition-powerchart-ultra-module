@@ -13,7 +13,8 @@ activation, no fee per gateway.
 ## What it does
 
 - **Tag tree** like a file tree: tag providers, folders and tags with a data
-  type icon, friendly name (the tag's tooltip) and unit, and a checkbox ticked
+  type icon, the tag's name (as the legend names its pen) with its friendly name
+  (the tag's tooltip) in grey beside it, its unit, and a checkbox ticked
   for tags already on the chart. Tick a tag to add it or drag it onto the chart;
   arrow keys move through the tree. Search finds tags by name or path. It starts
   at the configured browse roots and never shows tags outside them.
@@ -30,7 +31,12 @@ activation, no fee per gateway.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
   the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
   pen's settings (or drag the pen in the Pens tab onto another plot, or onto
-  "new plot"); the Pens tab lists the pens plot by plot.
+  "new plot"); the Pens tab lists the pens plot by plot. A fourth unit on one
+  plot switches the chart to a plot per unit; a message says so, with **Undo**.
+  One plot picked by hand stays one plot with any number of units. Where the
+  unit axes side by side would leave too little room to plot (a phone), the
+  chart shows a plot per unit and One plot cannot be picked. The Plots menu and
+  Chart settings follow the same rule and say the same.
 - **Editors beside the chart** (see [Editors](#editors)): a pen's settings, chart
   settings, a calculated pen and comparisons open in the side panel's place, so
   the chart stays in view and shows every change at once. Step to the previous or
@@ -162,6 +168,13 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 |---|---|
 | Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
 | Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to (also while it is disabled), and one that is renamed or deleted hands them on to the next configuration that uses them. |
+
+Changing the database connection or table prefix of a configuration with saved
+charts points it at other tables, where none of them are: they stay in the old
+tables, and changing back shows them again. The platform's form has no place for
+a warning, so the first **Save Changes** is refused with what would happen
+("Configuration 'default' shows 12 saved charts from the pcu_ tables ...");
+pressing it again within ten minutes stores the change.
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -246,8 +259,9 @@ text without case.
   nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
   their star says "Sign in to star charts".
 - **Favourites** is the first section of the Charts tab: the starred charts by
-  title (or by stars), each with its owner, then the stars whose chart can no
-  longer be opened.
+  title (or by stars), each with its owner under the title, then the stars whose
+  chart can no longer be opened. **Shared with me** lists charts by owner (a
+  person) and the owner's folder.
 - A shared chart shows how many people starred it, in the list and beside its
   title; **Most starred** sorts the list by it. Only a count: never who. A
   private chart shows no count.
@@ -255,7 +269,8 @@ text without case.
   your roles. It then says why ("Removed chart", "No access") without the
   chart's title, until you take the star off. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
-  a chart shared again is back in your favourites as it was.
+  a chart shared again is back in your favourites as it was. The one who deletes
+  a chart knows it is gone: their own star goes with it.
 - At most 500 favourites per user and configuration.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
@@ -338,10 +353,11 @@ times… or from Chart settings.
   component too narrow for both (under about 740 px) gets the sheet over the
   chart's left. Under 600 px wide (a phone) the editor takes the whole component,
   with **‹ Chart** to go back.
-- **Live**: every change applies at once (calculated pens apply with Add or
-  Apply, as a half-typed expression is not a pen). The pen being edited is
-  brought forward on the chart and marked in the legend while its settings are
-  open; nothing stays brought forward once they close.
+- **Live**: every change applies at once, as the foot of Chart settings and a
+  pen's settings says (calculated pens apply with Add or Apply, as a half-typed
+  expression is not a pen). The pen being edited is brought forward on the chart
+  and marked in the legend while its settings are open; nothing stays brought
+  forward once they close.
 - **A pen's settings**: colour and whether it is shown; Show as, with the
   **Bars** settings or the **State colours** of a step lane; name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
@@ -494,7 +510,9 @@ its limits** (on by default).
 - **From the tag.** A tag pen shows no limits until they are switched on, then the levels its
   alarms give. Left empty, a level's field shows the tag's value in grey with where it comes from
   (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
-- **How alarms map to the levels.** Only enabled alarms with a setpoint count. An *Above Setpoint*
+- **How alarms map to the levels.** Only enabled alarms with a setpoint count (an alarm whose enabled
+  setting cannot be read as true does not). Every alarm of the tag is read, up to 500; a tag with more
+  says so in the Limits section. An *Above Setpoint*
   alarm is a high limit, a *Below Setpoint* alarm a low one, and an *Outside Setpoints* alarm gives
   a low and a high (its two setpoints). Of the high limits, the lowest is **Hi** and the highest
   **HiHi**; of the low ones, the highest is **Lo** and the lowest **LoLo**. A tag with only one high
@@ -505,18 +523,32 @@ its limits** (on by default).
 - **Engineering range.** *HiHi and LoLo from the engineering range* uses the tag's `EngHigh` and
   `EngLow` for those two levels instead (every tag has a range, 0 to 100 by default, so this is a
   choice, never automatic).
-- **Following the tag.** While a pen shows limits from its tag, the chart reads the tag's alarms
-  and range again every 15 seconds, so a changed setpoint (in the Designer, a script, or an
-  operator's setpoint tag it is bound to) shows within 15 seconds. The limits are the tag's current
-  ones, drawn across the whole range: a trend of last week shows today's setpoints.
+- **Following the tag.** A tag's alarms are read only for pens that show limits from it (and while
+  the pen's settings are open, which say what the tag offers): browsing, history and pens without
+  limits never read them. While a visible pen has a level from its tag (not every level typed or
+  off, and not drawn as a step lane), the chart reads the tag's alarms and range again every 15
+  seconds, so a changed setpoint (in the Designer, a script, or an operator's setpoint tag it is
+  bound to) shows within 15 seconds. The limits are the tag's current ones, drawn across the whole
+  range: a trend of last week shows today's setpoints.
 - **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
   chart switches them off; **calculated pens** take typed values only.
+- **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
+  its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
+  them for another value per period.
+- **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
+  saved, a link, a binding, a tag); anything else is no limit.
 
 **Drawing.** Lines are dashed, Hi and Lo thin in amber, HiHi and LoLo heavier in burnt orange,
-each with its level and value at the plot's left end (away from the newest values); on an axis
-several pens share, a square in the pen's colour starts the label. The band shades the plot beyond
+each with its level and value at the plot's left end (away from the newest values), a high limit's
+label above its line and a low one's below; on an axis several pens share, a square in the pen's
+colour starts the label. The labels of all pens and axes in a plot are placed together so none
+covers another (two pens with the same Hi get a label each, one under the other), clear of note
+flags at the top of the plot. A pen's lines, bands and labels fade with it while another pen is
+pointed at in the legend. The band shades the plot beyond
 each limit, lightly, out to the next limit and the edge. Red stays for bad quality and critical
-alarms. Beyond a limit the pen's line (or bar) takes that limit's colour, and an x-trace box adds
+alarms. Beyond a limit (strictly beyond: a value on a limit is inside it, on the high and the low
+side alike; of two levels at one value, the outer one) the pen's line (or bar) takes that limit's
+colour, and an x-trace box adds
 `▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.
 Automatic axes take in the limits near the data (within one data span of it), so a limit far away,
 such as an engineering high of 1,000 over values of 50, does not flatten the line: it is not drawn,
@@ -741,8 +773,11 @@ both with the rows) when exports and comparisons must know.
 
 ## Calculated pens
 
-**+ Calculated pen** in the side panel adds a pen computed from others. Pick a
-preset or write an expression. Pens are referred to in braces by their id
+**+ Calculated pen** in the side panel adds a pen computed from others. Pick
+Input A (and B, for a sum or difference), each shown with its whole path, and a
+calculation: the editor shows a worked example of it in your pens' names and
+unit. Or write an expression (**How to write an expression** lists what it
+takes). Pens are referred to in braces by their id
 (`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
 is added, names become the ids of the pens they name then (`{#p1}`), so renaming
 or removing a pen never makes the calculation use another one: a removed input is
@@ -799,6 +834,12 @@ sits next to this one (`../timescaledb-historian-module`, or set
 page and the `timescale` configuration. Without the checkout the stack runs on
 the Core historian only. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
 Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
+
+The sample project hides Perspective's app bar toggle (session property
+`appBar.togglePosition` set to `hidden`): it floats over the bottom right of the
+page and covered buttons on a phone. In a project of your own that keeps it, the
+component lifts its editors' buttons and the last rows of its lists clear of it
+(and of the device's safe area).
 
 Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
 historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),

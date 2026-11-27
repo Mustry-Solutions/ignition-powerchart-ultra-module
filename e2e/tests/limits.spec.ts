@@ -197,3 +197,50 @@ test('limits from the tag follow it: its info is read again from the tag every 1
     await page.waitForTimeout(17_000);
     expect(fresh.filter((t) => t >= off).length).toBe(0);
 });
+
+test('a tag\'s alarms are read only for pens that show its limits: not to browse, not for other pens', async ({ page }) => {
+    const sent: string[] = [];
+    const received: string[] = [];
+    page.on('websocket', (ws) => {
+        ws.on('framesent', (f) => sent.push(String(f.payload)));
+        ws.on('framereceived', (f) => received.push(String(f.payload)));
+    });
+    await openChart(page, link());
+    await expect.poll(() => sent.some((f) => /"op":"tagInfo"/.test(f)), { timeout: 30_000 }).toBe(true);
+    await openTab(page, 'tags');
+    // (The tank folder: its level has four alarms.)
+    await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Tank"]').click();
+    await expect(page.locator(`[data-testid=pcu-tag][data-path="${LEVEL}"]`)).toBeVisible({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    // (No pen shows limits: every tag info request asks for none, and no reply carries any.)
+    expect(sent.filter((f) => /"op":"tagInfo"/.test(f)).every((f) => /\\?"limits\\?":\[\]/.test(f))).toBe(true);
+    // (Frames with tag info, from tagInfo and browse replies; bound pens' props carry limits of their own.)
+    const infos = received.filter((f) => /historyProvider/.test(f));
+    expect(infos.length).toBeGreaterThan(1);
+    expect(infos.some((f) => /\\?"limits\\?":\{/.test(f))).toBe(false);
+});
+
+test('limits typed at every level do not follow the tag: no reads every 15 seconds', async ({ page }) => {
+    test.setTimeout(60_000);
+    const fresh: number[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        if (/"op":"tagInfo"/.test(String(f.payload)) && /"fresh":true/.test(String(f.payload))) fresh.push(Date.now());
+    }));
+    await openChart(page, link({ hihi: 90, hi: 80, lo: 40, lolo: null }));
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe('p1:lines=90/80/40;bands=0;coloured');
+    await page.waitForTimeout(17_000);
+    expect(fresh.length).toBe(0);
+});
+
+test('bars of a count per period do not take the pen\'s limits, and its settings say why', async ({ page }) => {
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, style: 'bar', bars: { every: 1, unit: 'hour', value: 'count' },
+        limits: { hi: 75 } }], live: true, span: 86_400_000 };
+    await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await expect(page.getByTestId('pcu-plot')).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(2000);
+    expect(await drawn(page)).toBeNull();
+    const limits = await openLevelSettings(page);
+    await expect(limits.getByTestId('pcu-limits-notapplied')).toContainText('not in the pen\'s units');
+    // (Kept: another value per period shows them again.)
+    await expect.poll(() => limitsInLink(page)).toEqual({ hi: 75 });
+});

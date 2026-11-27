@@ -23,8 +23,10 @@ export interface LegendPen {
     flash?: boolean;
     /** Tooltip lines: where the label comes from, the tag tooltip, the unit, the error. */
     tip: string;
-    /** The Pens tab's group ("Plot 1", "Step lanes"), for the phone's Pens sheet. */
+    /** The Pens tab's group ("Plot 1", "Step lanes"), for the phone's Pens sheet, and its place there. */
     group?: string;
+    groupUnits?: string;
+    groupOrder?: number;
 }
 
 export type LegendMode = 'full' | 'clean' | 'phone';
@@ -438,7 +440,8 @@ export class Legend extends React.Component<Props, State> {
 
     /** Phone: every pen, its label in full and its whole path under it, shown or hidden with a tap. */
     private renderSheet() {
-        const { pens } = this.props;
+        // (Group by group, as the Pens tab lists them; the legend's own order within each.)
+        const pens = this.props.pens.slice().sort((a, b) => (a.groupOrder ?? 0) - (b.groupOrder ?? 0));
         let group: string | undefined;
         return (
             <div className="pcu-sheet-scrim" onClick={() => this.setState({ sheet: false })}>
@@ -453,7 +456,8 @@ export class Legend extends React.Component<Props, State> {
                         group = p.group;
                         return (
                             <React.Fragment key={p.id}>
-                                {heading && <div className="pcu-legend-sheet__group">{heading}</div>}
+                                {heading && <div className="pcu-legend-sheet__group">{heading}
+                                    {p.groupUnits && <span className="pcu-plotgroup__units"> · {p.groupUnits}</span>}</div>}
                                 <div className="pcu-legend-sheet__line">
                                 <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
                                     <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
