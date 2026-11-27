@@ -1,0 +1,96 @@
+/**
+ * Favourite charts: the star on a saved chart, the Favourites section of the chart list and
+ * the count of people who starred a shared chart. The gateway decides who may star and what
+ * a favourite that cannot be opened says; this only words and orders it. Pure.
+ */
+
+/** What the list knows of a chart's star. */
+export interface Starred {
+    id: string;
+    title: string;
+    /** The session user starred it. */
+    starred?: boolean;
+    /** How many people starred it: only for a shared chart, else null. */
+    stars?: number | null;
+}
+
+/** Why a favourite cannot be opened, as the gateway says it. */
+export type FavouriteStatus = 'ok' | 'removed' | 'noAccess' | 'notFound';
+
+export interface Favourite<T extends Starred> {
+    id: string;
+    status: FavouriteStatus;
+    starredAt: number;
+    /** Only when the user may open it. */
+    chart?: T;
+}
+
+export type ChartSort = 'name' | 'stars';
+
+export const SORT_LABEL: Record<ChartSort, string> = { name: 'By name', stars: 'Most starred' };
+
+/**
+ * A favourite the user can no longer open, by status. Never its title: the gateway does not
+ * send it, and the words do not depend on it.
+ */
+export function unavailable(status: FavouriteStatus | string): { title: string; why: string } {
+    switch (status) {
+        case 'removed':
+            return { title: 'Removed chart', why: 'Its owner or an admin deleted it.' };
+        case 'noAccess':
+            return { title: 'No access', why: 'It is no longer shared with you.' };
+        default:
+            return { title: 'Chart not found', why: 'There is no chart with this id here.' };
+    }
+}
+
+/** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */
+export function starsText(stars: number | null | undefined): string | null {
+    if (stars == null || stars <= 0) return null;
+    return `Starred by ${stars.toLocaleString('en')} ${stars === 1 ? 'person' : 'people'}`;
+}
+
+/** The star button's words: what a click does, or why it cannot. */
+export function starAction(starred: boolean, canStar: boolean): string {
+    if (!canStar) return 'Sign in to star charts';
+    return starred ? 'Remove from favourites' : 'Add to favourites';
+}
+
+/** Charts by star count, the most first, then by title. */
+export function byStars<T extends Starred>(items: T[]): T[] {
+    return [...items].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0)
+        || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+}
+
+/**
+ * The Favourites section: the ones the user may open (by title, or by stars), then the
+ * ones that cannot be opened, as the gateway ordered them. A filter matches the open ones
+ * by their text and leaves out the others (they have no text to match).
+ */
+export function favouriteRows<T extends Starred>(favs: Favourite<T>[], sort: ChartSort,
+    matches: (c: T) => boolean = () => true, filtering = false): Favourite<T>[] {
+    const open = favs.filter((f) => f.status === 'ok' && f.chart && matches(f.chart));
+    const sorted = sort === 'stars'
+        ? byStars(open.map((f) => f.chart!)).map((c) => open.find((f) => f.id === c.id)!)
+        : [...open].sort((a, b) => a.chart!.title.localeCompare(b.chart!.title, undefined, { sensitivity: 'base' }));
+    return filtering ? sorted : [...sorted, ...favs.filter((f) => f.status !== 'ok' || !f.chart)];
+}
+
+/**
+ * The list after a star was given or taken off, before the gateway's new list arrives: the
+ * chart's mark, its count (when there is one to show), and its place in Favourites.
+ */
+export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], id: string, starred: boolean,
+    stars?: number | null): { charts: T[]; favourites: Favourite<T>[] } {
+    const count = (c: T): number | null | undefined => stars !== undefined ? stars
+        : c.stars == null || !!c.starred === starred ? c.stars : Math.max(0, c.stars + (starred ? 1 : -1));
+    const next = charts.map((c) => c.id === id ? { ...c, starred, stars: count(c) } : c);
+    let favourites = favs.map((f) => f.id === id && f.chart ? { ...f, chart: { ...f.chart, starred, stars: count(f.chart) } } : f);
+    if (!starred) {
+        favourites = favourites.filter((f) => f.id !== id);
+    } else if (!favourites.some((f) => f.id === id)) {
+        const chart = next.find((c) => c.id === id);
+        if (chart) favourites = [{ id, status: 'ok', starredAt: Date.now(), chart }, ...favourites];
+    }
+    return { charts: next, favourites };
+}

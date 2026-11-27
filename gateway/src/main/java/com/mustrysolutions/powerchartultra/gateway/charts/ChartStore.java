@@ -42,6 +42,7 @@ public final class ChartStore {
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
     private final String ownerTable;
+    private final String favouriteTable;
     private final String owner;
     private final java.util.function.Predicate<String> otherExists;
     private volatile boolean schemaReady;
@@ -60,6 +61,7 @@ public final class ChartStore {
         this.otherExists = otherExists;
         this.table = StoreSchema.chartTable(tablePrefix);
         this.ownerTable = StoreSchema.ownerTable(tablePrefix);
+        this.favouriteTable = StoreSchema.favouriteTable(tablePrefix);
         this.connections = connections;
         this.installer = installer;
     }
@@ -68,12 +70,17 @@ public final class ChartStore {
         return table;
     }
 
+    public String favouriteTable() {
+        return favouriteTable;
+    }
+
     /** Creates or extends the table now; also runs before the first query. */
     public synchronized void ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
             installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+            installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
                 // a database outage claims it then, not never.
@@ -249,6 +256,133 @@ public final class ChartStore {
             ps.setString(3, by);
             ps.setString(4, id);
             return ps.executeUpdate() == 1;
+        }
+    }
+
+    /** A user's star on a chart, with when it was given. */
+    public record Star(String chartId, long createdAt) {}
+
+    /** The key of a user's star on a chart: one row per user and chart, whatever the lengths. */
+    static String favouriteKey(String source, String user, String chartId) {
+        try {
+            java.security.MessageDigest d = java.security.MessageDigest.getInstance("SHA-256");
+            for (String part : new String[] {source, user, chartId}) {
+                byte[] b = (part == null ? "" : part).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                // (The length first, so ("ab", "c") and ("a", "bc") never meet.)
+                d.update(java.nio.ByteBuffer.allocate(4).putInt(b.length).array());
+                d.update(b);
+            }
+            return java.util.HexFormat.of().formatHex(d.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Stars a chart for a user; true when it was not starred yet. */
+    public boolean star(String source, String user, String chartId, long now) throws Exception {
+        String key = favouriteKey(source, user, chartId);
+        try (Connection c = open()) {
+            if (starred(c, key)) {
+                return false;
+            }
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + favouriteTable
+                    + " (favourite_id, user_source, user_name, chart_id, created_at) VALUES (?, ?, ?, ?, ?)")) {
+                ps.setString(1, key);
+                ps.setString(2, source);
+                ps.setString(3, user);
+                ps.setString(4, chartId);
+                ps.setLong(5, now);
+                ps.executeUpdate();
+                return true;
+            } catch (SQLException e) {
+                // Starred at the same moment from another session: one row is all it takes.
+                if (starred(c, key)) {
+                    return false;
+                }
+                throw e;
+            }
+        }
+    }
+
+    /** Takes a user's star off a chart; true when there was one. */
+    public boolean unstar(String source, String user, String chartId) throws Exception {
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(
+                "DELETE FROM " + favouriteTable + " WHERE favourite_id = ?")) {
+            ps.setString(1, favouriteKey(source, user, chartId));
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    public boolean isStarred(String source, String user, String chartId) throws Exception {
+        try (Connection c = open()) {
+            return starred(c, favouriteKey(source, user, chartId));
+        }
+    }
+
+    private boolean starred(Connection c, String key) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM " + favouriteTable + " WHERE favourite_id = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /** A user's stars, the newest first. */
+    public List<Star> stars(String source, String user) throws Exception {
+        String sql = "SELECT chart_id, created_at FROM " + favouriteTable
+            + " WHERE user_source = ? AND user_name = ? ORDER BY created_at DESC";
+        List<Star> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, source);
+            ps.setString(2, user);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(new Star(rs.getString(1), rs.getLong(2)));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The charts a user starred as stored (deleted ones too), without their state. */
+    public List<ChartRecord> starredCharts(String source, String user) throws Exception {
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE chart_id IN (SELECT chart_id FROM "
+            + favouriteTable + " WHERE user_source = ? AND user_name = ?)";
+        List<ChartRecord> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, source);
+            ps.setString(2, user);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(read(rs, false));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** How many users starred each chart that has a star. */
+    public java.util.Map<String, Integer> starCounts() throws Exception {
+        String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " GROUP BY chart_id";
+        java.util.Map<String, Integer> out = new java.util.HashMap<>();
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql);
+                ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                out.put(rs.getString(1), rs.getInt(2));
+            }
+        }
+        return out;
+    }
+
+    /** How many users starred a chart. */
+    public int starCount(String chartId) throws Exception {
+        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(
+                "SELECT COUNT(*) FROM " + favouriteTable + " WHERE chart_id = ?")) {
+            ps.setString(1, chartId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
         }
     }
 

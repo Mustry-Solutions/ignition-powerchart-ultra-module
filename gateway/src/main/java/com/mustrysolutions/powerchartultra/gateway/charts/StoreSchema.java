@@ -47,6 +47,19 @@ public final class StoreSchema {
         new Column("config_name", DataType.String),
         new Column("claimed_at", DataType.Int8));
 
+    /**
+     * Charts users starred, one row per user and chart. The key is a hash of user source,
+     * user name and chart id, so starring twice keeps one row. A star stays when its chart
+     * is deleted or no longer shared with the user: the user's list then says why it
+     * cannot be opened, and the user removes the star.
+     */
+    public static final List<Column> FAVOURITE_COLUMNS = List.of(
+        new Column("favourite_id", DataType.String, true),
+        new Column("user_source", DataType.String),
+        new Column("user_name", DataType.String),
+        new Column("chart_id", DataType.String),
+        new Column("created_at", DataType.Int8));
+
     private StoreSchema() {
     }
 
@@ -58,6 +71,11 @@ public final class StoreSchema {
     /** Name of the chart table for a (validated) prefix. */
     public static String chartTable(String prefix) {
         return TablePrefix.require(prefix) + "chart";
+    }
+
+    /** Name of the favourite table for a (validated) prefix. */
+    public static String favouriteTable(String prefix) {
+        return TablePrefix.require(prefix) + "favourite";
     }
 
     /** A name in the case the database stores unquoted identifiers in. */

@@ -272,6 +272,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "charts.create" -> createChart(req);
             case "charts.update" -> updateChart(req);
             case "charts.delete" -> deleteChart(req);
+            case "charts.star" -> starChart(req);
             default -> throw new IllegalArgumentException("Unknown request: " + op);
         };
     }
@@ -343,6 +344,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.add("stateColors", Json.array(cfg.stateColors()));
             u.addProperty("canSave", a.charts() != null && p.canSave(user));
             u.addProperty("canShare", a.charts() != null && p.canShare(user));
+            u.addProperty("canStar", a.charts() != null && user.authenticated());
             u.addProperty("isAdmin", p.isAdmin(user));
             u.addProperty("canNote", p.canNote(user));
             u.add("saveRoles", Json.array(cfg.saveRoles()));
@@ -352,6 +354,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 + "'. Create it on the gateway under Services > PowerChart Ultra.");
             u.addProperty("canSave", false);
             u.addProperty("canShare", false);
+            u.addProperty("canStar", false);
             u.addProperty("isAdmin", false);
             u.addProperty("canNote", false);
         }
@@ -959,13 +962,56 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private JsonObject listCharts() throws Exception {
         ChartService charts = charts(configuration());
         ChartUser user = user();
+        java.util.Set<String> starred = charts.starredIds(user);
+        java.util.Map<String, Integer> counts = charts.starCounts();
         JsonArray items = new JsonArray();
         for (ChartRecord r : charts.list(user)) {
-            items.add(summary(r, charts.access(user, r)));
+            items.add(stars(summary(r, charts.access(user, r)), r, starred.contains(r.id()), counts.getOrDefault(r.id(), 0)));
+        }
+        // A star whose chart the user can no longer open says why, by its id and status only.
+        JsonArray favourites = new JsonArray();
+        for (ChartService.Favourite f : charts.favourites(user)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("id", f.chartId());
+            o.addProperty("status", f.status().key());
+            o.addProperty("starredAt", f.starredAt());
+            if (f.chart() != null) {
+                o.add("chart", stars(summary(f.chart(), charts.access(user, f.chart())), f.chart(), true,
+                    counts.getOrDefault(f.chartId(), 0)));
+            }
+            favourites.add(o);
         }
         services.configurations().markHealthy(currentConfiguration());
         JsonObject out = new JsonObject();
         out.add("items", items);
+        out.add("favourites", favourites);
+        out.addProperty("canStar", user.authenticated());
+        return out;
+    }
+
+    /** Whether the user starred the chart, and for a shared chart how many people did (never who). */
+    private static JsonObject stars(JsonObject o, ChartRecord r, boolean starred, int count) {
+        o.addProperty("starred", starred);
+        o.addProperty("stars", ChartService.shownStars(r, count));
+        return o;
+    }
+
+    private JsonObject stars(JsonObject o, ChartService charts, ChartUser user, ChartRecord r) throws ChartException {
+        return stars(o, r, charts.isStarred(user, r.id()), r.visibility() == Visibility.PRIVATE ? 0 : charts.starCount(r.id()));
+    }
+
+    private JsonObject starChart(JsonObject req) throws Exception {
+        ChartService charts = charts(configuration());
+        ChartUser user = user();
+        String id = str(req, "id", "").trim();
+        boolean on = bool(req, "on", true);
+        charts.star(user, id, on);
+        JsonObject out = new JsonObject();
+        out.addProperty("id", id);
+        out.addProperty("starred", on);
+        // The count only for a chart the user may still open.
+        ChartService.Opened o = charts.open(user, id);
+        out.addProperty("stars", o.chart() == null ? null : ChartService.shownStars(o.chart(), charts.starCount(id)));
         return out;
     }
 
@@ -1009,7 +1055,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         JsonObject out = new JsonObject();
         out.addProperty("status", o.status().key());
         if (o.chart() != null) {
-            out.add("chart", full(o.chart(), o.access()));
+            out.add("chart", stars(full(o.chart(), o.access()), charts, user, o.chart()));
         }
         return out;
     }
@@ -1060,7 +1106,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
             state == null ? "{}" : state.toString());
         JsonObject out = new JsonObject();
-        out.add("chart", full(r, charts.access(user, r)));
+        out.add("chart", stars(full(r, charts.access(user, r)), r, false, 0));
         return out;
     }
 
@@ -1081,7 +1127,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             state == null ? null : state.toString());
         ChartRecord r = charts.update(user, str(req, "id", ""), patch, lng(req, "revision", 0));
         JsonObject out = new JsonObject();
-        out.add("chart", full(r, charts.access(user, r)));
+        out.add("chart", stars(full(r, charts.access(user, r)), charts, user, r));
         return out;
     }
 

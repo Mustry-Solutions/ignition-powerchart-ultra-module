@@ -175,7 +175,7 @@ Perspective session.
 - `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
   at once; the resource type with its route delegate, status delegate and
   validating actions; text lists; the description move on upgrade) and
-  DBTableSchema setup; `charts/` the saved-chart store, service and
+  DBTableSchema setup; `charts/` the saved-chart store (with favourites), service and
   permissions (pure, unit tested); `history/` path rules, history queries through
   `TagHistoryManager`, downsampling, live feed; `tags/` browse and tag info;
   `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
