@@ -25,6 +25,8 @@ export interface PenEditorProps {
     onLimitsShown(): void;
     /** Why the pen's limits are not drawn on it as it is drawn now, if so. */
     limitsNotApplied?: string;
+    /** The chart's range does not reach now: limits read from the tag are its setpoints now (see LimitsEditor). */
+    limitsInPast?: boolean;
     /** Limits typed out of order were dropped as the editor closed: says so. */
     onLimitsDiscarded?(text: string): void;
     onChange(patch: Partial<PenState>): void;
@@ -179,7 +181,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
         const r = p.row;
         if (r.discrete) return null;
         return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
-            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied}
+            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
             onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} />;
     }
 

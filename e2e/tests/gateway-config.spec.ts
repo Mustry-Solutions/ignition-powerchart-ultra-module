@@ -176,3 +176,32 @@ test('gateway page: a configuration whose database is missing is faulted, with t
     await page.getByRole('button', { name: /^delete$/i }).last().click();
     await expect(row(page, name)).toHaveCount(0);
 });
+
+test('gateway page: moving a configuration with saved charts to other tables is warned about before Save, and confirmed by a second Save', async ({ page }) => {
+    await gatewayLogin(page);
+    await page.goto(LIST);
+    await expect(async () => {
+        await page.reload();
+        await expect(row(page, 'default').locator('[data-column-id=saved-charts]')).toHaveText(/^[1-9]\d*$/, { timeout: 2000 });
+    }).toPass({ timeout: 60_000 });
+    await menu(page, 'default', 'Edit');
+    const warning = page.getByTestId('pcu-storage-warning');
+    await expect(field(page, 'config.tablePrefix')).toHaveValue('pcu_');
+    await expect(warning).toHaveCount(0);
+    // (A prefix of its own each run: this test never presses Save a second time, so it never switches.)
+    await field(page, 'config.tablePrefix').fill(`pcw${Date.now().toString(36).slice(-6)}_`);
+    await expect(warning).toContainText('Saving switches this configuration to other tables');
+    await expect(warning).toContainText('stay in the pcu_ tables on database powerchart');
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    // (The warning in the drawer is an alert too: the toast is the one that says "Not saved yet".)
+    const refused = page.locator('[role=alert]').filter({ hasText: 'Not saved yet' });
+    await expect(refused).toContainText(/Not saved yet: \d+ saved charts? would stop showing\./);
+    await expect(refused).toContainText('Save again within 10 minutes to switch.');
+    // (Back as stored: the warning goes.)
+    await field(page, 'config.tablePrefix').fill('pcu_');
+    await expect(warning).toHaveCount(0);
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    const discard = page.getByRole('button', { name: 'Discard', exact: true });
+    if (await discard.isVisible().catch(() => false)) await discard.click();
+    expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/default`)).json.config.tablePrefix).toBe('pcu_');
+});

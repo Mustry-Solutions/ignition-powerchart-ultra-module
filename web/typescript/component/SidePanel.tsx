@@ -4,10 +4,10 @@ import { barQualifier } from '../chart/bars';
 import { ShowAs } from '../chart/showAs';
 
 import { formatLong } from '../chart/format';
-import { starIcon } from './Star';
+import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './overlays';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
-import { ChartSort, Favourite, favouriteRows, byStars, SORT_LABEL, starAction, starsText, unavailable } from '../chart/favourites';
+import { ChartSort, Favourite, favouriteRows, byStars, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 
 export interface TagNodeInfo {
     path: string;
@@ -126,6 +126,8 @@ export interface SidePanelProps {
     canStar?: boolean;
     /** Why favourites are unavailable now (their table could not be created), if they are. */
     favouritesProblem?: string | null;
+    /** Per chart, a star change on its way or refused. */
+    starStatus?: Record<string, StarStatus>;
     currentChartId: string | null;
     browse(path: string | null): Promise<TagNode[]>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
@@ -554,14 +556,19 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         // The star of a row: what a click does in its tooltip, with the count of a shared chart.
         const star = (id: string, title: string | null, starred: boolean, stars: number | null | undefined) => {
             const count = starsText(stars);
+            const status = p.starStatus?.[id];
+            // (On its way: what was asked, dimmed until the gateway answers. Refused: back as it was, "Not saved".)
+            const doing = status ? starAction(starred, canStar, status) : '';
             return (
-                <button type="button" className={`pcu-star${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}`}
-                    data-testid="pcu-chart-star" data-id={id} aria-pressed={canStar ? starred : undefined}
-                    aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${title ? `: ${title}` : ''}${count ? `. ${count}` : ''}`}
-                    title={[starAction(starred, canStar), count].filter(Boolean).join('\n')}
+                <button type="button" className={`pcu-star${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}${starClass(status)}`}
+                    data-testid="pcu-chart-star" data-id={id} aria-pressed={canStar ? starred : undefined} aria-busy={status && 'pending' in status ? true : undefined}
+                    data-status={status ? ('pending' in status ? 'pending' : 'failed') : undefined}
+                    aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${title ? `: ${title}` : ''}${count ? `. ${count}` : ''}${doing ? `. ${doing}` : ''}`}
+                    title={[starAction(starred, canStar, status), count].filter(Boolean).join('\n')}
                     onClick={() => p.onStar?.(id, !starred)}>
                     {starIcon(starred)}
                     {!!stars && <span className="pcu-star__count" data-testid="pcu-chart-stars" aria-hidden="true">{stars.toLocaleString('en')}</span>}
+                    {starFailure(status)}
                 </button>
             );
         };

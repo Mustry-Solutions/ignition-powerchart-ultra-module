@@ -1,4 +1,4 @@
-import { fitLabel, fullLabel, LabelPen, labelModel, shortestLabel } from '../chart/names';
+import { exprLabel, fitLabel, fullLabel, LabelPen, labelModel, shortestLabel } from '../chart/names';
 
 // About the UI font at 12 px: 6.6 px a character, as the measurer without a canvas.
 const measure = (s: string) => s.length * 6.6;
@@ -119,5 +119,21 @@ describe('fitting a label to a width', () => {
         const f = fitLabel(n.labels.get('a')!, 80, measure);
         expect(f.text.endsWith('…')).toBe(true);
         expect(f.text.length * 6.6).toBeLessThanOrEqual(80);
+    });
+});
+
+describe('review round 2: a named calculated pen\'s expression', () => {
+    test('names its inputs by their legend labels, never by id or a tag\'s tooltip; the stored expression keeps its ids', () => {
+        const pens: LabelPen[] = [
+            { id: 'p1', kind: 'tag', path: '[default]PowerChartDemo/Line1/Flow' },
+            { id: 'p2', kind: 'tag', path: '[default]PowerChartDemo/Line1/Pressure' },
+            { id: 'p3', kind: 'calc', name: 'Derivative of Line1/Flow', expr: 'derivative({#p1}, 3600) + {#p9}' }
+        ];
+        const { labels } = labelModel(pens);
+        expect(exprLabel(pens[2].expr!, 'p3', labels)).toBe('derivative(Line1/Flow, 3600) + {#p9}');
+        expect(pens[2].expr).toBe('derivative({#p1}, 3600) + {#p9}');
+        // (A name typed in braces, resolved as the chart resolves it.)
+        expect(exprLabel('scale({Line 1 outlet flow}, 2)', 'p3', labels, (r) => (r === 'Line 1 outlet flow' ? 'p1' : undefined)))
+            .toBe('scale(Line1/Flow, 2)');
     });
 });

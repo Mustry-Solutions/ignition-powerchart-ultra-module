@@ -5,6 +5,30 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### UX review round 2: limits, favourites, time picker, gateway page
+
+- Limits from the tag on a range that ends before now are the tag's setpoints now, not then: their
+  labels read "Current Hi 82.0 %", the x-trace "▲ current Hi" ("above current Hi 82.0 %"), and the
+  Limits section says so. Typed and bound levels are as given.
+- HiHi and LoLo are drawn dash-dotted and 2 px, so they are never taken for an orange pen's line;
+  a line beyond a limit is stitched with short white gaps, which shows on any pen colour and on the
+  low stacked plots of a phone.
+- The limits editor says what is in the fields now: after "abc" no stale "must be below Hi 30.0"
+  or "Out of order" is left; 1e20 is "too large: at most 1e15"; a level typed out of order marks
+  only its own field, naming the neighbour it clashes with ("must be above Lo 42.0").
+- Favourites: a star is pending (faint, pulsing) until the gateway stores it, and a refused one
+  says "Not saved" beside it. A star clicked right before a reload was lost (Perspective sends the
+  click a few milliseconds later); it is now kept in the tab and sent again after the reload.
+- Long chart titles take two lines in the Charts tab; the open chart's title shows whole on a
+  click or tap and in its tooltip.
+- Gateway page: changing the database or table prefix of a configuration with saved charts shows
+  a warning in the edit drawer before Save, and the first Save's message starts "Not saved yet:
+  12 saved charts would stop showing ... Save again within 10 minutes to switch."
+- Time picker: with a wrong From, a wrong To is marked and explained too; a time out of range
+  (27:61) or a day the month does not have marks only the field that is wrong.
+- A calculated pen's expression under its name names its inputs by their legend labels
+  ("derivative(Line1/Flow)"), not by the tag's tooltip; the stored expression keeps its pen ids.
+
 ### Chart, legend and time picker (UX review)
 
 - A pen stays brought forward only while its settings are open or the mouse points at it in the

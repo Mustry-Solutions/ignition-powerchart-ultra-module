@@ -4,8 +4,8 @@ import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
 import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
-import { starIcon } from './Star';
-import { starAction, starsText } from '../chart/favourites';
+import { starClass, starFailure, starIcon } from './Star';
+import { starAction, starsText, StarStatus } from '../chart/favourites';
 import { plotChoice } from '../chart/layout';
 
 /** How the chart's pens share plots, as the Plots menu offers it. */
@@ -26,6 +26,8 @@ export interface ToolbarProps {
     /** The session user may star charts (else the star says why not). */
     canStar?: boolean;
     onStar?(): void;
+    /** A star change on its way or refused. */
+    starStatus?: StarStatus;
     actions: Actions;
     readOnly: boolean;
     start: number;
@@ -105,6 +107,8 @@ export interface ToolbarProps {
 
 interface State {
     menu: 'export' | 'view' | 'plots' | 'chart' | null;
+    /** The chart's title shown whole (a click or tap on a title cut short). */
+    titleFull?: boolean;
 }
 
 const VIS_LABEL: Record<string, string> = { private: 'Private', everyone: 'Shared with everyone', roles: 'Shared with roles' };
@@ -287,13 +291,17 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const starred = !!p.starred;
         const canStar = !!p.canStar;
         const count = starsText(p.stars);
+        const status = p.starStatus;
+        const doing = status ? starAction(starred, canStar, status) : '';
         return (
-            <button type="button" className={`pcu-star pcu-star--title${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}`}
-                data-testid="pcu-star" aria-pressed={canStar ? starred : undefined}
-                aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${count ? `. ${count}` : ''}`}
-                title={[starAction(starred, canStar), count].filter(Boolean).join('\n')} onClick={p.onStar}>
+            <button type="button" className={`pcu-star pcu-star--title${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}${starClass(status)}`}
+                data-testid="pcu-star" aria-pressed={canStar ? starred : undefined} aria-busy={status && 'pending' in status ? true : undefined}
+                data-status={status ? ('pending' in status ? 'pending' : 'failed') : undefined}
+                aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${count ? `. ${count}` : ''}${doing ? `. ${doing}` : ''}`}
+                title={[starAction(starred, canStar, status), count].filter(Boolean).join('\n')} onClick={p.onStar}>
                 {starIcon(starred)}
                 {!!p.stars && <span className="pcu-star__count" data-testid="pcu-star-count" aria-hidden="true">{p.stars.toLocaleString('en')}</span>}
+                {starFailure(status)}
             </button>
         );
     }
@@ -409,7 +417,13 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         p.onPanel, { title: p.panelOpen ? 'Hide tags, pens and charts' : 'Show tags, pens and charts', ariaLabel: p.panelOpen ? 'Hide the side panel' : 'Show the side panel',
                             testId: 'pcu-panel-toggle', active: p.panelOpen, icon: true })}
                     <div className="pcu-title" data-testid="pcu-title">
-                        <span className="pcu-title__text">{p.title}</span>
+                        {/* (A title cut short shows whole on a click or tap, and in its tooltip; a screen reader reads it whole anyway.) */}
+                        <span className={`pcu-title__text pcu-title__text--cut${this.state.titleFull ? ' pcu-title__text--full' : ''}`}
+                            data-testid="pcu-title-text" title={p.title}
+                            onClick={(e) => {
+                                const el = e.currentTarget;
+                                if (this.state.titleFull || el.scrollWidth > el.clientWidth) this.setState({ titleFull: !this.state.titleFull });
+                            }}>{p.title}</span>
                         {p.saved && p.onStar && this.renderStar()}
                         {/* (A word on a phone too: a dot's meaning is a tooltip no finger can open.) */}
                         {p.changed && <span className="pcu-badge" data-testid="pcu-changed"

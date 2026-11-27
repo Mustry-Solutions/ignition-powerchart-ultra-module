@@ -40,6 +40,8 @@ interface PanelError {
     /** Which of an edge's two fields, in the date and time fields. */
     part?: 'date' | 'time';
     text: string;
+    /** To is wrong as well (From and To are each checked on their own). */
+    also?: PanelError;
 }
 
 interface State {
@@ -434,7 +436,10 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             opened = s.rel;
         } else {
             const r = resolveEdges({ from: s.from, to: s.to, toNow: s.toNow }, p.tz, now, Infinity);
-            if (!r.ok) return { ok: false, error: { field: r.field, part: 'part' in r ? r.part : undefined, text: r.error } };
+            if (!r.ok) {
+                return { ok: false, error: { field: r.field, part: 'part' in r ? r.part : undefined, text: r.error,
+                    also: r.also && { field: r.also.field, part: r.also.part, text: r.also.error } } };
+            }
             from = edgeInput(s.from);
             to = s.toNow ? 'now' : edgeInput(s.to);
             opened = s.opened.dates;
@@ -452,7 +457,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                 : { ok: true, start: edge - span, end: edge, live: /^now$/i.test(to), from, to };
         }
         const r = resolveRange(from, to, p.tz, now, p.maxRange);
-        if (!r.ok) return { ok: false, error: { field: r.field, text: r.error } };
+        if (!r.ok) return { ok: false, error: { field: r.field, text: r.error, also: r.also && { field: r.also.field, text: r.also.error } } };
         return { ...r, from, to };
     }
 
@@ -625,15 +630,23 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
     private renderEdges(now: number, error: PanelError | null) {
         const p = this.props;
         const s = this.state;
-        const bad = (field: Field, part?: 'date' | 'time') => !!error && (error.field === 'range' || (error.field === field
-            && (!part || !error.part || error.part === part)));
+        // (The error about a field: From's, or To's, which can be wrong at the same time.)
+        const about = (field: Field): PanelError | null => (error?.field === field ? error : error?.also?.field === field ? error.also : null);
+        const bad = (field: Field, part?: 'date' | 'time') => {
+            if (error?.field === 'range') return true;
+            const e = about(field);
+            return !!e && (!part || !e.part || e.part === part);
+        };
         const cls = (field: Field, part: 'date' | 'time') => `pcu-input pcu-tp__${part}${bad(field, part) ? ' pcu-invalid' : ''}`;
         const errorId = (field: Field) => `pcu-tp-${this.uid}-${field}-error`;
         // (An expression that does not read gets a word on what it is made of.)
-        const fieldError = (field: Field) => (error && error.field === field ? (
-            <span className="pcu-tp__fielderror" id={errorId(field)} role="alert" data-testid={`pcu-tp-${field}-error`}>
-                {error.text}{s.mode === 'expr' ? ` ${EXPR_HINT}` : ''}</span>) : null);
-        const aria = (field: Field, part?: 'date' | 'time') => (bad(field, part) && error?.field === field
+        const fieldError = (field: Field) => {
+            const e = about(field);
+            return e ? (
+                <span className="pcu-tp__fielderror" id={errorId(field)} role="alert" data-testid={`pcu-tp-${field}-error`}>
+                    {e.text}{s.mode === 'expr' && (field === 'from' || !error?.also) ? ` ${EXPR_HINT}` : ''}</span>) : null;
+        };
+        const aria = (field: Field, part?: 'date' | 'time') => (bad(field, part) && about(field)
             ? { 'aria-invalid': true, 'aria-describedby': errorId(field) } : bad(field, part) ? { 'aria-invalid': true } : {});
         const link = (
             <button type="button" className="pcu-tp__mode" data-testid="pcu-tp-mode" onClick={() => this.switchMode()}>

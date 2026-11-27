@@ -122,8 +122,15 @@ export interface RangeExpr {
     to: string;
 }
 
+/** What is wrong with To as well, when From is wrong: each field is checked on its own. */
+export interface AlsoWrong {
+    field: 'to';
+    part?: 'date' | 'time';
+    error: string;
+}
+
 export type Resolved = { ok: true; start: number; end: number; live: boolean; expr?: RangeExpr }
-    | { ok: false; field: 'from' | 'to' | 'range'; error: string };
+    | { ok: false; field: 'from' | 'to' | 'range'; error: string; also?: AlsoWrong };
 
 /** An expression relative to now ("now-6h", "now/d"), kept so the range means the same later. */
 export function isRelative(text: string): boolean {
@@ -137,12 +144,15 @@ const compact = (x: string) => (isRelative(x) ? x.trim().replace(/\s+/g, '') : x
 /** From and To typed in the picker, checked: a To of "now" follows the clock. */
 export function resolveRange(from: string, to: string, tz: string, now: number, maxRange = Infinity): Resolved {
     const start = parseTime(from, tz, now, false);
-    if (start === null) {
-        return { ok: false, field: 'from', error: from.trim() ? `"${from.trim()}" is not a time.` : 'Give a start.' };
-    }
     const end = parseTime(to, tz, now, true);
+    const toWrong = to.trim() ? `"${to.trim()}" is not a time.` : 'Give an end.';
+    if (start === null) {
+        // (To is checked too, so both fields say what is wrong with them at once.)
+        return { ok: false, field: 'from', error: from.trim() ? `"${from.trim()}" is not a time.` : 'Give a start.',
+            ...(end === null ? { also: { field: 'to' as const, error: toWrong } } : {}) };
+    }
     if (end === null) {
-        return { ok: false, field: 'to', error: to.trim() ? `"${to.trim()}" is not a time.` : 'Give an end.' };
+        return { ok: false, field: 'to', error: toWrong };
     }
     if (end <= start) {
         return { ok: false, field: 'range', error: 'From must come before To.' };

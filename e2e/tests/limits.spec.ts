@@ -94,12 +94,14 @@ test('typed limits, a level switched off, lines, band and both, opened again fro
     await expect(row('lo').getByTestId('pcu-limit-from')).toHaveText('not a number');
     await expect(row('lo').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
     await row('lo').getByTestId('pcu-limit-value').fill('');
-    // Out of order: said beside both fields, and not taken on: the chart and the link keep the last limits.
+    // Out of order: said beside the field changed, naming its neighbour, and not taken on: the chart
+    // and the link keep the last limits.
     await row('hihi').getByTestId('pcu-limit-value').fill('70');
-    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('HiHi must be above Hi');
+    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('HiHi 70.0 must be above Hi 75.5');
     await expect(row('hihi').getByTestId('pcu-limit-from')).toHaveText('must be above Hi 75.5');
-    await expect(row('hi').getByTestId('pcu-limit-from')).toHaveText('must be below HiHi 70.0');
-    await expect(row('hi').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
+    await expect(row('hihi').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
+    await expect(row('hi').getByTestId('pcu-limit-from')).toHaveText('typed');
+    await expect(row('hi').getByTestId('pcu-limit-value')).not.toHaveAttribute('aria-invalid', 'true');
     await expect.poll(() => drawn(page)).toBe('p1:lines=88/75.5/42;bands=0;coloured');
     await expect.poll(() => limitsInLink(page)).toEqual({ hi: 75.5, lolo: null });
     // Restored: back to the limits the chart has.
@@ -270,4 +272,44 @@ test('bars of a count per period do not take the pen\'s limits, and its settings
     await expect(limits.getByTestId('pcu-limits-notapplied')).toContainText('not in the pen\'s units');
     // (Kept: another value per period shows them again.)
     await expect.poll(() => limitsInLink(page)).toEqual({ hi: 75 });
+});
+
+test('on a range in the past, limits from the tag are its setpoints now: said on the plot, in the trace and in the settings', async ({ page }) => {
+    // (Yesterday, with Hi typed below every value so the trace names a limit wherever it points.)
+    const now = new Date();
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, limits: { draw: 'line' } }], start: end - 86_400_000, end,
+        expr: { from: 'now-1d/d', to: 'now-1d/d' } };
+    await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/82\/42\/36/);
+    const limits = await openLevelSettings(page);
+    await expect(limits.getByTestId('pcu-limits-current')).toContainText('the chart calls them current');
+    await page.getByTestId('pcu-pen-editor-done').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    // The demo level is above HiHi (88) at some time of the day: find a trace that says so.
+    let words = '';
+    for (let x = 0.01; x < 1 && !/current/.test(words); x += 0.01) {
+        await page.mouse.move(plot.x + plot.width * x, plot.y + plot.height * 0.5);
+        const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Tank/Level' }).first();
+        words = (await box.count()) ? ((await box.getAttribute('title', { timeout: 1000 }).catch(() => '')) ?? '') : '';
+    }
+    expect(words).toMatch(/, (above|below) current (HiHi|Hi|Lo|LoLo) \d+\.\d %/);
+    await expect(page.getByTestId('pcu-trace-limit').first()).toContainText('current');
+});
+
+test('a wrong limit marks only its own field, and every message follows what is in the fields', async ({ page }) => {
+    await openChart(page, link({}));
+    const limits = await openLevelSettings(page);
+    const field = (level: string) => limits.locator(`[data-testid=pcu-limit-row][data-level=${level}]`);
+    await field('hi').getByTestId('pcu-limit-value').fill('30');
+    await expect(field('hi').getByTestId('pcu-limit-from')).toHaveText('must be above Lo 42.0');
+    await expect(field('lo').getByTestId('pcu-limit-from')).toHaveText('alarm Low level');
+    await expect(limits.locator('[aria-invalid=true]')).toHaveCount(1);
+    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('Out of order: Hi 30.0 must be above Lo 42.0.');
+    await field('hi').getByTestId('pcu-limit-value').fill('abc');
+    await expect(field('hi').getByTestId('pcu-limit-from')).toHaveText('not a number');
+    await expect(limits.getByTestId('pcu-limits-problem')).toHaveCount(0);
+    await expect(limits).not.toContainText('must be');
+    await field('hi').getByTestId('pcu-limit-value').fill('1e20');
+    await expect(field('hi').getByTestId('pcu-limit-from')).toHaveText('too large: at most 1e15');
 });

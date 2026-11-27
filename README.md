@@ -172,9 +172,13 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 Changing the database connection or table prefix of a configuration with saved
 charts points it at other tables, where none of them are: they stay in the old
 tables, and changing back shows them again. The platform's form has no place for
-a warning, so the first **Save Changes** is refused with what would happen
-("Configuration 'default' shows 12 saved charts from the pcu_ tables ...");
-pressing it again within ten minutes stores the change.
+a confirmation step, so the edit drawer shows a warning as soon as either field
+differs from the stored one ("Saving switches this configuration to other
+tables"), and the first **Save Changes** is refused with what would happen
+("Not saved yet: 12 saved charts would stop showing. ... Save again within 10
+minutes to switch."); pressing it again within ten minutes stores the change.
+The platform shows that refusal as an error toast; a module cannot change its
+kind.
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -271,6 +275,13 @@ text without case.
   a tombstone, so its stars can say "removed" rather than vanish without a word;
   a chart shared again is back in your favourites as it was. The one who deletes
   a chart knows it is gone: their own star goes with it.
+- A star shows what was asked at once, faint and pulsing until the gateway has stored it. One the
+  gateway refuses goes back as it was and says **Not saved** beside it (why in its tooltip and a
+  message). Perspective sends a click a few milliseconds later, so a reload right after it could
+  drop the request: a star change not yet answered is kept in the tab (session storage, for two
+  minutes) and sent again by the chart that starts next, for the same user and configuration.
+- Long titles take two lines in the Charts tab. The open chart's title, cut short, shows whole on
+  a click or tap, and in its tooltip.
 - At most 500 favourites per user and configuration.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
@@ -296,7 +307,8 @@ provider as their first folder.
 The same label is used in the x-trace boxes, the step lanes' headers, the Pens
 tab (with the whole path under it), the phone readout, the alarm list, notes and
 calculated pens, which name their inputs by their shortest label
-(`derivative(Line1/…/TIC101/PV, 3600)`). A name set on the chart is used as
+(`derivative(Line1/…/TIC101/PV, 3600)`), also under a calculated pen with a name of
+its own (`Calculated: derivative(Line1/Flow)`), never by a tag's tooltip. A name set on the chart is used as
 typed; a bound pen is named by its binding's `name`. The tag's tooltip is in the
 legend item's tooltip and the Tags tab. CSV and Excel columns carry the whole
 tag path (or the name set on the chart).
@@ -512,10 +524,14 @@ its limits** (on by default).
   (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
   A level the tag does not give reads *Not set*, greyed.
 - **Out of order.** A value typed out of order (HiHi below Hi, Lo above Hi, ...) is not taken on:
-  the chart and its link keep the last limits, each field concerned turns red and says what it must
-  be (`must be above Hi 82.0`), and **Restore the last limits** goes back to them. Closing the
+  the chart and its link keep the last limits, the field changed last turns red and says what it
+  must be against its neighbour (Hi typed at 30 under Lo 42: `must be above Lo 42.0`; Lo and LoLo
+  say nothing), and **Restore the last limits** goes back to them. Closing the
   settings (or moving to another pen) with values out of order drops them and says so. Levels out of
   order on the tag or in a binding are drawn as they are, with a note in the Limits section.
+- **What a field says** follows what is in the fields now: a field that does not read as a number
+  says why (`not a number`, `too large: at most 1e15`, `too close to zero`), the chart keeps its
+  value for that level meanwhile, and the other fields are checked without it.
 - **How alarms map to the levels.** Only enabled alarms with a setpoint count (an alarm whose enabled
   setting cannot be read as true does not). Every alarm of the tag is read, up to 500; a tag with more
   says so in the Limits section. An *Above Setpoint*
@@ -535,7 +551,11 @@ its limits** (on by default).
   off, and not drawn as a step lane), the chart reads the tag's alarms and range again every 15
   seconds, so a changed setpoint (in the Designer, a script, or an operator's setpoint tag it is
   bound to) shows within 15 seconds. The limits are the tag's current ones, drawn across the whole
-  range: a trend of last week shows today's setpoints.
+  range: the tag keeps no history of its setpoints. So on a range that ends before now (more than
+  five minutes ago, not live), the levels read from the tag are called **current**: their labels
+  read `Current Hi 82.0 %`, the x-trace `▲ current Hi` (`above current Hi 82.0 %`), and the Limits
+  section says they may not be what applied then. Typed levels and a binding's are as given, and
+  never called current: type a level to give the one that applied.
 - **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
   chart switches them off; **calculated pens** take typed values only.
 - **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
@@ -544,7 +564,8 @@ its limits** (on by default).
 - **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
   saved, a link, a binding, a tag); anything else is no limit.
 
-**Drawing.** Lines are dashed, Hi and Lo thin in amber, HiHi and LoLo heavier in burnt orange,
+**Drawing.** Hi and Lo are a thin dashed line in amber, HiHi and LoLo a heavier dash-dotted line in
+burnt orange (so an orange pen's solid line is never taken for one),
 each with its level, value and unit (`Hi 82.0 %`) on a light chip at the plot's left end (away from
 the newest values), a high limit's label above its line and a low one's below; on a plot with
 several pens (on one axis or two), a square in the pen's colour starts the label, followed by the
@@ -556,7 +577,8 @@ each limit, lightly, out to the next limit and the edge. Red stays for bad quali
 alarms. Beyond a limit (strictly beyond: a value on a limit is inside it, on the high and the low
 side alike; of two levels at one value, the outer one) the pen's line (or bar) takes that limit's
 colour; a line is also shaded lightly from the limit out to the line, with a halo along the line
-there, so the excursion shows by its shape and width as well as its colour (the default palette has
+there and the line stitched with short white gaps, so the excursion shows by its shape, width and
+pattern as well as its colour, also on a low plot on a phone (the default palette has
 an amber and an orange pen, close to the limits' colours, which stay the status palette's warning
 and serious); and an x-trace box adds
 `▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.

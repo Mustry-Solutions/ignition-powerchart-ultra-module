@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { StarStatus } from '../chart/favourites';
 /** A chart's star: an outline, or filled when the user starred it. */
 export function starIcon(on: boolean): React.ReactElement {
     return (
@@ -7,4 +8,15 @@ export function starIcon(on: boolean): React.ReactElement {
                 fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
         </svg>
     );
+}
+
+/** A star's class for a change on its way (the star dimmed and pulsing) or refused (marked red). */
+export function starClass(status: StarStatus | undefined): string {
+    return !status ? '' : 'pending' in status ? ' pcu-star--pending' : ' pcu-star--failed';
+}
+
+/** What a refused change shows beside the star: "Not saved", the reason in the star's tooltip. */
+export function starFailure(status: StarStatus | undefined): React.ReactElement | null {
+    return status && 'failed' in status
+        ? <span className="pcu-star__failed" data-testid="pcu-star-failed" aria-hidden="true">Not saved</span> : null;
 }

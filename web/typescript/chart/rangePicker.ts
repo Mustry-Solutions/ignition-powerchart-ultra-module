@@ -5,7 +5,7 @@
  * in between, and what Apply will do in words. Pure: every function takes the time zone and now.
  */
 import { DAYS, MONTHS, wallTime } from './format';
-import { KNOWN_RANGES, parseTime, QuickRange, RangeExpr, resolveRange, Resolved, spanWords } from './timeRange';
+import { AlsoWrong, KNOWN_RANGES, parseTime, QuickRange, RangeExpr, resolveRange, Resolved, spanWords } from './timeRange';
 
 export type PickerLayout = 'two' | 'one' | 'sheet';
 
@@ -90,13 +90,23 @@ export function edgeInput(e: EdgeText): string {
     return `${e.date.trim()} ${e.time.trim()}`;
 }
 
-/** What is wrong with a date or time field, or null. */
+/**
+ * What is wrong with a date or time field, or null: the one that is wrong (a time of 27:61 is the
+ * time's, never the date's), a day the month does not have and an hour or minute out of range included.
+ */
 export function edgeProblem(e: EdgeText): { part: 'date' | 'time'; text: string } | null {
-    if (!/^\d{4}-\d{1,2}-\d{1,2}$/.test(e.date.trim())) {
-        return { part: 'date', text: e.date.trim() ? `"${e.date.trim()}" is not a date: give it as 2026-11-27.` : 'Give a date.' };
+    const date = e.date.trim();
+    const d = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(date);
+    const days = d ? new Date(Date.UTC(Number(d[1]), Number(d[2]), 0)).getUTCDate() : 0;
+    if (!d || Number(d[2]) < 1 || Number(d[2]) > 12 || Number(d[3]) < 1 || Number(d[3]) > days) {
+        return { part: 'date', text: date ? `"${date}" is not a date: give it as 2026-11-27.` : 'Give a date.' };
     }
-    if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(e.time.trim())) {
-        return { part: 'time', text: e.time.trim() ? `"${e.time.trim()}" is not a time: give it as 14:30 (24-hour clock).` : 'Give a time.' };
+    const time = e.time.trim();
+    const t = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(time);
+    const [h, m, sec] = t ? [Number(t[1]), Number(t[2]), Number(t[3] ?? 0)] : [NaN, NaN, NaN];
+    // (24:00 ends a day; no other time past 23:59:59.)
+    if (!t || m > 59 || sec > 59 || h > 24 || (h === 24 && (m > 0 || sec > 0))) {
+        return { part: 'time', text: time ? `"${time}" is not a time: give it as 14:30 (24-hour clock).` : 'Give a time.' };
     }
     return null;
 }
@@ -108,12 +118,19 @@ export interface DateEdges {
     toNow: boolean;
 }
 
-export type EdgeResolved = Resolved | { ok: false; field: 'from' | 'to'; part: 'date' | 'time'; error: string };
+export type EdgeResolved = Resolved | { ok: false; field: 'from' | 'to'; part: 'date' | 'time'; error: string; also?: AlsoWrong };
 
 /** What Apply makes of the date and time fields: a range, or the field that is wrong and why. */
 export function resolveEdges(e: DateEdges, tz: string, now: number, maxRange = Infinity): EdgeResolved {
     const fromBad = edgeProblem(e.from);
-    if (fromBad) return { ok: false, field: 'from', part: fromBad.part, error: fromBad.text };
+    if (fromBad) {
+        // (To checked on its own as well: both fields say what is wrong with them at once.)
+        const toBad = e.toNow ? null : edgeProblem(e.to);
+        const toUnread = !e.toNow && !toBad && parseTime(edgeInput(e.to), tz, now, true) === null;
+        const also: AlsoWrong | undefined = toBad ? { field: 'to', part: toBad.part, error: toBad.text }
+            : toUnread ? { field: 'to', error: `"${edgeInput(e.to)}" is not a time.` } : undefined;
+        return { ok: false, field: 'from', part: fromBad.part, error: fromBad.text, ...(also ? { also } : {}) };
+    }
     if (!e.toNow) {
         const toBad = edgeProblem(e.to);
         if (toBad) return { ok: false, field: 'to', part: toBad.part, error: toBad.text };

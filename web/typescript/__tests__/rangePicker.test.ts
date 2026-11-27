@@ -4,7 +4,7 @@ import {
     rangeDays, resolveEdges, shiftDay, viewMonth
 } from '../chart/rangePicker';
 import { DAY, HOUR } from '../chart/state';
-import { parseTime, QUICK_RANGES } from '../chart/timeRange';
+import { parseTime, QUICK_RANGES, resolveRange } from '../chart/timeRange';
 
 const TZ = 'Europe/Brussels';
 // Friday 27 November 2026 14:04 in Brussels (UTC+1).
@@ -58,9 +58,35 @@ describe('From and To as a date and a 24-hour time', () => {
         };
         expect(bad(['27-11-2026', '06:00'], ['2026-11-27', '08:00'])).toEqual(['from', 'date', '"27-11-2026" is not a date: give it as 2026-11-27.']);
         expect(bad(['2026-11-27', '6 am'], ['2026-11-27', '08:00'])).toEqual(['from', 'time', '"6 am" is not a time: give it as 14:30 (24-hour clock).']);
-        expect(bad(['2026-11-27', '06:00'], ['2026-11-27', '25:00'])).toEqual(['to', '', '"2026-11-27 25:00" is not a time.']);
+        // (An hour or minute out of range is the time's fault, never the date's.)
+        expect(bad(['2026-11-27', '06:00'], ['2026-11-27', '25:00'])).toEqual(['to', 'time', '"25:00" is not a time: give it as 14:30 (24-hour clock).']);
+        expect(bad(['2026-11-26', '27:61'], ['2026-11-27', '08:00'])).toEqual(['from', 'time', '"27:61" is not a time: give it as 14:30 (24-hour clock).']);
+        expect(bad(['2026-11-26', '24:01'], ['2026-11-27', '08:00'])![1]).toBe('time');
+        expect(bad(['2026-02-30', '06:00'], ['2026-11-27', '08:00'])![1]).toBe('date');
+        expect(bad(['2026-13-01', '06:00'], ['2026-11-27', '08:00'])![1]).toBe('date');
         expect(bad(['2026-11-27', '08:00'], ['2026-11-27', '06:00'])).toEqual(['range', '', 'From must come before To.']);
         expect(bad(['2026-01-01', '00:00'], ['2026-11-27', '00:00'], 7 * DAY)).toEqual(['range', '', 'At most 7 days fit in one chart here.']);
+    });
+});
+
+describe('review round 2: From and To each checked on their own', () => {
+    it('a wrong From does not hide a wrong To', () => {
+        const r = resolveEdges({ from: { date: '2026-11-26', time: '27:61' }, to: { date: '2026-11-27', time: '9' }, toNow: false }, TZ, NOW);
+        expect(r.ok ? null : [r.field, 'part' in r ? r.part : '', r.also]).toEqual(['from', 'time',
+            { field: 'to', part: 'time', error: '"9" is not a time: give it as 14:30 (24-hour clock).' }]);
+        // (To right, or now: nothing more said.)
+        const ok = resolveEdges({ from: { date: '2026-11-26', time: '27:61' }, to: { date: '2026-11-27', time: '09:00' }, toNow: false }, TZ, NOW);
+        expect(!ok.ok && ok.also).toBeUndefined();
+        const live = resolveEdges({ from: { date: 'x', time: '06:00' }, to: { date: '', time: '' }, toNow: true }, TZ, NOW);
+        expect(!live.ok && live.also).toBeUndefined();
+    });
+
+    it('as expressions as well', () => {
+        const r = resolveRange('now-3x', 'yesterday 25:00', TZ, NOW);
+        expect(r.ok ? null : [r.field, r.error, r.also]).toEqual(['from', '"now-3x" is not a time.',
+            { field: 'to', error: '"yesterday 25:00" is not a time.' }]);
+        const toOk = resolveRange('now-3x', 'now', TZ, NOW);
+        expect(!toOk.ok && toOk.also).toBeUndefined();
     });
 });
 
