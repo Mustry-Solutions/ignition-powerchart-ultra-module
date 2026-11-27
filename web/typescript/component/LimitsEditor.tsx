@@ -19,6 +19,8 @@ export interface LimitsEditorProps {
     onChange(patch: Partial<PenState>): void;
     /** The limits were switched on: read the tag's again now. */
     onShown(): void;
+    /** Why the limits are not drawn on the pen as it is drawn now (bars of a count or a sum per period), if so. */
+    notApplied?: string;
 }
 
 interface LimitsEditorState {
@@ -37,6 +39,9 @@ const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', labe
  */
 export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEditorState> {
     state: LimitsEditorState = { drafts: {} };
+    /** Editors made so far, for ids of this one's own (two charts on a page can edit pens of the same id). */
+    private static made = 0;
+    private readonly uid = `pcu-limits${++LimitsEditor.made}`;
 
     private set(next: PenLimits | undefined) {
         this.props.onChange({ limits: next });
@@ -89,6 +94,20 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         return p.source?.levels[level];
     }
 
+    /** What keeps the limits from being whole: not drawn on the pen as it is drawn, or a tag with more alarms than were read. */
+    private notes(): React.ReactNode {
+        const p = this.props;
+        return (
+            <>
+                {p.notApplied && <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-notapplied">{p.notApplied}</p>}
+                {p.kind === 'tag' && p.source?.truncated && (
+                    <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-truncated">
+                        This tag has more alarms than are read for its limits (500): its levels come from the first 500 only.</p>
+                )}
+            </>
+        );
+    }
+
     render() {
         const p = this.props;
         const on = p.resolved !== null;
@@ -109,6 +128,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                     <label className="pcu-check pcu-limits__on"><input type="checkbox" checked={false} data-testid="pcu-limits-on"
                         onChange={(e) => this.toggle(e.target.checked)} /> Show limits</label>
                     <p className="pcu-pened__help" data-testid="pcu-limits-hint">{hint}</p>
+                    {this.notes()}
                 </div>
             );
         }
@@ -118,6 +138,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
             <div className="pcu-limits" data-testid="pcu-limits">
                 <label className="pcu-check pcu-limits__on"><input type="checkbox" checked data-testid="pcu-limits-on"
                     onChange={(e) => this.toggle(e.target.checked)} /> Show limits</label>
+                {this.notes()}
                 <div className="pcu-limits__draw" role="radiogroup" aria-label="Drawn as">
                     <span className="pcu-pened__label">Drawn as</span>
                     <span className="pcu-seg">
@@ -139,7 +160,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         const value = draft ?? (typeof typed === 'number' ? String(typed) : '');
                         const bad = draft !== undefined && parseLimitInput(draft) === undefined;
                         const from = offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from : p.kind === 'calc' ? '' : `none from ${sourceWord}`;
-                        const id = `pcu-limit-${p.pen.id}-${level}`;
+                        const id = `${this.uid}-${level}`;
                         return (
                             <div key={level} className={`pcu-limits__row${offLevel ? ' pcu-limits__row--off' : ''}`} data-testid="pcu-limit-row" data-level={level}>
                                 <input type="checkbox" checked={!offLevel} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"

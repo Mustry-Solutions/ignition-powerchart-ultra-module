@@ -6,16 +6,23 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 
 /**
  * What the chart shows about a tag: friendly name, unit, number format, data type, whether (and
- * where) it is historised, its engineering range and the limits its alarms give (TagLimits).
+ * where) it is historised, its engineering range and, once read for it (see
+ * {@link TagInfoReader#readLimits}), the limits its alarms give (TagLimits): null until then.
  */
 public record TagInfo(String path, String name, String friendlyName, String description, String unit,
         String format, String dataType, boolean historyEnabled, String historyProvider, boolean exists,
-        Double engLow, Double engHigh, Map<String, TagLimits.Limit> limits) {
+        Double engLow, Double engHigh, Map<String, TagLimits.Limit> limits, boolean limitsTruncated) {
 
     public TagInfo(String path, String name, String friendlyName, String description, String unit,
             String format, String dataType, boolean historyEnabled, String historyProvider, boolean exists) {
         this(path, name, friendlyName, description, unit, format, dataType, historyEnabled, historyProvider, exists,
-            null, null, Map.of());
+            null, null, null, false);
+    }
+
+    /** This info with the tag's limits as just read, engineering range included. */
+    public TagInfo withLimits(TagInfoReader.LimitInfo l) {
+        return new TagInfo(path, name, friendlyName, description, unit, format, dataType, historyEnabled, historyProvider,
+            exists, l.engLow(), l.engHigh(), l.limits(), l.truncated());
     }
 
     /** Whether values are booleans, text or other discrete states rather than numbers. */
@@ -44,8 +51,12 @@ public record TagInfo(String path, String name, String friendlyName, String desc
             eng.addProperty("high", engHigh);
             o.add("eng", eng);
         }
-        if (limits != null && !limits.isEmpty()) {
+        // (Only once read: absent, the chart knows it has still to ask; empty, the tag has none.)
+        if (limits != null) {
             o.add("limits", TagLimits.toJson(limits));
+            if (limitsTruncated) {
+                o.addProperty("limitsTruncated", true);
+            }
         }
         return o;
     }

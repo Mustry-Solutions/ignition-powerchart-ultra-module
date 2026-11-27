@@ -15,7 +15,10 @@ import { barQualifier, barValueChoice, barValueWord, periodWords } from '../char
 import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
 import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
-import { LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsOf, LimitSource, ResolvedLimits, resolveLimits } from '../chart/limits';
+import {
+    inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, ResolvedLimits, resolveLimits
+} from '../chart/limits';
+import { ReplyOrder } from '../chart/replyOrder';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -150,6 +153,13 @@ interface CompareRead {
     errors: string[];
 }
 
+/** A tag's limits as read for the chart: the levels its alarms give, its engineering range, whether it has more alarms than were read. */
+interface TagLimitsRead {
+    levels: TagNodeInfo['limits'];
+    eng?: { low: number; high: number };
+    truncated?: boolean;
+}
+
 interface Notice {
     kind: 'error' | 'info';
     text: string;
@@ -174,6 +184,8 @@ interface State {
     loading: number;
     loaded: Loaded | null;
     tagInfo: Record<string, TagNodeInfo | { error: string }>;
+    /** Tags' limits as last read, by lower-case path: only of tags whose pens show limits (or whose settings are open). */
+    tagLimits: Record<string, TagLimitsRead>;
     alarms: AlarmEvent[];
     alarmError: string | null;
     /** The journal had more alarm periods than the chart shows. */
@@ -265,7 +277,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
-            notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, alarms: [],
+            notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, exporting: null,
@@ -507,10 +519,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             else if (this.state.saved) this.newChart(false);
         }
         if (prev.props.configuration !== p.configuration && this.state.phase === 'ready') {
-            this.start();
+            // What was read about tags under the old configuration is dropped, replies on their way too:
+            // the new one may allow other tags and historians.
+            this.tagOrder.reset();
+            this.tagAsking.clear();
+            this.setState({ tagInfo: {}, tagLimits: {} }, () => this.start());
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
+        // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
+        const pd = this.state.dialog;
+        const qd = prevState.dialog;
+        if (pd && pd.kind === 'pen' && this.state.phase === 'ready' && !(qd && qd.kind === 'pen' && qd.id === pd.id)) {
+            this.refreshTagInfo(this.state.chart);
+        }
         if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState) this.claimUrl();
         this.followRange();
         if (this.state.phase !== 'ready') return;
@@ -957,21 +979,47 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (p.kind === 'bound') return this.boundPens().find((b) => b.id === p.ref)?.limits;
         if (p.kind !== 'tag' || !p.path) return undefined;
         const raw = this.state.tagInfo[p.path.toLowerCase()];
-        // (A tag that could not be read offers nothing; one not read yet is still undefined.)
+        // (A tag that could not be read offers nothing; one whose limits are not read yet is still undefined.)
         if (raw && 'error' in raw) return { levels: {} };
-        const i = this.info(p);
-        if (!i) return undefined;
+        const read = this.state.tagLimits[p.path.toLowerCase()];
+        if (!this.info(p) || !read) return undefined;
         const levels: LimitSource['levels'] = {};
-        for (const [k, v] of Object.entries(i.limits ?? {})) {
+        for (const [k, v] of Object.entries(read.levels ?? {})) {
             if (v && typeof v.value === 'number') levels[k as LimitLevel] = { value: v.value, from: `alarm ${v.alarm}` };
         }
-        return { levels, ...(i.eng ? { eng: i.eng } : {}) };
+        return { levels, ...(read.eng ? { eng: read.eng } : {}), ...(read.truncated ? { truncated: true } : {}) };
+    }
+
+    /** A numeric pen's limits as set, whether or not they apply to how it is drawn (see penLimits); null when off. */
+    private penLimitsSet(p: PenState): ResolvedLimits | null {
+        if (this.penDiscrete(p)) return null;
+        return resolveLimits(p.limits, this.penLimitSource(p), p.kind === 'bound');
+    }
+
+    /** Whether a pen's limits apply to it as drawn: not to bars of a count or a sum per period (other units). */
+    private limitsApplyTo(p: PenState): boolean {
+        return limitsApply(this.penStyle(p), this.barsKeyOf(p) ? p.bars : undefined);
     }
 
     /** A numeric pen's limits as drawn, or null when it shows none. */
     private penLimits(p: PenState): ResolvedLimits | null {
-        if (this.penDiscrete(p)) return null;
-        return resolveLimits(p.limits, this.penLimitSource(p), p.kind === 'bound');
+        return this.limitsApplyTo(p) ? this.penLimitsSet(p) : null;
+    }
+
+    /**
+     * Whether a pen shows limits that come from its tag, so they are read (and read again while it is
+     * on screen): a visible numeric tag pen whose limits apply to it as drawn, with a level that takes
+     * the tag's value.
+     */
+    private followsTagLimits(p: PenState): boolean {
+        return p.kind === 'tag' && !!p.path && p.visible && inheritsLevels(p.limits) && !this.penDiscrete(p) && this.limitsApplyTo(p);
+    }
+
+    /** Tags whose limits are wanted now: those pens follow, and the tag pen whose settings are open (its Limits section says what the tag offers). */
+    private limitPaths(chart: ChartState): string[] {
+        const d = this.state.dialog;
+        const open = d && d.kind === 'pen' ? d.id : null;
+        return chart.pens.filter((p) => p.kind === 'tag' && p.path && (this.followsTagLimits(p) || p.id === open)).map((p) => p.path!);
     }
 
     private penSource(p: PenState): string {
@@ -987,42 +1035,87 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- tag info, history, live -----
 
+    /** Orders tag info replies per tag, so a slow older one never puts back what a newer one replaced. */
+    private tagOrder = new ReplyOrder();
+    /** Reads asked for and not answered yet ("info:" or "limits:" and the lower-case path), so they are not asked again meanwhile. */
+    private tagAsking = new Set<string>();
+
+    /**
+     * Reads what the chart does not know yet about its tag pens: each tag's info, and the limits of
+     * the tags in limitPaths. With `fresh` (paths whose limits are followed), those tags' limits are
+     * read again from the tags.
+     */
     private async refreshTagInfo(chart: ChartState, fresh?: string[]): Promise<void> {
-        const paths = fresh ?? chart.pens.filter((p) => p.kind === 'tag' && p.path && !this.state.tagInfo[p.path.toLowerCase()])
-            .map((p) => p.path!);
+        const low = (x: string) => x.toLowerCase();
+        const known = (path: string) => this.state.tagInfo[low(path)];
+        const failed = (path: string) => { const i = known(path); return !!i && 'error' in i; };
+        const tags = chart.pens.filter((p) => p.kind === 'tag' && p.path).map((p) => p.path!);
+        const infoPaths = fresh ?? tags.filter((x) => !known(x) && !this.tagAsking.has(`info:${low(x)}`));
+        const limitPaths = fresh ?? this.limitPaths(chart).filter((x) => !this.state.tagLimits[low(x)] && !failed(x)
+            && !this.tagAsking.has(`limits:${low(x)}`));
+        const paths = [...new Map([...infoPaths, ...limitPaths].map((x) => [low(x), x])).values()];
         if (!paths.length) return;
+        const asked = [...infoPaths.map((x) => `info:${low(x)}`), ...limitPaths.map((x) => `limits:${low(x)}`)];
+        if (!fresh) asked.forEach((k) => this.tagAsking.add(k));
+        const seq = this.tagOrder.issue();
         try {
-            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string }> }>('tagInfo',
-                fresh ? { paths, fresh: true } : { paths });
+            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string; limitsTruncated?: boolean }> }>(
+                'tagInfo', fresh ? { paths, limits: limitPaths, fresh: true } : { paths, limits: limitPaths });
             if (!this.mounted) return;
-            // Merged into the latest state: replies to overlapping requests can land in one batch.
+            // Each tag's reply only when no later read's reply for it is in yet (decided here, in the
+            // order replies land), merged into the latest state.
+            const infos: Record<string, TagNodeInfo | { error: string }> = {};
+            const limits: Record<string, TagLimitsRead> = {};
+            for (const [path, i] of Object.entries(r.items)) {
+                const k = low(path);
+                if (this.tagOrder.accept(`info:${k}`, seq)) {
+                    if (i.error) infos[k] = { error: i.message ?? i.error };
+                    else {
+                        const { limits: _l, limitsTruncated: _t, ...basic } = i;
+                        void _l;
+                        void _t;
+                        infos[k] = basic;
+                    }
+                }
+                if (!i.error && i.limits !== undefined && this.tagOrder.accept(`limits:${k}`, seq)) {
+                    limits[k] = { levels: i.limits, ...(i.eng ? { eng: i.eng } : {}), ...(i.limitsTruncated ? { truncated: true } : {}) };
+                }
+            }
             this.setState((s) => {
-                let changed = false;
                 const tagInfo = { ...s.tagInfo };
-                for (const [path, i] of Object.entries(r.items)) {
-                    const next = i.error ? { error: i.message ?? i.error } : i;
-                    // (A fresh read that says the same keeps the info as it was, so nothing redraws.)
-                    if (JSON.stringify(tagInfo[path.toLowerCase()]) === JSON.stringify(next)) continue;
-                    tagInfo[path.toLowerCase()] = next;
+                const tagLimits = { ...s.tagLimits };
+                let changed = false;
+                // (A read again that says the same keeps the info as it was, so nothing redraws.)
+                for (const [k, v] of Object.entries(infos)) {
+                    if (JSON.stringify(tagInfo[k]) === JSON.stringify(v)) continue;
+                    tagInfo[k] = v;
                     changed = true;
                 }
-                return changed ? { tagInfo } : null;
+                for (const [k, v] of Object.entries(limits)) {
+                    if (JSON.stringify(tagLimits[k]) === JSON.stringify(v)) continue;
+                    tagLimits[k] = v;
+                    changed = true;
+                }
+                return changed ? { tagInfo, tagLimits } : null;
             });
         } catch {
             // Pens still show with their path; history requests report their own errors.
+        } finally {
+            asked.forEach((k) => this.tagAsking.delete(k));
         }
     }
 
     /**
-     * Tag pens whose limits are on read their tag's info again, from the tag itself: its alarm
-     * setpoints and engineering range are configuration that rarely changes, or a setpoint bound to
-     * an operator's tag. Every 15 seconds keeps them close behind the tag at the cost of one small
-     * batch read per chart, and only while a pen shows them (the gateway reads fresh at most every 5 s).
+     * Tags whose pens show limits from them are read again, from the tag itself: alarm setpoints and
+     * the engineering range are configuration that rarely changes, or a setpoint bound to an
+     * operator's tag. Every 15 seconds keeps them close behind the tag at the cost of one small batch
+     * read per chart, and only while such a pen is on screen (see followsTagLimits; the gateway reads
+     * fresh at most every 5 s).
      */
     private refreshLimits = (paths?: string[]) => {
         const chart = this.state.chart;
         if (!this.mounted || this.state.phase !== 'ready' || document.hidden) return;
-        const list = paths ?? chart.pens.filter((p) => p.kind === 'tag' && p.path && p.visible && p.limits && !p.limits.off).map((p) => p.path!);
+        const list = paths ?? chart.pens.filter((p) => this.followsTagLimits(p)).map((p) => p.path!);
         if (list.length) this.refreshTagInfo(chart, [...new Set(list)]);
     };
 
@@ -2008,7 +2101,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (this.atPenLimit()) return;
         if (node.info) {
-            this.setState((s) => ({ tagInfo: { ...s.tagInfo, [path.toLowerCase()]: node.info! } }));
+            // (What the tree read; a tag info read on its way, or already in, says the same or newer.)
+            this.setState((s) => (s.tagInfo[path.toLowerCase()] ? null : { tagInfo: { ...s.tagInfo, [path.toLowerCase()]: node.info! } }));
         }
         this.updatePens((pens) => [...pens, {
             id: newPenId(pens), kind: 'tag', path, color: nextColor(pens), visible: true, axis: 'auto',
@@ -3863,7 +3957,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (i < 0 || !row || this.props.props.readOnly) return null;
             const pen = chart.pens[i];
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
-                limitSource={this.penLimitSource(pen)} limits={this.penLimits(pen)}
+                limitSource={this.penLimitSource(pen)} limits={this.penLimitsSet(pen)}
+                limitsNotApplied={this.limitsApplyTo(pen) ? undefined
+                    : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
                 onChange={(patch) => this.changePen(d.id, patch)} onPlot={(plot) => this.onPenPlot(d.id, plot)}
                 onMove={(dir) => this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}

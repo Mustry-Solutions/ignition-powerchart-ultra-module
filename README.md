@@ -467,7 +467,9 @@ its limits** (on by default).
 - **From the tag.** A tag pen shows no limits until they are switched on, then the levels its
   alarms give. Left empty, a level's field shows the tag's value in grey with where it comes from
   (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
-- **How alarms map to the levels.** Only enabled alarms with a setpoint count. An *Above Setpoint*
+- **How alarms map to the levels.** Only enabled alarms with a setpoint count (an alarm whose enabled
+  setting cannot be read as true does not). Every alarm of the tag is read, up to 500; a tag with more
+  says so in the Limits section. An *Above Setpoint*
   alarm is a high limit, a *Below Setpoint* alarm a low one, and an *Outside Setpoints* alarm gives
   a low and a high (its two setpoints). Of the high limits, the lowest is **Hi** and the highest
   **HiHi**; of the low ones, the highest is **Lo** and the lowest **LoLo**. A tag with only one high
@@ -478,18 +480,32 @@ its limits** (on by default).
 - **Engineering range.** *HiHi and LoLo from the engineering range* uses the tag's `EngHigh` and
   `EngLow` for those two levels instead (every tag has a range, 0 to 100 by default, so this is a
   choice, never automatic).
-- **Following the tag.** While a pen shows limits from its tag, the chart reads the tag's alarms
-  and range again every 15 seconds, so a changed setpoint (in the Designer, a script, or an
-  operator's setpoint tag it is bound to) shows within 15 seconds. The limits are the tag's current
-  ones, drawn across the whole range: a trend of last week shows today's setpoints.
+- **Following the tag.** A tag's alarms are read only for pens that show limits from it (and while
+  the pen's settings are open, which say what the tag offers): browsing, history and pens without
+  limits never read them. While a visible pen has a level from its tag (not every level typed or
+  off, and not drawn as a step lane), the chart reads the tag's alarms and range again every 15
+  seconds, so a changed setpoint (in the Designer, a script, or an operator's setpoint tag it is
+  bound to) shows within 15 seconds. The limits are the tag's current ones, drawn across the whole
+  range: a trend of last week shows today's setpoints.
 - **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
   chart switches them off; **calculated pens** take typed values only.
+- **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
+  its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
+  them for another value per period.
+- **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
+  saved, a link, a binding, a tag); anything else is no limit.
 
 **Drawing.** Lines are dashed, Hi and Lo thin in amber, HiHi and LoLo heavier in burnt orange,
-each with its level and value at the plot's left end (away from the newest values); on an axis
-several pens share, a square in the pen's colour starts the label. The band shades the plot beyond
+each with its level and value at the plot's left end (away from the newest values), a high limit's
+label above its line and a low one's below; on an axis several pens share, a square in the pen's
+colour starts the label. The labels of all pens and axes in a plot are placed together so none
+covers another (two pens with the same Hi get a label each, one under the other), clear of note
+flags at the top of the plot. A pen's lines, bands and labels fade with it while another pen is
+pointed at in the legend. The band shades the plot beyond
 each limit, lightly, out to the next limit and the edge. Red stays for bad quality and critical
-alarms. Beyond a limit the pen's line (or bar) takes that limit's colour, and an x-trace box adds
+alarms. Beyond a limit (strictly beyond: a value on a limit is inside it, on the high and the low
+side alike; of two levels at one value, the outer one) the pen's line (or bar) takes that limit's
+colour, and an x-trace box adds
 `▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.
 Automatic axes take in the limits near the data (within one data span of it), so a limit far away,
 such as an engineering high of 1,000 over values of 50, does not flatten the line: it is not drawn,

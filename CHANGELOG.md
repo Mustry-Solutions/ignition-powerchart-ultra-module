@@ -13,14 +13,30 @@ All notable changes to PowerChart Ultra. The format follows
 - From the tag: the setpoints of its enabled alarms (Above Setpoint alarms give Hi and HiHi, the
   lowest Hi; Below Setpoint alarms Lo and LoLo, the highest Lo; an Outside Setpoints alarm a Lo and a
   Hi; one alarm named as a HiHi or LoLo goes there), the setpoint in force also when it is bound.
-  Or the engineering range as HiHi and LoLo, on request. A tag pen shows none until they are switched
-  on. While shown, they are read from the tag again every 15 seconds, so a changed setpoint shows.
+  Every alarm of the tag counts (up to 500; a tag with more says so), and only one whose enabled
+  setting reads as true. Or the engineering range as HiHi and LoLo, on request. A tag pen shows none
+  until they are switched on.
+- A tag's alarms are read only for pens that show limits from it (and while its pen's settings are
+  open): browsing, history reads and other pens never wait for them. While a visible pen has a level
+  from its tag, the tag is read again every 15 seconds, so a changed setpoint shows; with every
+  level typed or off, or as a step lane, it is not. A reply to an earlier read never replaces a
+  later one's, and a change of configuration drops what was read under the old one.
 - Typed: any level can be typed instead (a decimal comma works) or left out; a level left empty
   shows the tag's value in grey with where it comes from. Levels out of order are pointed out.
 - Beyond a limit the pen's line, points or bars take the limit's colour, and an x-trace box (or the
-  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen.
+  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen. Beyond
+  means strictly beyond, on both sides alike (a value on a limit is inside it), and of two levels at
+  one value the outer one counts, the same for colours, bands and the x-trace.
+- Bars of a count or a sum per period are in other units than the pen: its limits are not drawn on
+  them or named in the x-trace, and its Limits section says so (they apply again with another
+  value per period).
 - Automatic axes take in the limits near the data; a limit far off is noted at the plot's edge
   (`HiHi 1,000 ↑`) instead of flattening the line.
+- The labels of all pens and axes in a plot are placed together, so they never cover each other
+  (two pens with the same Hi get a label each), and keep clear of note flags at the top of the plot.
+  A pen's limit lines, bands and labels fade with it while another pen is pointed at in the legend.
+- A limit is zero or a number from 1e-12 to 1e15 in size, the same check for typed, saved, linked,
+  bound and tag values; anything else is no limit. An axis always gets two finite, distinct bounds.
 - Bound pens pass limits in their binding (`limits: {"lo": 6.9, "hi": 7.3, "draw": "both"}`), shown
   until the chart switches them off. `initial.pens` take `limits` too.
 - Limits are saved with the chart and kept in the link; older charts and links open as before.
