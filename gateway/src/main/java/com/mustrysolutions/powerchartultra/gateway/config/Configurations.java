@@ -292,7 +292,10 @@ public final class Configurations {
         TestResult t = p.result();
         return t.ok()
             ? ConfigurationStatus.healthy(t.message(), Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts()))
-            : ConfigurationStatus.faulted(t.message(), Map.of(ConfigurationStatus.SAVES_CHARTS, true));
+            // (Faulted with a count: saved charts work, only favourites do not.)
+            : ConfigurationStatus.faulted(t.message(), t.charts() > 0
+                ? Map.of(ConfigurationStatus.SAVES_CHARTS, true, ConfigurationStatus.CHARTS, t.charts())
+                : Map.of(ConfigurationStatus.SAVES_CHARTS, true));
     }
 
     private void probeLater(String key) {
