@@ -21,6 +21,8 @@ All notable changes to PowerChart Ultra. The format follows
   or Reset and on every live tick (it grew back to the group's range, which the gateway
   then refused to read); the group keeps its whole range in what it shares and in its zoom
   history, so that chart never shortens the others'.
+- A chart that follows a Time Range and joins its group later (an embedded view that loads)
+  moves the group to its range but keeps the x-traces pinned there; it no longer clears them.
 
 ### Two charts on one page
 

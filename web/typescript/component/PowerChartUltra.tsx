@@ -27,7 +27,7 @@ import {
 import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
-import { Clip, clipOf, followTime, fullTime, SharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
+import { Clip, clipOf, followTime, fullTime, joinPlan, SharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
 import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
@@ -2211,7 +2211,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /**
      * Joins the chart's sync group (once it is ready, and when the prop changes). A chart that
      * follows a range prop (a Time Range component) moves the group to its range; any other
-     * takes on the group's time and traces, when the group has charts already.
+     * takes on the group's time. Either takes the traces pinned in the group, when the group
+     * has charts already.
      */
     private joinGroup() {
         this.leaveGroup();
@@ -2220,15 +2221,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const scope = this.pageScope();
         this.group = { scope, name };
         const g = syncGroups.join(scope, name, this.syncMember);
-        const follows = Object.keys(this.props.props.range ?? {}).length > 0;
-        if (g.time && !follows) {
-            this.onGroupTime(g.time, g.history);
+        const plan = joinPlan(g, Object.keys(this.props.props.range ?? {}).length > 0);
+        if (plan.traces === 'take') {
+            // (Marked as shared at once: what this chart had pinned is not told to the group meanwhile.)
+            this.sharedTraces = tracesKey(g.traces ?? []);
             this.onGroupTraces(g.traces ?? []);
         } else {
-            this.sharedKey = '';
             this.sharedTraces = '\u0000';
-            this.shareWithGroup();
         }
+        if (plan.time === 'take') {
+            this.onGroupTime(g.time!, g.history);
+        } else {
+            this.sharedKey = '';
+        }
+        // (What it takes is set by state updates still to come: only what it brings is shared now.)
+        this.shareWithGroup({ time: plan.time === 'bring', traces: plan.traces === 'bring' });
     }
 
     private leaveGroup() {
@@ -2244,19 +2251,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * Tells the group when this chart's time, zoom history or traces changed (by the user, a
      * link, a saved chart, a range prop), not when the clock moved a live range on.
      */
-    private shareWithGroup() {
+    private shareWithGroup(what = { time: true, traces: true }) {
         const g = this.group;
         if (!g || this.state.phase !== 'ready') return;
         const { chart, history } = this.state;
         const t = this.fullOf(chart);
         const key = timeKey(t);
-        if (key !== this.sharedKey || history !== this.sharedHistory) {
+        if (what.time && (key !== this.sharedKey || history !== this.sharedHistory)) {
             this.sharedKey = key;
             this.sharedHistory = history;
             syncGroups.shareTime(g.scope, g.name, this.syncMember, t, history);
         }
         const traces = tracesKey(chart.traces);
-        if (traces !== this.sharedTraces) {
+        if (what.traces && traces !== this.sharedTraces) {
             this.sharedTraces = traces;
             syncGroups.shareTraces(g.scope, g.name, this.syncMember, chart.traces);
         }

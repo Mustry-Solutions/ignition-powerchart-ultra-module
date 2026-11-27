@@ -497,7 +497,7 @@ A chart that joins a group later (an embedded view that loads, a chart whose gro
 takes on the group's time and traces. The first chart of a group brings its own.
 
 **With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
-group whenever that range changes, also when it joins. A zoom or pan in the group moves that
+group whenever that range changes, also when it joins (it takes the traces pinned there). A zoom or pan in the group moves that
 chart too; the next range picked in the Time Range moves them all again. Bind one chart of
 the group (or all, to the same Time Range) and leave the others unbound.
 
