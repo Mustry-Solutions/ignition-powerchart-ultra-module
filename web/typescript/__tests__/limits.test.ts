@@ -3,8 +3,9 @@ import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
-    boundLimitsOf, inheritsLevels, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitOrderProblem, limitPieces, limitsApply,
-    limitsInView, limitsOf, limitValue, parseLimitInput, resolveLimits
+    boundLimitsOf, checkLimitChange, conflictNotes, inheritsLevels, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
+    limitConflicts, limitExcursions, limitOrderProblem, limitPieces, limitsApply, limitsInView, limitsOf, limitValue, parseLimitInput,
+    resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
 import { normalizeState, Note } from '../chart/state';
@@ -169,7 +170,7 @@ describe('limits on the chart', () => {
         const { option } = build({ limits });
         const ls = option.series.find((s: any) => s.id === 'limits:a');
         expect(ls.pcuLimits).toEqual({ lines: [87, 80, 42], bands: 0 });
-        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0', '{n|Hi} 80.0', '{n|Lo} 42.0']);
+        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0 %', '{n|Hi} 80.0 %', '{n|Lo} 42.0 %']);
         const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 800, height: 400 });
         try {
             chart.setOption(option, { notMerge: true });
@@ -202,14 +203,14 @@ describe('limits on the chart', () => {
         const ls = option.series.find((s: any) => s.id === 'limits:a');
         expect(ls.pcuLimits.bands).toBeGreaterThan(0);
         expect(ls.pcuLimits.lines).not.toContain(5000);
-        const edge = option.series.find((s: any) => s.id === 'limitlabels:a').pcuLimits.labels.find((l: any) => l.text === '{n|HiHi} 5000.0 ↑');
+        const edge = option.series.find((s: any) => s.id === 'limitlabels:a').pcuLimits.labels.find((l: any) => l.text === '{n|HiHi} 5000.0 % ↑');
         expect(edge.top).toBeLessThan(5);
     });
 
     test('labels too close to each other join into one', () => {
         // (Hi 86 and HiHi 87 lie a few pixels apart on a 400 px chart.)
         const { option } = build({ limits: resolveLimits({ hi: 86 }, tag)! });
-        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0 · {n|Hi} 86.0', '{n|Lo} 42.0']);
+        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0 % · {n|Hi} 86.0 %', '{n|Lo} 42.0 %']);
     });
 
     test('bars beyond a limit are drawn in its colour', () => {
@@ -388,7 +389,7 @@ describe('review: limit labels', () => {
 
     test('a limit off the axis has its label at the edge, drawn as visibly as any other', async () => {
         const svg = await svgOf(build([pen('a', '#2a78d6', { hihi: 1000, hi: 75 })]));
-        const label = (svg.match(/<text[^>]*>[^<]*1000\.0 ↑<\/text>/) ?? [''])[0];
+        const label = (svg.match(/<text[^>]*>[^<]*1000\.0 % ↑<\/text>/) ?? [''])[0];
         expect(label).not.toBe('');
         expect(label).not.toMatch(/opacity="0"/);
     });
@@ -432,9 +433,133 @@ describe('review: limit labels', () => {
         expect(dashed(index('limits:a')).every(faded)).toBe(true);
         expect(dashed(index('limits:b')).some(faded)).toBe(false);
         // (Its labels too.)
-        const hi70 = [...svg.matchAll(/<text[^>]*>[^<]*70\.0<\/text>/g)].map((m) => m[0]);
+        const hi70 = [...svg.matchAll(/<text[^>]*>[^<]*70\.0 %<\/text>/g)].map((m) => m[0]);
         expect(hi70.length).toBeGreaterThan(0);
         expect(hi70.every(faded)).toBe(true);
-        expect([...svg.matchAll(/<text[^>]*>[^<]*78\.0<\/text>/g)].some((m) => faded(m[0]))).toBe(false);
+        expect([...svg.matchAll(/<text[^>]*>[^<]*78\.0 %<\/text>/g)].some((m) => faded(m[0]))).toBe(false);
+    });
+});
+
+describe('limits typed out of order', () => {
+    const levels = (own: Record<string, unknown>) => resolveLimits(limitsOf(own), tag)!.levels;
+
+    test('every pair out of order, and which of them a typed value takes part in', () => {
+        expect(limitConflicts(levels({}))).toEqual([]);
+        const c = limitConflicts(levels({ hihi: 70 }));
+        expect(c.map((x) => [x.above.level, x.below.level])).toEqual([['hihi', 'hi']]);
+        expect(typedConflicts(levels({ hihi: 70 }))).toHaveLength(1);
+        // (Out of order on the tag itself: theirs, not held back.)
+        const inverted = { levels: { hi: { value: 90, from: 'alarm High' }, hihi: { value: 85, from: 'alarm High high' } } };
+        const r = resolveLimits({}, inverted)!.levels;
+        expect(limitConflicts(r)).toHaveLength(1);
+        expect(typedConflicts(r)).toEqual([]);
+    });
+
+    test('each level in a conflict is told what it must be, beside its field', () => {
+        const notes = conflictNotes(typedConflicts(levels({ hihi: 70 })), (v) => v.toFixed(1));
+        expect(notes).toEqual({ hihi: 'must be above Hi 80.0', hi: 'must be below HiHi 70.0' });
+        // (Lo typed above Hi: both told.)
+        expect(conflictNotes(typedConflicts(levels({ lo: 85 })), (v) => v.toFixed(1))).toEqual({ hi: 'must be above Lo 85.0', lo: 'must be below Hi 80.0' });
+    });
+
+    test('a change that puts a typed level out of order is held: the chart keeps its levels, the editor what was typed', () => {
+        const kept = { draw: 'both' as const, hi: 81 };
+        const next = { ...kept, hihi: 70 };
+        const { apply, held } = checkLimitChange(kept, next, tag, false);
+        expect(apply).toEqual(kept);
+        expect(held).toEqual(next);
+        // (How they are drawn still applies while values wait.)
+        const drawn = checkLimitChange(kept, { ...next, draw: 'line' }, tag, false);
+        expect(drawn.apply).toEqual({ draw: 'line', hi: 81 });
+        // (Put right: taken on as a whole.)
+        expect(checkLimitChange(kept, { ...kept, hihi: 95 }, tag, false)).toEqual({ apply: { ...kept, hihi: 95 }, held: null });
+        // (A level switched off is in order with anything.)
+        expect(checkLimitChange(kept, { ...kept, hihi: null }, tag, false).held).toBeNull();
+        // (The engineering range as HiHi under a typed Hi is held too.)
+        expect(checkLimitChange({}, { eng: true, hi: 150 }, tag, false).apply).toEqual({});
+    });
+});
+
+describe('the stretches of a line beyond its limits', () => {
+    const hi = { level: 'hi' as const, value: 10, typed: true };
+    const lo = { level: 'lo' as const, value: 0, typed: true };
+
+    test('a straight line: from where it crosses the limit to where it crosses back', () => {
+        const x = limitExcursions([[0, 5], [10, 15], [20, 15], [30, 5]], [hi]);
+        expect(x).toEqual([{ level: 'hi', points: [[5, 10], [5, 10], [10, 15], [20, 15], [25, 10], [25, 10]] }]);
+    });
+
+    test('a low limit, a gap that ends a stretch, and a line still beyond at the end', () => {
+        const x = limitExcursions([[0, 1], [10, -1], [20, null], [30, -2], [40, -2]], [lo]);
+        expect(x).toEqual([
+            { level: 'lo', points: [[5, 0], [5, 0], [10, -1], [10, 0]] },
+            { level: 'lo', points: [[30, 0], [30, -2], [40, -2], [40, 0]] }
+        ]);
+    });
+
+    test('a stepped line holds its value to the next point, then jumps', () => {
+        const x = limitExcursions([[0, 5], [10, 15], [20, 5]], [hi], true);
+        expect(x).toEqual([{ level: 'hi', points: [[10, 10], [10, 10], [10, 15], [20, 15], [20, 10], [20, 10]] }]);
+    });
+
+    test('on a limit is not beyond it; a single point beyond has no width', () => {
+        expect(limitExcursions([[0, 10], [10, 10]], [hi])).toEqual([]);
+        expect(limitExcursions([[0, null], [10, 20], [20, null]], [hi])).toEqual([]);
+    });
+});
+
+describe('limits on the chart: who they belong to, and the line beyond them', () => {
+    const data = { mode: 'raw', t: [0, 5, 10], v: [50, 85, 60] } as never;
+    const pen = (id: string, name: string, unit: string, color: string, own?: Record<string, unknown>, extra: Partial<RenderPen> = {}): RenderPen => ({
+        id, name, unit, color, dash: 'solid', visible: true, discrete: false, line: 'linear', data, format: '0.0',
+        ...(own ? { limits: resolveLimits(limitsOf(own), undefined)! } : {}), ...extra });
+    const build = (pens: RenderPen[], width = 1000) => {
+        const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto', visible: true, discrete: false, data: p.data,
+            limits: p.limits?.levels.map((l) => l.value) })), 0, 10, false, {});
+        return buildOption({ pens, layout, geometry: geometry(width, 400, layout), start: 0, end: 10, until: 10, tz: 'UTC',
+            markers: 'off', band: true, notes: [], alarms: [] }) as any;
+    };
+    const labels = (option: any, id: string) => option.series.find((s: any) => s.id === `limitlabels:${id}`).pcuLimits.labels.map((l: any) => l.text);
+
+    test('alone on its plot: level, value and unit', () => {
+        expect(labels(build([pen('a', 'Tank/Level', '%', '#2a78d6', { hi: 82 })]), 'a')).toEqual(['{n|Hi} 82.0 %']);
+    });
+
+    test('two pens on one plot, each on its own axis: a square in the pen\'s colour and its name where it fits', () => {
+        const pens = [pen('a', 'Tank/Level', '%', '#6250d6', { hi: 82 }), pen('b', 'Line1/Temperature', '°C', '#eb6834', { hi: 66 })];
+        const wide = build(pens);
+        expect(labels(wide, 'a')).toEqual(['{s|■} {p|Tank/Level} {n|Hi} 82.0 %']);
+        expect(labels(wide, 'b')).toEqual(['{s|■} {p|Line1/Temperature} {n|Hi} 66.0 °C']);
+        // (Narrow, as on a phone: the square and the unit, no name.)
+        expect(labels(build(pens, 380), 'b')).toEqual(['{s|■} {n|Hi} 66.0 °C']);
+        // (Two levels of one pen joined: its square and name once.)
+        const joined = labels(build([pen('a', 'Tank/Level', '%', '#6250d6', { hi: 82, hihi: 83 }), pen('b', 'Flow', 'm³/h', '#2a78d6')]), 'a');
+        expect(joined).toEqual(['{s|■} {p|Tank/Level} {n|HiHi} 83.0 % · {n|Hi} 82.0 %']);
+    });
+
+    test('beyond a limit, the stretch between it and the line is shaded in the limit\'s colour, under the line', async () => {
+        const option = build([pen('a', 'Temperature', '°C', '#eda100', { hi: 66, hihi: 80 })]);
+        const ids = option.series.map((s: any) => s.id);
+        const x = option.series.find((s: any) => s.id === 'excursion:a');
+        expect(x.pcuExcursions).toBe(2);
+        expect(ids.indexOf('excursion:a')).toBeLessThan(ids.indexOf('pen:a'));
+        expect(x.z).toBeLessThan(option.series.find((s: any) => s.id === 'pen:a').z);
+        const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 1000, height: 400 });
+        try {
+            chart.setOption(option, { notMerge: true });
+            const svg = chart.renderToSVGString();
+            const fills = [...svg.matchAll(/<polygon[^>]*fill="([^"]+)"[^>]*fill-opacity="([\d.]+)"/g)].map((m) => `${m[1]}/${Number(m[2])}`);
+            const want = (rgba: string) => {
+                const m = /rgba\((\d+),(\d+),(\d+),([\d.]+)\)/.exec(rgba)!;
+                return `rgb(${m[1]},${m[2]},${m[3]})/${Number(m[4])}`;
+            };
+            expect(fills).toEqual(expect.arrayContaining([want(LIMIT_EXCURSION_FILL.hi), want(LIMIT_EXCURSION_FILL.hihi)]));
+        } finally {
+            chart.dispose();
+        }
+        // (Not when the line keeps its own colour beyond them, and not for points.)
+        expect(build([pen('a', 'T', '°C', '#eda100', { hi: 66, plain: true })]).series.some((s: any) => s.id === 'excursion:a')).toBe(false);
+        expect(build([pen('a', 'T', '°C', '#eda100', { hi: 66 }, { style: 'points' } as never)]).series.some((s: any) => s.id === 'excursion:a'))
+            .toBe(false);
     });
 });

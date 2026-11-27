@@ -461,12 +461,18 @@ In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 ## Limits
 
 A pen's settings have a **Limits** section (not for step lanes): **Show limits**, how they are
-**drawn** (Lines, Band, Both), a row per level (HiHi, Hi, Lo, LoLo) and **Colour the line beyond
+**drawn** (Lines, Band, Both), a row per level (HiHi, Hi, Lo, LoLo) and **Mark the line beyond
 its limits** (on by default).
 
 - **From the tag.** A tag pen shows no limits until they are switched on, then the levels its
   alarms give. Left empty, a level's field shows the tag's value in grey with where it comes from
   (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
+  A level the tag does not give reads *Not set*, greyed.
+- **Out of order.** A value typed out of order (HiHi below Hi, Lo above Hi, ...) is not taken on:
+  the chart and its link keep the last limits, each field concerned turns red and says what it must
+  be (`must be above Hi 82.0`), and **Restore the last limits** goes back to them. Closing the
+  settings (or moving to another pen) with values out of order drops them and says so. Levels out of
+  order on the tag or in a binding are drawn as they are, with a note in the Limits section.
 - **How alarms map to the levels.** Only enabled alarms with a setpoint count (an alarm whose enabled
   setting cannot be read as true does not). Every alarm of the tag is read, up to 500; a tag with more
   says so in the Limits section. An *Above Setpoint*
@@ -496,16 +502,20 @@ its limits** (on by default).
   saved, a link, a binding, a tag); anything else is no limit.
 
 **Drawing.** Lines are dashed, Hi and Lo thin in amber, HiHi and LoLo heavier in burnt orange,
-each with its level and value at the plot's left end (away from the newest values), a high limit's
-label above its line and a low one's below; on an axis several pens share, a square in the pen's
-colour starts the label. The labels of all pens and axes in a plot are placed together so none
+each with its level, value and unit (`Hi 82.0 %`) on a light chip at the plot's left end (away from
+the newest values), a high limit's label above its line and a low one's below; on a plot with
+several pens (on one axis or two), a square in the pen's colour starts the label, followed by the
+pen's name where the plot is wide enough (not on a phone). The labels of all pens and axes in a plot are placed together so none
 covers another (two pens with the same Hi get a label each, one under the other), clear of note
 flags at the top of the plot. A pen's lines, bands and labels fade with it while another pen is
 pointed at in the legend. The band shades the plot beyond
 each limit, lightly, out to the next limit and the edge. Red stays for bad quality and critical
 alarms. Beyond a limit (strictly beyond: a value on a limit is inside it, on the high and the low
 side alike; of two levels at one value, the outer one) the pen's line (or bar) takes that limit's
-colour, and an x-trace box adds
+colour; a line is also shaded lightly from the limit out to the line, with a halo along the line
+there, so the excursion shows by its shape and width as well as its colour (the default palette has
+an amber and an orange pen, close to the limits' colours, which stay the status palette's warning
+and serious); and an x-trace box adds
 `▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.
 Automatic axes take in the limits near the data (within one data span of it), so a limit far away,
 such as an engineering high of 1,000 over values of 50, does not flatten the line: it is not drawn,
