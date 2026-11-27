@@ -557,6 +557,55 @@
                 }
               }
             }
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.chart",
+            "version": 0,
+            "meta": {
+              "name": "day"
+            },
+            "position": {
+              "grow": 1,
+              "shrink": 1,
+              "basis": "560px"
+            },
+            "props": {
+              "configuration": "default",
+              "display": "clean",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlState": false,
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Pressure"
+                  },
+                  {
+                    "path": "[default]PowerChartDemo/Line2/Pressure"
+                  },
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Temperature"
+                  },
+                  {
+                    "path": "[default]PowerChartDemo/Tank/Level"
+                  }
+                ],
+                "span": "1d",
+                "live": true,
+                "stacked": false
+              },
+              "style": {
+                "border": "1px solid #e0dfd9",
+                "borderRadius": "6px",
+                "backgroundColor": "#ffffff",
+                "minHeight": "240px"
+              }
+            },
+            "propConfig": {}
           }
         ]
       }
