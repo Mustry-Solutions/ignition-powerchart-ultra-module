@@ -203,7 +203,12 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 the user (user source and user name) and the chart id, the user source, user
 name, chart id and when it was starred. A configuration's stars are in its own
 tables, like its charts. The table is created on the first start of a version
-that has favourites; existing charts are untouched.
+that has favourites; existing charts are untouched. If the database account may
+not create it, saved charts keep working: favourites say they are unavailable
+and why, the configuration's status shows it, and the table is made once it can
+be (Test Connection, or a use a minute later). A star is matched to its user
+exactly, case and all, as a chart's owner is, also on a database that compares
+text without case.
 
 ## Saved charts and sharing
 

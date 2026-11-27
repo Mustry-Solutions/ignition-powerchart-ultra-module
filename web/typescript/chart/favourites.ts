@@ -94,3 +94,67 @@ export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], 
     }
     return { charts: next, favourites };
 }
+
+/** The gateway's answer to a star or unstar. */
+export interface StarReply {
+    starred: boolean;
+    stars: number | null;
+}
+
+/** How a star change ended: the gateway's answer, or why it failed (and what was asked). */
+export type StarOutcome = { reply: StarReply } | { error: unknown; on: boolean };
+
+/**
+ * Star changes, one request at a time per chart. A click while a request for that chart is on
+ * its way waits for it, and the last click wins: an answer to an earlier wish is never shown
+ * (it would undo the newer one), the wish is sent again instead. `settled` hears only the
+ * answer that matches what the user wants now.
+ */
+export class StarQueue {
+    private wanted = new Map<string, boolean>();
+    private sending = new Set<string>();
+    private changes = 0;
+
+    constructor(private readonly send: (id: string, on: boolean) => Promise<StarReply>,
+        private readonly settled: (id: string, outcome: StarOutcome) => void) {}
+
+    /** The user wants the chart starred, or not. */
+    set(id: string, on: boolean): void {
+        this.changes++;
+        this.wanted.set(id, on);
+        if (!this.sending.has(id)) void this.flush(id);
+    }
+
+    /**
+     * Counts every wish and every answer: a list of charts read before the latest of them may
+     * show an older star, so it is not shown.
+     */
+    get revision(): number {
+        return this.changes;
+    }
+
+    /** A star change is on its way. */
+    get busy(): boolean {
+        return this.sending.size > 0;
+    }
+
+    private async flush(id: string): Promise<void> {
+        const on = this.wanted.get(id)!;
+        this.sending.add(id);
+        let outcome: StarOutcome;
+        try {
+            outcome = { reply: await this.send(id, on) };
+        } catch (error) {
+            outcome = { error, on };
+        }
+        this.sending.delete(id);
+        if (this.wanted.get(id) !== on) {
+            // Changed while this was on its way: the newer wish goes now, this answer is old.
+            void this.flush(id);
+            return;
+        }
+        this.wanted.delete(id);
+        this.changes++;
+        this.settled(id, outcome);
+    }
+}

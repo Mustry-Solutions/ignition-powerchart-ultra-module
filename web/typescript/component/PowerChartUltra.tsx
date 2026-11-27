@@ -12,7 +12,7 @@ import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, sho
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
 import { barQualifier, barValueChoice, barValueWord, periodWords } from '../chart/bars';
-import { applyStar, Favourite } from '../chart/favourites';
+import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
 import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
@@ -179,6 +179,8 @@ interface State {
     chartsError: string | null;
     /** The user's starred charts, with the ones that can no longer be opened by status. */
     favourites: Favourite<ChartSummary>[] | null;
+    /** Why favourites are unavailable (the gateway could not create their table), if they are. */
+    favouritesProblem: string | null;
     exporting: string | null;
     /** Notes from the pens' historians in the visible range. */
     hnotes: HistorianNote[];
@@ -251,7 +253,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
-            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, exporting: null,
+            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, exporting: null,
             hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
@@ -2445,49 +2447,71 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     // ----- saved charts -----
 
     private async loadCharts() {
+        // (A list read while a star change was on its way, or before one, may show an older star:
+        // it is left out, and the list is read again once the change is answered.)
+        const rev = this.stars.revision;
         try {
-            const r = await this.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[] }>('charts.list');
-            if (this.mounted) this.setState({ charts: r.items, favourites: r.favourites ?? [], chartsError: null });
+            const r = await this.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string }>('charts.list');
+            if (!this.mounted || this.stars.busy || rev !== this.stars.revision) return;
+            // The open chart's star follows the list, the gateway's word on it.
+            const saved = this.state.saved;
+            const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
+            this.setState({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
+                chartsError: null, saved: saved && item ? { ...saved, starred: !!item.starred, stars: item.stars ?? null } : saved });
         } catch (e) {
             if (this.mounted) this.setState({ charts: null, favourites: null, chartsError: errorText(e) });
         }
     }
 
+    /** Star changes, one request at a time per chart, the last click winning. */
+    private stars = new StarQueue((id, on) => this.request<StarReply>('charts.star', { id, on }), (id, o) => this.starSettled(id, o));
+    /** Where each chart's last star click was: the title bar tells what it did. */
+    private starFrom = new Map<string, 'list' | 'title'>();
+
+    /** A chart's star on screen: in the list, in Favourites and beside the open chart's title. */
+    private showStar(id: string, starred: boolean, stars?: number | null) {
+        this.setState((s) => {
+            const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, stars);
+            const saved = s.saved;
+            return {
+                charts: s.charts ? lists.charts : null,
+                favourites: s.favourites ? lists.favourites : null,
+                saved: saved && saved.id === id ? { ...saved, starred,
+                    stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
+                        : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
+            };
+        });
+    }
+
     /**
-     * Stars a chart or takes the star off, at once on screen; the gateway's answer then sets
-     * the count, and a refusal puts it back as it was. A session that may not star is told why.
+     * Stars a chart or takes the star off, at once on screen; the gateway's answer to the last
+     * click then sets the count, and a refusal puts it back as it was. A session that may not
+     * star is told why.
      */
-    private onStar = async (id: string, on: boolean, from: 'list' | 'title' = 'list') => {
+    private onStar = (id: string, on: boolean, from: 'list' | 'title' = 'list') => {
         if (!this.state.user.canStar) {
             this.toast(this.state.user.authenticated ? 'Starring needs a chart database in this configuration.'
                 : 'Sign in to star charts.');
             return;
         }
-        const show = (starred: boolean, stars?: number | null) => {
-            const lists = applyStar(this.state.charts ?? [], this.state.favourites ?? [], id, starred, stars);
-            const saved = this.state.saved;
-            this.setState({
-                charts: this.state.charts ? lists.charts : null,
-                favourites: this.state.favourites ? lists.favourites : null,
-                saved: saved && saved.id === id ? { ...saved, starred,
-                    stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
-                        : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
-            });
-        };
-        show(on);
-        try {
-            const r = await this.request<{ starred: boolean; stars: number | null }>('charts.star', { id, on });
-            if (!this.mounted) return;
-            show(r.starred, r.stars);
-            if (from === 'title') this.toast(on ? 'Added to your favourites (Charts tab).' : 'Removed from your favourites.');
-            this.loadCharts();
-        } catch (e) {
-            if (!this.mounted) return;
-            show(!on);
-            this.toast(`${on ? 'Not starred' : 'The star stays'}: ${errorText(e)}`);
-            this.loadCharts();
-        }
+        this.showStar(id, on);
+        this.starFrom.set(id, from);
+        this.stars.set(id, on);
     };
+
+    private starSettled(id: string, o: StarOutcome) {
+        if (!this.mounted) return;
+        const from = this.starFrom.get(id);
+        this.starFrom.delete(id);
+        if ('reply' in o) {
+            this.showStar(id, o.reply.starred, o.reply.stars);
+            if (from === 'title') this.toast(o.reply.starred ? 'Added to your favourites (Charts tab).' : 'Removed from your favourites.');
+        } else {
+            this.showStar(id, !o.on);
+            this.toast(`${o.on ? 'Not starred' : 'The star stays'}: ${errorText(o.error)}`);
+        }
+        this.loadCharts();
+    }
 
     private toSaved(c: any, now: number): SavedChart {
         return {
@@ -3576,7 +3600,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
                             currentChartId={s.saved?.id ?? null}
-                            favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar}
+                            favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             onStar={(id, on) => this.onStar(id, on)}
                             browse={(path) => this.request<{ items: TagNode[] }>(path ? 'browse' : 'browse', path ? { path } : {}).then((r) => r.items)}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}

@@ -360,10 +360,21 @@ public final class Configurations {
                 active.replace(act.name().toLowerCase(Locale.ROOT), act,
                     new Active(act.name(), act.config(), act.charts(), null));
             }
-            return new TestResult(true, "Tables are in place. " + n + (n == 1 ? " saved chart." : " saved charts."), n);
+            return tablesResult(n, act.charts().favouritesProblem());
         } catch (Exception e) {
             return new TestResult(false, databaseProblem(act.config().databaseConnection(), e), 0);
         }
+    }
+
+    /**
+     * The tables' check: saved charts are in place; a favourite table that could not be created
+     * faults the status with the reason, while charts keep opening and saving.
+     */
+    static TestResult tablesResult(int charts, String favouritesProblem) {
+        String count = charts + (charts == 1 ? " saved chart." : " saved charts.");
+        return favouritesProblem == null ? new TestResult(true, "Tables are in place. " + count, charts)
+            : new TestResult(false, "Favourites are unavailable: " + favouritesProblem + ". Saved charts work ("
+                + count.substring(0, count.length() - 1) + ").", charts);
     }
 
     /** What went wrong with a database connection, naming it once. */

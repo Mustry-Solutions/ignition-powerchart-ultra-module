@@ -77,6 +77,11 @@ public final class ChartService {
         store.ensureSchema();
     }
 
+    /** Why favourites are unavailable (their table could not be created), null when they work. */
+    public String favouritesProblem() {
+        return store.favouriteProblem();
+    }
+
     /** Number of saved charts that are not deleted. */
     public int countLive() throws Exception {
         return store.listLive().size();
@@ -232,7 +237,7 @@ public final class ChartService {
      * Taking a star off needs no access to the chart: a star on a chart that was deleted or
      * is no longer shared with the user is theirs to remove.
      */
-    public void star(ChartUser user, String id, boolean on) throws ChartException {
+    public String star(ChartUser user, String id, boolean on) throws ChartException {
         if (!user.authenticated()) {
             throw new ChartException(Code.FORBIDDEN, "Sign in to star charts.");
         }
@@ -242,11 +247,19 @@ public final class ChartService {
         String chartId = id.trim();
         if (!on) {
             try {
-                store.unstar(user.source(), user.userName(), chartId);
+                // The star is on the chart's own id; a database that compares ids without case
+                // finds the chart by another spelling too.
+                String own = store.find(chartId).map(ChartRecord::id).orElse(chartId);
+                store.unstar(user.source(), user.userName(), own);
+                if (!own.equals(chartId)) {
+                    store.unstar(user.source(), user.userName(), chartId);
+                }
+                return own;
+            } catch (ChartException e) {
+                throw e;
             } catch (Exception e) {
                 throw storage("take the star off", e);
             }
-            return;
         }
         Opened o = open(user, chartId);
         switch (o.status()) {
@@ -255,15 +268,18 @@ public final class ChartService {
             case NO_ACCESS -> throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
             default -> { }
         }
+        // (The chart's own id: one star per person, whichever spelling the database matched.)
+        String own = o.chart().id();
         try {
-            if (store.isStarred(user.source(), user.userName(), chartId)) {
-                return;
+            if (store.isStarred(user.source(), user.userName(), own)) {
+                return own;
             }
             if (store.stars(user.source(), user.userName()).size() >= MAX_FAVOURITES) {
                 throw new ChartException(Code.INVALID, "You have " + MAX_FAVOURITES
                     + " favourites already: take the star off one first.");
             }
-            store.star(user.source(), user.userName(), chartId, clock.getAsLong());
+            store.star(user.source(), user.userName(), own, clock.getAsLong());
+            return own;
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
@@ -280,13 +296,14 @@ public final class ChartService {
             return List.of();
         }
         try {
+            List<ChartStore.Star> stars = store.stars(user.source(), user.userName());
             java.util.Map<String, ChartRecord> charts = new java.util.HashMap<>();
-            for (ChartRecord r : store.starredCharts(user.source(), user.userName())) {
+            for (ChartRecord r : store.charts(stars.stream().map(ChartStore.Star::chartId).toList())) {
                 charts.put(r.id(), r);
             }
             List<Favourite> open = new ArrayList<>();
             List<Favourite> closed = new ArrayList<>();
-            for (ChartStore.Star star : store.stars(user.source(), user.userName())) {
+            for (ChartStore.Star star : stars) {
                 ChartRecord r = charts.get(star.chartId());
                 ReadStatus status = permissions.readStatus(user, r);
                 if (status == ReadStatus.OK) {
@@ -299,6 +316,8 @@ public final class ChartService {
                 .thenComparing(Favourite::chartId));
             open.addAll(closed);
             return open;
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("read your favourites", e);
         }
@@ -313,6 +332,8 @@ public final class ChartService {
             java.util.Set<String> out = new java.util.HashSet<>();
             store.stars(user.source(), user.userName()).forEach(s -> out.add(s.chartId()));
             return out;
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("read your favourites", e);
         }
@@ -323,7 +344,10 @@ public final class ChartService {
             return false;
         }
         try {
-            return store.isStarred(user.source(), user.userName(), id);
+            String own = store.find(id).map(ChartRecord::id).orElse(id);
+            return store.isStarred(user.source(), user.userName(), own);
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("read your favourites", e);
         }
@@ -333,6 +357,8 @@ public final class ChartService {
     public java.util.Map<String, Integer> starCounts() throws ChartException {
         try {
             return store.starCounts();
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("count the stars", e);
         }
@@ -341,6 +367,8 @@ public final class ChartService {
     public int starCount(String id) throws ChartException {
         try {
             return store.starCount(id);
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("count the stars", e);
         }

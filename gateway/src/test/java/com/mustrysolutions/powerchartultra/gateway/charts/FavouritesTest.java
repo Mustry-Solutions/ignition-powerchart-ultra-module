@@ -196,6 +196,90 @@ class FavouritesTest {
         s.star(BOB, c.id(), true);
     }
 
+    static Stream<TestDb> caseInsensitiveDatabases() throws Exception {
+        return Stream.of(TestDb.h2NoCase("favci" + DB.incrementAndGet()), TestDb.sqliteNoCase("favci" + DB.incrementAndGet()));
+    }
+
+    /** Alice again, spelled with a capital: Ignition (and the chart store's owners) tell the two apart. */
+    static final ChartUser CAPITAL_ALICE = ChartUser.of("default", "Alice", List.of("Operator"));
+    /** Alice of a user source that differs from hers only in case. */
+    static final ChartUser ALICE_OF_DEFAULT = ChartUser.of("Default", "alice", List.of("Operator"));
+
+    @ParameterizedTest
+    @MethodSource("caseInsensitiveDatabases")
+    void anotherSpellingOfAChartIdIsTheSameStar(TestDb db) throws Exception {
+        ChartService s = new ChartService(new ChartStore("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of()),
+            new AtomicLong(1000)::incrementAndGet, () -> "AbCd123");
+        ChartRecord c = s.create(ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
+        // The database finds the chart by either spelling; the star is on the chart's own id.
+        assertEquals("AbCd123", s.star(BOB, "abcd123", true));
+        assertEquals("AbCd123", s.star(BOB, "AbCd123", true));
+        assertEquals(1, s.starCount(c.id()));
+        assertEquals(java.util.Map.of("AbCd123", 1), s.starCounts());
+        assertEquals(List.of("AbCd123"), favouriteIds(s, BOB));
+        assertEquals(java.util.Set.of("AbCd123"), s.starredIds(BOB));
+        assertTrue(s.isStarred(BOB, "abcd123"));
+        // Taken off by either spelling too.
+        s.star(BOB, "ABCD123", false);
+        assertEquals(0, s.starCount(c.id()));
+        assertTrue(s.favourites(BOB).isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("caseInsensitiveDatabases")
+    void usersThatOnlyCollateAlikeKeepTheirOwnFavourites(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord c = s.create(BOB, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        s.star(ALICE, c.id(), true);
+        for (ChartUser other : List.of(CAPITAL_ALICE, ALICE_OF_DEFAULT)) {
+            assertTrue(s.favourites(other).isEmpty(), other.toString());
+            assertTrue(s.starredIds(other).isEmpty(), other.toString());
+            assertFalse(s.isStarred(other, c.id()), other.toString());
+        }
+        // Each is a person of their own: two stars, and the limit counts each one's own.
+        s.star(CAPITAL_ALICE, c.id(), true);
+        assertEquals(2, s.starCount(c.id()));
+        assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
+        s.star(CAPITAL_ALICE, c.id(), false);
+        assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void savedChartsWorkWhenTheFavouriteTableCannotBeCreated(TestDb db) throws Exception {
+        db.refuse("pcu_favourite");
+        ChartService s = service(db, "pcu_");
+        s.ensureStorage();
+        ChartRecord c = s.create(ALICE, "Mine", "", Visibility.EVERYONE, List.of(), "{}");
+        assertEquals("Mine", s.open(BOB, c.id()).chart().title());
+        assertEquals(1, s.list(ALICE).size());
+        assertEquals(1, s.countLive());
+        // Favourites say why they are unavailable, every way they are reached.
+        assertTrue(s.favouritesProblem().contains("permission denied"), s.favouritesProblem());
+        for (org.junit.jupiter.api.function.Executable use : List.<org.junit.jupiter.api.function.Executable>of(
+                () -> s.star(ALICE, c.id(), true), () -> s.star(ALICE, c.id(), false), () -> s.favourites(ALICE),
+                () -> s.starredIds(ALICE), () -> s.starCounts())) {
+            ChartException e = assertThrows(ChartException.class, use);
+            assertEquals(Code.STORAGE, e.code());
+            assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage());
+            assertTrue(e.getMessage().contains("permission denied"), e.getMessage());
+        }
+        // Once the database account may create it, the next check makes it, without a restart.
+        db.allow("pcu_favourite");
+        s.ensureStorage();
+        assertNull(s.favouritesProblem());
+        s.star(ALICE, c.id(), true);
+        assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aMissingChartTableStillStopsTheStore(TestDb db) throws Exception {
+        db.refuse("pcu_chart");
+        ChartService s = service(db, "pcu_");
+        assertThrows(Exception.class, s::ensureStorage);
+    }
+
     @Test
     void theKeyTellsUsersAndChartsApart() {
         assertEquals(64, ChartStore.favouriteKey("default", "bob", "abc").length());

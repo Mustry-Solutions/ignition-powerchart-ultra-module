@@ -1,4 +1,4 @@
-import { applyStar, byStars, Favourite, favouriteRows, starAction, Starred, starsText, unavailable } from '../chart/favourites';
+import { applyStar, byStars, Favourite, favouriteRows, starAction, Starred, StarOutcome, StarQueue, StarReply, starsText, unavailable } from '../chart/favourites';
 
 const c = (id: string, title: string, stars: number | null = null, starred = false): Starred => ({ id, title, stars, starred });
 
@@ -60,5 +60,81 @@ describe('favourites', () => {
         expect(applyStar(charts, favs, 'gone', false).favourites.map((f) => f.id)).toEqual(['d']);
         // The gateway's count wins.
         expect(applyStar(charts, favs, 'a', true, 7).charts[0].stars).toBe(7);
+    });
+});
+
+describe('star queue', () => {
+    /** A gateway whose answers arrive when the test says so. */
+    function gateway() {
+        const calls: Array<{ id: string; on: boolean; answer(r: StarReply): void; fail(e: Error): void }> = [];
+        const send = (id: string, on: boolean) => new Promise<StarReply>((resolve, reject) => {
+            calls.push({ id, on, answer: resolve, fail: reject });
+        });
+        return { calls, send };
+    }
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+
+    test('star, unstar, then a late answer to the star: the unstar is sent and only its answer is shown', async () => {
+        const g = gateway();
+        const settled: Array<[string, StarOutcome]> = [];
+        const q = new StarQueue(g.send, (id, o) => settled.push([id, o]));
+        q.set('a', true);
+        q.set('a', false);
+        // One request at a time for a chart.
+        expect(g.calls.map((c) => c.on)).toEqual([true]);
+        expect(q.busy).toBe(true);
+        g.calls[0].answer({ starred: true, stars: 3 });
+        await flush();
+        // The star's answer is old: nothing shown, the unstar goes now.
+        expect(settled).toEqual([]);
+        expect(g.calls.map((c) => c.on)).toEqual([true, false]);
+        g.calls[1].answer({ starred: false, stars: 2 });
+        await flush();
+        expect(settled).toEqual([['a', { reply: { starred: false, stars: 2 } }]]);
+        expect(q.busy).toBe(false);
+    });
+
+    test('back to the wish on its way: its answer stands, nothing more is sent', async () => {
+        const g = gateway();
+        const settled: Array<[string, StarOutcome]> = [];
+        const q = new StarQueue(g.send, (id, o) => settled.push([id, o]));
+        q.set('a', true);
+        q.set('a', false);
+        q.set('a', true);
+        g.calls[0].answer({ starred: true, stars: 1 });
+        await flush();
+        expect(g.calls).toHaveLength(1);
+        expect(settled).toEqual([['a', { reply: { starred: true, stars: 1 } }]]);
+    });
+
+    test('a failure is told with what was asked, unless a newer wish replaced it', async () => {
+        const g = gateway();
+        const settled: Array<[string, StarOutcome]> = [];
+        const q = new StarQueue(g.send, (id, o) => settled.push([id, o]));
+        q.set('a', true);
+        q.set('b', true);
+        // Charts are independent.
+        expect(g.calls.map((c) => c.id)).toEqual(['a', 'b']);
+        const e = new Error('No access');
+        g.calls[1].fail(e);
+        await flush();
+        expect(settled).toEqual([['b', { error: e, on: true }]]);
+        q.set('a', false);
+        g.calls[0].fail(new Error('late'));
+        await flush();
+        expect(settled).toHaveLength(1);
+        expect(g.calls[2]).toMatchObject({ id: 'a', on: false });
+    });
+
+    test('the revision moves with every wish and answer, so an older list read is told apart', async () => {
+        const g = gateway();
+        const q = new StarQueue(g.send, () => undefined);
+        const before = q.revision;
+        q.set('a', true);
+        const during = q.revision;
+        expect(during).not.toBe(before);
+        g.calls[0].answer({ starred: true, stars: null });
+        await flush();
+        expect(q.revision).not.toBe(during);
     });
 });

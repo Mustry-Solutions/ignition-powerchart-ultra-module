@@ -118,6 +118,8 @@ export interface SidePanelProps {
     favourites?: Favourite<ChartSummary>[] | null;
     /** The session user may star charts (signed in, with a chart database). */
     canStar?: boolean;
+    /** Why favourites are unavailable now (their table could not be created), if they are. */
+    favouritesProblem?: string | null;
     currentChartId: string | null;
     browse(path: string | null): Promise<TagNode[]>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
@@ -621,7 +623,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
                 {p.charts && <div className="pcu-section" data-testid="pcu-favourites">
                     <h4 className="pcu-h">Favourites</h4>
-                    {!canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
+                    {p.favouritesProblem ? <p className="pcu-error pcu-small" data-testid="pcu-fav-problem">{p.favouritesProblem}</p>
+                        : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
                         : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{f ? 'None match.'
                             : <>Star a chart ({starIcon(false)}) to keep it here.</>}</p>
                             : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, x.chart.mine ? undefined : x.chart.owner) : gone(x))}</ul>}

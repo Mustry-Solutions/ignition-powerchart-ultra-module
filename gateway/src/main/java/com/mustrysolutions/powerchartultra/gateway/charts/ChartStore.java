@@ -46,6 +46,15 @@ public final class ChartStore {
     private final String owner;
     private final java.util.function.Predicate<String> otherExists;
     private volatile boolean schemaReady;
+    /**
+     * Why the favourite table is not there (it could not be created), null when it is. Saved
+     * charts work without it; only favourites say they are unavailable.
+     */
+    private volatile String favouriteProblem;
+    private volatile long favouriteCheckedAt;
+
+    /** How long a favourite table that could not be created waits before a use tries again. */
+    static final long FAVOURITE_RETRY_MILLIS = 60_000;
 
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
         this(tablePrefix, connections, installer, null, n -> false);
@@ -74,13 +83,17 @@ public final class ChartStore {
         return favouriteTable;
     }
 
-    /** Creates or extends the table now; also runs before the first query. */
+    /**
+     * Creates or extends the tables now; also runs before the first query. The chart and owner
+     * tables must be there; a favourite table that cannot be created leaves saved charts
+     * working and is told by {@link #favouriteProblem()}.
+     */
     public synchronized void ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
             installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
-            installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
+            ensureFavourites(c, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
                 // a database outage claims it then, not never.
@@ -88,6 +101,40 @@ public final class ChartStore {
             }
             schemaReady = true;
         }
+    }
+
+    private void ensureFavourites(Connection c, boolean upper) {
+        try {
+            installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
+            favouriteProblem = null;
+        } catch (Exception e) {
+            String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            favouriteProblem = "the table " + favouriteTable + " could not be created: " + m;
+        }
+        favouriteCheckedAt = System.currentTimeMillis();
+    }
+
+    /** Why favourites are unavailable (their table could not be created), null when they work. */
+    public String favouriteProblem() {
+        return favouriteProblem;
+    }
+
+    /** A connection for the favourite table, or why favourites are unavailable. */
+    private Connection openFavourites() throws Exception {
+        Connection c = open();
+        if (favouriteProblem != null && System.currentTimeMillis() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS) {
+            synchronized (this) {
+                if (favouriteProblem != null) {
+                    ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
+                }
+            }
+        }
+        String problem = favouriteProblem;
+        if (problem != null) {
+            c.close();
+            throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
+        }
+        return c;
     }
 
     private Connection open() throws Exception {
@@ -281,7 +328,7 @@ public final class ChartStore {
     /** Stars a chart for a user; true when it was not starred yet. */
     public boolean star(String source, String user, String chartId, long now) throws Exception {
         String key = favouriteKey(source, user, chartId);
-        try (Connection c = open()) {
+        try (Connection c = openFavourites()) {
             if (starred(c, key)) {
                 return false;
             }
@@ -306,7 +353,7 @@ public final class ChartStore {
 
     /** Takes a user's star off a chart; true when there was one. */
     public boolean unstar(String source, String user, String chartId) throws Exception {
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(
+        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(
                 "DELETE FROM " + favouriteTable + " WHERE favourite_id = ?")) {
             ps.setString(1, favouriteKey(source, user, chartId));
             return ps.executeUpdate() > 0;
@@ -314,7 +361,7 @@ public final class ChartStore {
     }
 
     public boolean isStarred(String source, String user, String chartId) throws Exception {
-        try (Connection c = open()) {
+        try (Connection c = openFavourites()) {
             return starred(c, favouriteKey(source, user, chartId));
         }
     }
@@ -328,34 +375,52 @@ public final class ChartStore {
         }
     }
 
-    /** A user's stars, the newest first. */
+    /**
+     * A user's stars, the newest first. The database may compare text without case (SQL
+     * Server's and MySQL's usual collations), so it is asked for candidates and the user is
+     * matched here exactly, as chart owners are: "Alice" never sees the stars of "alice".
+     */
     public List<Star> stars(String source, String user) throws Exception {
-        String sql = "SELECT chart_id, created_at FROM " + favouriteTable
+        String sql = "SELECT chart_id, created_at, user_source, user_name FROM " + favouriteTable
             + " WHERE user_source = ? AND user_name = ? ORDER BY created_at DESC";
         List<Star> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(sql)) {
             ps.setString(1, source);
             ps.setString(2, user);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    out.add(new Star(rs.getString(1), rs.getLong(2)));
+                    if (samePrincipal(source, user, rs.getString(3), rs.getString(4))) {
+                        out.add(new Star(rs.getString(1), rs.getLong(2)));
+                    }
                 }
             }
         }
         return out;
     }
 
-    /** The charts a user starred as stored (deleted ones too), without their state. */
-    public List<ChartRecord> starredCharts(String source, String user) throws Exception {
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE chart_id IN (SELECT chart_id FROM "
-            + favouriteTable + " WHERE user_source = ? AND user_name = ?)";
+    /** Whether a stored user is this one, exactly (an empty source may come back as NULL, as on Oracle). */
+    static boolean samePrincipal(String source, String user, String storedSource, String storedUser) {
+        return java.util.Objects.equals(source == null ? "" : source, storedSource == null ? "" : storedSource)
+            && java.util.Objects.equals(user, storedUser);
+    }
+
+    /** The charts as stored (deleted ones too), without their state: the ones a user starred. */
+    public List<ChartRecord> charts(java.util.Collection<String> ids) throws Exception {
         List<ChartRecord> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
-            ps.setString(1, source);
-            ps.setString(2, user);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    out.add(read(rs, false));
+        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        // (In batches: some databases take only so many parameters.)
+        for (int from = 0; from < all.size(); from += 100) {
+            List<String> part = all.subList(from, Math.min(all.size(), from + 100));
+            String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE chart_id IN ("
+                + String.join(", ", java.util.Collections.nCopies(part.size(), "?")) + ")";
+            try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+                for (int i = 0; i < part.size(); i++) {
+                    ps.setString(i + 1, part.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.add(read(rs, false));
+                    }
                 }
             }
         }
@@ -366,7 +431,7 @@ public final class ChartStore {
     public java.util.Map<String, Integer> starCounts() throws Exception {
         String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " GROUP BY chart_id";
         java.util.Map<String, Integer> out = new java.util.HashMap<>();
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql);
+        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 out.put(rs.getString(1), rs.getInt(2));
@@ -377,7 +442,7 @@ public final class ChartStore {
 
     /** How many users starred a chart. */
     public int starCount(String chartId) throws Exception {
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(
+        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(
                 "SELECT COUNT(*) FROM " + favouriteTable + " WHERE chart_id = ?")) {
             ps.setString(1, chartId);
             try (ResultSet rs = ps.executeQuery()) {
