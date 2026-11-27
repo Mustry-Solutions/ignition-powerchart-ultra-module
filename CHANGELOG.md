@@ -49,6 +49,14 @@ All notable changes to PowerChart Ultra. The format follows
   own chart, so the two no longer pull it from each other (Tab stopped working there), and
   each closes back to the control that opened it.
 
+### Saved charts
+
+- After a chart was deleted, a new load of another saved chart's address could open the
+  deleted one ("This chart was deleted." on an unsaved chart): Perspective may first hand
+  over an earlier page's `chartId`. An address on the saved-chart route (`chartUrl`) now
+  names its chart itself, and a `chartId` that changes while the chart starts opens once
+  it is ready.
+
 ### Favourites
 
 - Star a chart you can open (your own, or one shared with you) from the Charts tab or

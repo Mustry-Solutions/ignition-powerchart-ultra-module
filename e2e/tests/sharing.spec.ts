@@ -131,3 +131,39 @@ test('an admin opens and manages a private chart of someone else', async ({ brow
     await admin.context.close();
     await carol.context.close();
 });
+
+test('after a chart is deleted, loading another saved chart\'s address opens that chart', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const page = alice.page;
+    const save = async (title: string): Promise<string> => {
+        if (await page.getByTestId('pcu-star').isVisible().catch(() => false)) await chartAction(page, 'pcu-new');
+        await page.getByTestId('pcu-save').click();
+        await page.getByTestId('pcu-dialog-title').fill(title);
+        await page.getByTestId('pcu-vis-private').check();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-title')).toContainText(title);
+        await expect(page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+        return page.url().split('#')[0].split('/').pop()!;
+    };
+    const gone = unique('E2E deleted first');
+    const kept = unique('E2E opened next');
+    const a = await save(gone);
+    const b = await save(kept);
+    // Open A, delete it: the address goes back to the new-chart page.
+    await page.goto(`${SESSION}/trends/${a}`);
+    await expect(page.getByTestId('pcu-title')).toContainText(gone);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+    // A full load of B's address opens B, not the deleted chart an earlier page parameter named.
+    for (const route of [`/trends/${b}`, `/trends/${b}`]) {
+        await page.goto(`${SESSION}${route}`);
+        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+        await expect(page.getByTestId('pcu-title')).toContainText(kept);
+        await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
+        await expect(page).toHaveURL(new RegExp(`/trends/${b}`));
+    }
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await alice.context.close();
+});

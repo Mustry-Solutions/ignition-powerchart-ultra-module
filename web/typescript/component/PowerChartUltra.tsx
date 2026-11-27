@@ -460,10 +460,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The saved chart the page asks for. Perspective keeps a page parameter when the chart
      * itself changed the address (after Delete or New the address says /trends while the
      * parameter still holds the old id): a parameter the address does not show is stale.
+     * An address on the saved-chart route (chartUrl) names its chart itself: that id counts,
+     * also when a new page load first hands over an earlier page's parameter.
      */
     private requestedChartId(): string {
         const id = this.props.props.chartId;
-        if (!id || this.isDesigner()) return id;
+        if (this.isDesigner()) return id;
+        const inPath = this.chartIdOfPath(window.location.pathname);
+        if (inPath) return inPath;
+        if (!id) return id;
         const own = this.chartPath(id);
         const fresh = this.chartPath(null);
         return own && fresh && window.location.pathname !== own && window.location.pathname === fresh ? '' : id;
@@ -472,7 +477,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
         this.applyFocusIntent();
         const p = this.props.props;
-        if (prev.props.chartId !== p.chartId) this.routeId = this.requestedChartId() || null;
+        if (prev.props.chartId !== p.chartId) {
+            this.routeId = this.requestedChartId() || null;
+            // (While starting, start() opens the chart asked for once it is ready, see there.)
+        }
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
             const id = this.requestedChartId();
             if (id) this.openChart(id, false);
@@ -625,7 +633,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             this.setState({ notice });
             await this.openChart(chartId, false, fromUrl);
-            if (this.mounted) this.setState({ phase: 'ready' });
+            if (!this.mounted) return;
+            this.setState({ phase: 'ready' });
+            // The page asked for another chart while this one was opening (its chartId changed
+            // then, which componentDidUpdate leaves to here): that one opens instead.
+            const asked = this.requestedChartId();
+            if (asked !== chartId) {
+                if (asked) this.openChart(asked, false);
+                else this.newChart(false);
+            }
         } else {
             this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
             chart = fromUrl ?? chart;
