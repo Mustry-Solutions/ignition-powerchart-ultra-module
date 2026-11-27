@@ -164,6 +164,17 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     // Bob takes the star off the removed one; the other stays and says why.
     await row(bob.page, 'pcu-favourites', doomedId).getByTestId('pcu-chart-star').click();
     await expect(removed).toHaveCount(0);
+    // (Once the gateway has it, seen from another page of Bob's session: a reload at once could
+    // overtake the request.)
+    const check = await bob.context.newPage();
+    await openChart(check);
+    await openTab(check, 'charts');
+    await expect(check.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`)).toBeVisible();
+    await expect.poll(async () => {
+        await check.getByRole('button', { name: 'Refresh the list' }).click();
+        return check.locator(`[data-testid=pcu-fav-gone][data-id="${doomedId}"]`).count();
+    }).toBe(0);
+    await check.close();
     await openChart(bob.page);
     await openTab(bob.page, 'charts');
     await expect(bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`)).toBeVisible();
