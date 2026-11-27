@@ -195,16 +195,21 @@ test.describe('readings', () => {
 
     test('a fixed start up to now stays where it was put, and reopens as typed', async ({ page }) => {
         await openChart(page);
-        // (Today's date from the range's end, which is now.)
+        // (Yesterday 00:30, from the range's end, which is now: always in the past, whatever the time
+        // of day the test runs, where today 00:30 is still to come between midnight and 00:30.)
         const today = ((await page.getByTestId('pcu-root').getAttribute('data-end')) ?? '').slice(0, 10);
-        await setRange(page, `${today} 00:30`, 'now');
-        await expect(page.getByTestId('pcu-range-label')).toHaveText('Since 00:30');
-        await expect.poll(() => fromText(page)).toBe(`${today} 00:30:00`);
+        const y = new Date(`${today}T00:00:00Z`);
+        y.setUTCDate(y.getUTCDate() - 1);
+        const day = y.toISOString().slice(0, 10);
+        const words = `${y.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][y.getUTCMonth()]}`;
+        await setRange(page, `${day} 00:30`, 'now');
+        await expect(page.getByTestId('pcu-range-label')).toHaveText(`Since ${words} 00:30`);
+        await expect.poll(() => fromText(page)).toBe(`${day} 00:30:00`);
         // Live moves the end, not the start.
         await page.waitForTimeout(2500);
-        expect(await fromText(page)).toBe(`${today} 00:30:00`);
+        expect(await fromText(page)).toBe(`${day} 00:30:00`);
         await page.getByTestId('pcu-range').click();
-        await expect(page.getByTestId('pcu-tp-from-date')).toHaveValue(today);
+        await expect(page.getByTestId('pcu-tp-from-date')).toHaveValue(day);
         await expect(page.getByTestId('pcu-tp-from-time')).toHaveValue('00:30');
         await expect(page.getByTestId('pcu-tp-now')).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
@@ -294,6 +299,31 @@ test.describe('time picker by keyboard', () => {
         await expect(page.getByTestId('pcu-tp-apply')).toBeEnabled();
         await page.keyboard.press('Escape');
         await expect(panel).toHaveCount(0);
+    });
+});
+
+test.describe('a phone\'s toolbar and readout', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('Plots and View say what they are beside their icons', async ({ page }) => {
+        await openChart(page);
+        await expect(page.getByTestId('pcu-plots').locator('.pcu-btn__text')).toBeVisible();
+        await expect(page.getByTestId('pcu-plots')).toContainText('Plots');
+        await expect(page.getByTestId('pcu-view').locator('.pcu-btn__text')).toBeVisible();
+        await expect(page.getByTestId('pcu-view')).toContainText('View');
+    });
+
+    test('a readout with more readings than fit says how many are below', async ({ page }) => {
+        await openChart(page, '/overview');
+        await expect(page.getByTestId('pcu-legend-item')).toHaveCount(4);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + plot.height * 0.3);
+        await expect(page.getByTestId('pcu-readout-row')).toHaveCount(4);
+        const more = page.getByTestId('pcu-readout-more');
+        await expect(more).toHaveText(/^\d+ more readings? ↓$/);
+        await more.click();
+        await expect(more).toHaveCount(0);
+        await expect(page.getByTestId('pcu-readout-row').last()).toBeInViewport();
     });
 });
 

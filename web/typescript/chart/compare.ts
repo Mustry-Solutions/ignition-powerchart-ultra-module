@@ -17,12 +17,6 @@ export const COMPARE_LABEL: Record<CompareOffset, string> = {
     year: '1 year earlier'
 };
 
-/** The period in a few characters, for x-trace values short of room. */
-export const COMPARE_TAG: Record<CompareOffset, string> = {
-    day: '1d ago',
-    week: '1w ago',
-    year: '1y ago'
-};
 
 function daysIn(year: number, month: number): number {
     return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -75,7 +69,7 @@ export interface Comparison {
     shift: number;
     /** In the legend: "1 week earlier", "From 20 Nov 08:00". */
     label: string;
-    /** In an x-trace box: "1w ago", "20 Nov 08:00". */
+    /** Where there is little room (an x-trace box short of it): "1 week earlier", "20 Nov 08:00". */
     tag: string;
     /** Its place on the chart (0 to 3): its dash and shade. */
     index: number;
@@ -88,6 +82,24 @@ export interface CompareCurve {
     label: string;
     tag: string;
     data: PenData;
+    /** How far back it reads, in ms, and where it comes from (as its Comparison). */
+    shift?: number;
+    source?: Comparison['source'];
+}
+
+/**
+ * What an x-trace box at time t says of a comparison: a preset in the legend's words ("1 week
+ * earlier"), any other by the time of the value it shows ("22 Nov 18:15", not the time the
+ * comparison starts at, which the legend says).
+ */
+export function compareTraceTag(c: Pick<CompareCurve, 'label' | 'tag' | 'shift' | 'source'>, t: number, tz: string, ref: number): string {
+    if (c.source === 'preset' || c.shift === undefined) return c.source === 'preset' ? c.label : c.tag;
+    return compareTime(t - c.shift, tz, ref);
+}
+
+/** The time of a comparison's value shown at time t, for a box's tooltip ("20 Nov 18:15:30"). */
+export function comparedAt(c: Pick<CompareCurve, 'shift'>, t: number, tz: string, ref: number): string | null {
+    return c.shift === undefined ? null : compareTime(t - c.shift, tz, ref, true);
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -110,7 +122,7 @@ export function comparisonsOf(chart: { start: number; compare: CompareOffset | n
     const taken = (shift: number) => out.some((c) => Math.abs(c.shift - shift) < 1000);
     if (chart.compare) {
         out.push({ key: chart.compare, shift: compareShift(chart.start, chart.compare, tz), label: COMPARE_LABEL[chart.compare],
-            tag: COMPARE_TAG[chart.compare], index: 0, source: 'preset' });
+            tag: COMPARE_LABEL[chart.compare], index: 0, source: 'preset' });
     }
     const add = (shift: number, source: 'custom' | 'binding') => {
         if (out.length >= MAX_COMPARISONS || !(shift > 0) || taken(shift)) return;

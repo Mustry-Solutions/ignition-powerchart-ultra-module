@@ -274,3 +274,12 @@ export function restore<T extends Range>(state: T, r: Range, now: number, maxRan
     }
     return withRange(state, start, r.end, false);
 }
+
+/**
+ * Whether a range changed by more than Live creeping forward does: its span, or its start by over
+ * 5% of it (a zoom, a pan, a jump).
+ */
+export function rangeMoved(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
+    const span = b.end - b.start;
+    return Math.abs((a.end - a.start) - span) > 1 || Math.abs(a.start - b.start) > span * 0.05;
+}

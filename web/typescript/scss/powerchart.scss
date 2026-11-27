@@ -176,6 +176,19 @@
     border-top: 1px solid var(--pcu-line);
     box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.16);
 }
+// Narrow but no phone (a tablet): the panel under the chart, which shrinks above it, so its time
+// axis and legend stay in view.
+.pcu-main--split { flex-direction: column; }
+.pcu-main--split .pcu-panel {
+    position: relative;
+    order: 2;
+    flex: 0 0 50%;
+    height: auto;
+    border-radius: 0;
+    box-shadow: none;
+    border-right: 0;
+}
+.pcu-main--split .pcu-plot-area { order: 1; flex: 1 1 0; min-height: 0; }
 .pcu-tabs { display: flex; align-items: center; border-bottom: 1px solid var(--pcu-line); padding: 0 4px; }
 .pcu-tab {
     border: 0;
@@ -1071,6 +1084,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (A bar's box says what the bar is and its period before the value: room for the pen's name too.)
 .pcu-trace__box:has(.pcu-trace__qual) { max-width: 520px; }
 .pcu-trace__box:has(.pcu-trace__qual) .pcu-trace__name { min-width: 4em; }
+// (On two lines rather than cut short: the value and the pen, then the bar's period or the name.)
+.pcu-trace__box--two { height: 34px; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; max-width: 320px; }
+.pcu-trace__row { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 15px; }
+.pcu-trace__row--sub { display: block; padding-left: 14px; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
+.pcu-trace__row--sub .pcu-trace__name { color: inherit; }
 
 // ----- Editors: a pen's settings, chart settings, a calculated pen, comparisons -----
 // A sheet in the side panel's place at the left of the chart, which stays in view and shows each
@@ -1246,3 +1264,18 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     summary { cursor: pointer; color: var(--pcu-accent); }
     p { margin: 6px 0 0; } }
 .pcu-sheet__cue { text-align: right; line-height: 1.3; }
+
+// ----- The toolbar at a tablet's width: what the chart shows beside the title, the zoom and the
+// time picker on a row of their own (two rows whatever the range's label says) -----
+.pcu-toolbar--medium .pcu-toolbar__row:first-child { flex-wrap: nowrap; }
+.pcu-toolbar--medium .pcu-title { flex: 1 1 0; min-width: 0; }
+.pcu-toolbar--medium .pcu-title__text { min-width: 0; max-width: none; }
+.pcu-toolbar--medium .pcu-title__meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pcu-toolbar--medium .pcu-toolbar__row:first-child > .pcu-group { flex: 0 0 auto; flex-wrap: nowrap; }
+// (On a phone the Plots and View buttons keep their word: an icon alone says nothing without a tooltip.)
+.pcu-toolbar--narrow .pcu-btn__text--keep { display: inline; }
+// (A readout whose rows do not all fit says how many are below, over a fade, until scrolled to them.)
+.pcu-readout { position: relative; }
+.pcu-readout__more { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; border: 0; padding: 8px 10px 0; cursor: pointer;
+    background: linear-gradient(to bottom, rgba(252, 252, 251, 0), var(--pcu-surface) 45%); color: var(--pcu-accent); font-size: 12px;
+    font-weight: 600; text-align: center; }

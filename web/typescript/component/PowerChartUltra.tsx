@@ -8,13 +8,13 @@ import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, comparisonsOf, foldComparisons, parseCompareTimes, shiftForward, shiftTo
+    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareTraceTag, Comparison, comparisonsOf, foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
-import { barClipped, barQualifier, barTraceWord, barUnit, barValueChoice, barValueWord, periodWords } from '../chart/bars';
+import { barCut, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, barValueWord, periodWords } from '../chart/bars';
 import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
@@ -35,7 +35,7 @@ import {
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
 import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
-import { layoutLabels } from '../chart/traceLayout';
+import { boxLines, layoutLabels, TRACE_BOX_H, TRACE_BOX_H2 } from '../chart/traceLayout';
 import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
 import {
     Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
@@ -899,7 +899,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             const calcs = chart.pens.some((p) => p.kind === 'calc') ? this.evaluateCalcs(chart.pens, inputs) : {};
             for (const [id, r] of Object.entries({ ...inputs, ...calcs })) {
-                if (r.data) (value[id] ??= []).push({ index: cmp.index, label: cmp.label, tag: cmp.tag, data: r.data });
+                if (r.data) (value[id] ??= []).push({ index: cmp.index, label: cmp.label, tag: cmp.tag, data: r.data, shift: cmp.shift, source: cmp.source });
             }
         }
         this.compareCache = { key, value };
@@ -2931,7 +2931,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.lastHash = null;
                 this.urlHold = chart;
                 this.clearHash();
-                this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated) }, saved: null, chart,
+                this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }, saved: null, chart,
                     history: emptyHistory(chart), data: {}, compare: {}, loaded: null, alarms: [] });
                 this.afterChartChange(chart, false);
                 return;
@@ -3348,6 +3348,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (Drawn up to the time the data was read, the same cutoff the readings use, not the
             // clock at drawing: else "last read" moved whenever anything redrew.)
             pens: headed, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now(), this.state.loaded?.asOf ?? Infinity), tz: this.tz,
+            now: Date.now(), live: chart.live,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms
         });
         this.optionCache = { key, option, layout, geometry: g, autoStacked };
@@ -3370,6 +3371,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const want = Math.min(this.measureLaneBold(fullLabel(label)), 140);
         while (key.length && width - keyWidth(key) < want) key = key.slice(0, -1);
         return { label: fitLabel(label, width - keyWidth(key) - 4, this.measureLaneBold).text, key, more: states.length - key.length };
+    }
+
+    /** A comparison in a box's tooltip: as the legend says it, and the time of the value shown ("1 week earlier, 20 Nov 18:15"). */
+    private compareTitle(cv: CompareCurve, t: number): string {
+        const at = comparedAt(cv, t, this.tz, this.state.chart.start);
+        return at ? `${cv.label}, ${at}` : cv.label;
     }
 
     /** A comparison's x-trace box id (the first keeps the one it always had). */
@@ -3413,6 +3420,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : this.sampleNote(p, t), color };
     }
 
+    /**
+     * A pen's bars in its Pens tab row: how many, whether the last one is still filling, and its
+     * value when it reaches beyond the plot (its cap on the chart says it too).
+     */
+    private barStat(pen: PenState, d: PenData, layout: AxisLayout | null): PenRow['bars'] {
+        const ends = d.ends!;
+        const { start, end } = this.state.chart;
+        const now = Date.now();
+        // (The bars in view: the data may hold more, read for a wider range before.)
+        const shown = d.t.map((_, i) => i).filter((i) => ends[i] > start && d.t[i] < end);
+        const last = shown.length ? shown[shown.length - 1] : -1;
+        const running = last >= 0 && ends[last] > now && d.t[last] <= now;
+        const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));
+        const v = last >= 0 ? d.v[last] : null;
+        const beyond = running && axis && typeof v === 'number' && (v > axis.max || v < axis.min);
+        const format = this.penFormat(pen);
+        const unit = this.shownUnit(pen);
+        return { count: shown.length, running,
+            beyond: beyond ? `${formatValue(v as number, pen.bars?.value === 'count' ? '' : format, unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
+    }
+
     /** The bar of a pen shown as one bar per period that holds a time, or null. */
     private barAt(p: RenderPen, t: number): Reading | null {
         const d = p.data!;
@@ -3427,20 +3455,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         const chart = this.state.chart;
         // The period that holds now is still filling: "so far".
-        const partial = ends[k] > now;
-        const parts = shortDateParts(d.t[k], ends[k], this.tz);
-        const at = (x: number) => formatShort(x, this.tz, parts === 'none' && ends[k] - d.t[k] < 86_400_000 ? 'none' : 'date').replace(/:00$/, '');
-        const period = `${at(d.t[k])} to ${partial ? 'now' : at(ends[k])}`;
-        // The box says what the bar is and its period ("sum of 08:00 to 09:00"), and whether its
-        // period reaches beyond the view: the value then holds values not on screen.
+        const cut = barCut(d.t[k], ends[k], chart.start, chart.end, now, chart.live);
+        const partial = cut.running;
+        // The same words for every bar's period ("27 Nov 05:00 to 06:00", "27 Nov 23:00 to now").
+        const period = barPeriodWords(d.t[k], ends[k], now, this.tz, chart.start);
+        // The box says what the bar is and its period ("sum of 27 Nov 08:00 to 09:00"); whether
+        // its period reaches beyond the view is said in its tooltip (the bar fades out to that edge).
         const penUnit = this.penUnit(chart.pens.find((x) => x.id === p.id) ?? ({} as PenState));
         const lead = spec ? barTraceWord(spec.value, penUnit) : `${what} of`;
-        const clipped = barClipped(d.t[k], partial ? Math.min(ends[k], now) : ends[k], chart.start, chart.end);
-        const word = `${lead} ${period}${clipped ? ', partly outside the view' : ''}`;
+        const word = `${lead} ${period}`;
         const shortWord = spec && spec.value === 'sum' && !p.unit && penUnit ? 'sum of stored values' : spec ? barValueWord(spec.value) : what;
         const names: Record<string, string> = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Minimum', max: 'Maximum', count: 'Count' };
-        const note = `${names[what] ?? what} of ${at(d.t[k])} to ${partial ? 'now, so far' : at(ends[k])}`
-            + `${clipped ? '\nThe period reaches beyond the view: its value includes values outside it.' : ''}`;
+        const beyond = cut.left && cut.right ? 'starts before the view and ends after it'
+            : cut.left ? 'starts before the view' : cut.right ? 'ends after the view' : '';
+        const note = `${names[what] ?? what} of ${period}${partial ? ', so far: the period has not ended yet' : ''}`
+            + `${beyond ? `\nThe period ${beyond}: its value includes values outside it.` : ''}`;
         const value = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, p.unit || undefined) : v === null ? 'bad quality' : String(v);
         const text = value + marks([partial && 'so far']);
         return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, shortWord, note,
@@ -3452,7 +3481,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const x = xOf(g, t, chart.start, chart.end);
         const boxes: TraceView['boxes'] = [];
         type Item = { id: string; y: number; height: number; name: string; short: string; value: string; color: string; muted?: boolean;
-            tag?: string; word?: string; title: string; home?: [number, number]; limit?: Reading['limit'] };
+            tag?: string; word?: string; title: string; home?: [number, number]; limit?: Reading['limit']; lines?: 1 | 2 };
         const byPlot = new Map<number, Item[]>();
         const add = (plot: number, item: Item) => {
             if (!byPlot.has(plot)) byPlot.set(plot, []);
@@ -3486,10 +3515,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const c = sampleAt(cv.data, t, false);
                     const was = c === null ? 'no data' : c.v === null ? 'bad quality'
                         : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
+                    const tag = compareTraceTag(cv, t, this.tz, chart.start);
                     add(1000 + lane, { id: this.compareBoxId(p.id, cv), y: r.top + r.height / 2 + 1 + cv.index, height: 20,
                         // (In the state's colour, as its lane and the current box are.)
-                        name: `${cv.tag} · ${name}`, short, value: was, title: `${cv.tag} · ${label.full}: ${was}`,
-                        color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag: cv.tag });
+                        name: `${tag} · ${name}`, short, value: was, title: `${this.compareTitle(cv, t)} · ${label.full}: ${was}`,
+                        color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag });
                 });
                 continue;
             }
@@ -3499,8 +3529,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const s = r0.s;
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             if (p.data) {
-                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: 20,
-                    name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
+                const lines = boxLines({ value: r0.text, name, word: r0.word, extra: r0.limit ? r0.limit.name.length + 2 : 0 });
+                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H,
+                    lines, name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
             }
             for (const cv of curves) {
                 const c = sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
@@ -3511,9 +3542,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     const value = typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
                         cv.data.mode === 'agg' && `avg of ${spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000)}`])
                         : 'bad quality';
-                    add(axis.plot, { id: this.compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)), height: 20,
-                        name: `${cv.tag} · ${name}`, short, value, title: `${cv.tag} · ${label.full}: ${value}`,
-                        color: compareColor(p.color, cv.index), muted: true, tag: cv.tag });
+                    const tag = compareTraceTag(cv, t, this.tz, chart.start);
+                    const lines = boxLines({ value, name: `${tag} · ${name}` });
+                    add(axis.plot, { id: this.compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
+                        height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H, lines,
+                        name: `${tag} · ${name}`, short, value, title: `${this.compareTitle(cv, t)} · ${label.full}: ${value}`,
+                        color: compareColor(p.color, cv.index), muted: true, tag });
                 }
             }
         }
@@ -3527,7 +3561,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
                 const it = items.find((i) => i.id === l.id)!;
                 boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, short: it.short, value: it.value, word: it.word, title: it.title,
-                    color: it.color, muted: it.muted, tag: it.tag, home: it.home,
+                    color: it.color, muted: it.muted, tag: it.tag, home: it.home, lines: it.lines,
                     ...(it.limit ? { limit: { mark: it.limit.mark, name: it.limit.name, color: it.limit.color } } : {}) });
             });
         }
@@ -3950,7 +3984,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // (Named as in the legend, the whole path under it.)
                 pen, name: fullLabel(this.labelOf(pen.id)), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
-                bars: d?.ends ? { count: d.t.length, running: d.ends.length > 0 && d.ends[d.ends.length - 1] > Date.now() } : undefined,
+                bars: d?.ends ? this.barStat(pen, d, layout) : undefined,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
                 plot: pen.visible && !this.penDiscrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
                 plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ')
@@ -4012,7 +4046,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
                     tz={this.tz} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
-                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640}
+                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
                     onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
                     onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
@@ -4044,7 +4078,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     </div>
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
-                <div className={`pcu-main${narrow ? ' pcu-main--narrow' : ''}`}>
+                {/* (Narrow but no phone: the panel under the chart, which shrinks above it and keeps its time axis and legend in view.) */}
+                <div className={`pcu-main${narrow ? ` pcu-main--narrow${phone ? '' : ' pcu-main--split'}` : ''}`}>
                     {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
                         <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
