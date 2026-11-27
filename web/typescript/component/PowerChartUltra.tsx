@@ -3118,7 +3118,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onRefreshCharts={() => this.loadCharts()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
                     <div className="pcu-plot-area">
-                        {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}`} data-testid="pcu-legend"
+                        {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}${clean && s.size.w >= 520 ? ' pcu-legend--wide' : ''}`}
+                            data-testid="pcu-legend"
                             style={clean ? this.legendColumns(pens) : undefined}>
                             {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
                             {pens.some((x) => x.visible) && <span className="pcu-legend__when" data-testid="pcu-legend-when"

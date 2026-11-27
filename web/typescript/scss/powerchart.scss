@@ -842,10 +842,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (The width comes from the longest pen name, set by the component; never wider than the legend.)
 .pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
     gap: 0 10px; align-items: center; }
+// In a wide tile the time the values are from has a narrow column of its own, not a pen's whole one.
+.pcu-legend.pcu-legend--clean.pcu-legend--wide {
+    grid-template-columns: 120px repeat(auto-fill, minmax(min(calc(100% - 130px), var(--pcu-legend-col, 190px)), 1fr)); }
 .pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
+// (A long reading, such as "interpolated, avg of 4 minutes" while hovering, is cut before the name is.)
 .pcu-legend--clean .pcu-legend__name { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-legend--clean .pcu-legend__value { flex: 0 0 auto; white-space: nowrap; }
+.pcu-legend--clean .pcu-legend__value { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend--clean .pcu-legend__item--keyed { grid-column: 1 / -1; }
 .pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__name { flex: 0 0 auto; max-width: 45%; }
 .pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__states { min-width: 0; overflow: hidden; flex-wrap: wrap; row-gap: 0; }
@@ -853,7 +857,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend__state--now i { outline: 1px solid var(--pcu-ink-2); outline-offset: 1px; }
 // The time picker's panel, drawn on the page itself (see TimePicker.place): a point at the picker's
 // top right corner, which the panel hangs from as it would inside the picker.
-.pcu.pcu-layer { position: fixed; z-index: 2000; display: block; width: 0; height: 0; min-width: 0; min-height: 0;
+// (Above Perspective's docked views, which sit at 11000: the panel is open only while used.)
+.pcu.pcu-layer { position: fixed; z-index: 30000; display: block; width: 0; height: 0; min-width: 0; min-height: 0;
     overflow: visible; background: transparent; }
 // The time range component: only the picker, on the page's own background.
 .pcu.pcu-timerange { display: inline-flex; align-items: center; background: transparent; min-height: 0; overflow: visible; }

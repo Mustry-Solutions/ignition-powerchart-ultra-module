@@ -424,10 +424,13 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // Note labels sit above the plot, alarm labels inside it: each row keeps its own room.
         const lastLabelX: Record<'note' | 'alarm', number> = { note: -Infinity, alarm: -Infinity };
         // A range's label starts at its start; a line's label is centred on the line.
-        const roomFor = (t: number, text: string, width: number, centred = false, row: 'note' | 'alarm' = 'note', whole = false): boolean => {
+        // (align: where the label sits against its time, as it is drawn: from it, centred on it, or ending at it.)
+        const roomFor = (t: number, text: string, width: number, align: 'left' | 'center' | 'right' = 'left',
+            row: 'note' | 'alarm' = 'note', whole = false): boolean => {
             // (A narrow band still shows its text, cut short, down to 40 px; a note's label only whole.)
             const needed = whole ? Math.min(160, text.length * 6.5 + 8) : Math.min(160, text.length * 6.5 + 8, Math.max(40, width));
-            const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
+            const at = (Math.max(t, start) - start) * pxPerMs;
+            const x = align === 'center' ? at - needed / 2 : align === 'right' ? at - needed : at;
             if (width < needed || x < lastLabelX[row]) return false;
             // (The room it takes is the room it is drawn in: a band's label runs on to the whole
             // text or the band's end, past the 160 px it needed to be shown at all.)
@@ -452,7 +455,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                     color: INK.secondary, fontSize: 10, distance: 18 } }, { xAxis: end }]);
             // ("last read", not "now": the line stays where the data was read until the next read.)
             markLines.push({ xAxis: input.until, lineStyle: { color: INK.secondary, type: 'dashed', width: 1 },
-                label: { show: top && roomFor(input.until, 'last read', 160, true), formatter: () => 'last read', position: 'end',
+                label: { show: top && roomFor(input.until, 'last read', 160, 'center'), formatter: () => 'last read', position: 'end',
                     color: INK.secondary, fontSize: 10 } });
         }
         const periods = notes.filter((n) => n.t2 !== undefined && inRange(n.t, n.t2)).length;
@@ -477,7 +480,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 markAreas.push([{ xAxis: Math.max(n.t, start), itemStyle: band,
                     // (Its label only inside its own band, whole, on a light ground so a line under it
                     // stays apart; a band too narrow for it has its text on the flag.)
-                    label: { show: top && !dense && roomFor(n.t, n.text, w, false, 'alarm', true), formatter: () => n.text, position: 'insideTopLeft',
+                    label: { show: top && !dense && roomFor(n.t, n.text, w, 'left', 'alarm', true), formatter: () => n.text, position: 'insideTopLeft',
                         color: INK.primary, fontSize: 11, distance: 4, offset: [2, 0], overflow: 'truncate', width: Math.max(10, w - 12),
                         backgroundColor: 'rgba(255,255,255,0.85)', padding: [1, 3], borderRadius: 3 } },
                 { xAxis: Math.min(n.t2, end) }]);
@@ -486,7 +489,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 const x = (n.t - start) * pxPerMs;
                 const align = x > g.plotWidth - 80 ? 'right' : x < 80 ? 'left' : 'center';
                 markLines.push({ xAxis: n.t, lineStyle: { color, type: 'solid', width: 1.5 },
-                    label: { show: top && roomFor(n.t, n.text, 160, true), formatter: () => n.text, position: 'end', color: INK.primary,
+                    label: { show: top && roomFor(n.t, n.text, 160, align), formatter: () => n.text, position: 'end', color: INK.primary,
                         fontSize: 11, align, width: 150, overflow: 'truncate' } });
             }
         }
@@ -498,7 +501,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const aw = (Math.min(until, end) - Math.max(a.active, start)) * pxPerMs;
             // (A short alarm is drawn stronger: a faint 3 px band is easy to miss.)
             markAreas.push([{ xAxis: Math.max(a.active, start), itemStyle: { color: alpha(c, aw < 8 ? 0.45 : 0.13) },
-                label: { show: top && roomFor(a.active, a.label, aw, false, 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: INK.primary,
+                label: { show: top && roomFor(a.active, a.label, aw, 'left', 'alarm'), formatter: () => a.label, position: 'insideTopLeft', color: INK.primary,
                     fontSize: 10, overflow: 'truncate', width: Math.max(10, aw - 6) } },
             { xAxis: Math.min(until, end) }]);
         }
