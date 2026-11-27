@@ -361,8 +361,6 @@
         },
         "props": {
           "configuration": "default",
-          "chartUrl": "",
-          "newChartUrl": "",
           "panel": {
             "open": false,
             "width": 320

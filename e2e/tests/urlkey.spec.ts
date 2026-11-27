@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { expect, openChart, test } from './helpers';
+import { SESSION, chartAction, expect, openChart, signIn, test, unique } from './helpers';
 
 // The sample's /twocharts page: two full charts that both keep the default urlKey "pcu".
 
@@ -56,4 +56,52 @@ test('of two charts with the same urlKey only the first keeps the URL', async ({
     await expect(second).toHaveAttribute('data-span', String(24 * 3600_000));
     await expect(second.getByTestId('pcu-legend')).toContainText('Tank/Level');
     await expect(first).toHaveAttribute('data-span', String(3600_000));
+});
+
+test('a saved chart opened in the chart that stays out of the URL leaves the address alone, and its link carries no other chart', async ({ browser }) => {
+    const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await context.newPage();
+    await openChart(page, '/trends');
+    await signIn(page, 'alice');
+    // A saved chart of alice's, shown on its own page.
+    const title = unique('E2E urlkey');
+    await page.goto(`${SESSION}/trends`);
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = page.url().split('#')[0].split('/').pop()!;
+
+    await openChart(page, '/twocharts');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const [first, second] = [roots.nth(0), roots.nth(1)];
+    await expect(second).toHaveAttribute('data-url', 'shared');
+    await expect.poll(() => stateInUrl(page)?.pens).toEqual(['[default]PowerChartDemo/Line1/Flow']);
+    const before = new URL(page.url());
+    // The second chart opens the saved chart: the address (page and fragment) stays the first chart's.
+    await second.getByTestId('pcu-panel-toggle').click();
+    await second.getByTestId('pcu-tab-charts').click();
+    await second.locator(`[data-testid=pcu-chart-item][data-id="${id}"]`).first().click();
+    await expect(second.getByTestId('pcu-title')).toContainText(title);
+    await page.waitForTimeout(1000);
+    expect(new URL(page.url()).pathname).toBe(before.pathname);
+    expect(stateInUrl(page)?.pens).toEqual(['[default]PowerChartDemo/Line1/Flow']);
+    // Its link opens the saved chart as saved, without the first chart's state.
+    await second.getByTestId('pcu-chart-menu').click();
+    await second.getByTestId('pcu-copy-link').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Link copied');
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(link).pathname).toBe(`${SESSION}/trends/${id}`);
+    expect(new URL(link).hash).toBe('');
+    // The first chart's state is still only its own.
+    await expect(first.getByTestId('pcu-legend')).toContainText('Line1/Flow');
+
+    await page.goto(`${SESSION}/trends/${id}`);
+    await expect(page.getByTestId('pcu-title')).toContainText(title);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await context.close();
 });

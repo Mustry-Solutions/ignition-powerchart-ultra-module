@@ -244,11 +244,15 @@ def sync_page():
 
 def two_charts_page():
     """Two full charts that both keep the default urlKey: the first keeps the address bar, the second
-    stays out of it (and the Designer says so on it)."""
-    def full(name, pens):
-        c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "panel": {"open": False, "width": 320},
-                   "initial": {"pens": [{"path": p} for p in pens], "span": "8h", "live": True, "stacked": False}},
-                  chart_id=False)
+    stays out of it (and the Designer says so on it). The second keeps the default chartUrl: a saved
+    chart opened in it leaves the address alone too."""
+    def full(name, pens, urls=False):
+        props = {"configuration": "default", "chartUrl": "", "newChartUrl": "", "panel": {"open": False, "width": 320},
+                 "initial": {"pens": [{"path": p} for p in pens], "span": "8h", "live": True, "stacked": False}}
+        if urls:
+            # (The component's defaults: /trends/{chartId} and /trends.)
+            del props["chartUrl"], props["newChartUrl"]
+        c = chart(props, chart_id=False)
         c["meta"]["name"] = name
         c["position"] = {"grow": 1, "shrink": 1, "basis": "300px"}
         return c
@@ -261,7 +265,7 @@ def two_charts_page():
                                                  "chart in the address bar. Give each chart its own urlKey.",
                                         style={"fontSize": "12px", "color": "#52514e", "padding": "6px 12px"}),
                                   full("first", ["[default]PowerChartDemo/Line1/Flow"]),
-                                  full("second", ["[default]PowerChartDemo/Tank/Level"])]}}
+                                  full("second", ["[default]PowerChartDemo/Tank/Level"], urls=True)]}}
 
 
 def view(title, chart_component, params=None):

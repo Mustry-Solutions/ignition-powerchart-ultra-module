@@ -31,6 +31,12 @@ All notable changes to PowerChart Ultra. The format follows
   only the first keeps the key; the other stays out of the URL (it neither reads nor writes
   it), and in the Designer it says so and how to fix it (its own `urlKey`, or `urlState`
   off).
+- The chart that stays out of the URL leaves the path alone too: a saved chart opened or saved
+  in it no longer moves the address to that chart's page with the first chart's state in the
+  fragment (a reload or a copied link then put the first chart's pens and range on it). Its
+  Copy link opens the saved chart as saved, and a link to a saved chart's own page carries
+  only that chart's entry. The sample's `/twocharts` page shows it: its second chart keeps
+  the default `chartUrl`.
 
 ### Editors
 
