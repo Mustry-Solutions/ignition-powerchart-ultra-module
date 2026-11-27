@@ -89,4 +89,40 @@ class ConfigurationRulesTest {
         assertFalse(check("handmade", broken, List.of(resource("handmade", broken))).isPresent());
         assertTrue(check("handmade", "{\"stateColors\": [\"Fault blue\"]}", List.of(resource("handmade", broken))).isPresent());
     }
+
+    @Test
+    void aTableChangeThatHidesSavedChartsIsConfirmedBySavingAgain() throws Exception {
+        List<DecodedResource<ChartConfiguration>> stored = List.of(resource("default", DEFAULT));
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ConfigurationRules.TableChanges changes = new ConfigurationRules.TableChanges(now::get);
+        ChartConfiguration other = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\"}").config();
+
+        // The first Save says what happens to the 12 charts; the same change saved again is stored.
+        Optional<String> first = changes.confirm("default", other, stored, n -> 12);
+        assertEquals("Configuration 'default' shows 12 saved charts from the pcu_ tables on database db. With table prefix "
+            + "pcx_ it uses other tables and shows none of them (they stay where they are, and changing back shows them "
+            + "again). Save again to change it anyway.", first.orElseThrow());
+        now.addAndGet(30_000);
+        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> 12));
+        // Confirmed once only: the next change asks again, and one confirmed too late too.
+        assertTrue(changes.confirm("default", other, stored, n -> 12).isPresent());
+        now.addAndGet(ConfigurationRules.TableChanges.CONFIRM_MILLIS + 1);
+        assertTrue(changes.confirm("default", other, stored, n -> 12).isPresent());
+
+        // Other settings, no saved charts, a count not known, or a new configuration: nothing to confirm.
+        ChartConfiguration same = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\", "
+            + "\"maxPens\": 4}").config();
+        assertEquals(Optional.empty(), changes.confirm("default", same, stored, n -> 12));
+        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> 0));
+        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> -1));
+        assertEquals(Optional.empty(), changes.confirm("line 2", other, stored, n -> 12));
+
+        // Another database, or none: said so.
+        ChartConfiguration lab = resource("default", "{\"databaseConnection\": \"lab\", \"tablePrefix\": \"pcu_\"}").config();
+        assertTrue(ConfigurationRules.TableChanges.warning("default", lab, stored, n -> 1).orElseThrow()
+            .contains("shows 1 saved chart from the pcu_ tables on database db. With database lab and table prefix pcu_ it uses other tables"));
+        ChartConfiguration none = resource("default", "{\"databaseConnection\": \"\"}").config();
+        assertTrue(ConfigurationRules.TableChanges.warning("default", none, stored, n -> 3).orElseThrow()
+            .contains("With no database connection it saves no charts and shows none of them"));
+    }
 }

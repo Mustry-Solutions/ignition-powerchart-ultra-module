@@ -6,6 +6,7 @@ import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 import { starIcon } from './Star';
 import { starAction, starsText } from '../chart/favourites';
+import { plotChoice } from '../chart/layout';
 
 /** How the chart's pens share plots, as the Plots menu offers it. */
 export type PlotLayout = 'single' | PlotMode;
@@ -298,6 +299,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
     private renderPlots() {
         const p = this.props;
         const shown: PlotLayout = p.autoStacked ? 'unit' : p.plots;
+        const choice = plotChoice(p.autoStacked);
         const options: PlotLayout[] = ['single', 'unit', 'pen'];
         if (p.plots === 'custom') options.push('custom');
         return (
@@ -311,10 +313,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {this.sheetHead()}
                         <div className="pcu-menu__head">Arrange the pens</div>
                         {options.map((o) => this.item(<>{ICON[o]} {PLOT_LABEL[o]}</>, () => p.onPlots(o),
-                            // (One plot cannot be shown while the chart has stacked itself: said in the note below.)
-                            { checked: shown === o, testId: `pcu-plots-${o}`, disabled: !!p.autoStacked && o === 'single' }))}
-                        <div className="pcu-menu__note">
-                            {p.autoStacked ? `${AUTO_REASON[p.autoStacked]}: shown a plot per unit. ` : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
+                            // (One plot cannot be shown on a chart too narrow for it: said in the note below. The same rule as the chart settings.)
+                            { checked: shown === o, testId: `pcu-plots-${o}`, disabled: choice.singleDisabled && o === 'single' }))}
+                        <div className="pcu-menu__note" data-testid="pcu-plots-note">
+                            {choice.note ? `${choice.note} ` : ''}To put pens in plots of your own, drag them between the plots in the Pens tab, or pick a plot in a pen's settings.</div>
                     </div>
                 )}
             </div>

@@ -13,7 +13,8 @@ activation, no fee per gateway.
 ## What it does
 
 - **Tag tree** like a file tree: tag providers, folders and tags with a data
-  type icon, friendly name (the tag's tooltip) and unit, and a checkbox ticked
+  type icon, the tag's name (as the legend names its pen) with its friendly name
+  (the tag's tooltip) in grey beside it, its unit, and a checkbox ticked
   for tags already on the chart. Tick a tag to add it or drag it onto the chart;
   arrow keys move through the tree. Search finds tags by name or path. It starts
   at the configured browse roots and never shows tags outside them.
@@ -30,7 +31,12 @@ activation, no fee per gateway.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
   the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
   pen's settings (or drag the pen in the Pens tab onto another plot, or onto
-  "new plot"); the Pens tab lists the pens plot by plot.
+  "new plot"); the Pens tab lists the pens plot by plot. A fourth unit on one
+  plot switches the chart to a plot per unit; a message says so, with **Undo**.
+  One plot picked by hand stays one plot with any number of units. Where the
+  unit axes side by side would leave too little room to plot (a phone), the
+  chart shows a plot per unit and One plot cannot be picked. The Plots menu and
+  Chart settings follow the same rule and say the same.
 - **Editors beside the chart** (see [Editors](#editors)): a pen's settings, chart
   settings, a calculated pen and comparisons open in the side panel's place, so
   the chart stays in view and shows every change at once. Step to the previous or
@@ -149,6 +155,13 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 |---|---|
 | Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
 | Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to (also while it is disabled), and one that is renamed or deleted hands them on to the next configuration that uses them. |
+
+Changing the database connection or table prefix of a configuration with saved
+charts points it at other tables, where none of them are: they stay in the old
+tables, and changing back shows them again. The platform's form has no place for
+a warning, so the first **Save Changes** is refused with what would happen
+("Configuration 'default' shows 12 saved charts from the pcu_ tables ...");
+pressing it again within ten minutes stores the change.
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -233,8 +246,9 @@ text without case.
   nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
   their star says "Sign in to star charts".
 - **Favourites** is the first section of the Charts tab: the starred charts by
-  title (or by stars), each with its owner, then the stars whose chart can no
-  longer be opened.
+  title (or by stars), each with its owner under the title, then the stars whose
+  chart can no longer be opened. **Shared with me** lists charts by owner (a
+  person) and the owner's folder.
 - A shared chart shows how many people starred it, in the list and beside its
   title; **Most starred** sorts the list by it. Only a count: never who. A
   private chart shows no count.
@@ -242,7 +256,8 @@ text without case.
   your roles. It then says why ("Removed chart", "No access") without the
   chart's title, until you take the star off. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
-  a chart shared again is back in your favourites as it was.
+  a chart shared again is back in your favourites as it was. The one who deletes
+  a chart knows it is gone: their own star goes with it.
 - At most 500 favourites per user and configuration.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
@@ -319,8 +334,9 @@ times… or from Chart settings.
   component too narrow for both (under about 740 px) gets the sheet over the
   chart's left. Under 600 px wide (a phone) the editor takes the whole component,
   with **‹ Chart** to go back.
-- **Live**: every change applies at once (calculated pens apply with Add or
-  Apply, as a half-typed expression is not a pen). The pen being edited is
+- **Live**: every change applies at once, as the foot of Chart settings and a
+  pen's settings says (calculated pens apply with Add or Apply, as a half-typed
+  expression is not a pen). The pen being edited is
   brought forward on the chart and marked in the legend.
 - **A pen's settings**: colour and whether it is shown; Show as, with the
   **Bars** settings or the **State colours** of a step lane; name, unit and
@@ -724,8 +740,11 @@ both with the rows) when exports and comparisons must know.
 
 ## Calculated pens
 
-**+ Calculated pen** in the side panel adds a pen computed from others. Pick a
-preset or write an expression. Pens are referred to in braces by their id
+**+ Calculated pen** in the side panel adds a pen computed from others. Pick
+Input A (and B, for a sum or difference), each shown with its whole path, and a
+calculation: the editor shows a worked example of it in your pens' names and
+unit. Or write an expression (**How to write an expression** lists what it
+takes). Pens are referred to in braces by their id
 (`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
 is added, names become the ids of the pens they name then (`{#p1}`), so renaming
 or removing a pen never makes the calculation use another one: a removed input is
@@ -782,6 +801,12 @@ sits next to this one (`../timescaledb-historian-module`, or set
 page and the `timescale` configuration. Without the checkout the stack runs on
 the Core historian only. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
 Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
+
+The sample project hides Perspective's app bar toggle (session property
+`appBar.togglePosition` set to `hidden`): it floats over the bottom right of the
+page and covered buttons on a phone. In a project of your own that keeps it, the
+component lifts its editors' buttons and the last rows of its lists clear of it
+(and of the device's safe area).
 
 Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
 historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),

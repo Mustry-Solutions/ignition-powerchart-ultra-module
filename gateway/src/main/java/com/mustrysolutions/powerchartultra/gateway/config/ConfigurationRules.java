@@ -5,7 +5,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
 
 import com.inductiveautomation.ignition.common.gson.JsonElement;
@@ -27,6 +30,12 @@ public final class ConfigurationRules {
     /** The configuration resources as stored now; empty until the module has started. */
     private static volatile Supplier<List<DecodedResource<ChartConfiguration>>> existing = List::of;
 
+    /** Saved charts a running configuration shows now, by its name; -1 when not known. */
+    private static volatile ToIntFunction<String> savedCharts = name -> -1;
+
+    /** Table changes warned about once; the same change saved again soon after is stored. */
+    private static final TableChanges TABLE_CHANGES = new TableChanges(System::currentTimeMillis);
+
     private ConfigurationRules() {
     }
 
@@ -34,10 +43,85 @@ public final class ConfigurationRules {
         existing = source == null ? List::of : source;
     }
 
-    /** {@link #check(Collection, String, Collection)} against the stored configurations. */
+    static void savedCharts(ToIntFunction<String> source) {
+        savedCharts = source == null ? name -> -1 : source;
+    }
+
+    /**
+     * {@link #check(Collection, String, Collection)} against the stored configurations, then, for
+     * a configuration whose charts would no longer show, the warning of {@link TableChanges}.
+     */
     static Optional<ResourceAction.ValidationFailure> check(Collection<DecodedResource<ChartConfiguration>> toStore,
                                                            String copiedFrom) {
-        return check(toStore, copiedFrom, existing.get()).map(ResourceAction.ValidationFailure::new);
+        List<DecodedResource<ChartConfiguration>> stored = existing.get();
+        Optional<String> problem = check(toStore, copiedFrom, stored);
+        if (problem.isEmpty() && copiedFrom == null) {
+            for (DecodedResource<ChartConfiguration> r : toStore) {
+                problem = TABLE_CHANGES.confirm(r.name(), r.config(), stored, savedCharts);
+                if (problem.isPresent()) {
+                    break;
+                }
+            }
+        }
+        return problem.map(ResourceAction.ValidationFailure::new);
+    }
+
+    /**
+     * A change of database connection or table prefix on a configuration with saved charts points it
+     * at other tables, where none of them are. The form has no place for a warning, so the first
+     * Save is refused with what would happen (the page shows it as its error message); the same
+     * change saved again within {@link #CONFIRM_MILLIS} is stored.
+     */
+    static final class TableChanges {
+
+        static final long CONFIRM_MILLIS = 10 * 60_000;
+
+        private final LongSupplier clock;
+        private final Map<String, Long> warned = new ConcurrentHashMap<>();
+
+        TableChanges(LongSupplier clock) {
+            this.clock = clock;
+        }
+
+        Optional<String> confirm(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
+                                 ToIntFunction<String> savedCharts) {
+            Optional<String> warning = warning(name, next, stored, savedCharts);
+            if (warning.isEmpty()) {
+                return warning;
+            }
+            long now = clock.getAsLong();
+            warned.values().removeIf(t -> now - t > CONFIRM_MILLIS);
+            String key = name.toLowerCase(java.util.Locale.ROOT) + "|" + Configurations.storageKey(next);
+            if (warned.remove(key) != null) {
+                return Optional.empty();
+            }
+            warned.put(key, now);
+            return warning;
+        }
+
+        /** What changing to {@code next}'s tables does to the charts the stored configuration shows, or empty. */
+        static Optional<String> warning(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
+                                        ToIntFunction<String> savedCharts) {
+            DecodedResource<ChartConfiguration> before = stored.stream().filter(s -> s.name().equalsIgnoreCase(name))
+                .findFirst().orElse(null);
+            if (before == null || !before.config().savesCharts()
+                || Configurations.storageKey(before.config()).equals(Configurations.storageKey(next))) {
+                return Optional.empty();
+            }
+            int n = savedCharts.applyAsInt(before.name());
+            if (n <= 0) {
+                return Optional.empty();
+            }
+            ChartConfiguration b = before.config();
+            String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+            String to = !next.savesCharts() ? "With no database connection it saves no charts and shows none of them"
+                : "With " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
+                    : "database " + next.databaseConnection() + " and ") + "table prefix " + next.tablePrefix()
+                    + " it uses other tables and shows none of them";
+            return Optional.of("Configuration '" + before.name() + "' shows " + charts + " from the " + b.tablePrefix()
+                + " tables on database " + b.databaseConnection() + ". " + to + " (they stay where they are, and "
+                + "changing back shows them again). Save again to change it anyway.");
+        }
     }
 
     /**

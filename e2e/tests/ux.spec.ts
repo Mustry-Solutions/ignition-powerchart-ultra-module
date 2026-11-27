@@ -1,4 +1,4 @@
-import { expect, expressionMode, fromText, openChart, openTab, plots, preset, setRange, spanMs, test } from './helpers';
+import { expect, expressionMode, fromText, openChart, openTab, plots, preset, setRange, spanMs, test, toggleTag } from './helpers';
 
 test.describe('time picker', () => {
     test('quick ranges, relative expressions, a calendar, the arrows and zoom out', async ({ page }) => {
@@ -83,6 +83,46 @@ test.describe('plots', () => {
         await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
         await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line1/Pressure' })).toHaveAttribute('data-plot', '2');
         await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line2/Flow' })).toHaveAttribute('data-plot', '1');
+    });
+
+    test('a fourth unit: a plot per unit with Undo; the Plots menu and Chart settings say the same', async ({ page }) => {
+        await openChart(page);
+        await toggleTag(page, '[default]PowerChartDemo/Line1/Temperature');
+        await expect(page.getByTestId('pcu-toast')).toHaveCount(0);
+        await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+        await expect(page.getByTestId('pcu-toast')).toContainText('More than three units: shown a plot per unit.');
+        await expect(page.getByTestId('pcu-plots')).toContainText('4 plots');
+        // One rule, one note: One plot can be picked in both places.
+        await page.getByTestId('pcu-plots').click();
+        await expect(page.getByTestId('pcu-plots-single')).toBeEnabled();
+        await expect(page.getByTestId('pcu-plots-note')).toContainText('More than three units: shown a plot per unit. Pick One plot to keep them together.');
+        await page.keyboard.press('Escape');
+        await page.getByTestId('pcu-view').click();
+        await page.getByTestId('pcu-settings-open').click();
+        await expect(page.getByTestId('pcu-settings-plots-single')).toBeEnabled();
+        await expect(page.getByTestId('pcu-settings-plots-note')).toHaveText('More than three units: shown a plot per unit. Pick One plot to keep them together.');
+        await page.getByTestId('pcu-settings-done').click();
+        // Undo: one plot, and it stays one plot (also in the link).
+        const before = await page.evaluate(() => location.hash);
+        await page.getByTestId('pcu-toast-action').click();
+        await expect(page.getByTestId('pcu-plots')).not.toContainText('plots');
+        await expect.poll(() => page.evaluate(() => location.hash)).not.toBe(before);
+        await page.reload();
+        await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+        await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
+        await expect(page.getByTestId('pcu-plots')).not.toContainText('plots');
+    });
+
+    test('the tag tree names a tag as the legend does, its tooltip in grey beside it', async ({ page }) => {
+        await openChart(page);
+        await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
+        const flow = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+        await expect(flow.locator('.pcu-tree__name')).toHaveText(/^Flow Line 1 outlet flow$/);
+        await expect(flow.getByTestId('pcu-tag-friendly')).toHaveText(' Line 1 outlet flow');
+        await page.getByTestId('pcu-search').fill('outlet');
+        const hit = page.locator('.pcu-tree-results [data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+        await expect(hit.locator('.pcu-tree__name')).toContainText('Flow Line 1 outlet flow');
     });
 
     test('a tag dragged from the tree onto the chart is added', async ({ page }) => {
@@ -198,4 +238,41 @@ test('one time range on the dashboard moves every tile', async ({ page }) => {
     await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 24 hours$/ }).click();
     await expect(range.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
     for (let i = 0; i < 4; i++) await expect.poll(async () => Number(await charts.nth(i).getAttribute('data-span'))).toBe(24 * 3_600_000);
+});
+
+test.describe('a phone with something floating over the page', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    /** A fixed box at the bottom right, as Perspective's app bar toggle is when a project keeps it. */
+    const float = (page: import('@playwright/test').Page) => page.evaluate(() => {
+        const d = document.createElement('div');
+        d.id = 'e2e-float';
+        d.style.cssText = 'position:fixed;right:14px;bottom:8px;width:70px;height:48px;background:#222;z-index:9999';
+        document.body.appendChild(d);
+    });
+
+    /** Taps the middle of an element with a finger, as a person does; what is on top gets it. */
+    async function tap(page: import('@playwright/test').Page, el: import('@playwright/test').Locator) {
+        const b = (await el.boundingBox())!;
+        await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    }
+
+    test('the sample hides the app bar toggle; a pen editor\'s Done and the panel\'s last rows stay clear of an overlay', async ({ page }) => {
+        await openChart(page);
+        await expect(page.locator('.bar-reveal')).toHaveCount(0);
+        await float(page);
+        await page.getByTestId('pcu-legend-edit').first().click();
+        const editor = page.getByTestId('pcu-pen-editor');
+        await expect(editor).toBeVisible();
+        await expect(editor.getByTestId('pcu-pen-editor-cue')).toHaveText('Changes show on the chart at once.');
+        // The footer has risen above the overlay: a finger on Done closes the editor.
+        await expect.poll(async () => (await editor.getByTestId('pcu-pen-editor-done').boundingBox())!.y + 40)
+            .toBeLessThanOrEqual(await page.locator('#e2e-float').evaluate((e) => e.getBoundingClientRect().top));
+        await tap(page, editor.getByTestId('pcu-pen-editor-done'));
+        await expect(editor).toHaveCount(0);
+        // The Charts list scrolls its last row above the overlay too.
+        await openTab(page, 'charts');
+        const body = page.locator('.pcu-panel__body');
+        await expect.poll(() => body.evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom))).toBeGreaterThan(48);
+    });
 });
