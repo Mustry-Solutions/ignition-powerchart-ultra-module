@@ -65,6 +65,8 @@ export interface ToolbarProps {
     onCompare(c: CompareOffset | null): void;
     /** Opens the dialog of comparisons from other times. */
     onOtherTimes(): void;
+    /** Opens the chart settings: everything this menu and Plots set, in one place. */
+    onSettings?(): void;
     /** Takes every comparison off (the preset and the times typed). */
     onNoCompare(): void;
     onMarkers(m: MarkerMode): void;
@@ -327,6 +329,9 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                         {/* (Several traces with a plain click or tap: Alt-click does it too, but no phone has an Alt key.) */}
                         {this.item('A click adds a trace', () => p.onMultiPin(!p.multiPin), { checked: p.multiPin, role: 'menuitemcheckbox',
                             testId: 'pcu-multi-pin', title: 'Off: a click moves the trace (Alt-click adds one). On: every click adds a trace; × removes one' })}
+                        {p.onSettings && <div className="pcu-menu__sep" role="separator" />}
+                        {p.onSettings && this.item('Chart settings…', p.onSettings, { testId: 'pcu-settings-open',
+                            title: 'Plots, comparisons, data points, band, notes, alarms and traces in one place' })}
                     </div>
                 )}
             </div>

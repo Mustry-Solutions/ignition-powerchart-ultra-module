@@ -77,9 +77,9 @@ test.describe('plots', () => {
         await plots(page, 'single');
         await expect(page.getByTestId('pcu-plots')).toContainText('Plots');
         // A pen put in a plot of its own: the others stay together.
-        const pressure = page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Pressure' });
-        await pressure.locator('.pcu-pen__name').click();
-        await pressure.getByTestId('pcu-pen-plot').selectOption({ label: 'New plot below' });
+        await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Pressure' }).getByTestId('pcu-pen-edit').click();
+        await page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-plot').selectOption({ label: 'New plot below' });
+        await page.getByTestId('pcu-pen-editor-done').click();
         await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
         await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line1/Pressure' })).toHaveAttribute('data-plot', '2');
         await expect(page.getByTestId('pcu-plot-group').filter({ hasText: 'Line2/Flow' })).toHaveAttribute('data-plot', '1');
@@ -158,25 +158,27 @@ test.describe('ways to show a pen', () => {
     test('a pen shows as bars, and back as a line; a state lane takes the configuration\'s state colours', async ({ page }) => {
         await openChart(page);
         await openTab(page, 'pens');
-        const flow = page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' });
-        await flow.locator('.pcu-pen__name').click();
+        await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+        const flow = page.getByTestId('pcu-pen-editor');
         await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
         await expect(flow.getByTestId('pcu-pen-show-as')).toHaveValue('bar');
         // Kept in the chart's state (the link), and the legend swatch is a bar.
         await expect.poll(() => page.evaluate(() => decodeURIComponent(location.hash))).toContain('pcu=');
         await flow.getByTestId('pcu-pen-show-as').selectOption('line');
         await expect(flow.getByTestId('pcu-pen-show-as')).toHaveValue('line');
+        await page.keyboard.press('Escape');
         // The operating mode as a lane: Auto in the configuration's green, its colour editable per chart.
         await openTab(page, 'tags');
         await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
         await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Mode"]').click();
         await openTab(page, 'pens');
-        const mode = page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' });
-        await mode.locator('.pcu-pen__name').click();
+        const row = page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' });
+        // Its swatch in the list shows its states' colours, not one pen colour; it opens their editor.
+        await expect(row.getByTestId('pcu-pen-states-swatch')).toBeVisible();
+        await expect(row.locator('input.pcu-pen__color')).toHaveCount(0);
+        await row.getByTestId('pcu-pen-states-swatch').click();
+        const mode = page.getByTestId('pcu-pen-editor');
         await expect(mode.getByTestId('pcu-pen-show-as')).toHaveValue('lane');
-        // Its swatch in the list shows its states' colours, not one pen colour.
-        await expect(mode.getByTestId('pcu-pen-states-swatch')).toBeVisible();
-        await expect(mode.locator('input.pcu-pen__color')).toHaveCount(0);
         const auto = mode.getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
         await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#2e7d32');
         await auto.getByTestId('pcu-state-color').fill('#123456');

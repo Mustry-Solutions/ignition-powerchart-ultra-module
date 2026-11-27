@@ -36,6 +36,9 @@ import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
 import { BoundRow, ChartSummary, NoteRow, PenRow, plural, SidePanel, Tab, TagNode, TagNodeInfo } from './SidePanel';
 import { PlotLayout, Toolbar } from './Toolbar';
+import { ChartSettings } from './ChartSettings';
+import { PenEditor } from './PenEditor';
+import { editorBox, stepPen } from '../chart/editor';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
 export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
@@ -84,13 +87,23 @@ const marks = (list: Array<string | false | null | undefined>): string => {
     return m.length ? ` (${m.join(', ')})` : '';
 };
 
+/** An editor: a sheet beside the chart (the whole component on a phone), not a dialog over it. */
+type Editor =
+    | { kind: 'pen'; id: string }
+    | { kind: 'settings' }
+    // (Opened from another editor: closing it goes back there.)
+    | { kind: 'calc'; editId: string | null; back?: Editor }
+    | { kind: 'compare'; back?: Editor };
+
 type Dialog =
+    | Editor
     | { kind: 'save'; mode: SaveMode }
     | { kind: 'delete' }
     | { kind: 'revert' }
-    | { kind: 'calc'; editId: string | null }
-    | { kind: 'compare' }
     | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
+
+const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
+const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
 export interface HistorianNote {
@@ -2068,7 +2081,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 color: nextColor(pens), visible: true, axis: 'auto', line: 'linear'
             }]);
         }
-        this.setState({ dialog: null, tab: 'pens', panelOpen: true });
+        // Back to the pen's settings it was opened from; a new pen shows in the Pens tab.
+        if (d.back) this.setState({ dialog: d.back });
+        else this.setState({ dialog: null, tab: 'pens', panelOpen: true });
+    };
+
+    /** Opens a pen's settings (the pen is pointed out on the chart while they are open). */
+    private openPenEditor = (id: string) => {
+        this.setState({ dialog: { kind: 'pen', id }, dialogError: null, pointPen: id });
+    };
+
+    /** The previous or next pen's settings, in the legend's order. */
+    private stepPenEditor = (dir: -1 | 1) => {
+        const d = this.state.dialog;
+        if (d?.kind !== 'pen') return;
+        const next = stepPen(this.state.chart.pens.map((x) => x.id), d.id, dir);
+        if (next) this.setState({ dialog: { kind: 'pen', id: next }, pointPen: next });
+    };
+
+    private closeEditor = () => {
+        const d = this.state.dialog;
+        const back = d && (d.kind === 'calc' || d.kind === 'compare') ? d.back : undefined;
+        this.setState({ dialog: back ?? null, dialogBusy: false, dialogError: null,
+            pointPen: back?.kind === 'pen' ? back.id : d?.kind === 'pen' ? null : this.state.pointPen });
     };
 
     // ----- sync group and URL key -----
@@ -3423,6 +3458,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const labels = this.penLabels();
         // (A range prop bound to a Time Range component: the tile follows it, which says the range.)
         const followsRange = Object.keys(p.range ?? {}).length > 0;
+        const box = editorBox(s.rootSize.w || s.size.w, p.panel.width);
+        const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1, comparisons);
+        const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
         return (
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
@@ -3433,7 +3471,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (s.noteMode) this.setState({ noteMode: false });
                     if (s.alarmList) this.setState({ alarmList: false });
                 }}>
-                {!clean && <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
+                {/* (While an editor is open the toolbar waits: the editor is modal for the keyboard.) */}
+                {!clean && <div className="pcu-toolbar-slot" {...(editor && box.placement !== 'takeover' ? { inert: '' } : {})}><Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}
                     quickRanges={p.quickRanges}
@@ -3442,6 +3481,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}
                     otherCount={comparisons.filter((c) => c.source !== 'preset').length}
                     onOtherTimes={() => this.setState({ dialog: { kind: 'compare' }, dialogError: null })}
+                    onSettings={() => this.setState({ dialog: { kind: 'settings' }, dialogError: null })}
                     onNoCompare={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                     markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
@@ -3464,7 +3504,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSaveCopy={() => this.setState({ dialog: { kind: 'save', mode: 'copy' }, dialogError: null })}
                     onRename={() => this.setState({ dialog: { kind: 'save', mode: 'rename' }, dialogError: null })}
                     onShare={() => this.setState({ dialog: { kind: 'save', mode: 'share' }, dialogError: null })}
-                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} />}
+                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} /></div>}
+                {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
                         <span>{s.notice.text}</span>
@@ -3479,6 +3520,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
                 <div className={`pcu-main${narrow ? ' pcu-main--narrow' : ''}`}>
+                    {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
                         <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
                             onPaths={onPaths} onBound={onBound} pens={penRows} bound={boundRows} notes={noteRows} tz={this.tz}
@@ -3494,9 +3536,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
                             onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
-                            onEditCalc={(id) => this.setState({ dialog: { kind: 'calc', editId: id } })}
+                            onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null} hidden={!!editor}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
-                            onPenMove={this.movePen} onPenPlot={this.onPenPlot}
+                            onPenPlot={this.onPenPlot}
                             onNoteOpen={(id) => {
                                 const n = s.hnotes.find((x) => `h:${x.id}` === id);
                                 if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
@@ -3568,7 +3610,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     width={areaW - (mode === 'clean' ? 12 : 16)} expandMax={Math.round(rootH * 0.5) - 30}
                                     popMax={Math.round(rootH * 0.7)} head={head} error={error}
                                     onToggle={(id) => this.changePen(id, { visible: !chart.pens.find((x) => x.id === id)?.visible })}
-                                    onSolo={this.soloPen} onPoint={(id) => { if (id !== s.pointPen) this.setState({ pointPen: id }); }} />
+                                    onSolo={this.soloPen} editing={editingPen}
+                                    onEdit={p.readOnly || clean ? undefined : this.openPenEditor}
+                                    // (A pen whose settings are open stays pointed out when the pointer leaves the legend.)
+                                    onPoint={(id) => { const to = id ?? editingPen; if (to !== s.pointPen) this.setState({ pointPen: to }); }} />
                             );
                         })()}
                     </div>
@@ -3611,10 +3656,57 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     };
 
+    /** The open editor: a pen's settings, chart settings, a calculated pen or comparisons. */
+    private renderEditor(box: ReturnType<typeof editorBox>, rows: PenRow[], plotCount: number, comparisons: Comparison[]): React.ReactElement | null {
+        const s = this.state;
+        const d = s.dialog;
+        if (!isEditor(d) || s.phase !== 'ready') return null;
+        const chart = s.chart;
+        const close = this.closeEditor;
+        if (d.kind === 'pen') {
+            const i = chart.pens.findIndex((x) => x.id === d.id);
+            const row = rows.find((r) => r.pen.id === d.id);
+            if (i < 0 || !row || this.props.props.readOnly) return null;
+            return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
+                onChange={(patch) => this.changePen(d.id, patch)} onPlot={(plot) => this.onPenPlot(d.id, plot)}
+                onMove={(dir) => this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
+                onRemove={() => { this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
+                onEditExpression={() => this.setState({ dialog: { kind: 'calc', editId: d.id, back: d } })} />;
+        }
+        if (d.kind === 'settings') {
+            return <ChartSettings box={box} plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} autoStacked={this.optionCache?.autoStacked}
+                markers={chart.markers} band={chart.band} notes={s.showNotes} alarms={chart.alarms} alarmsAvailable={!!s.config?.alarms}
+                multiPin={s.multiPin} compare={chart.compare} compareCount={comparisons.length}
+                otherCount={comparisons.filter((c) => c.source !== 'preset').length}
+                onPlots={this.onPlots}
+                onMarkers={(m) => this.setState({ chart: { ...this.state.chart, markers: m } })}
+                onBand={(on) => this.setState({ chart: { ...this.state.chart, band: on } })}
+                onAlarms={(on) => this.setState({ chart: { ...this.state.chart, alarms: on } })}
+                onNotes={(on) => this.setState({ showNotes: on }, () => { this.notesTried = null; this.refreshNotes(); this.syncNotesTicker(); })}
+                onMultiPin={(on) => this.setState({ multiPin: on })}
+                onCompare={(c) => this.setState({ chart: c ? { ...this.state.chart, compare: c }
+                    : { ...this.state.chart, compare: null, compareShifts: undefined } })}
+                onOtherTimes={() => this.setState({ dialog: { kind: 'compare', back: d } })} onClose={close} />;
+        }
+        if (d.kind === 'compare') {
+            return <CompareDialog start={chart.start} end={chart.end} live={chart.live} tz={this.tz} comparisons={comparisons} box={box}
+                backLabel={d.back ? 'Settings' : undefined}
+                onAdd={this.addComparison} onRemove={this.removeComparison} onClear={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
+                onClose={close} />;
+        }
+        const pens = chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p),
+            discrete: this.penDiscrete(p) }));
+        const edit = d.editId ? chart.pens.find((p) => p.id === d.editId) : undefined;
+        return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close} box={box}
+            backLabel={d.back ? 'Pen' : undefined}
+            // (A new key for another pen: the editor starts from that pen's expression.)
+            key={d.editId ?? 'new'} initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
+    }
+
     private renderDialog() {
         const s = this.state;
         const d = s.dialog;
-        if (!d) return null;
+        if (!d || isEditor(d)) return null;
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         if (d.kind === 'save') {
             const saved = s.saved;
@@ -3633,19 +3725,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (d.kind === 'revert') {
             return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${s.saved?.title}" was saved?`}
                 ok="Discard changes" busy={false} error={null} onOk={this.onRevert} onClose={close} />;
-        }
-        if (d.kind === 'compare') {
-            const chart = s.chart;
-            return <CompareDialog start={chart.start} end={chart.end} live={chart.live} tz={this.tz} comparisons={this.comparisons()}
-                onAdd={this.addComparison} onRemove={this.removeComparison} onClear={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
-                onClose={close} />;
-        }
-        if (d.kind === 'calc') {
-            const pens = s.chart.pens.filter((p) => p.id !== d.editId).map((p) => ({ id: p.id, name: this.penName(p), unit: this.penUnit(p),
-                discrete: this.penDiscrete(p) }));
-            const edit = d.editId ? s.chart.pens.find((p) => p.id === d.editId) : undefined;
-            return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close}
-                initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
         }
         const notePens = this.canNote() ? this.notePens() : [];
         const editPen = d.edit ? this.notePen(d.edit) : undefined;

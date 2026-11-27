@@ -51,6 +51,10 @@ interface Props {
     onSolo(id: string): void;
     /** The pen pointed at (emphasised on the chart), or null. */
     onPoint(id: string | null): void;
+    /** Opens a pen's settings (none: the legend only shows and hides pens). */
+    onEdit?(id: string): void;
+    /** The pen whose settings are open: marked. */
+    editing?: string | null;
 }
 
 interface State {
@@ -71,6 +75,15 @@ export const LEGEND_ROW = { full: 22, clean: 20, phone: 36 } as const;
 const ROW_GAP = { full: 2, clean: 0, phone: 2 } as const;
 
 const DASH: Record<string, string | undefined> = { dashed: '5 3', dotted: '0.1 3.4' };
+
+const PENCIL = (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <path d="M10.6 2.6l2.8 2.8-7.7 7.7-3.4.6.6-3.4z M9.2 4l2.8 2.8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+);
+
+/** The edit button's width beside an item where it always shows (a phone, a touch screen), px. */
+const EDIT_W = { full: 26, clean: 0, phone: 32 } as const;
 
 const CHAIN = (
     <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -204,13 +217,23 @@ export class Legend extends React.Component<Props, State> {
         const m = this.measure();
         const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
         return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
-            + (p.error ? 6 + 14 : 0) + 4;
+            + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0);
+    }
+
+    /**
+     * The edit button shows beside every item on a phone or a touch screen (no pointer to hover
+     * with); with a mouse it shows over the item's end on hover and focus.
+     */
+    private editAlways(): boolean {
+        if (!this.props.onEdit || this.props.mode === 'clean') return false;
+        if (this.props.mode === 'phone') return true;
+        return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
     }
 
     /** Columns and each label fitted to its cell; laid out again only when what it depends on changes. */
     private layout(): Layout {
         const { pens, width, mode } = this.props;
-        const key = JSON.stringify([width, mode, this.state.font, pens.map((p) => [p.id, fullLabel(p.label), p.label.kind, [...p.label.keep],
+        const key = JSON.stringify([width, mode, this.state.font, this.editAlways(), pens.map((p) => [p.id, fullLabel(p.label), p.label.kind, [...p.label.keep],
             p.unit, p.qualifier?.long, !!p.error])]);
         if (this.layoutCache && this.layoutCache.key === key) return this.layoutCache.value;
         const m = this.measure();
@@ -255,7 +278,8 @@ export class Legend extends React.Component<Props, State> {
 
     private tip(p: LegendPen): string {
         if (this.props.mode === 'clean') return p.tip;
-        return `${p.tip}\n${p.visible ? 'Click to hide. Alt-click to show only this pen.' : 'Hidden. Click to show. Alt-click to show only this pen.'}`;
+        return `${p.tip}\n${p.visible ? 'Click to hide. Alt-click to show only this pen.' : 'Hidden. Click to show. Alt-click to show only this pen.'}`
+            + `${this.props.onEdit ? ' The pencil opens its settings.' : ''}`;
     }
 
     private item(p: LegendPen, fit: FittedLabel, qualifier: string | undefined, index: number, wide = false) {
@@ -282,13 +306,26 @@ export class Legend extends React.Component<Props, State> {
                     title={this.tip(p)} {...point}>{content}</span>
             );
         }
-        return (
+        const toggle = (
             <button key={p.id} type="button" className={cls} aria-pressed={p.visible} data-testid="pcu-legend-item" data-id={p.id}
                 data-legend-key={p.id} tabIndex={index === this.state.focus ? 0 : -1} title={this.tip(p)} {...point}
                 onFocus={() => { if (this.state.focus !== index) this.setState({ focus: index }); }}
                 onClick={(e) => (e.altKey ? this.props.onSolo(p.id) : this.props.onToggle(p.id))}>
                 {content}
             </button>
+        );
+        const onEdit = this.props.onEdit;
+        if (!onEdit || wide) return toggle;
+        // The item and its edit button: Tab goes from the focused item to its button, then on.
+        const editing = this.props.editing === p.id;
+        return (
+            <span key={p.id} className={`pcu-legend__cell${this.editAlways() ? ' pcu-legend__cell--always' : ''}${editing ? ' pcu-legend__cell--editing' : ''}`}
+                {...point}>
+                {toggle}
+                <button type="button" className="pcu-legend__edit" data-testid="pcu-legend-edit" data-id={p.id}
+                    tabIndex={index === this.state.focus ? 0 : -1} aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
+                    title="Settings of this pen" onClick={() => onEdit(p.id)}>{PENCIL}</button>
+            </span>
         );
     }
 
@@ -391,6 +428,7 @@ export class Legend extends React.Component<Props, State> {
                         return (
                             <React.Fragment key={p.id}>
                                 {heading && <div className="pcu-legend-sheet__group">{heading}</div>}
+                                <div className="pcu-legend-sheet__line">
                                 <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
                                     <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
                                     <Swatch pen={p} />
@@ -405,6 +443,12 @@ export class Legend extends React.Component<Props, State> {
                                             : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
                                     </span>
                                 </label>
+                                {this.props.onEdit && (
+                                    <button type="button" className="pcu-legend-sheet__edit" data-testid="pcu-legend-sheet-edit" data-id={p.id}
+                                        aria-haspopup="dialog" aria-label={`Settings of ${fullLabel(p.label)}`}
+                                        onClick={() => { this.setState({ sheet: false }); this.props.onEdit!(p.id); }}>{PENCIL}</button>
+                                )}
+                                </div>
                             </React.Fragment>
                         );
                     })}
