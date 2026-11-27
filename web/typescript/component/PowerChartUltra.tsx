@@ -11,7 +11,8 @@ import { COMPARE_DASHES, compareChip, compareColor, CompareCurve, Comparison, co
 import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { arrange, Geometry, xOf, yOf } from '../chart/layout';
-import { barQualifier, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
+import { barQualifier, barValueChoice, barValueWord, periodWords } from '../chart/bars';
+import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
 import {
@@ -2743,8 +2744,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         let k = -1;
         for (let i = 0; i < d.t.length; i++) if (d.t[i] <= t && t < ends[i]) { k = i; break; }
         // (The gateway says "average", "minimum" ...; the box says it short: avg, min, max.)
-        const what = ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
-        const word = what;
+        const spec = this.state.chart.pens.find((x) => x.id === p.id)?.bars;
+        const what = spec?.value ?? ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
+        const word = spec ? barValueWord(spec.value) : what;
         if (k < 0) return { s: null, text: 'no data', muted: true, held: false, note: 'No bar at this time', color: p.color };
         const v = d.v[k];
         const now = Date.now();
@@ -3058,7 +3060,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const tip = [source,
                 info?.friendlyName && info.friendlyName !== label.text ? `Tag tooltip: ${info.friendlyName}` : '',
                 pen.unit && !pen.discrete ? `Unit: ${pen.unit}` : '',
-                bars ? `One bar per ${barQualifier(bars).split(' per ')[1]}: the ${barQualifier(bars).split(' per ')[0]} of its values` : '',
+                bars ? `One bar per ${periodWords(bars)}: ${barValueChoice(bars.value)} of its values` : '',
                 error ? `Error: ${error}` : '',
                 noData ? 'No data in this range' : '',
                 d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : ''].filter(Boolean).join('\n');
@@ -3221,6 +3223,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // (Named as in the legend, the whole path under it.)
                 pen, name: fullLabel(this.labelOf(pen.id)), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
+                bars: d?.ends ? { count: d.t.length, running: d.ends.length > 0 && d.ends[d.ends.length - 1] > Date.now() } : undefined,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
                 plot: pen.visible && !this.penDiscrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
                 plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ')

@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
-import { periodBars, spacedMarks } from './marks';
+import { periodBars, periodEnds, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import { chooseStep, labels, ticks } from './timeAxis';
@@ -374,6 +374,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // at one spacing, so a live tail of close values draws as the history before it.)
         // (Bars per period from the gateway: each across its own period, in the middle of it.)
         const periods = style === 'bar' && pen.data.ends ? periodBars(pen.data, start, end) : null;
+        const periodEndsOf = periods ? periodEnds(pen.data, start, end) : null;
         const marks = periods ?? (style === 'bar' || style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null);
         // Bars as wide as the room between marks allows (thin when they are many), never wider than
         // 24 px; a bar per period fills most of its period.
@@ -396,7 +397,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            data: marks ? marks.data : points,
+            // (A period that has not ended yet is drawn lighter, with a dashed edge: its bar still grows.)
+            data: periods ? periods.data.map((d, k) => (periodEndsOf![k] > input.until
+                ? { value: d, itemStyle: { opacity: 0.45, borderColor: pen.color, borderWidth: 1, borderType: 'dashed' } } : d))
+                : marks ? marks.data : points,
             animation: false,
             silent: true,
             emphasis: EMPHASIS,

@@ -207,21 +207,3 @@ export function textMeasurer(font: string): (s: string) => number {
         return w;
     };
 }
-
-/** The bar qualifier in words ("sum per hour") and short ("sum/h"). */
-export function barQualifier(bars: { every: number; unit: string; value: string }, short = false): string {
-    const longValue: Record<string, string> = { sum: 'sum', avg: 'average', median: 'median', min: 'minimum', max: 'maximum', count: 'count' };
-    const shortValue: Record<string, string> = { sum: 'sum', avg: 'avg', median: 'median', min: 'min', max: 'max', count: 'count' };
-    const longUnit: Record<string, [string, string]> = { minute: ['minute', 'minutes'], hour: ['hour', 'hours'], day: ['day', 'days'],
-        week: ['week', 'weeks'], month: ['month', 'months'] };
-    const shortUnit: Record<string, string> = { minute: 'min', hour: 'h', day: 'd', week: 'w', month: 'mo' };
-    const n = Math.max(1, Math.round(bars.every));
-    if (short) {
-        const v = shortValue[bars.value] ?? bars.value;
-        const u = shortUnit[bars.unit] ?? bars.unit;
-        return n === 1 ? `${v}/${u}` : `${v}/${n} ${u}`;
-    }
-    const v = longValue[bars.value] ?? bars.value;
-    const [one, many] = longUnit[bars.unit] ?? [bars.unit, `${bars.unit}s`];
-    return n === 1 ? `${v} per ${one}` : `${v} per ${n} ${many}`;
-}

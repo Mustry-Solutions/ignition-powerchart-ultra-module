@@ -52,6 +52,9 @@ activation, no fee per gateway.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
+- **Bars per period**: a tag pen shown as bars can have one bar per so many minutes, hours,
+  days, weeks or months (see below), each the sum, average, median, minimum, maximum or count
+  of the values stored in it.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
   one is uncertain); uncertain values are marked in the x-trace.
@@ -297,6 +300,35 @@ batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
 Its times are lined up with the chart's start when the prop changes and when a
 chart opens. They are not saved with a chart (the view supplies them), and the
 dialog lists them as "from the view".
+
+## Bars per period
+
+A tag pen shown as bars (Pens tab, the pen's settings, Show as: Bars) has a **Bars** setting:
+
+- **One bar per**: Automatic (a bar per point as the chart reads the pen, the average of its
+  slice when the range holds more points than the chart is wide), or a number and a unit:
+  minutes, hours, days, weeks or months.
+- **Each bar is** the sum, the average, the median, the minimum, the maximum or the count of
+  the values stored in its period.
+
+Periods follow the chart's time zone: minutes and hours from the full hour (every 15 minutes
+falls on :00, :15, :30, :45), days from midnight to midnight (also the 23 or 25 hours of a day
+the clocks change), weeks from Monday, months from the first (every 3 months from January).
+A bar is drawn across its whole period; the period that has not ended yet is drawn lighter.
+
+The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per period (per hour,
+added up, for days, weeks and months), else every stored value (a historian that cannot
+aggregate so, and always for a median, up to 2,000,000 values per read). At most 5,000 bars per
+pen. On a live chart, and on a range that ends later than now, the bars are read again every
+30 seconds.
+
+Only good and uncertain values count. The sum adds the values *as stored*: right for amounts
+logged per event (a count, a batch weight); for a rate such as m³/h, which a historian stores
+more often when it changes faster, pick the average.
+
+In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
+`"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;
+`value`: sum, avg, median, min, max, count).
 
 ## Time Range component
 
