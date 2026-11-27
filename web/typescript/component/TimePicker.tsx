@@ -447,11 +447,13 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
             return (
                 <button key={`${i}|${r.label}`} type="button" role="menuitemradio" aria-checked={on}
                     className={`pcu-tp__range${on ? ' pcu-tp__range--on' : ''}`} data-testid="pcu-tp-quick-item" data-from={r.from}
-                    aria-disabled={r.disabled ? true : undefined} title={r.disabled ?? `${r.from} to ${r.to}`}
+                    aria-disabled={r.disabled ? true : undefined} aria-label={r.disabled ? `${r.label}: ${r.disabled}` : undefined}
+                    title={r.disabled ?? `${r.from} to ${r.to}`}
                     onClick={() => { if (!r.disabled) this.applyRange(r.from, r.to, false); }}>
-                    {!sheet && <span className="pcu-tp__check" aria-hidden="true">{on ? '✓' : ''}</span>}
+                    {/* (The check and the warning sign are drawn by the style sheet: the entry's text is its label.) */}
+                    {!sheet && <span className="pcu-tp__check" aria-hidden="true" />}
                     <span className="pcu-tp__rangetext">{r.label}</span>
-                    {r.disabled ? <span className="pcu-tp__warn" aria-label={r.disabled}>⚠</span>
+                    {r.disabled ? <span className="pcu-tp__warn" aria-hidden="true" />
                         : on && r.live && !sheet ? <span className="pcu-live__dot pcu-tp__dot" title="Follows the clock" /> : !sheet && <span />}
                 </button>
             );
@@ -585,9 +587,9 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         return (
             <div className="pcu-tp__summary" data-testid="pcu-tp-summary">
                 {error ? <span className="pcu-tp__error" role="alert">{error.text}</span> : hint && <span className="pcu-tp__hint">{hint}</span>}
-                <span className="pcu-spacer" />
-                {t.ok && <span className="pcu-tp__what">{describeRange(t.start, t.end, t.live, p.tz, now, !!t.expr && isRelative(t.expr.from))}</span>}
-                {t.ok && <span className="pcu-tp__span" data-testid="pcu-tp-span">{shortSpan(t.end - t.start)}</span>}
+                {t.ok && <span className="pcu-tp__result">
+                    <span className="pcu-tp__what">{describeRange(t.start, t.end, t.live, p.tz, now, !!t.expr && isRelative(t.expr.from))}</span>
+                    <span className="pcu-tp__span" data-testid="pcu-tp-span">{shortSpan(t.end - t.start)}</span></span>}
             </div>
         );
     }

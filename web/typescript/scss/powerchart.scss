@@ -514,7 +514,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &[aria-disabled="true"] { color: var(--pcu-ink-3); cursor: not-allowed; &:hover { background: transparent; } } }
 .pcu-tp__rangetext { overflow: hidden; text-overflow: ellipsis; }
 .pcu-tp__check { font-size: 14px; font-weight: 700; text-align: center; }
-.pcu-tp__warn { font-size: 12px; color: #9b6a00; }
+.pcu-tp__range--on .pcu-tp__check::before { content: '\2713'; }
+.pcu-tp__warn { font-size: 12px; color: #9b6a00; &::before { content: '\26A0'; } }
 .pcu-live__dot.pcu-tp__dot { width: 6px; height: 6px; background: #1baf7a; }
 .pcu-tp__sep { flex: 0 0 auto; height: 1px; margin: 8px 6px; background: var(--pcu-line); }
 .pcu-tp__search.pcu-input { flex: 0 0 auto; height: 30px; margin-bottom: 4px; }
@@ -573,6 +574,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 29px; padding-top: 8px;
     border-top: 1px solid var(--pcu-surface-2); color: var(--pcu-ink-2); font-size: 12px;
     .pcu-spacer { flex: 1 1 auto; } }
+// (What Apply will do and its span stay together at the right.)
+.pcu-tp__result { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 .pcu-tp__what { font-variant-numeric: tabular-nums; }
 .pcu-tp__span { flex: 0 0 auto; padding: 0 8px; border-radius: 9px; background: var(--pcu-surface-2); font-size: 11px; font-variant-numeric: tabular-nums; }
 .pcu-tp__hint { color: var(--pcu-accent-ink); }

@@ -27,10 +27,10 @@ test('the pen limit and range limit come from the configuration', async ({ page 
     // 7 days is the longest range: a quick range of 30 days is there, but off, and says why.
     await page.getByTestId('pcu-range').click();
     await expect(page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 7 days$/ })).not.toHaveAttribute('aria-disabled', 'true');
-    const month = page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days/ });
+    const month = page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ });
     await expect(month).toHaveAttribute('aria-disabled', 'true');
     await expect(month).toHaveAttribute('title', 'Longer than this configuration allows (7 days)');
-    await month.click();
+    await month.click({ force: true });
     await expect(page.getByTestId('pcu-tp-panel')).toBeVisible();
     // On the calendar, after a first day, days more than 7 days away are off.
     // (The 10th to the 16th of this month is 7 days; to the 18th, 9. No clock change falls in them.)
