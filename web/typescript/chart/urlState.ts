@@ -190,3 +190,14 @@ export function withStateInHash(hash: string, encoded: string | null, key = HASH
     map.forEach((v, k) => parts.push(v === BARE ? encodeURIComponent(k) : `${encodeURIComponent(k)}=${k === key ? v : encodeURIComponent(v)}`));
     return parts.length ? `#${parts.join('&')}` : '';
 }
+
+/**
+ * The fragment of a link to a chart. To this page: the page's fragment with this chart's entry
+ * (the other charts' entries stay, they are on this page too). To another page, such as a saved
+ * chart's own: only this chart's entry, never another component's. A chart that stays out of
+ * the URL (`inUrl` false) adds no entry of its own.
+ */
+export function linkHash(hash: string, encoded: string | null, key: string, samePage: boolean, inUrl: boolean): string {
+    if (!samePage) return inUrl && encoded ? withStateInHash('', encoded, key) : '';
+    return inUrl ? withStateInHash(hash, encoded, key) : hash;
+}

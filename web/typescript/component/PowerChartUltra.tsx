@@ -26,7 +26,7 @@ import {
 } from '../chart/timeModel';
 import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
-import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
+import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
 import { Clip, clipOf, followTime, fullTime, joinPlan, SharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
 import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
@@ -289,7 +289,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * of that address comes back on screen, its access checked again.
      */
     private onPopState = () => {
-        if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner()) return;
+        // (A chart out of the URL never changed the address, so going back through it is not its own.)
+        if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner() || this.urlShared()) return;
         const id = this.chartIdOfPath(window.location.pathname);
         if (id === undefined) return; // not an address of this project
         const encoded = this.urlOn() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
@@ -460,15 +461,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The saved chart the page asks for. Perspective keeps a page parameter when the chart
      * itself changed the address (after Delete or New the address says /trends while the
      * parameter still holds the old id): a parameter the address does not show is stale.
-     * An address on the saved-chart route (chartUrl) names its chart itself: that id counts,
-     * also when a new page load first hands over an earlier page's parameter.
+     * An address on the saved-chart route (chartUrl) names its chart itself: for a chart that is
+     * given a saved chart and keeps the address, that id counts, also when a new page load first
+     * hands over an earlier page's parameter.
      */
     private requestedChartId(): string {
         const id = this.props.props.chartId;
-        if (this.isDesigner()) return id;
-        const inPath = this.chartIdOfPath(window.location.pathname);
+        if (!id || this.isDesigner()) return id;
+        const inPath = this.urlShared() ? null : this.chartIdOfPath(window.location.pathname);
         if (inPath) return inPath;
-        if (!id) return id;
         const own = this.chartPath(id);
         const fresh = this.chartPath(null);
         return own && fresh && window.location.pathname !== own && window.location.pathname === fresh ? '' : id;
@@ -635,13 +636,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             await this.openChart(chartId, false, fromUrl);
             if (!this.mounted) return;
             this.setState({ phase: 'ready' });
-            // The page asked for another chart while this one was opening (its chartId changed
-            // then, which componentDidUpdate leaves to here): that one opens instead.
-            const asked = this.requestedChartId();
-            if (asked !== chartId) {
-                if (asked) this.openChart(asked, false);
-                else this.newChart(false);
-            }
         } else {
             this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
             chart = fromUrl ?? chart;
@@ -652,6 +646,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.syncTicker();
             this.syncNotesTicker();
             this.scheduleOutput();
+        }
+        // The page asked for another chart while this one started (its chartId changed then,
+        // which componentDidUpdate leaves to here): that one opens instead.
+        const asked = this.requestedChartId();
+        if (asked !== chartId) {
+            if (asked) this.openChart(asked, false);
+            else this.newChart(false);
         }
         if (this.state.config?.savesCharts) {
             this.loadCharts();
@@ -1809,7 +1810,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private navigate(id: string | null, push: boolean) {
         this.routeId = id;
-        if (this.isDesigner()) return;
+        // A chart out of the URL (another chart on the page keeps its urlKey) leaves the path alone
+        // too: a saved chart's page would otherwise open with the other chart's state.
+        if (this.isDesigner() || this.urlShared()) return;
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
@@ -1897,9 +1900,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const changed = !saved || !sameChart(chart, saved.state);
         const encoded = changed && (chart.pens.length || saved) && this.urlOn() ? encodeState(chart) : null;
         const path = (saved ? this.chartPath(saved.id) : null) ?? window.location.pathname;
-        // (A chart that stays out of the address leaves the entry of the chart that keeps its key.)
+        // (To another page, such as the saved chart's own, only this chart's entry goes along; a chart
+        // that stays out of the address leaves the entry of the chart that keeps its key.)
         return window.location.origin + path + window.location.search
-            + (this.urlOn() ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash);
+            + linkHash(window.location.hash, encoded, this.props.props.urlKey, path === window.location.pathname, this.urlOn());
     }
 
     private onCopyLink = async () => {

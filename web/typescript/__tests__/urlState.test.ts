@@ -1,4 +1,4 @@
-import { base64urlDecode, base64urlEncode, decodeState, encodeState, parseHash, stateOf, withStateInHash } from '../chart/urlState';
+import { base64urlDecode, base64urlEncode, decodeState, encodeState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
 import { defaultState, normalizeState } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -72,5 +72,26 @@ describe('URL state', () => {
     test('a bare part named like the key is no state', () => {
         expect(stateOf('#pcu', 'pcu')).toBeUndefined();
         expect(stateOf('#pcu=1.abc&x', 'pcu')).toBe('1.abc');
+    });
+});
+
+describe('a link\'s fragment', () => {
+    const page = '#pcu=1.first&line2=1.other';
+
+    test('to this page: the page\'s fragment with this chart\'s entry', () => {
+        expect(linkHash(page, '1.mine', 'pcu', true, true)).toBe('#pcu=1.mine&line2=1.other');
+        expect(linkHash(page, null, 'pcu', true, true)).toBe('#line2=1.other');
+    });
+
+    test('to a saved chart\'s own page: only this chart\'s entry', () => {
+        expect(linkHash(page, '1.mine', 'line2', false, true)).toBe('#line2=1.mine');
+        expect(linkHash(page, null, 'line2', false, true)).toBe('');
+    });
+
+    test('from a chart out of the URL: never another chart\'s state on another page', () => {
+        // (Its key is kept by the first chart: the link opens the saved chart as saved.)
+        expect(linkHash(page, '1.mine', 'pcu', false, false)).toBe('');
+        // To this page it is the page as it is.
+        expect(linkHash(page, '1.mine', 'pcu', true, false)).toBe(page);
     });
 });
