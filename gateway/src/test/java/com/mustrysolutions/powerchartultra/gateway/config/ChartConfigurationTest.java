@@ -15,8 +15,12 @@ class ChartConfigurationTest {
     void missingValuesFallBackToDefaults() {
         ChartConfiguration c = new ChartConfiguration(null, null, null, null, null, null, null, null, null, null, null, null);
         assertEquals("pcu_", c.tablePrefix());
-        assertEquals(20, c.maxPens());
-        assertEquals(366, c.maxRangeDays());
+        // A limit left out is no limit.
+        assertEquals(null, c.maxPens());
+        assertEquals(null, c.maxRangeDays());
+        assertEquals(Integer.MAX_VALUE, c.penLimit());
+        assertEquals(Long.MAX_VALUE, c.maxRangeMillis());
+        assertEquals(Long.MAX_VALUE, c.exportLimit());
         assertEquals(List.of(), c.saveRoles());
         assertTrue(!c.savesCharts());
         assertEquals(List.of(), c.noteRoles());
@@ -36,6 +40,8 @@ class ChartConfigurationTest {
         assertEquals(ChartConfiguration.LIMIT_MAX_PENS, c.maxPens());
         assertEquals(1, c.maxRangeDays());
         assertEquals(1000, c.maxExportPoints());
+        assertEquals(86_400_000L, c.maxRangeMillis());
+        assertEquals(ChartConfiguration.LIMIT_MAX_PENS, c.penLimit());
     }
 
     @Test

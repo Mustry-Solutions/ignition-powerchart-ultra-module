@@ -120,7 +120,9 @@ public final class ConfigurationForm {
         if ("browseRoots".equals(key) && !choices.tagProviders().isEmpty()) {
             description += " Tag providers: " + String.join(", ", choices.tagProviders()) + ".";
         }
-        JsonObject f = base("config." + key, fieldType.toLowerCase(Locale.ROOT), label,
+        // (A limit is a text field: the platform's number input shows an empty value as 0, and an
+        // empty limit is no limit. The text is read back as a number on the gateway.)
+        JsonObject f = base("config." + key, number ? "text" : fieldType.toLowerCase(Locale.ROOT), label,
             form.get("category").getAsString().toUpperCase(Locale.ROOT), description);
         if ("SELECT".equals(fieldType)) {
             List<String> known = "alarmJournal".equals(key) ? choices.journals() : choices.connections();
@@ -134,15 +136,13 @@ public final class ConfigurationForm {
         }
         JsonObject y;
         if (number) {
-            y = yup("number", p.has("default") ? p.get("default").getAsNumber() : null);
+            y = yup("string", "");
             long min = p.get("minimum").getAsLong();
             long max = p.get("maximum").getAsLong();
-            String range = String.format(Locale.ROOT, "%s must be from %,d to %,d.", label, min, max);
             JsonArray v = new JsonArray();
-            v.add(validation("required"));
-            v.add(validation("integer", label + " must be a whole number."));
-            v.add(validation("min", min, range));
-            v.add(validation("max", max, range));
+            v.add(validation("trim"));
+            v.add(matches("^(?:" + rangePattern(min, max) + ")?$", String.format(Locale.ROOT,
+                "%s must be a whole number from %,d to %,d, or empty for no limit.", label, min, max)));
             y.add("validations", v);
         } else {
             y = yup("string", !list && p.has("default") ? p.get("default").getAsString() : "");
@@ -216,6 +216,46 @@ public final class ConfigurationForm {
             v.add("params", a);
         }
         return v;
+    }
+
+    /** A regular expression for the whole numbers from {@code min} to {@code max} (no leading zeros). */
+    static String rangePattern(long min, long max) {
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        for (int len = Long.toString(min).length(); len <= Long.toString(max).length(); len++) {
+            long lo = Math.max(min, len == 1 ? 0 : (long) Math.pow(10, len - 1));
+            long hi = Math.min(max, (long) Math.pow(10, len) - 1);
+            if (lo <= hi) {
+                parts.add(sameLength(Long.toString(lo), Long.toString(hi)));
+            }
+        }
+        return String.join("|", parts);
+    }
+
+    /** Numbers of one length from lo to hi, as a pattern. */
+    private static String sameLength(String lo, String hi) {
+        if (lo.equals(hi)) {
+            return lo;
+        }
+        if (lo.length() == 1) {
+            return "[" + lo + "-" + hi + "]";
+        }
+        if (lo.charAt(0) == hi.charAt(0)) {
+            return lo.charAt(0) + group(sameLength(lo.substring(1), hi.substring(1)));
+        }
+        int n = lo.length() - 1;
+        java.util.List<String> out = new java.util.ArrayList<>();
+        out.add(lo.charAt(0) + group(sameLength(lo.substring(1), "9".repeat(n))));
+        char a = (char) (lo.charAt(0) + 1);
+        char b = (char) (hi.charAt(0) - 1);
+        if (a <= b) {
+            out.add((a == b ? String.valueOf(a) : "[" + a + "-" + b + "]") + "\\d{" + n + "}");
+        }
+        out.add(hi.charAt(0) + group(sameLength("0".repeat(n), hi.substring(1))));
+        return String.join("|", out);
+    }
+
+    private static String group(String s) {
+        return s.contains("|") ? "(?:" + s + ")" : s;
     }
 
     private static JsonObject matches(String regex, String message) {

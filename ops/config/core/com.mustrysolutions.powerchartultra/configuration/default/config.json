@@ -10,10 +10,7 @@
   "browseRoots": [
     "[default]PowerChartDemo"
   ],
-  "maxPens": 20,
-  "maxRangeDays": 366,
   "alarmJournal": "Journal",
-  "maxExportPoints": 2000000,
   "noteRoles": [],
   "stateColors": [
     "Auto = #2e7d32",

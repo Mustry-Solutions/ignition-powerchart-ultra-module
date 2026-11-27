@@ -56,10 +56,25 @@ class ConfigurationFormTest {
     }
 
     @Test
-    void numbersCarryTheirRangeAndThePrefixItsPattern() {
+    void limitsAreTextWithTheirRangeEmptyForNoLimitAndThePrefixItsPattern() {
+        assertEquals("text", field("config.maxPens").get("inputType").getAsString());
         String pens = field("config.maxPens").get("yup").toString();
-        assertTrue(pens.contains("{\"type\":\"min\",\"params\":[1,\"Maximum Pens must be from 1 to 100.\"]}"), pens);
-        assertTrue(pens.contains("{\"type\":\"max\",\"params\":[100,"), pens);
+        assertTrue(pens.contains("Maximum Pens must be a whole number from 1 to 100, or empty for no limit."), pens);
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("^(?:" + ConfigurationForm.rangePattern(1, 100) + ")?$");
+        for (String ok : new String[] {"", "1", "9", "10", "99", "100"}) {
+            assertTrue(p.matcher(ok).matches(), ok);
+        }
+        for (String bad : new String[] {"0", "01", "101", "500", "-1", "1.5", "x"}) {
+            assertTrue(!p.matcher(bad).matches(), bad);
+        }
+        java.util.regex.Pattern days = java.util.regex.Pattern.compile("^(?:" + ConfigurationForm.rangePattern(1, 36_600) + ")$");
+        java.util.regex.Pattern points = java.util.regex.Pattern.compile("^(?:" + ConfigurationForm.rangePattern(1000, 20_000_000) + ")$");
+        for (long n = 0; n <= 40_000; n += 7) {
+            assertEquals(n >= 1 && n <= 36_600, days.matcher(Long.toString(n)).matches(), Long.toString(n));
+        }
+        for (long n : new long[] {999, 1000, 1001, 9_999_999, 10_000_000, 19_999_999, 20_000_000, 20_000_001, 99_999_999}) {
+            assertEquals(n >= 1000 && n <= 20_000_000, points.matcher(Long.toString(n)).matches(), Long.toString(n));
+        }
         assertTrue(field("config.tablePrefix").get("yup").toString().contains("^[A-Za-z][A-Za-z0-9_]{0,19}$"));
         assertEquals("pcu_", field("config.tablePrefix").getAsJsonObject("yup").get("default").getAsString());
     }

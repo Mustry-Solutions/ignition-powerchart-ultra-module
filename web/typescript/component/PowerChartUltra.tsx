@@ -43,9 +43,10 @@ interface ConfigInfo {
     exists: boolean;
     savesCharts: boolean;
     problem?: string;
-    maxPens: number;
-    maxRangeMs: number;
-    maxExportPoints: number;
+    /** The configuration's limits; null: no limit. */
+    maxPens: number | null;
+    maxRangeMs: number | null;
+    maxExportPoints: number | null;
     alarms: boolean;
     /** State colours for every chart of the configuration, as "Cleaning = #2f6fb0" lines. */
     stateColors?: string[];
@@ -512,7 +513,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private get maxRange(): number {
-        return this.state.config?.maxRangeMs ?? DEFAULT_MAX_RANGE;
+        // (Before the configuration is read: the usual year; a configuration without a limit: none.)
+        const c = this.state.config;
+        return !c ? DEFAULT_MAX_RANGE : c.maxRangeMs ?? Infinity;
     }
 
     private isDesigner(): boolean {
@@ -524,7 +527,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** The chart from props.initial: tag pens and span. */
-    private initialChart(now: number, maxPens = this.state?.config?.maxPens ?? 20): ChartState {
+    private initialChart(now: number, maxPens = this.state?.config?.maxPens ?? Infinity): ChartState {
         const init = this.props.props.initial;
         const spanMs = parseSpan(init.span);
         const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
@@ -548,12 +551,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private async start(): Promise<void> {
-        let maxPens = 20;
+        let maxPens = Infinity;
         try {
             const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!this.mounted) return;
             const config = init.configuration;
-            maxPens = config.maxPens ?? 20;
+            maxPens = config.maxPens ?? Infinity;
             const notice: Notice | null = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
             this.setState({ user: init.user, config, notice });
@@ -1864,7 +1867,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Whether the chart has as many pens as the configuration allows (and says so). */
     private atPenLimit(): boolean {
-        const max = this.state.config?.maxPens ?? 20;
+        const max = this.state.config?.maxPens ?? Infinity;
         if (this.state.chart.pens.length < max) return false;
         this.toast(`A chart here has at most ${max} pens.`);
         return true;
@@ -1909,7 +1912,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
         fresh.forEach((b) => this.knownBound.add(b.id));
         if (this.state.saved || this.routeId || this.fromLink) return;
-        const room = Math.max(0, (this.state.config?.maxPens ?? 20) - this.state.chart.pens.length);
+        const room = Math.max(0, (this.state.config?.maxPens ?? Infinity) - this.state.chart.pens.length);
         // Within the pen limit; the rest stay in the side panel to add by hand.
         const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id))
             .slice(0, room);

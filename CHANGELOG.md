@@ -5,6 +5,13 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Configuration
+
+- Maximum pens, maximum range and maximum export points may be left empty: no limit. A new
+  configuration starts with them empty; a configuration that has them keeps them.
+- The Time Range component's `value` starts as its From and To, so charts bound to it have a
+  range from the first moment a view shows (before, they showed a binding error for a moment).
+
 ### Time picker
 
 - The time picker is a range picker with a calendar, after Mustry's own: the quick

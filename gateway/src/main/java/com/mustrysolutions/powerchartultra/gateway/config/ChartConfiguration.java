@@ -39,10 +39,10 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  * @param shareRoles roles that may share charts; empty: everyone who may save
  * @param historianProviders historian providers pens may read from; empty: all
  * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider
- * @param maxPens most pens on one chart
- * @param maxRangeDays longest time range, in days
+ * @param maxPens most pens on one chart; null: no limit
+ * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
- * @param maxExportPoints most points in one export
+ * @param maxExportPoints most points in one export; null: no limit
  * @param noteRoles roles that may add, change and remove notes (historian annotations); empty: everyone who may save
  * @param stateColors colours of step-lane states for every chart of this configuration, one per entry as
  *     {@code "Cleaning = #2f6fb0"} (a state's value or label, then a #rrggbb colour); empty: automatic colours
@@ -105,19 +105,17 @@ public record ChartConfiguration(
     @FormCategory(LIMITS)
     @Label("Maximum Pens")
     @FormField(FormFieldType.NUMBER)
-    @DefaultValue("20")
     @Minimum("1")
     @Maximum("100")
-    @Description("Most pens on one chart (1 to 100).")
+    @Description("Most pens on one chart (1 to 100). Empty: no limit.")
     Integer maxPens,
 
     @FormCategory(LIMITS)
     @Label("Maximum Range (days)")
     @FormField(FormFieldType.NUMBER)
-    @DefaultValue("366")
     @Minimum("1")
     @Maximum("36600")
-    @Description("The longest time range a chart may show or export (1 to 36,600 days).")
+    @Description("The longest time range a chart may show or export (1 to 36,600 days). Empty: no limit.")
     Integer maxRangeDays,
 
     @FormCategory(OVERLAYS)
@@ -129,10 +127,9 @@ public record ChartConfiguration(
     @FormCategory(LIMITS)
     @Label("Maximum Export Points")
     @FormField(FormFieldType.NUMBER)
-    @DefaultValue("2000000")
     @Minimum("1000")
     @Maximum("20000000")
-    @Description("Most stored points in one CSV or Excel export (1,000 to 20,000,000).")
+    @Description("Most stored points in one CSV or Excel export (1,000 to 20,000,000). Empty: no limit.")
     Integer maxExportPoints,
 
     @FormCategory(PERMISSIONS)
@@ -175,16 +172,12 @@ public record ChartConfiguration(
     public static final ResourceType RESOURCE_TYPE =
         new ResourceType(PowerChartUltraModule.MODULE_ID, "configuration");
 
-    public static final int DEFAULT_MAX_PENS = 20;
-    public static final int DEFAULT_MAX_RANGE_DAYS = 366;
-    public static final int DEFAULT_MAX_EXPORT_POINTS = 2_000_000;
     public static final int LIMIT_MAX_PENS = 100;
     public static final int LIMIT_MAX_RANGE_DAYS = 36_600;
     public static final int LIMIT_MAX_EXPORT_POINTS = 20_000_000;
 
     public static final ChartConfiguration DEFAULT = new ChartConfiguration("", TablePrefix.DEFAULT,
-        "Administrator", List.of(), List.of(), List.of(), List.of(), DEFAULT_MAX_PENS, DEFAULT_MAX_RANGE_DAYS,
-        "", DEFAULT_MAX_EXPORT_POINTS, List.of(), List.of());
+        "Administrator", List.of(), List.of(), List.of(), List.of(), null, null, "", null, List.of(), List.of());
 
     /**
      * The resource type. Besides the handler it gives the platform what its own resource pages use:
@@ -200,7 +193,9 @@ public record ChartConfiguration(
             .categoryName("PowerChart Ultra")
             .defaultConfig(DEFAULT)
             // The page edits a list as text, one entry per line; files and the API keep arrays.
-            .buildGson(b -> b.registerTypeAdapter(new TypeToken<List<String>>() {}.getType(), new TextListAdapter()))
+            .buildGson(b -> b.registerTypeAdapter(new TypeToken<List<String>>() {}.getType(), new TextListAdapter())
+                // (The page edits a limit as text too: empty is no limit.)
+                .registerTypeAdapter(Integer.class, new LimitAdapter()))
             .buildRouteDelegate(r -> r.configSchema(ChartConfiguration.class)
                 .openApiGroupName("PowerChart Ultra")
                 .openApiTagName("PowerChart Ultra Configurations"))
@@ -213,7 +208,7 @@ public record ChartConfiguration(
                 .<ChartConfiguration>withValidatingCopy(c -> ConfigurationRules.check(List.of(c.resource()), c.oldName())))
             .build();
 
-    /** Missing values (a hand-edited file) fall back to defaults; lists never null. */
+    /** Missing values (a hand-edited file) fall back to defaults; lists never null; a limit left out is no limit. */
     public ChartConfiguration {
         databaseConnection = trim(databaseConnection);
         tablePrefix = tablePrefix == null || tablePrefix.isBlank() ? TablePrefix.DEFAULT : tablePrefix.trim();
@@ -222,10 +217,10 @@ public record ChartConfiguration(
         shareRoles = clean(shareRoles);
         historianProviders = clean(historianProviders);
         browseRoots = clean(browseRoots);
-        maxPens = clamp(maxPens, DEFAULT_MAX_PENS, 1, LIMIT_MAX_PENS);
-        maxRangeDays = clamp(maxRangeDays, DEFAULT_MAX_RANGE_DAYS, 1, LIMIT_MAX_RANGE_DAYS);
+        maxPens = clamp(maxPens, 1, LIMIT_MAX_PENS);
+        maxRangeDays = clamp(maxRangeDays, 1, LIMIT_MAX_RANGE_DAYS);
         alarmJournal = trim(alarmJournal);
-        maxExportPoints = clamp(maxExportPoints, DEFAULT_MAX_EXPORT_POINTS, 1000, LIMIT_MAX_EXPORT_POINTS);
+        maxExportPoints = clamp(maxExportPoints, 1000, LIMIT_MAX_EXPORT_POINTS);
         noteRoles = clean(noteRoles);
         stateColors = clean(stateColors);
     }
@@ -253,8 +248,19 @@ public record ChartConfiguration(
         return new PathRules(browseRoots, historianProviders);
     }
 
+    /** The longest range in milliseconds; no limit: Long.MAX_VALUE. */
     public long maxRangeMillis() {
-        return maxRangeDays * 86_400_000L;
+        return maxRangeDays == null ? Long.MAX_VALUE : maxRangeDays * 86_400_000L;
+    }
+
+    /** The most pens on one chart; no limit: Integer.MAX_VALUE. */
+    public int penLimit() {
+        return maxPens == null ? Integer.MAX_VALUE : maxPens;
+    }
+
+    /** The most points in one export; no limit: Long.MAX_VALUE. */
+    public long exportLimit() {
+        return maxExportPoints == null ? Long.MAX_VALUE : maxExportPoints;
     }
 
     public boolean savesCharts() {
@@ -265,11 +271,8 @@ public record ChartConfiguration(
         return s == null ? "" : s.trim();
     }
 
-    private static int clamp(Integer v, int dflt, int min, int max) {
-        if (v == null) {
-            return dflt;
-        }
-        return Math.max(min, Math.min(max, v));
+    private static Integer clamp(Integer v, int min, int max) {
+        return v == null ? null : Math.max(min, Math.min(max, v));
     }
 
     static List<String> clean(List<String> values) {
