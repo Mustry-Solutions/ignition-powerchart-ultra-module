@@ -204,3 +204,72 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await bob.context.close();
     await alice.context.close();
 });
+
+test('a star is pending until the gateway answers, and one not answered before a reload is sent again after it', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const title = unique('E2E fav reload');
+    const id = await saveNew(alice.page, title, 'everyone');
+    const bob = await sessionAs(browser, 'bob');
+    await openTab(bob.page, 'charts');
+    const star = () => row(bob.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star');
+    await expect(star()).toHaveAttribute('aria-pressed', 'false');
+    // (Star frames held back in the page for 2 s, then sent: pending meanwhile.)
+    await bob.page.evaluate(() => {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (this: WebSocket, data: any) {
+            if (String(data).includes('charts.star')) { setTimeout(() => send.call(this, data), 2000); return undefined; }
+            return send.call(this, data);
+        };
+    });
+    await star().click();
+    await expect(star()).toHaveAttribute('data-status', 'pending');
+    await expect(star()).toHaveAttribute('aria-busy', 'true');
+    await expect(star()).toHaveAttribute('title', /Adding to your favourites/);
+    await expect(star()).not.toHaveAttribute('data-status', /./, { timeout: 15_000 });
+    await expect(star()).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => bob.page.evaluate(() => sessionStorage.getItem('pcu-star-wishes'))).toBeNull();
+    // A wish left in the tab, as a reload right after a click leaves it (the click never sent): the
+    // chart that starts after the reload sends it.
+    await bob.page.evaluate((chart) => sessionStorage.setItem('pcu-star-wishes',
+        JSON.stringify([{ user: 'bob', config: 'default', id: chart, on: false, at: Date.now() }])), id);
+    await bob.page.reload();
+    await openTab(bob.page, 'charts');
+    await expect(star()).toHaveAttribute('aria-pressed', 'false', { timeout: 30_000 });
+    await expect.poll(() => bob.page.evaluate(() => sessionStorage.getItem('pcu-star-wishes'))).toBeNull();
+    // (Stored on the gateway: a fresh session sees it too.)
+    const again = await sessionAs(browser, 'bob');
+    await openTab(again.page, 'charts');
+    await expect(row(again.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star')).toHaveAttribute('aria-pressed', 'false');
+    // And a click followed at once by a reload is kept, whether or not it left the page in time.
+    await row(again.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star').click();
+    await again.page.reload();
+    await openTab(again.page, 'charts');
+    await expect(row(again.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star')).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
+    const third = await sessionAs(browser, 'bob');
+    await openTab(third.page, 'charts');
+    await expect(row(third.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star')).toHaveAttribute('aria-pressed', 'true');
+    await remove(alice.page, id, title);
+    await third.context.close();
+    await again.context.close();
+    await bob.context.close();
+    await alice.context.close();
+});
+
+test('a star the gateway refuses goes back and says so at the star', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const title = unique('E2E fav refused');
+    const id = await saveNew(alice.page, title, 'everyone');
+    const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
+    await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
+    await chartAction(alice.page, 'pcu-delete');
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+    const star = bob.page.getByTestId('pcu-star');
+    await star.click();
+    await expect(star).toHaveAttribute('data-status', 'failed');
+    await expect(star).toHaveAttribute('aria-pressed', 'false');
+    await expect(star.getByTestId('pcu-star-failed')).toHaveText('Not saved');
+    await expect(star).toHaveAttribute('title', /^Not saved: .+ Click to try again\./);
+    await bob.context.close();
+    await alice.context.close();
+});

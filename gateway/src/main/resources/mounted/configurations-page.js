@@ -55,6 +55,60 @@ System.register(
           return Object.assign({}, values, { config: config });
         }
 
+        /** Where a configuration keeps its charts, as the gateway compares it (blank: none). */
+        function storageOf(db, prefix) {
+          db = String(db || "").trim().toLowerCase();
+          return db ? db + "|" + String(prefix || "").trim().toLowerCase() : "";
+        }
+
+        /**
+         * In the edit drawer, as soon as the database connection or table prefix differs from the
+         * stored one on a configuration with saved charts: what Save Changes will do, before it is
+         * pressed (the gateway then refuses the first Save once, with the same words, as the
+         * confirmation step; the platform can only show that refusal as an error toast).
+         */
+        function StorageWarning(props) {
+          var ctx = props.context;
+          var v = React.useState(function () { return ctx ? ctx.getValues() : null; }); var values = v[0], setValues = v[1];
+          var st = React.useState(null); var stored = st[0], setStored = st[1];
+          React.useEffect(function () {
+            if (!ctx || typeof ctx.watch !== "function") { return undefined; }
+            var sub = ctx.watch(function (all) { setValues(Object.assign({}, all, { config: Object.assign({}, all && all.config) })); });
+            return function () { if (sub && sub.unsubscribe) { sub.unsubscribe(); } };
+          }, [ctx]);
+          var name = values && values.name;
+          React.useEffect(function () {
+            if (!name) { return undefined; }
+            var live = true;
+            fetch("/data/api/v1/resources/list/" + TYPE, { credentials: "same-origin", headers: { Accept: "application/json" } })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .then(function (j) {
+                var item = j && (j.items || []).filter(function (i) { return i.name === name; })[0];
+                var r = item && statusOf(item);
+                if (live && item) {
+                  setStored({ db: item.config.databaseConnection || "", prefix: item.config.tablePrefix || "",
+                    charts: r && r.details && typeof r.details.charts === "number" ? r.details.charts : 0 });
+                }
+              })
+              .catch(function () { /* no warning ahead: the gateway still asks on Save */ });
+            return function () { live = false; };
+          }, [name]);
+          var config = (values && values.config) || {};
+          if (!stored || stored.charts <= 0 || !stored.db
+              || storageOf(stored.db, stored.prefix) === storageOf(config.databaseConnection, config.tablePrefix)) {
+            return null;
+          }
+          var n = stored.charts;
+          var charts = n === 1 ? "1 saved chart" : n.toLocaleString("en") + " saved charts";
+          var them = n === 1 ? "it" : "them";
+          return h("div", { style: { margin: "0 0 16px" }, "data-testid": "pcu-storage-warning" },
+            h(ui.Alert, { id: "pcu-storage-warning", state: ui.AlertStates.WARNING, embedded: false, isDismissible: false,
+              title: "Saving switches this configuration to other tables",
+              description: "Its " + charts + " stay in the " + stored.prefix + " tables on database " + stored.db
+                + " and would stop showing (changing back shows " + them + " again). To switch, press Save Changes "
+                + "twice: the first press asks you to confirm, the second within 10 minutes stores the change." }));
+        }
+
         function statusOf(row) {
           var r = row.healthchecks && row.healthchecks.status && row.healthchecks.status.result;
           return r || null;
@@ -175,7 +229,9 @@ System.register(
                 ctx.reset(asFormValues(values));
               }
             });
-            return h(CreateForm, Object.assign({}, props, { defaultValues: asFormValues(props.defaultValues) }));
+            return h(React.Fragment, null,
+              h(StorageWarning, { context: ctx }),
+              h(CreateForm, Object.assign({}, props, { defaultValues: asFormValues(props.defaultValues) })));
           }, [CreateForm]);
 
           var showMore = React.useMemo(function () {

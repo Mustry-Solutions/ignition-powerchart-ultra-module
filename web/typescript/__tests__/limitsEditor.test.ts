@@ -66,10 +66,12 @@ describe('the limits editor', () => {
         expect(changes).toEqual([]);
         expect(ed.state.held).toEqual({ draw: 'both', hihi: 70 });
         const shown = html();
+        // (Only the field typed is marked, its message naming the level it clashes with.)
         expect(shown).toContain('must be above Hi 82.0');
-        expect(shown).toContain('must be below HiHi 70.0');
+        expect(shown).not.toContain('must be below HiHi 70.0');
+        expect(shown).toContain('Out of order: HiHi 70.0 must be above Hi 82.0.');
         expect(shown).toContain('data-testid="pcu-limits-restore"');
-        expect(shown.match(/aria-invalid="true"/g)).toHaveLength(2);
+        expect(shown.match(/aria-invalid="true"/g)).toHaveLength(1);
         // (How they are drawn still applies.)
         ed.patch({ draw: 'line' });
         expect(changes).toEqual([{ draw: 'line' }]);
@@ -81,6 +83,55 @@ describe('the limits editor', () => {
         ed.type('hihi', '95');
         expect(changes[changes.length - 1]).toEqual({ draw: 'line', hihi: 95 });
         expect(ed.state.held).toBeNull();
+    });
+
+    test('Hi typed under Lo and LoLo: only Hi is marked, naming its neighbour; then "abc": every message from the fields as they are', () => {
+        const { ed, changes, html } = live({});
+        ed.type('hi', '30');
+        let shown = html();
+        const note = (level: string) => new RegExp(`data-level="${level}".*?data-testid="pcu-limit-from">([^<]*)<`).exec(shown)![1];
+        expect(note('hi')).toBe('must be above Lo 42.0');
+        expect(note('lo')).toBe('alarm Low');
+        expect(shown.match(/aria-invalid="true"/g)).toHaveLength(1);
+        expect(shown).toContain('Out of order: Hi 30.0 must be above Lo 42.0.');
+        // (Not a number: no conflict is left to tell, nor a stale "Out of order"; the chart keeps its Hi.)
+        ed.type('hi', 'abc');
+        shown = html();
+        expect(note('hi')).toBe('not a number');
+        expect(note('lo')).toBe('alarm Low');
+        expect(shown).not.toContain('must be');
+        expect(shown).not.toContain('Out of order');
+        expect(ed.state.held).toBeNull();
+        expect(changes).toEqual([]);
+        // (Too large: said so, with the bound.)
+        ed.type('hi', '1e20');
+        shown = html();
+        expect(note('hi')).toBe('too large: at most 1e15');
+        // (Lo typed later above Hi: now Lo is the one marked.)
+        ed.type('hi', '50');
+        ed.type('lo', '60');
+        shown = html();
+        expect(note('lo')).toBe('must be below Hi 50.0');
+        expect(note('hi')).toBe('typed');
+        expect(shown.match(/aria-invalid="true"/g)).toHaveLength(1);
+    });
+
+    test('a field that does not read while others wait out of order: the box says which field the chart waits for', () => {
+        const { ed, html } = live({});
+        ed.type('lo', '85');
+        // (Lo 85 over the tag's Hi 82: held. Then Hi as text: Lo is in order with what is left, the chart still waits.)
+        ed.type('hi', 'x');
+        const shown = html();
+        expect(ed.state.held).not.toBeNull();
+        expect(shown).toContain('The chart keeps its last limits until Hi reads as a number.');
+    });
+
+    test('on a range in the past, levels from the tag are said to be its setpoints now', () => {
+        const { ed, html } = live({});
+        expect(html()).not.toContain('pcu-limits-current');
+        ed.props.inPast = true;
+        expect(html()).toContain('data-testid="pcu-limits-current"');
+        expect(html()).toContain('the chart calls them current');
     });
 
     test('closed while values wait: they are dropped, and it says so', () => {

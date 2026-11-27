@@ -3,7 +3,8 @@ import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
-    boundLimitsOf, checkLimitChange, conflictNotes, inheritsLevels, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
+    boundLimitsOf, breachWords, checkLimitChange, conflictMarks, conflictNotes, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
+    reachesNow, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
     limitConflicts, limitExcursions, limitOrderProblem, limitPieces, limitsApply, limitsInView, limitsOf, limitValue, parseLimitInput,
     resolveLimits, typedConflicts
 } from '../chart/limits';
@@ -165,7 +166,7 @@ describe('limits on the chart', () => {
 
     const labelsOf = (option: any) => option.series.find((s: any) => s.id === 'limitlabels:a').pcuLimits.labels.map((l: any) => l.text);
 
-    test('lines: each level a dashed line with its name and value, HiHi heavier; the line coloured beyond them', () => {
+    test('lines: each level a dashed line with its name and value, HiHi heavier and dash-dotted; the line coloured beyond them', () => {
         const limits = resolveLimits({}, tag)!;
         const { option } = build({ limits });
         const ls = option.series.find((s: any) => s.id === 'limits:a');
@@ -177,7 +178,12 @@ describe('limits on the chart', () => {
             // (A width of 1 is not written out.)
             const dashed = [...chart.renderToSVGString().matchAll(/<path[^>]*stroke-dasharray[^>]*>/g)]
                 .map((m) => [/stroke="([^"]+)"/.exec(m[0])![1], /stroke-width="([\d.]+)"/.exec(m[0])?.[1] ?? '1']);
-            expect(dashed).toEqual(expect.arrayContaining([[LIMIT_INK.hihi, '1.5'], [LIMIT_INK.hi, '1']]));
+            expect(dashed).toEqual(expect.arrayContaining([[LIMIT_INK.hihi, '2'], [LIMIT_INK.hi, '1']]));
+            // (HiHi dash-dotted, Hi a plain fine dash.)
+            const dashOf = (ink: string) => [...chart.renderToSVGString().matchAll(/<path[^>]*stroke-dasharray="([^"]+)"[^>]*>/g)]
+                .find((m) => m[0].includes(`stroke="${ink}"`))![1].split(/[ ,]+/).map(Number);
+            expect(dashOf(LIMIT_INK.hihi)).toEqual(LIMIT_DASH.outer);
+            expect(dashOf(LIMIT_INK.hi)).toEqual(LIMIT_DASH.inner);
         } finally {
             chart.dispose();
         }
@@ -525,6 +531,17 @@ describe('limits on the chart: who they belong to, and the line beyond them', ()
         expect(labels(build([pen('a', 'Tank/Level', '%', '#2a78d6', { hi: 82 })]), 'a')).toEqual(['{n|Hi} 82.0 %']);
     });
 
+    test('a tag\'s setpoints on a range in the past: "Current", once per label, never on a level typed', () => {
+        const tagged = (own: Record<string, unknown>) => markCurrent(resolveLimits(limitsOf(own), tag)!, true, true);
+        const p = (own: Record<string, unknown>) => ({ ...pen('a', 'Tank/Level', '%', '#2a78d6'), limits: tagged(own) });
+        expect(labels(build([p({ lo: null })]), 'a')).toEqual(['{c|Current} {n|HiHi} 87.0 %', '{c|Current} {n|Hi} 80.0 %']);
+        // (Two joined in one label: said once.)
+        const close = { levels: { hihi: { value: 81, from: 'a' }, hi: { value: 80, from: 'a' } } };
+        expect(labels(build([{ ...pen('a', 'Tank/Level', '%', '#2a78d6'), limits: markCurrent(resolveLimits({}, close)!, true, true) }]), 'a'))
+            .toEqual(['{c|Current} {n|HiHi} 81.0 % · {n|Hi} 80.0 %']);
+        expect(labels(build([p({ hihi: 95, lo: null })]), 'a')).toEqual(['{n|HiHi} 95.0 %', '{c|Current} {n|Hi} 80.0 %']);
+    });
+
     test('two pens on one plot, each on its own axis: a square in the pen\'s colour and its name where it fits', () => {
         const pens = [pen('a', 'Tank/Level', '%', '#6250d6', { hi: 82 }), pen('b', 'Line1/Temperature', '°C', '#eb6834', { hi: 66 })];
         const wide = build(pens);
@@ -557,9 +574,69 @@ describe('limits on the chart: who they belong to, and the line beyond them', ()
         } finally {
             chart.dispose();
         }
+        // (And stitched in white over the line, after it: seen in any pen colour, on a low plot too.)
+        const stitch = option.series.find((s: any) => s.id === 'excursionstitch:a');
+        expect(ids.indexOf('excursionstitch:a')).toBeGreaterThan(ids.indexOf('pen:a'));
+        expect(stitch.z).toBeGreaterThanOrEqual(option.series.find((s: any) => s.id === 'pen:a').z);
+        const chart2 = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 1000, height: 400 });
+        try {
+            chart2.setOption(option, { notMerge: true });
+            const svg = chart2.renderToSVGString();
+            const stitched = [...svg.matchAll(/<polyline[^>]*>/g)].map((m) => m[0])
+                .filter((t) => t.includes('stroke="rgb(255,255,255)"') && t.includes(`stroke-dasharray="${EXCURSION_STITCH.join(',')}"`));
+            expect(stitched.length).toBe(2);
+        } finally {
+            chart2.dispose();
+        }
         // (Not when the line keeps its own colour beyond them, and not for points.)
         expect(build([pen('a', 'T', '°C', '#eda100', { hi: 66, plain: true })]).series.some((s: any) => s.id === 'excursion:a')).toBe(false);
+        expect(build([pen('a', 'T', '°C', '#eda100', { hi: 66, plain: true })]).series.some((s: any) => s.id === 'excursionstitch:a')).toBe(false);
         expect(build([pen('a', 'T', '°C', '#eda100', { hi: 66 }, { style: 'points' } as never)]).series.some((s: any) => s.id === 'excursion:a'))
             .toBe(false);
+    });
+});
+
+describe('review round 2: limits from the tag on a range in the past, and what a field says', () => {
+    test('a range reaches now when live or ending at most five minutes before now', () => {
+        const now = 1_000_000_000;
+        expect(reachesNow(now - 86_400_000, now, true)).toBe(true);
+        expect(reachesNow(now - 60_000, now, false)).toBe(true);
+        expect(reachesNow(now - 10 * 60_000, now, false)).toBe(false);
+    });
+
+    test('only levels read from the tag are current, and only for a tag pen on a range in the past', () => {
+        const r = resolveLimits({ hi: 75 }, tag)!;
+        const past = markCurrent(r, true, true);
+        expect(past.levels.map((l) => [l.level, !!l.current])).toEqual([['hihi', true], ['hi', false], ['lo', true]]);
+        expect(markCurrent(r, true, false)).toBe(r);
+        expect(markCurrent(r, false, true)).toBe(r);
+        expect(breachWords(past.levels[0], '87.0 %')).toBe('above current HiHi 87.0 %');
+        expect(breachWords(past.levels[1], '75.0 %')).toBe('above Hi 75.0 %');
+        expect(breachWords(past.levels[2], '42.0 %')).toBe('below current Lo 42.0 %');
+    });
+
+    test('a field says why it holds no value', () => {
+        expect(readLimitInput('')).toEqual({});
+        expect(readLimitInput('82,5')).toEqual({ value: 82.5 });
+        expect(readLimitInput('abc')).toEqual({ problem: 'not a number' });
+        expect(readLimitInput('1e20')).toEqual({ problem: 'too large: at most 1e15' });
+        expect(readLimitInput('-1e16')).toEqual({ problem: 'too large: at most 1e15' });
+        expect(readLimitInput('1e-13')).toEqual({ problem: 'too close to zero: at least 1e-12, or 0' });
+        expect(readLimitInput('1e15')).toEqual({ value: 1e15 });
+    });
+
+    test('in a conflict the level changed last is marked, else the one typed, else both', () => {
+        const fmt = (v: number) => v.toFixed(1);
+        const lv = (own: Record<string, number>) => resolveLimits(own, { levels: { hihi: { value: 88, from: 'a' }, hi: { value: 82, from: 'a' },
+            lo: { value: 42, from: 'a' }, lolo: { value: 36, from: 'a' } } })!.levels;
+        // (Hi typed under Lo and LoLo: Hi alone, naming its neighbour Lo.)
+        expect(conflictMarks(typedConflicts(lv({ hi: 30 })), ['hi'], fmt)).toEqual({ hi: 'must be above Lo 42.0' });
+        // (Nothing edited here, from a link: the typed one.)
+        expect(conflictMarks(typedConflicts(lv({ hi: 30 })), [], fmt)).toEqual({ hi: 'must be above Lo 42.0' });
+        // (Both typed: the latest edit.)
+        expect(conflictMarks(typedConflicts(lv({ hi: 50, lo: 60 })), ['hi', 'lo'], fmt)).toEqual({ lo: 'must be below Hi 50.0' });
+        expect(conflictMarks(typedConflicts(lv({ hi: 50, lo: 60 })), ['lo', 'hi'], fmt)).toEqual({ hi: 'must be above Lo 60.0' });
+        // (Both typed, neither edited: both.)
+        expect(conflictMarks(typedConflicts(lv({ hi: 50, lo: 60 })), [], fmt)).toEqual({ hi: 'must be above Lo 60.0', lo: 'must be below Hi 50.0' });
     });
 });

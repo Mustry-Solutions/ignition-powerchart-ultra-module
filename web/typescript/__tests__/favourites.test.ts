@@ -1,4 +1,7 @@
-import { applyStar, byStars, Favourite, favouriteRows, starAction, Starred, StarOutcome, StarQueue, StarReply, starsText, unavailable } from '../chart/favourites';
+import {
+    applyStar, byStars, Favourite, favouriteRows, readWishes, STAR_WISH_TTL, starAction, Starred, StarOutcome, StarQueue, StarReply, starsText,
+    unavailable, wishesFor, withoutWish, withWish
+} from '../chart/favourites';
 
 const c = (id: string, title: string, stars: number | null = null, starred = false): Starred => ({ id, title, stars, starred });
 
@@ -136,5 +139,43 @@ describe('star queue', () => {
         g.calls[0].answer({ starred: true, stars: null });
         await flush();
         expect(q.revision).not.toBe(during);
+    });
+});
+
+describe('review round 2: a star until the gateway answers', () => {
+    test('the star says a change is on its way, or that it was not saved and why', () => {
+        expect(starAction(true, true, { pending: true })).toBe('Adding to your favourites…');
+        expect(starAction(false, true, { pending: true })).toBe('Removing from your favourites…');
+        expect(starAction(false, true, { failed: 'The gateway did not answer in time.' }))
+            .toBe('Not saved: The gateway did not answer in time. Click to try again.');
+        expect(starAction(true, false, { pending: true })).toBe('Sign in to star charts');
+    });
+
+    test('wishes not answered are kept per user, configuration and chart, the last one winning, for two minutes', () => {
+        const now = 1_000_000;
+        let list = withWish([], { user: 'bob', config: 'default', id: 'c1', on: true, at: now });
+        list = withWish(list, { user: 'bob', config: 'default', id: 'c1', on: false, at: now + 5 });
+        list = withWish(list, { user: 'alice', config: 'default', id: 'c1', on: true, at: now });
+        list = withWish(list, { user: 'bob', config: 'restricted', id: 'c2', on: true, at: now });
+        expect(wishesFor(list, 'bob', 'default')).toEqual([{ user: 'bob', config: 'default', id: 'c1', on: false, at: now + 5 }]);
+        const raw = JSON.stringify(list);
+        expect(readWishes(raw, now + 1000)).toHaveLength(3);
+        expect(readWishes(raw, now + STAR_WISH_TTL + 10)).toEqual([]);
+        expect(withoutWish(list, 'bob', 'default', 'c1').map((w) => w.user)).toEqual(['alice', 'bob']);
+        // (Anything else in the storage is no wish.)
+        expect(readWishes('{', now)).toEqual([]);
+        expect(readWishes('[{"user":"bob"}]', now)).toEqual([]);
+        expect(readWishes(null, now)).toEqual([]);
+    });
+
+    test('the queue says a chart\'s change is pending until its answer', async () => {
+        let answer: (r: { starred: boolean; stars: number | null }) => void = () => undefined;
+        const q = new StarQueue(() => new Promise((r) => { answer = r; }), () => undefined);
+        q.set('c1', true);
+        expect(q.pending('c1')).toBe(true);
+        expect(q.pending('c2')).toBe(false);
+        answer({ starred: true, stars: 1 });
+        await new Promise((r) => setTimeout(r, 0));
+        expect(q.pending('c1')).toBe(false);
     });
 });

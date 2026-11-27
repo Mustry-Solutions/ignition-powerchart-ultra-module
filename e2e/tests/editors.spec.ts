@@ -109,8 +109,8 @@ test.describe('a pen\'s settings', () => {
         await page.getByTestId('pcu-dialog-ok').click();
         await row(page, 'Derivative').getByTestId('pcu-pen-edit').click();
         const editor = page.getByTestId('pcu-pen-editor');
-        // (Its pens by name; the stored expression has their ids.)
-        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText(/^derivative\(\{.*outlet flow\}\)$/);
+        // (Its pens by their legend labels, never the tag's tooltip; the stored expression has their ids.)
+        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('derivative(Line1/Flow)');
         await editor.getByTestId('pcu-pen-editor-expression').click();
         const calc = page.getByTestId('pcu-calc-dialog');
         await expect(calc).toContainText('Calculated pen');
@@ -118,7 +118,7 @@ test.describe('a pen\'s settings', () => {
         await calc.getByTestId('pcu-calc-expr').fill('scale({p1}, 2)');
         await calc.getByTestId('pcu-dialog-ok').click();
         await expect(calc).toHaveCount(0);
-        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText(/^scale\(\{.*outlet flow\}, 2\)$/);
+        await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('scale(Line1/Flow, 2)');
         await page.keyboard.press('Escape');
         await expect(row(page, 'Derivative').getByTestId('pcu-pen-edit')).toBeFocused();
     });

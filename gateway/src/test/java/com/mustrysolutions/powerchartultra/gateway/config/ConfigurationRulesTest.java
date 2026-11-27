@@ -99,9 +99,10 @@ class ConfigurationRulesTest {
 
         // The first Save says what happens to the 12 charts; the same change saved again is stored.
         Optional<String> first = changes.confirm("default", other, stored, n -> 12);
-        assertEquals("Configuration 'default' shows 12 saved charts from the pcu_ tables on database db. With table prefix "
-            + "pcx_ it uses other tables and shows none of them (they stay where they are, and changing back shows them "
-            + "again). Save again to change it anyway.", first.orElseThrow());
+        // (Worded as the confirmation step it is: what happens, then how to go on.)
+        assertEquals("Not saved yet: 12 saved charts would stop showing. Configuration 'default' shows them from the pcu_ "
+            + "tables on database db; with table prefix pcx_ it uses other tables, where none of them are (they stay where "
+            + "they are, and changing back shows them again). Save again within 10 minutes to switch.", first.orElseThrow());
         now.addAndGet(30_000);
         assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> 12));
         // Confirmed once only: the next change asks again, and one confirmed too late too.
@@ -120,9 +121,10 @@ class ConfigurationRulesTest {
         // Another database, or none: said so.
         ChartConfiguration lab = resource("default", "{\"databaseConnection\": \"lab\", \"tablePrefix\": \"pcu_\"}").config();
         assertTrue(ConfigurationRules.TableChanges.warning("default", lab, stored, n -> 1).orElseThrow()
-            .contains("shows 1 saved chart from the pcu_ tables on database db. With database lab and table prefix pcu_ it uses other tables"));
+            .contains("Not saved yet: 1 saved chart would stop showing. Configuration 'default' shows it from the pcu_ tables on "
+                + "database db; with database lab and table prefix pcu_ it uses other tables, where none of them are (it stays where it is"));
         ChartConfiguration none = resource("default", "{\"databaseConnection\": \"\"}").config();
         assertTrue(ConfigurationRules.TableChanges.warning("default", none, stored, n -> 3).orElseThrow()
-            .contains("With no database connection it saves no charts and shows none of them"));
+            .contains("; with no database connection it saves no charts and shows none (they stay"));
     }
 }

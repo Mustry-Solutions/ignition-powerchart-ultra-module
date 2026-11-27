@@ -40,6 +40,19 @@ export const LIMIT_EXCURSION_HALO: Record<LimitLevel, string> = {
     hihi: 'rgba(194,90,43,0.42)', hi: 'rgba(166,111,0,0.36)', lo: 'rgba(166,111,0,0.36)', lolo: 'rgba(194,90,43,0.42)'
 };
 
+/**
+ * A limit line's dash: Hi and Lo a fine dash, 1 px; HiHi and LoLo dash-dotted, 2 px, so they are told
+ * from Hi and Lo by more than their colour and never read as a pen's line, an orange pen's included
+ * (a pen's line is solid, or evenly dashed when it shares its colour with another pen).
+ */
+export const LIMIT_DASH = { inner: [5, 4], outer: [10, 3, 2, 3] };
+
+/**
+ * The stitch along a line where it is beyond a limit: short white gaps over the pen's own line, so
+ * an excursion shows in any pen colour and on a plot only a few dozen pixels high.
+ */
+export const EXCURSION_STITCH = [3, 3];
+
 /** What the chart keeps of a pen's limits, saved with the chart and in its link. */
 export interface PenLimits {
     /** Not shown (also for a bound pen whose binding passes limits). */
@@ -81,6 +94,11 @@ export interface Limit {
     typed: boolean;
     /** Where a value that is not typed comes from. */
     from?: string;
+    /**
+     * Read from the tag on a range that does not reach now: the tag's setpoint now, which need not
+     * be what applied then (see markCurrent). Said on the plot and in the x-trace.
+     */
+    current?: true;
 }
 
 /** A pen's limits as drawn: the levels that have a value, how they are drawn, and whether the line is coloured outside them. */
@@ -356,6 +374,69 @@ export function conflictNotes(conflicts: LimitConflict[], fmt: (v: number) => st
     return out;
 }
 
+/**
+ * What each field says about the order of the levels, by level, and so which fields are marked
+ * wrong: of the two levels in a conflict only the one changed last (`edited`, the latest last) is,
+ * else the one typed, else both (as they came from a link or a saved chart). It is told what it
+ * must be against the other, its neighbour first: Hi typed at 30 under Lo 42 and LoLo 36 reads
+ * "must be above Lo 42.0", and Lo and LoLo say nothing.
+ */
+export function conflictMarks(conflicts: LimitConflict[], edited: LimitLevel[], fmt: (v: number) => string): Partial<Record<LimitLevel, string>> {
+    const out: Partial<Record<LimitLevel, string>> = {};
+    const above = (c: LimitConflict) => `must be above ${LIMIT_NAMES[c.below.level]} ${fmt(c.below.value)}`;
+    const below = (c: LimitConflict) => `must be below ${LIMIT_NAMES[c.above.level]} ${fmt(c.above.value)}`;
+    for (const c of conflicts) {
+        const a = edited.lastIndexOf(c.above.level);
+        const b = edited.lastIndexOf(c.below.level);
+        const marks: Array<'above' | 'below'> = a > b ? ['above'] : b > a ? ['below']
+            : c.above.typed && !c.below.typed ? ['above'] : c.below.typed && !c.above.typed ? ['below'] : ['above', 'below'];
+        if (marks.includes('above')) out[c.above.level] ??= above(c);
+        if (marks.includes('below')) out[c.below.level] ??= below(c);
+    }
+    return out;
+}
+
+/** The largest limit a field takes, as it is said. */
+export const LIMIT_MAX_TEXT = '1e15';
+
+/**
+ * What a limit's field reads as: its value, or why it is none ("not a number", "too large: at most
+ * 1e15"). Empty: neither (the level takes its source's value).
+ */
+export function readLimitInput(text: string): { value?: number; problem?: string } {
+    const s = text.trim().replace(/\s/g, '');
+    if (!s) return {};
+    const norm = s.includes('.') ? s.replace(/,/g, '') : /^[-+]?\d*,\d+$/.test(s) ? s.replace(',', '.') : s;
+    if (!/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(norm)) return { problem: 'not a number' };
+    const x = parseFloat(norm);
+    const v = limitValue(x);
+    if (v !== undefined) return { value: v };
+    return { problem: !Number.isFinite(x) || Math.abs(x) > 1e15 ? `too large: at most ${LIMIT_MAX_TEXT}` : 'too close to zero: at least 1e-12, or 0' };
+}
+
+/** A range ends this close to now, or later, and still reaches now (a range picked a moment ago, not live). */
+export const NOW_REACH = 5 * 60_000;
+
+/** Whether a range reaches now: live, or ending at most NOW_REACH before it. */
+export function reachesNow(end: number, now: number, live: boolean): boolean {
+    return live || end >= now - NOW_REACH;
+}
+
+/**
+ * A tag pen's limits on a range that does not reach now: the levels read from the tag (its alarm
+ * setpoints and engineering range) are its setpoints now, so they are marked current; typed levels,
+ * and a binding's, are as given and stay as they are.
+ */
+export function markCurrent(r: ResolvedLimits, fromTag: boolean, inPast: boolean): ResolvedLimits {
+    if (!fromTag || !inPast || !r.levels.some((l) => !l.typed)) return r;
+    return { ...r, levels: r.levels.map((l) => (l.typed ? l : { ...l, current: true })) };
+}
+
+/** A value beyond a limit in words, as the x-trace says it: "above Hi 82.0 %", "below current Lo 42.0 %". */
+export function breachWords(l: Limit, value: string): string {
+    return `${isHigh(l.level) ? 'above' : 'below'} ${l.current ? 'current ' : ''}${LIMIT_NAMES[l.level]} ${value}`;
+}
+
 /** The levels of a pen's limits that a change can put out of order (the values, and the engineering range as HiHi and LoLo). */
 export const LEVEL_KEYS_OF_LIMITS: Array<keyof PenLimits> = ['hihi', 'hi', 'lo', 'lolo', 'eng'];
 
@@ -444,13 +525,12 @@ export function limitsInView(values: number[], lo: number, hi: number): number[]
     return values.filter((v) => v >= lo - reach && v <= hi + reach);
 }
 
-/** A typed limit value: a number with a point or a comma, or undefined. */
+/**
+ * A typed limit value: a number with a point or a comma, or undefined. (One comma and no point is a
+ * decimal comma; commas with a point group thousands.) See readLimitInput for why one is not.
+ */
 export function parseLimitInput(text: string): number | undefined {
-    const s = text.trim().replace(/\s/g, '');
-    if (!s) return undefined;
-    // (One comma and no point is a decimal comma; commas with a point group thousands.)
-    const norm = s.includes('.') ? s.replace(/,/g, '') : /^[-+]?\d*,\d+$/.test(s) ? s.replace(',', '.') : s;
-    return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(norm) ? num(parseFloat(norm)) : undefined;
+    return readLimitInput(text).value;
 }
 
 /** Whether the limits of a pen drawn so apply: not to bars of a count or a sum per period, which are in other units. */

@@ -101,21 +101,29 @@ export function labelModel(pens: LabelPen[], resolve?: (ref: string) => string |
     for (const p of pens) {
         const l = labels.get(p.id)!;
         if (l.kind !== 'calc' || p.name) continue;
-        const expr = p.expr ?? '';
-        const text = expr.replace(/\{\s*([^{}]+?)\s*\}/g, (whole, ref: string, at: number) => {
-            const id = resolve ? resolve(ref) : ref.replace(/^#/, '');
-            const r = id !== undefined && id !== p.id ? labels.get(id) : undefined;
-            if (!r) return whole;
-            if (r.kind !== 'calc') return shortestLabel(r);
-            // (Another calculation in brackets, unless it is a whole argument already.)
-            const before = expr.slice(0, at).trimEnd().slice(-1);
-            const after = expr.slice(at + whole.length).trimStart().charAt(0);
-            return /[(,]/.test(before) && /[),]/.test(after) ? r.text : `(${r.text})`;
-        });
+        const text = exprLabel(p.expr ?? '', p.id, labels, resolve);
         l.text = text;
         l.full = text;
     }
     return { prefix, labels };
+}
+
+/**
+ * A calculated pen's expression as people read it: each pen it refers to ({#p1}, {p1} or a name) by
+ * its shortest label, as in the legend, never by an id or a tag's tooltip: "derivative(Line1/Flow)".
+ * Only for showing: the pen keeps its expression with ids. A reference to no pen stays as written;
+ * another calculation is put in brackets unless it is a whole argument already.
+ */
+export function exprLabel(expr: string, selfId: string, labels: Map<string, PenLabel>, resolve?: (ref: string) => string | undefined): string {
+    return expr.replace(/\{\s*([^{}]+?)\s*\}/g, (whole, ref: string, at: number) => {
+        const id = resolve ? resolve(ref) : ref.replace(/^#/, '');
+        const r = id !== undefined && id !== selfId ? labels.get(id) : undefined;
+        if (!r) return whole;
+        if (r.kind !== 'calc') return shortestLabel(r);
+        const before = expr.slice(0, at).trimEnd().slice(-1);
+        const after = expr.slice(at + whole.length).trimStart().charAt(0);
+        return /[(,]/.test(before) && /[),]/.test(after) ? r.text : `(${r.text})`;
+    });
 }
 
 /** The segments of a path label, those not shown written as one "…" per run. */

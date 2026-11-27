@@ -62,6 +62,17 @@ test.describe('time picker', () => {
         await expect(page.getByTestId('pcu-tp-apply')).toBeDisabled();
         await page.getByTestId('pcu-tp-from').press('Enter');
         await expect(page.getByTestId('pcu-tp-panel')).toBeVisible();
+        // A wrong To is said as well, under its own field, while From is wrong.
+        await page.getByTestId('pcu-tp-to').fill('yesterday 25:00');
+        await expect(page.getByTestId('pcu-tp-from-error')).toContainText('is not a time');
+        await expect(page.getByTestId('pcu-tp-to-error')).toHaveText('"yesterday 25:00" is not a time.');
+        await expect(page.getByTestId('pcu-tp-to')).toHaveAttribute('aria-invalid', 'true');
+        // In dates and times: a time out of range marks the time, not the date.
+        await page.getByTestId('pcu-tp-mode').click();
+        await page.getByTestId('pcu-tp-from-time').fill('27:61');
+        await expect(page.getByTestId('pcu-tp-from-time')).toHaveAttribute('aria-invalid', 'true');
+        await expect(page.getByTestId('pcu-tp-from-date')).not.toHaveAttribute('aria-invalid', 'true');
+        await expect(page.getByTestId('pcu-tp-from-error')).toContainText('"27:61" is not a time');
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
     });

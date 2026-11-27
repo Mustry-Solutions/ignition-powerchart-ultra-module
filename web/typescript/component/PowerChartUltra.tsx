@@ -15,11 +15,14 @@ import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
 import { barClipped, barQualifier, barTraceWord, barUnit, barValueChoice, barValueWord, periodWords } from '../chart/bars';
-import { applyStar, Favourite, StarOutcome, StarQueue, StarReply } from '../chart/favourites';
-import { fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
+import {
+    applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
+} from '../chart/favourites';
+import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import {
-    inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, ResolvedLimits, resolveLimits
+    breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, reachesNow,
+    ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
 import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
@@ -230,6 +233,8 @@ interface State {
     favourites: Favourite<ChartSummary>[] | null;
     /** Why favourites are unavailable (the gateway could not create their table), if they are. */
     favouritesProblem: string | null;
+    /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
+    starStatus: Record<string, StarStatus>;
     exporting: string | null;
     /** Notes from the pens' historians in the visible range. */
     hnotes: HistorianNote[];
@@ -308,7 +313,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
-            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, exporting: null,
+            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
@@ -731,6 +736,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.state.config?.savesCharts) {
             this.loadCharts();
         }
+        // (Once the user and configuration from init are in the state: React applies them later.)
+        this.setState({}, () => {
+            if (this.mounted && this.state.config?.savesCharts) this.replayStars();
+        });
     }
 
     // ----- bound and calculated pens -----
@@ -1041,9 +1050,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return limitsApply(this.penStyle(p), this.barsKeyOf(p) ? p.bars : undefined);
     }
 
-    /** A numeric pen's limits as drawn, or null when it shows none. */
+    /**
+     * A numeric pen's limits as drawn, or null when it shows none. On a range that does not reach
+     * now, the levels read from a tag are its setpoints now, marked current.
+     */
     private penLimits(p: PenState): ResolvedLimits | null {
-        return this.limitsApplyTo(p) ? this.penLimitsSet(p) : null;
+        const r = this.limitsApplyTo(p) ? this.penLimitsSet(p) : null;
+        return r && markCurrent(r, p.kind === 'tag', this.rangeInPast());
+    }
+
+    /** The chart's range ends before now (not live, and not a moment ago). */
+    private rangeInPast(): boolean {
+        const c = this.state.chart;
+        return !reachesNow(c.end, Date.now(), c.live);
     }
 
     /**
@@ -1065,12 +1084,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private penSource(p: PenState): string {
         if (p.kind === 'tag') return p.path ?? '';
         if (p.kind === 'bound') return `Bound: ${p.ref}`;
-        // Pens in the expression by name, not by their internal ids.
-        const named = (p.expr ?? '').replace(/\{#?([A-Za-z0-9_-]+)\}/g, (all, id: string) => {
-            const ref = this.state.chart.pens.find((x) => x.id === id);
-            return ref && ref !== p ? `{${this.penName(ref)}}` : all;
-        });
-        return `Calculated: ${named}`;
+        // Pens in the expression by their labels, as in the legend: not by their ids or a tag's tooltip.
+        const chart = this.state.chart;
+        return `Calculated: ${exprLabel(p.expr ?? '', p.id, this.penLabels().labels, (ref) => this.resolvePen(chart.pens, ref)?.id)}`;
     }
 
     // ----- tag info, history, live -----
@@ -2786,7 +2802,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Star changes, one request at a time per chart, the last click winning. */
     private stars = new StarQueue((id, on) => this.request<StarReply>('charts.star', { id, on }), (id, o) => this.starSettled(id, o));
     /** Where each chart's last star click was: the title bar tells what it did. */
-    private starFrom = new Map<string, 'list' | 'title'>();
+    private starFrom = new Map<string, 'list' | 'title' | 'replay'>();
 
     /** A chart's star on screen: in the list, in Favourites and beside the open chart's title. */
     private showStar(id: string, starred: boolean, stars?: number | null) {
@@ -2808,27 +2824,81 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * click then sets the count, and a refusal puts it back as it was. A session that may not
      * star is told why.
      */
-    private onStar = (id: string, on: boolean, from: 'list' | 'title' = 'list') => {
+    private onStar = (id: string, on: boolean, from: 'list' | 'title' | 'replay' = 'list') => {
         if (!this.state.user.canStar) {
             this.toast(this.state.user.authenticated ? 'Starring needs a chart database in this configuration.'
                 : 'Sign in to star charts.');
             return;
         }
         this.showStar(id, on);
+        this.setStarStatus(id, { pending: true });
+        this.keepWish(id, on);
         this.starFrom.set(id, from);
         this.stars.set(id, on);
     };
+
+    private setStarStatus(id: string, status: StarStatus | null) {
+        this.setState((st) => {
+            const next = { ...st.starStatus };
+            if (status) next[id] = status;
+            else delete next[id];
+            return { starStatus: next };
+        });
+    }
+
+    // Star changes not answered yet, kept in the tab's session storage, so a reload right after a
+    // click (before Perspective sent it) does not lose it: the chart that starts next sends it again.
+    private wishes(): StarWish[] {
+        try {
+            return readWishes(window.sessionStorage.getItem(STAR_WISHES_KEY), Date.now());
+        } catch {
+            return [];
+        }
+    }
+
+    private storeWishes(list: StarWish[]) {
+        try {
+            if (list.length) window.sessionStorage.setItem(STAR_WISHES_KEY, JSON.stringify(list));
+            else window.sessionStorage.removeItem(STAR_WISHES_KEY);
+        } catch { /* private mode: nothing kept */ }
+    }
+
+    private keepWish(id: string, on: boolean) {
+        const user = this.state.user.userName;
+        const config = this.state.config?.name ?? this.props.props.configuration;
+        if (user) this.storeWishes(withWish(this.wishes(), { user, config, id, on, at: Date.now() }));
+    }
+
+    private dropWish(id: string) {
+        const user = this.state.user.userName;
+        const config = this.state.config?.name ?? this.props.props.configuration;
+        if (user) this.storeWishes(withoutWish(this.wishes(), user, config, id));
+    }
+
+    /** Sends again the star changes this user asked for in this tab that were not answered (the page was reloaded). */
+    private replayStars() {
+        if (!this.state.user.canStar || !this.state.user.userName) return;
+        const config = this.state.config?.name ?? this.props.props.configuration;
+        for (const w of wishesFor(this.wishes(), this.state.user.userName, config)) {
+            if (!this.stars.pending(w.id)) this.onStar(w.id, w.on, 'replay');
+        }
+    }
 
     private starSettled(id: string, o: StarOutcome) {
         if (!this.mounted) return;
         const from = this.starFrom.get(id);
         this.starFrom.delete(id);
+        this.dropWish(id);
         if ('reply' in o) {
             this.showStar(id, o.reply.starred, o.reply.stars);
+            this.setStarStatus(id, null);
             if (from === 'title') this.toast(o.reply.starred ? 'Added to your favourites (Charts tab).' : 'Removed from your favourites.');
         } else {
+            // (Back as it was, and said at the star itself, until it is clicked again.)
             this.showStar(id, !o.on);
-            this.toast(`${o.on ? 'Not starred' : 'The star stays'}: ${errorText(o.error)}`);
+            const why = errorText(o.error);
+            this.setStarStatus(id, { failed: /[.!?]$/.test(why) ? why : `${why}.` });
+            this.toast(`${o.on ? 'Not starred' : 'The star stays'}: ${why}`);
         }
         this.loadCharts();
     }
@@ -3315,8 +3385,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const over = typeof v === 'number' && p.limits && !p.discrete ? limitBreach(v, p.limits.levels) : null;
         if (!over) return r;
         const high = over.level === 'hi' || over.level === 'hihi';
-        const words = `${high ? 'above' : 'below'} ${LIMIT_NAMES[over.level]} ${formatValue(over.value, p.format, p.unit)}`;
-        return { ...r, limit: { mark: high ? '▲' : '▼', name: LIMIT_NAMES[over.level], color: LIMIT_INK[over.level], words } };
+        // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)
+        const words = breachWords(over, formatValue(over.value, p.format, p.unit));
+        return { ...r, limit: { mark: high ? '▲' : '▼', name: `${over.current ? 'current ' : ''}${LIMIT_NAMES[over.level]}`,
+            color: LIMIT_INK[over.level], words } };
     }
 
     private readingOf(p: RenderPen, t: number): Reading {
@@ -3924,6 +3996,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 {!clean && <div className="pcu-toolbar-slot" {...(editor && box.placement !== 'takeover' ? { inert: '' } : {})}><Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     starred={!!s.saved?.starred} stars={s.saved?.stars ?? null} canStar={!!s.user.canStar}
+                    starStatus={s.saved ? s.starStatus[s.saved.id] : undefined}
                     onStar={() => { if (s.saved) this.onStar(s.saved.id, !s.saved.starred, 'title'); }}
                     start={chart.start} end={chart.end} live={chart.live} expr={limited ? undefined : chart.expr} limited={limited}
                     spanLock={chart.spanLock} quickRanges={p.quickRanges}
@@ -3981,6 +4054,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
                             currentChartId={s.saved?.id ?? null}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
+                            starStatus={s.starStatus}
                             onStar={(id, on) => this.onStar(id, on)}
                             browse={(path) => this.request<{ items: TagNode[] }>(path ? 'browse' : 'browse', path ? { path } : {}).then((r) => r.items)}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
@@ -4129,7 +4203,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (i < 0 || !row || this.props.props.readOnly) return null;
             const pen = chart.pens[i];
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
-                limitSource={this.penLimitSource(pen)} limits={this.penLimitsSet(pen)}
+                limitSource={this.penLimitSource(pen)} limits={this.penLimitsSet(pen)} limitsInPast={this.rangeInPast()}
                 limitsNotApplied={this.limitsApplyTo(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}

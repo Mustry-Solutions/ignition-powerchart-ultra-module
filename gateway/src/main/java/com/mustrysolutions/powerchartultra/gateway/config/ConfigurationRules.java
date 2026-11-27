@@ -114,13 +114,18 @@ public final class ConfigurationRules {
             }
             ChartConfiguration b = before.config();
             String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
-            String to = !next.savesCharts() ? "With no database connection it saves no charts and shows none of them"
-                : "With " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
+            // (The platform shows a refused Save as an error toast: the words start with what happens
+            // and how to go on, so it reads as the confirmation step it is.)
+            String to = !next.savesCharts() ? "with no database connection it saves no charts and shows none"
+                : "with " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
                     : "database " + next.databaseConnection() + " and ") + "table prefix " + next.tablePrefix()
-                    + " it uses other tables and shows none of them";
-            return Optional.of("Configuration '" + before.name() + "' shows " + charts + " from the " + b.tablePrefix()
-                + " tables on database " + b.databaseConnection() + ". " + to + " (they stay where they are, and "
-                + "changing back shows them again). Save again to change it anyway.");
+                    + " it uses other tables, where none of them are";
+            long minutes = CONFIRM_MILLIS / 60_000;
+            return Optional.of("Not saved yet: " + charts + " would stop showing. Configuration '" + before.name() + "' shows "
+                + (n == 1 ? "it" : "them") + " from the " + b.tablePrefix() + " tables on database " + b.databaseConnection()
+                + "; " + to + " (" + (n == 1 ? "it stays" : "they stay") + " where " + (n == 1 ? "it is" : "they are")
+                + ", and changing back shows " + (n == 1 ? "it" : "them") + " again). Save again within " + minutes
+                + " minutes to switch.");
         }
     }
 

@@ -50,10 +50,68 @@ export function starsText(stars: number | null | undefined): string | null {
     return `Starred by ${stars.toLocaleString('en')} ${stars === 1 ? 'person' : 'people'}`;
 }
 
-/** The star button's words: what a click does, or why it cannot. */
-export function starAction(starred: boolean, canStar: boolean): string {
+/**
+ * Where a star change is: on its way to the gateway (`pending`, the star already shows what was
+ * asked), or refused (`failed`, the star back as it was, with why).
+ */
+export type StarStatus = { pending: true } | { failed: string };
+
+/** The star button's words: what a click does, or why it cannot; while a change is on its way or after it failed, that. */
+export function starAction(starred: boolean, canStar: boolean, status?: StarStatus): string {
     if (!canStar) return 'Sign in to star charts';
+    if (status && 'pending' in status) return starred ? 'Adding to your favourites…' : 'Removing from your favourites…';
+    if (status && 'failed' in status) return `Not saved: ${status.failed} Click to try again.`;
     return starred ? 'Remove from favourites' : 'Add to favourites';
+}
+
+/**
+ * A star change not yet answered by the gateway, kept in the tab's session storage: Perspective sends
+ * a component's event a few milliseconds after the click, so a reload right after it can drop the
+ * request before it leaves the page. The chart that starts next in the tab sends it again (starring
+ * is the same however often it is asked), for the same user and configuration only.
+ */
+export interface StarWish {
+    user: string;
+    config: string;
+    id: string;
+    on: boolean;
+    /** When it was asked, ms. */
+    at: number;
+}
+
+/** The session storage key of the wishes not yet answered. */
+export const STAR_WISHES_KEY = 'pcu-star-wishes';
+/** A wish older than this is not sent again (the page was left long ago, or the gateway refused it). */
+export const STAR_WISH_TTL = 2 * 60_000;
+
+const sameChart = (w: StarWish, user: string, config: string, id: string) => w.user === user && w.config === config && w.id === id;
+
+/** The wishes kept, as stored: those still young enough; anything else in the storage is no wish. Never throws. */
+export function readWishes(raw: string | null | undefined, now: number): StarWish[] {
+    let list: unknown;
+    try {
+        list = JSON.parse(raw ?? '[]');
+    } catch {
+        return [];
+    }
+    if (!Array.isArray(list)) return [];
+    return list.filter((w): w is StarWish => !!w && typeof w === 'object' && typeof w.user === 'string' && typeof w.config === 'string'
+        && typeof w.id === 'string' && typeof w.on === 'boolean' && typeof w.at === 'number' && now - w.at >= 0 && now - w.at <= STAR_WISH_TTL);
+}
+
+/** The wishes with this one in place of any earlier one for its chart (the last click wins). */
+export function withWish(list: StarWish[], wish: StarWish): StarWish[] {
+    return [...list.filter((w) => !sameChart(w, wish.user, wish.config, wish.id)), wish];
+}
+
+/** The wishes without the one for this chart, once the gateway answered it (or refused it). */
+export function withoutWish(list: StarWish[], user: string, config: string, id: string): StarWish[] {
+    return list.filter((w) => !sameChart(w, user, config, id));
+}
+
+/** The wishes this user made on charts of this configuration. */
+export function wishesFor(list: StarWish[], user: string, config: string): StarWish[] {
+    return list.filter((w) => w.user === user && w.config === config);
 }
 
 /** Charts by star count, the most first, then by title. */
@@ -136,6 +194,11 @@ export class StarQueue {
     /** A star change is on its way. */
     get busy(): boolean {
         return this.sending.size > 0;
+    }
+
+    /** A star change for this chart is asked and not answered yet. */
+    pending(id: string): boolean {
+        return this.wanted.has(id);
     }
 
     private async flush(id: string): Promise<void> {
