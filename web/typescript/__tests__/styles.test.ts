@@ -76,3 +76,35 @@ describe('ways to show a pen', () => {
         expect(seriesOf('points').type).toBe('scatter');
     });
 });
+
+describe('bars and points', () => {
+    const { spacedMarks } = require('../chart/marks') as typeof import('../chart/marks');
+    const MIN = 60_000;
+
+    test('history a minute apart stays as it is', () => {
+        const t = Array.from({ length: 60 }, (_, k) => k * MIN);
+        const m = spacedMarks(t, t.map((_, k) => k), 0, 60 * MIN, Infinity, 800);
+        expect(m.data).toHaveLength(60);
+        expect(m.step).toBe(MIN);
+    });
+
+    test('a live tail of values a second apart is averaged to the history\'s spacing', () => {
+        const hist = Array.from({ length: 50 }, (_, k) => k * MIN);
+        const live = Array.from({ length: 600 }, (_, k) => 50 * MIN + k * 1000);
+        const t = [...hist, ...live];
+        const v = t.map((x) => (x < 50 * MIN ? 1 : 2));
+        const m = spacedMarks(t, v, 0, 60 * MIN, Infinity, 800);
+        // 50 minutes of history, then 10 minutes of live values as one mark a minute.
+        expect(m.data).toHaveLength(60);
+        expect(m.data[55]).toEqual([55 * MIN, 2]);
+    });
+
+    test('never closer than a few pixels, and only stored numbers in range', () => {
+        const t = Array.from({ length: 1000 }, (_, k) => k * 1000);
+        const v: Array<number | string | null> = t.map((_, k) => (k === 5 ? null : k === 6 ? 'x' : k));
+        const m = spacedMarks(t, v, 0, 1_000_000, 500_000, 100);
+        expect(m.step).toBe(30_000);
+        expect(m.data.every(([x]) => x <= 500_000)).toBe(true);
+        expect(m.data.length).toBeLessThanOrEqual(17);
+    });
+});

@@ -192,6 +192,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private querySeq = 0;
     private queryTimer = 0;
     private urlTimer = 0;
+    private urlPending = false;
+    private urlAt = 0;
     private outputTimer = 0;
     private ticker = 0;
     private liveKey = '';
@@ -235,6 +237,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         window.addEventListener('hashchange', this.onHashChange);
         window.addEventListener('popstate', this.onPopState);
+        window.addEventListener('pagehide', this.flushUrl);
         this.start();
     }
 
@@ -332,6 +335,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.mounted = false;
         window.removeEventListener('hashchange', this.onHashChange);
         window.removeEventListener('popstate', this.onPopState);
+        window.removeEventListener('pagehide', this.flushUrl);
         this.unsubscribe.forEach((u) => u());
         window.clearTimeout(this.queryTimer);
         window.clearTimeout(this.urlTimer);
@@ -1571,27 +1575,42 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return base + (path.startsWith('/') ? path : `/${path}`);
     }
 
+    /**
+     * The address follows the chart: a change on its own at once (after the state it sets is on
+     * screen), quick changes such as a zoom with the wheel at most every 400 ms.
+     */
     private scheduleUrl() {
-        if (this.isDesigner()) return;
-        window.clearTimeout(this.urlTimer);
-        this.urlTimer = window.setTimeout(() => {
-            if (!this.mounted) return;
-            const { chart, saved } = this.state;
-            // After a denied link the address stays clean until the user changes the chart.
-            if (this.urlHold) {
-                if (!saved && sameChart(chart, this.urlHold)) return;
-                this.urlHold = null;
-            }
-            const changed = !saved || !sameChart(chart, saved.state);
-            const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
-            const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
-            this.lastHash = encoded;
-            const path = window.location.pathname;
-            if (hash !== window.location.hash) {
-                window.history.replaceState(window.history.state, '', path + window.location.search + hash);
-            }
-        }, 400);
+        if (this.isDesigner() || this.urlPending) return;
+        this.urlPending = true;
+        this.urlTimer = window.setTimeout(this.writeUrl, Math.max(0, this.urlAt + 400 - Date.now()));
     }
+
+    /** A change still waiting to reach the address goes there at once when the page is left or reloaded. */
+    private flushUrl = () => {
+        if (!this.urlPending) return;
+        window.clearTimeout(this.urlTimer);
+        this.writeUrl();
+    };
+
+    private writeUrl = () => {
+        this.urlPending = false;
+        this.urlAt = Date.now();
+        if (!this.mounted) return;
+        const { chart, saved } = this.state;
+        // After a denied link the address stays clean until the user changes the chart.
+        if (this.urlHold) {
+            if (!saved && sameChart(chart, this.urlHold)) return;
+            this.urlHold = null;
+        }
+        const changed = !saved || !sameChart(chart, saved.state);
+        const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
+        const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
+        this.lastHash = encoded;
+        const path = window.location.pathname;
+        if (hash !== window.location.hash) {
+            window.history.replaceState(window.history.state, '', path + window.location.search + hash);
+        }
+    };
 
     private navigate(id: string | null, push: boolean) {
         this.routeId = id;
@@ -2794,19 +2813,30 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setChart(setRange(this.state.chart, a - pad, b + pad, this.now(), this.maxRange));
     }
 
-    /** On a dashboard tile: a step lane's states and their colours, for short ones with no text. */
-    private stateKey(pen: RenderPen) {
-        if (!pen.data) return null;
+    /** A step lane's states on a dashboard tile, for the key: up to five, or none with fewer than two. */
+    private keyStates(pen: RenderPen): Value[] {
+        if (!pen.discrete || !pen.data) return [];
         const states = distinctStates(pen.data).slice(0, 5);
-        if (states.length < 2) return null;
+        return states.length < 2 ? [] : states;
+    }
+
+    /**
+     * On a dashboard tile: a step lane's states and their colours. The state the legend reads is
+     * marked in the key, which then stands for the value as well.
+     */
+    private stateKey(pen: RenderPen, states: Value[], now: string) {
         return (
             <span className="pcu-legend__states" data-testid="pcu-state-key">
-                {states.map((v) => (
-                    <span key={String(v)} className="pcu-legend__state">
-                        <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) }} />
-                        {formatValue(v, pen.format, undefined, pen.states)}
-                    </span>
-                ))}
+                {states.map((v) => {
+                    const text = formatValue(v, pen.format, undefined, pen.states);
+                    return (
+                        <span key={String(v)} className={`pcu-legend__state${text === now ? ' pcu-legend__state--now' : ''}`}
+                            data-testid={text === now ? 'pcu-state-now' : undefined}>
+                            <i style={{ background: stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) }} />
+                            {text}
+                        </span>
+                    );
+                })}
             </span>
         );
     }
@@ -3090,13 +3120,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 const r = data[pen.id];
                                 const v = pen.visible ? this.legendValue(pen) : '';
                                 if (clean) {
+                                    // (A step lane with a key: the key has the colours and marks the state now, so
+                                    // neither a swatch nor the value repeats them, and the item takes a whole row.)
+                                    const states = this.keyStates(pen);
+                                    const keyed = states.length > 0 && (!v || states.some((x) => formatValue(x, pen.format, undefined, pen.states) === v));
                                     return (
-                                        <span key={pen.id} className="pcu-legend__item pcu-legend__item--static" data-testid="pcu-legend-item" data-id={pen.id}
+                                        <span key={pen.id} className={`pcu-legend__item pcu-legend__item--static${keyed ? ' pcu-legend__item--keyed' : ''}`}
+                                            data-testid="pcu-legend-item" data-id={pen.id}
                                             title={`${this.penSource(chart.pens.find((x) => x.id === pen.id)!)}${this.legendSampleTime(pen)}`}>
-                                            <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />
+                                            {!keyed && <span className={`pcu-swatch pcu-swatch--${pen.dash}`} style={this.swatchStyle(pen)} />}
                                             <span className="pcu-legend__name">{pen.name}</span>
-                                            {v && <span className="pcu-legend__value">{v}</span>}
-                                            {pen.discrete && this.stateKey(pen)}
+                                            {v && !keyed && <span className="pcu-legend__value">{v}</span>}
+                                            {keyed && this.stateKey(pen, states, v)}
                                             {r?.error && <span className="pcu-legend__error" title={r.error.message}>⚠</span>}
                                         </span>
                                     );

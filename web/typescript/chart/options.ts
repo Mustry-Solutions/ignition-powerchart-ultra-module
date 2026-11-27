@@ -7,6 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
+import { spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import { chooseStep, labels, ticks } from './timeAxis';
@@ -353,15 +354,18 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                 silent: true, animation: false, step: pen.line === 'step' ? 'end' : false, tooltip: { show: false }, z: 1 });
         }
         const style = pen.style ?? 'line';
-        // Bars as wide as the room between points allows (thin when points are many), never wider than 24 px.
-        const barWidth = Math.max(1, Math.min(24, (g.plotWidth / Math.max(1, points.length)) * 0.7));
+        // (Bars and points are the stored points only, not the line's last value held on to the end,
+        // at one spacing, so a live tail of close values draws as the history before it.)
+        const marks = style === 'bar' || style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
+        // Bars as wide as the room between marks allows (thin when they are many), never wider than 24 px.
+        const barWidth = marks ? Math.max(1, Math.min(24, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.7)) : 1;
         series.push({
             id: `pen:${pen.id}`,
             name: pen.name,
             ...(style === 'bar'
                 ? { type: 'bar', barWidth, barGap: '-100%', itemStyle: { color: alpha(pen.color, 0.85), borderRadius: [2, 2, 0, 0] },
                     // (A bar reaches from the bottom of the plot when the axis does not show zero.)
-                    large: points.length > 2000 }
+                    large: marks!.data.length > 2000 }
                 : style === 'points'
                     ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { color: pen.color } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
@@ -371,11 +375,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
             yAxisIndex: yi,
-            // (Bars and points are the stored points only: not the line's last value held on to the end.)
-            data: style === 'bar' || style === 'points'
-                ? pen.data.t.map((t, k): [number, number | null] => [t, typeof pen.data!.v[k] === 'number' ? pen.data!.v[k] as number : null])
-                    .filter(([t, v]) => v !== null && t >= start && t <= end && t <= held)
-                : points,
+            data: marks ? marks.data : points,
             animation: false,
             silent: true,
             emphasis: { disabled: true },

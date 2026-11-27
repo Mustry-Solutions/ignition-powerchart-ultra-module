@@ -83,6 +83,11 @@ test('a clean dashboard: only charts, no controls, the wheel leaves the range al
     await expect(page.getByTestId('pcu-tab-tags')).toHaveCount(0);
     const first = charts.first();
     await expect(first.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    // A state lane's key marks the state now, which stands for its value: the state is not said twice.
+    const mode = page.locator('[data-testid=pcu-legend-item]').filter({ hasText: 'Line 1 operating mode' });
+    await expect(mode.getByTestId('pcu-state-key')).toBeVisible();
+    await expect(mode.getByTestId('pcu-state-now')).toHaveCount(1);
+    await expect(mode.locator('.pcu-legend__value')).toHaveCount(0);
     const start = await first.getAttribute('data-start');
     const plot = await first.getByTestId('pcu-plot').boundingBox();
     await page.mouse.move(plot!.x + plot!.width / 2, plot!.y + plot!.height / 2);
@@ -142,6 +147,9 @@ test.describe('ways to show a pen', () => {
         const mode = page.getByTestId('pcu-pen').filter({ hasText: 'operating mode' });
         await mode.locator('.pcu-pen__name').click();
         await expect(mode.getByTestId('pcu-pen-show-as')).toHaveValue('lane');
+        // Its swatch in the list shows its states' colours, not one pen colour.
+        await expect(mode.getByTestId('pcu-pen-states-swatch')).toBeVisible();
+        await expect(mode.locator('input.pcu-pen__color')).toHaveCount(0);
         const auto = mode.getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
         await expect(auto.getByTestId('pcu-state-color')).toHaveValue('#2e7d32');
         await auto.getByTestId('pcu-state-color').fill('#123456');

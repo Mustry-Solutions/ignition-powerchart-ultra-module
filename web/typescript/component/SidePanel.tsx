@@ -389,8 +389,16 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <div className="pcu-pen__row">
                     <input type="checkbox" checked={r.pen.visible} aria-label={`Show ${r.name}`}
                         onChange={(e) => p.onPenChange(r.pen.id, { visible: e.target.checked })} />
-                    <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
-                        disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
+                    {/* A step lane with states has a colour per state, not one: its swatch shows them and opens their editor. */}
+                    {r.discrete && r.states && r.states.length > 0 ? (
+                        <button type="button" className="pcu-pen__color pcu-pen__color--states" data-testid="pcu-pen-states-swatch"
+                            aria-label={`State colours of ${r.name}`} title="A colour per state: click to set them" disabled={p.readOnly}
+                            style={{ background: stateStripes(r.states.map((st) => st.color)) }}
+                            onClick={() => this.setState({ editing: open ? null : r.pen.id })} />
+                    ) : (
+                        <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
+                            disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
+                    )}
                     <button type="button" className="pcu-pen__name" title={`${r.source}\nClick for its settings${!p.readOnly && !r.discrete ? '; drag onto another plot to move it' : ''}`}
                         aria-expanded={open} onClick={() => this.setState({ editing: open ? null : r.pen.id })}>
                         {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
@@ -623,7 +631,14 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
 }
 
 /** A colour as #rrggbb for the colour input. */
-export function toHex(c: string): string {
+export /** A swatch's background with the first four state colours side by side. */
+function stateStripes(colors: string[]): string {
+    const cs = colors.slice(0, 4);
+    const step = 100 / cs.length;
+    return `linear-gradient(to right, ${cs.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(', ')})`;
+}
+
+function toHex(c: string): string {
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
     if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
     return '#2a78d6';
