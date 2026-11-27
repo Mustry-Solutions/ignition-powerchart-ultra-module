@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { AxisSide, BAR_UNITS, BAR_VALUES, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
-import { barQualifier, barValueChoice, periodWords, unitChoice } from '../chart/bars';
-import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
+import { PenState } from '../chart/state';
+import { barQualifier } from '../chart/bars';
+import { ShowAs } from '../chart/showAs';
 
 import { formatLong } from '../chart/format';
 
@@ -121,16 +121,20 @@ export interface SidePanelProps {
     onRevealBound?(id: string): void;
     onToggleBound(id: string): void;
     onAddCalc(): void;
-    onEditCalc(id: string): void;
+    /** Opens a pen's settings. */
+    onPenEdit(id: string): void;
+    /** The pen whose settings are open, marked in the list. */
+    editingPen?: string | null;
     onPenChange(id: string, patch: Partial<PenState>): void;
     onPenRemove(id: string): void;
-    onPenMove(id: string, dir: -1 | 1): void;
     onPenPlot(id: string, plot: number): void;
     onNoteRemove(id: string): void;
     onNoteOpen(id: string): void;
     onOpenChart(id: string): void;
     onRefreshCharts(): void;
     onClose(): void;
+    /** Out of sight while an editor takes its place (it keeps its state: open folders, search). */
+    hidden?: boolean;
 }
 
 interface Folder {
@@ -149,7 +153,6 @@ interface State {
     searching: boolean;
     searchError: string | null;
     chartFilter: string;
-    editing: string | null;
 }
 
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
@@ -163,7 +166,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 export class SidePanel extends React.Component<SidePanelProps, State> {
     state: State = {
         folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null,
-        chartFilter: '', editing: null
+        chartFilter: ''
     };
     private searchTimer = 0;
     private searchSeq = 0;
@@ -381,12 +384,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         );
     }
 
-    private renderPen(r: PenRow, i: number, count: number) {
+    private renderPen(r: PenRow) {
         const p = this.props;
-        const open = this.state.editing === r.pen.id;
-        const plots = Math.max(1, p.plotCount);
+        const open = p.editingPen === r.pen.id;
         return (
-            <li key={r.pen.id} className="pcu-pen" data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
+            <li key={r.pen.id} className={`pcu-pen${open ? ' pcu-pen--editing' : ''}`} data-testid="pcu-pen" data-id={r.pen.id} data-plot={r.plot}
                 draggable={!p.readOnly && !r.discrete}
                 onDragStart={(e) => { e.dataTransfer.setData('application/x-pcu-pen', r.pen.id); e.dataTransfer.effectAllowed = 'move'; }}>
                 <div className="pcu-pen__row">
@@ -397,128 +399,33 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         <button type="button" className="pcu-pen__color pcu-pen__color--states" data-testid="pcu-pen-states-swatch"
                             aria-label={`State colours of ${r.name}`} title="A colour per state: click to set them" disabled={p.readOnly}
                             style={{ background: stateStripes(r.states.map((st) => st.color)) }}
-                            onClick={() => this.setState({ editing: open ? null : r.pen.id })} />
+                            aria-haspopup="dialog" onClick={() => p.onPenEdit(r.pen.id)} />
                     ) : (
                         <input type="color" className="pcu-pen__color" value={toHex(r.pen.color)} aria-label={`Colour of ${r.name}`}
                             disabled={p.readOnly} onChange={(e) => p.onPenChange(r.pen.id, { color: e.target.value })} />
                     )}
-                    <button type="button" className="pcu-pen__name" title={`${r.source}\nClick for its settings${!p.readOnly && !r.discrete ? '; drag onto another plot to move it' : ''}`}
-                        aria-expanded={open} onClick={() => this.setState({ editing: open ? null : r.pen.id })}>
-                        {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
-                        <span className="pcu-pen__src">{r.source}</span>
-                    </button>
+                    {p.readOnly ? (
+                        <span className="pcu-pen__name" title={r.source}>
+                            {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
+                            <span className="pcu-pen__src">{r.source}</span>
+                        </span>
+                    ) : (
+                        <button type="button" className="pcu-pen__name" aria-haspopup="dialog" data-testid="pcu-pen-edit"
+                            title={`${r.source}\nClick for its settings${!r.discrete ? '; drag onto another plot to move it' : ''}`}
+                            onClick={() => p.onPenEdit(r.pen.id)}>
+                            {r.name}{r.unit ? <span className="pcu-tree__unit"> {r.unit}</span> : null}
+                            <span className="pcu-pen__src">{r.source}</span>
+                        </button>
+                    )}
                     {!p.readOnly && (
                         <button type="button" className="pcu-icon" aria-label={`Remove ${r.name}`} title="Remove from the chart"
                             data-testid="pcu-pen-remove" onClick={() => p.onPenRemove(r.pen.id)}>×</button>
                     )}
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
-                {!r.error && <div className="pcu-pen__stat">{!r.pen.visible ? 'Hidden: click its legend entry or tick it to show it' : r.bars && r.pen.bars
-                    ? `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ' (the last one so far)' : ''}` : r.points ? `${plural(r.points, 'point')}${r.aggregated
-                    ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
-                    : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
-                        : r.calculated ? ', calculated from raw data' : ', raw'}`
-                    : r.heldFrom ? `No samples in this range: ${r.heldFrom}` : 'No data in this range'}</div>}
+                {!r.error && <div className="pcu-pen__stat">{penStat(r)}</div>}
                 {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
-                {open && !p.readOnly && (
-                    <div className="pcu-pen__edit">
-                        <label>Name <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name}
-                            onChange={(e) => p.onPenChange(r.pen.id, { name: e.target.value || undefined })} /></label>
-                        <label>Unit <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit}
-                            onChange={(e) => p.onPenChange(r.pen.id, { unit: e.target.value || undefined })} /></label>
-                        <label>Format <input className="pcu-input" value={r.pen.format ?? ''} placeholder={r.format || '#,##0.##'}
-                            onChange={(e) => p.onPenChange(r.pen.id, { format: e.target.value || undefined })} /></label>
-                        {!r.discrete && (
-                            <label>Plot <select className="pcu-input" value={r.plot || 1} data-testid="pcu-pen-plot"
-                                onChange={(e) => p.onPenPlot(r.pen.id, parseInt(e.target.value, 10))}>
-                                {Array.from({ length: plots }, (_, k) => <option key={k + 1} value={k + 1}>Plot {k + 1}</option>)}
-                                <option value={plots + 1}>New plot below</option>
-                            </select></label>
-                        )}
-                        <label>Axis <select className="pcu-input" value={r.pen.axis}
-                            onChange={(e) => p.onPenChange(r.pen.id, { axis: e.target.value as AxisSide })}>
-                            <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
-                        </select></label>
-                        <label>Show as <select className="pcu-input" value={r.showAs ?? (r.discrete ? 'lane' : 'line')} data-testid="pcu-pen-show-as"
-                            onChange={(e) => p.onPenChange(r.pen.id, showAsPatch(e.target.value as ShowAs))}>
-                            {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select></label>
-                        {r.showAs === 'bar' && this.renderBars(r)}
-                        {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
-                        {r.discrete && r.states && r.states.length > 0 && (
-                            <fieldset className="pcu-states" data-testid="pcu-pen-states">
-                                <legend>State colours</legend>
-                                {r.states.map((st) => (
-                                    <div key={st.key} className="pcu-states__row">
-                                        <input type="color" value={st.color} aria-label={`Colour of ${st.key}`} data-testid="pcu-state-color"
-                                            onChange={(e) => p.onPenChange(r.pen.id, { stateColors: { ...(r.pen.stateColors ?? {}), [st.key]: e.target.value } })} />
-                                        <span className="pcu-states__name">{st.key}</span>
-                                        {st.own && <button type="button" className="pcu-link" title="Back to the configuration's or the automatic colour"
-                                            onClick={() => {
-                                                const next = { ...(r.pen.stateColors ?? {}) };
-                                                delete next[st.key];
-                                                p.onPenChange(r.pen.id, { stateColors: Object.keys(next).length ? next : undefined });
-                                            }}>Reset</button>}
-                                    </div>
-                                ))}
-                            </fieldset>
-                        )}
-                        <div className="pcu-row">
-                            <button type="button" className="pcu-btn" disabled={i === 0} onClick={() => p.onPenMove(r.pen.id, -1)}>Up</button>
-                            <button type="button" className="pcu-btn" disabled={i === count - 1} onClick={() => p.onPenMove(r.pen.id, 1)}>Down</button>
-                            {r.pen.kind === 'calc' && <button type="button" className="pcu-btn" onClick={() => p.onEditCalc(r.pen.id)}>Expression…</button>}
-                        </div>
-                    </div>
-                )}
             </li>
-        );
-    }
-
-    /**
-     * A pen shown as bars: one bar per so many minutes, hours, ... (or Automatic: a bar per point
-     * as the chart reads the pen), and what each bar is of the values stored in its period.
-     */
-    private renderBars(r: PenRow) {
-        const p = this.props;
-        const spec = r.pen.bars;
-        const set = (next: Partial<BarSpec> | null) => p.onPenChange(r.pen.id, {
-            bars: next === null ? undefined : { every: spec?.every ?? 1, unit: spec?.unit ?? 'hour', value: spec?.value ?? 'avg', ...next }
-        });
-        // (Bars per period are read from a tag's history; a bound or calculated pen has bars per point.)
-        if (r.pen.kind !== 'tag') return null;
-        return (
-            <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
-                <legend>Bars</legend>
-                <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
-                <span className="pcu-bars__per">
-                    {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={999} value={spec.every}
-                        aria-label="How many per bar" data-testid="pcu-bars-every"
-                        onChange={(e) => {
-                            const n = Math.round(Number(e.target.value));
-                            if (Number.isFinite(n) && n >= 1 && n <= 999) set({ every: n });
-                        }} />}
-                    <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
-                        onChange={(e) => set(e.target.value === 'auto' ? null : { unit: e.target.value as BarUnit, every: spec?.every ?? 1 })}>
-                        <option value="auto">Automatic</option>
-                        {BAR_UNITS.map((u) => <option key={u} value={u}>{spec?.every === 1 ? u : unitChoice(u)}</option>)}
-                    </select>
-                </span>
-                <span className="pcu-bars__label">Each bar is</span>
-                {spec ? (
-                    <select className="pcu-input" value={spec.value} aria-label="Each bar is" data-testid="pcu-bars-value"
-                        onChange={(e) => set({ value: e.target.value as BarValue })}>
-                        {BAR_VALUES.map((v) => <option key={v} value={v}>{barValueChoice(v)}</option>)}
-                    </select>
-                ) : <span className="pcu-bars__auto">the average of its slice</span>}
-                <p className="pcu-bars__help">
-                    {spec
-                        ? `Bars start on the ${spec.unit === 'week' ? 'Monday' : spec.unit === 'month' ? 'first of the month' : spec.unit === 'day' ? 'day at 00:00' : spec.unit}`
-                            + ` in ${p.tz}. ${spec.value === 'sum' ? `Sum adds the values stored in each ${periodWords(spec)}: right for amounts logged per event (a count, a batch weight). For a rate such as m³/h, pick the average.`
-                                : spec.value === 'median' ? 'The median reads every stored value, so a long range takes longer.'
-                                    : spec.value === 'count' ? 'Count is how many values were stored in each period.' : ''}`
-                        : 'As the chart reads the pen: a bar per stored value, or per slice of the chart\'s width when there are more. Pick a period for a sum, median or count.'}
-                </p>
-            </fieldset>
         );
     }
 
@@ -564,7 +471,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         {grouped && <h4 className="pcu-h pcu-plotgroup__title">{g.title.split(' · ')[0]}
                     {g.title.includes(' · ') && <span className="pcu-plotgroup__units"> · {g.title.split(' · ')[1]}</span>}</h4>}
                         <ul className="pcu-pens">
-                            {g.rows.map((r) => this.renderPen(r, p.pens.indexOf(r), p.pens.length))}
+                            {g.rows.map((r) => this.renderPen(r))}
                         </ul>
                     </div>
                 ))}
@@ -668,7 +575,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 data-testid={`pcu-tab-${t}`} onClick={() => p.onTab(t)}>{label}</button>
         );
         return (
-            <aside className="pcu-panel" style={{ width: p.width }} aria-label="Side panel">
+            <aside className="pcu-panel" style={{ width: p.width }} aria-label="Side panel" hidden={p.hidden}>
                 <div className="pcu-tabs" role="tablist">
                     {!p.readOnly && tab('tags', 'Tags')}
                     {tab('pens', `Pens (${p.pens.length})`)}
@@ -691,7 +598,7 @@ function stateStripes(colors: string[]): string {
     return `linear-gradient(to right, ${cs.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(', ')})`;
 }
 
-function toHex(c: string): string {
+export function toHex(c: string): string {
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
     if (/^#[0-9a-f]{3}$/i.test(c)) return '#' + c.slice(1).split('').map((x) => x + x).join('').toLowerCase();
     return '#2a78d6';
@@ -717,6 +624,19 @@ function tagIcon(info: TagNodeInfo | undefined): React.ReactElement {
     if (t.includes('string') || t.includes('text') || t === 'document') return ICONS.text;
     if (/int|float|double|long|short|byte|number/.test(t)) return ICONS.number;
     return ICONS.tag;
+}
+
+/** What a pen shows in the range: its points (raw or aggregated), bars, or why there are none. */
+export function penStat(r: PenRow): string {
+    if (!r.pen.visible) return 'Hidden: click its legend entry or tick it to show it';
+    if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ' (the last one so far)' : ''}`;
+    if (r.points) {
+        return `${plural(r.points, 'point')}${r.aggregated
+            ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
+            : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
+                : r.calculated ? ', calculated from raw data' : ', raw'}`;
+    }
+    return r.heldFrom ? `No samples in this range: ${r.heldFrom}` : 'No data in this range';
 }
 
 /** "1 point", "1,348 points". */

@@ -1,0 +1,116 @@
+import * as React from 'react';
+import { COMPARE_LABEL } from '../chart/compare';
+import { EditorBox } from '../chart/editor';
+import { CompareOffset, MarkerMode, MAX_COMPARISONS } from '../chart/state';
+import { EditorSheet, SheetSection } from './Sheet';
+import { PlotLayout } from './Toolbar';
+
+export interface ChartSettingsProps {
+    box: EditorBox;
+    plots: PlotLayout;
+    /** Why the chart shows a plot per unit although one plot was asked for. */
+    autoStacked?: 'narrow' | 'many';
+    markers: MarkerMode;
+    band: boolean;
+    notes: boolean;
+    alarms: boolean;
+    alarmsAvailable: boolean;
+    multiPin: boolean;
+    compare: CompareOffset | null;
+    compareCount: number;
+    /** Comparisons from other times (typed or from the view). */
+    otherCount: number;
+    onPlots(layout: PlotLayout): void;
+    onMarkers(m: MarkerMode): void;
+    onBand(on: boolean): void;
+    onNotes(on: boolean): void;
+    onAlarms(on: boolean): void;
+    onMultiPin(on: boolean): void;
+    onCompare(c: CompareOffset | null): void;
+    onOtherTimes(): void;
+    onClose(): void;
+}
+
+const PLOTS: Array<{ value: PlotLayout; label: string; help: string }> = [
+    { value: 'single', label: 'One plot', help: 'Every pen together, an axis per unit' },
+    { value: 'unit', label: 'A plot per unit', help: 'Pens of the same unit share a plot' },
+    { value: 'pen', label: 'A plot per pen', help: 'Each pen in a plot of its own' },
+    { value: 'custom', label: 'As set per pen', help: 'The plot picked in each pen\'s settings' }
+];
+
+const MARKERS: Array<{ value: MarkerMode; label: string }> = [
+    { value: 'auto', label: 'When the points are sparse' }, { value: 'on', label: 'Always' }, { value: 'off', label: 'Never' }
+];
+
+/**
+ * How the whole chart is drawn, in one place: what the Plots and View menus set one click at a
+ * time (plots, data point markers, the min/max band, notes and alarms, comparisons, traces).
+ * The time range, zoom and the saved chart's actions keep their own controls. Every change
+ * applies at once.
+ */
+export class ChartSettings extends React.Component<ChartSettingsProps> {
+    render() {
+        const p = this.props;
+        const shown: PlotLayout = p.autoStacked ? 'unit' : p.plots;
+        const radio = <T extends string>(name: string, value: T, checked: boolean, onPick: (v: T) => void, label: React.ReactNode,
+            opts: { help?: string; disabled?: boolean; testId?: string } = {}) => (
+            <label key={value} className={`pcu-choice${checked ? ' pcu-choice--on' : ''}${opts.disabled ? ' pcu-choice--off' : ''}`}>
+                <input type="radio" name={name} checked={checked} disabled={opts.disabled} data-testid={opts.testId} onChange={() => onPick(value)} />
+                <span className="pcu-choice__text">{label}{opts.help && <span className="pcu-choice__help">{opts.help}</span>}</span>
+            </label>
+        );
+        const check = (checked: boolean, onSet: (on: boolean) => void, label: string, opts: { help?: string; disabled?: boolean; testId?: string } = {}) => (
+            <label className={`pcu-choice${opts.disabled ? ' pcu-choice--off' : ''}`}>
+                <input type="checkbox" checked={checked} disabled={opts.disabled} data-testid={opts.testId} onChange={(e) => onSet(e.target.checked)} />
+                <span className="pcu-choice__text">{label}{opts.help && <span className="pcu-choice__help">{opts.help}</span>}</span>
+            </label>
+        );
+        const full = !p.compare && p.compareCount >= MAX_COMPARISONS;
+        return (
+            <EditorSheet title="Chart settings" box={p.box} onClose={p.onClose} testId="pcu-settings"
+                returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-view]')}
+                footer={<>
+                    <span className="pcu-muted pcu-small pcu-flush">Changes show on the chart at once.</span>
+                    <span className="pcu-spacer" />
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-settings-done" onClick={p.onClose}>Done</button>
+                </>}>
+                <SheetSection title="Plots" testId="pcu-settings-plots">
+                    <div className="pcu-choices" role="radiogroup" aria-label="Plots">
+                        {PLOTS.filter((o) => o.value !== 'custom' || p.plots === 'custom').map((o) => radio('pcu-set-plots', o.value, shown === o.value, p.onPlots,
+                            o.label, { help: o.help, testId: `pcu-settings-plots-${o.value}`, disabled: !!p.autoStacked && o.value === 'single' }))}
+                    </div>
+                    {p.autoStacked && <p className="pcu-pened__help">{p.autoStacked === 'narrow' ? 'Too narrow for the unit axes side by side'
+                        : 'More than three units'}: shown a plot per unit.</p>}
+                </SheetSection>
+                <SheetSection title="Compare with">
+                    <div className="pcu-choices" role="radiogroup" aria-label="Compare with">
+                        {radio<string>('pcu-set-compare', 'none', p.compareCount === 0, () => p.onCompare(null), 'No comparison',
+                            { testId: 'pcu-settings-compare-none' })}
+                        {(['day', 'week', 'year'] as CompareOffset[]).map((c) => radio('pcu-set-compare', c, p.compare === c, () => p.onCompare(c),
+                            COMPARE_LABEL[c], { testId: `pcu-settings-compare-${c}`, disabled: full }))}
+                    </div>
+                    <button type="button" className="pcu-btn pcu-sheet__more" data-testid="pcu-settings-other" onClick={p.onOtherTimes}>
+                        Other times…{p.otherCount > 0 && <span className="pcu-menu__count">{p.otherCount}</span>}</button>
+                </SheetSection>
+                <SheetSection title="Data points">
+                    <div className="pcu-choices" role="radiogroup" aria-label="Data point markers">
+                        {MARKERS.map((m) => radio('pcu-set-markers', m.value, p.markers === m.value, p.onMarkers, m.label,
+                            { testId: `pcu-settings-markers-${m.value}` }))}
+                    </div>
+                </SheetSection>
+                <SheetSection title="Show">
+                    <div className="pcu-choices">
+                        {check(p.band, p.onBand, 'Min/max band', { help: 'Where a long range is aggregated', testId: 'pcu-settings-band' })}
+                        {check(p.notes, p.onNotes, 'Notes', { help: 'The pens\' historian annotations and the chart\'s own', testId: 'pcu-settings-notes' })}
+                        {check(p.alarms, p.onAlarms, 'Alarms', { help: p.alarmsAvailable ? 'Alarm periods of the pens\' tags'
+                            : 'No alarm journal is set in this configuration', disabled: !p.alarmsAvailable, testId: 'pcu-settings-alarms' })}
+                    </div>
+                </SheetSection>
+                <SheetSection title="Traces">
+                    {check(p.multiPin, p.onMultiPin, 'A click adds a trace', { help: 'Off: a click moves the trace (Alt-click adds one)',
+                        testId: 'pcu-settings-multipin' })}
+                </SheetSection>
+            </EditorSheet>
+        );
+    }
+}
