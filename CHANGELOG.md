@@ -22,9 +22,16 @@ All notable changes to PowerChart Ultra. The format follows
   level typed or off, or as a step lane, it is not. A reply to an earlier read never replaces a
   later one's, and a change of configuration drops what was read under the old one.
 - Typed: any level can be typed instead (a decimal comma works) or left out; a level left empty
-  shows the tag's value in grey with where it comes from. Levels out of order are pointed out.
+  shows the tag's value in grey with where it comes from; a level the tag does not give reads
+  "Not set", greyed. A value typed out of order (HiHi below Hi) is not taken on: the chart and its
+  link keep the last limits, each field concerned says what it must be ("must be above Hi 82.0"),
+  **Restore the last limits** goes back, and closing the settings drops it and says so. Levels out
+  of order on the tag itself are drawn as they are and pointed out.
 - Beyond a limit the pen's line, points or bars take the limit's colour, and an x-trace box (or the
-  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen. Beyond
+  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. A line is also shaded from the limit out
+  to the line and drawn with a halo there, so an excursion shows on a pen whose own colour is close
+  to the limit's (the default amber and orange pens). It can be switched off per pen (**Mark the line
+  beyond its limits**). Beyond
   means strictly beyond, on both sides alike (a value on a limit is inside it), and of two levels at
   one value the outer one counts, the same for colours, bands and the x-trace.
 - Bars of a count or a sum per period are in other units than the pen: its limits are not drawn on
@@ -34,6 +41,8 @@ All notable changes to PowerChart Ultra. The format follows
   (`HiHi 1,000 ↑`) instead of flattening the line.
 - The labels of all pens and axes in a plot are placed together, so they never cover each other
   (two pens with the same Hi get a label each), and keep clear of note flags at the top of the plot.
+  Each label carries the pen's unit (`Hi 82.0 %`) on a light chip; on a plot with several pens it
+  starts with a square in the pen's colour and, where the plot is wide enough, the pen's name.
   A pen's limit lines, bands and labels fade with it while another pen is pointed at in the legend.
 - A limit is zero or a number from 1e-12 to 1e15 in size, the same check for typed, saved, linked,
   bound and tag values; anything else is no limit. An axis always gets two finite, distinct bounds.
