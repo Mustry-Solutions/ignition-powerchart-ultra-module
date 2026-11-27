@@ -1,4 +1,5 @@
 import * as React from 'react';
+import * as ReactDOM from 'react-dom';
 import { formatLong, offsetAt, wallTime } from '../chart/format';
 import { monthGrid, parseTime, QUICK_RANGES, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
 import { MONTHS } from '../chart/format';
@@ -116,6 +117,8 @@ export function MonthCalendar(props: { month: { year: number; month: number }; t
  */
 export class TimePicker extends React.Component<TimePickerProps, State> {
     private root = React.createRef<HTMLDivElement>();
+    /** The panel's layer on the page itself, out of every container that would cut it off. */
+    private layer = React.createRef<HTMLDivElement>();
     private fromInput = React.createRef<HTMLInputElement>();
 
     constructor(props: TimePickerProps) {
@@ -131,6 +134,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     componentWillUnmount(): void {
         document.removeEventListener('mousedown', this.outside, true);
+        window.removeEventListener('resize', this.place);
+        window.removeEventListener('scroll', this.place, true);
     }
 
     /** The panel closed with the focus in it (now gone): back to the range button. */
@@ -138,10 +143,45 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         if (prev.open && !this.state.open && (!document.activeElement || document.activeElement === document.body)) {
             this.root.current?.querySelector<HTMLElement>('[data-testid="pcu-range"]')?.focus();
         }
+        if (!prev.open && this.state.open) {
+            this.place();
+            window.addEventListener('resize', this.place);
+            window.addEventListener('scroll', this.place, true);
+        } else if (prev.open && !this.state.open) {
+            window.removeEventListener('resize', this.place);
+            window.removeEventListener('scroll', this.place, true);
+        }
     }
 
+    /**
+     * The panel is drawn on the page itself (a Perspective container cuts off what overflows it,
+     * and a time range at the top of a dashboard sits in a short one), at the picker's right edge
+     * just under it, as if it were inside. It is moved to stay in the window: right when the
+     * picker is near the left edge, above the picker when there is no room under it.
+     */
+    private place = () => {
+        const root = this.root.current;
+        const layer = this.layer.current;
+        const panel = layer?.querySelector<HTMLElement>('[data-testid="pcu-tp-panel"]');
+        if (!root || !layer || !panel) return;
+        const a = root.getBoundingClientRect();
+        layer.style.left = `${a.right}px`;
+        layer.style.top = `${a.top}px`;
+        // (On a phone the panel is a sheet at the bottom of the screen: nothing to place.)
+        if (getComputedStyle(panel).position !== 'absolute') return;
+        panel.style.right = '';
+        panel.style.top = '';
+        const r = panel.getBoundingClientRect();
+        const vw = document.documentElement.clientWidth;
+        const vh = document.documentElement.clientHeight;
+        const shift = Math.min(Math.max(0, 8 - r.left), Math.max(0, vw - 8 - r.right));
+        if (shift > 0) panel.style.right = `${-shift}px`;
+        if (r.bottom > vh - 8 && a.top - r.height - 4 >= 8) panel.style.top = `${-(r.height + 4)}px`;
+    };
+
     private outside = (e: MouseEvent) => {
-        if (this.state.open && this.root.current && !this.root.current.contains(e.target as Node)) {
+        const t = e.target as Node;
+        if (this.state.open && this.root.current && !this.root.current.contains(t) && !this.layer.current?.contains(t)) {
             this.setState({ open: false });
         }
     };
@@ -357,7 +397,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                         onClick={() => p.onLive(!p.live)}>
                         <span className="pcu-live__dot" aria-hidden="true" />Live</button>
                 </div>
-                {this.state.open && this.renderPanel()}
+                {this.state.open && ReactDOM.createPortal(
+                    <div className="pcu pcu-layer" ref={this.layer}>{this.renderPanel()}</div>, document.body)}
             </div>
         );
     }

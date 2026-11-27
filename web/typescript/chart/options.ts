@@ -342,7 +342,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const bad = badPeriods(pen.data, held).map(([a, b]): [number, number] => [a, Math.min(b, pen.data!.heldUntil ?? Infinity)])
             .filter(([a, b]) => b >= start && a <= end && a <= b);
         const symbols = showSymbols(input.markers, points.length, g.plotWidth);
-        if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max) {
+        // (Not under bars or points: between separate marks the band reads as stray lines.)
+        if (input.band && pen.data.mode === 'agg' && pen.data.min && pen.data.max && pen.style !== 'bar' && pen.style !== 'points') {
             // (Not past where its values are held to, as the line.)
             const { lo, span } = bandPoints(pen.data, start, end, pen.data.heldUntil ?? Infinity);
             const stack = `band:${pen.id}`;
@@ -428,7 +429,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const needed = whole ? Math.min(160, text.length * 6.5 + 8) : Math.min(160, text.length * 6.5 + 8, Math.max(40, width));
             const x = (Math.max(t, start) - start) * pxPerMs - (centred ? needed / 2 : 0);
             if (width < needed || x < lastLabelX[row]) return false;
-            lastLabelX[row] = x + needed;
+            // (The room it takes is the room it is drawn in: a band's label runs on to the whole
+            // text or the band's end, past the 160 px it needed to be shown at all.)
+            lastLabelX[row] = x + Math.max(needed, whole ? Math.min(width, text.length * 6.5 + 14) : 0);
             return true;
         };
         const notes = input.notes.slice().sort((a, b) => a.t - b.t);

@@ -839,7 +839,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-states__name { flex: 1 1 auto; font-size: 13px; }
 // The clean legend in cells of a fixed width: what changes while hovering (the time, a value) never
 // changes how the legend wraps, so the chart below it keeps its height and does not flicker.
-.pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 10px; align-items: center; }
+// (The width comes from the longest pen name, set by the component; never wider than the legend.)
+.pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
+    gap: 0 10px; align-items: center; }
 .pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
 .pcu-legend--clean .pcu-legend__name { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -849,5 +851,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__states { min-width: 0; overflow: hidden; flex-wrap: wrap; row-gap: 0; }
 .pcu-legend__state--now { color: var(--pcu-ink); font-weight: 600; }
 .pcu-legend__state--now i { outline: 1px solid var(--pcu-ink-2); outline-offset: 1px; }
+// The time picker's panel, drawn on the page itself (see TimePicker.place): a point at the picker's
+// top right corner, which the panel hangs from as it would inside the picker.
+.pcu.pcu-layer { position: fixed; z-index: 2000; display: block; width: 0; height: 0; min-width: 0; min-height: 0;
+    overflow: visible; background: transparent; }
 // The time range component: only the picker, on the page's own background.
 .pcu.pcu-timerange { display: inline-flex; align-items: center; background: transparent; min-height: 0; overflow: visible; }
