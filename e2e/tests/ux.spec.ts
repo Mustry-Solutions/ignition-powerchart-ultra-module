@@ -165,19 +165,35 @@ test('a wide tile\'s legend: the time in a narrow column, every pen beside it, a
     const legends = page.locator('.pcu-legend--wide');
     await expect(legends.first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
-    let rows = 0;
-    for (const legend of await legends.all()) {
-        const when = (await legend.getByTestId('pcu-legend-when').boundingBox())!;
-        const tops = new Set<number>();
-        for (const item of await legend.getByTestId('pcu-legend-item').all()) {
-            const b = (await item.boundingBox())!;
-            expect(b.x).toBeGreaterThanOrEqual(when.x + when.width);
-            tops.add(Math.round(b.y));
+    // (Once the tags' names have arrived: until then a lane's key is short enough for one row.)
+    await expect(page.getByTestId('pcu-state-key')).toHaveCount(2, { timeout: 30_000 });
+    await expect(page.locator('.pcu-legend--wide').filter({ hasText: 'Line 1 operating mode' })).toBeVisible({ timeout: 30_000 });
+    // Measured again until the layout has settled (names and values arrive one after another).
+    const measure = async (): Promise<{ left: number; rows: number }> => {
+        let left = 0;
+        let rows = 0;
+        for (const legend of await legends.all()) {
+            const when = (await legend.getByTestId('pcu-legend-when').boundingBox())!;
+            const tops = new Set<number>();
+            for (const item of await legend.getByTestId('pcu-legend-item').all()) {
+                const b = (await item.boundingBox())!;
+                if (b.x < when.x + when.width) left++;
+                tops.add(Math.round(b.y));
+            }
+            rows = Math.max(rows, tops.size);
         }
-        rows = Math.max(rows, tops.size);
+        return { left, rows };
+    };
+    // No pen left of the time, also on later rows (the state tile's lanes on two rows: the case that broke).
+    await expect.poll(measure, { timeout: 20_000 }).toEqual({ left: 0, rows: 2 });
+    // Hovering: a reading may be cut to fit, a pen's name (with room for it) never.
+    const cut = () => page.locator('.pcu-legend--wide .pcu-legend__name').evaluateAll((els) =>
+        els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+    for (const plot of await page.getByTestId('pcu-plot').all()) {
+        const b = (await plot.boundingBox())!;
+        await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.5);
+        await expect.poll(cut).toEqual([]);
     }
-    // (The state tile's lanes on two rows: the case that broke, where a later row started under the time.)
-    expect(rows).toBeGreaterThan(1);
 });
 
 test('one time range on the dashboard moves every tile', async ({ page }) => {
