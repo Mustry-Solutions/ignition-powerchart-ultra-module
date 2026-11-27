@@ -167,8 +167,9 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     componentDidUpdate(prev: Props): void {
-        if (prev.option !== this.props.option) this.apply();
-        if (prev.option !== this.props.option || prev.emphasis !== this.props.emphasis) this.emphasise(prev.emphasis ?? null);
+        if (prev.option !== this.props.option || prev.emphasis !== this.props.emphasis) {
+            this.emphasise(prev.emphasis ?? null, prev.option !== this.props.option);
+        }
         // A note list closes when the user moves the range; Live creeping forward leaves it open.
         const span = this.props.end - this.props.start;
         if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) {
@@ -230,8 +231,10 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     private apply(): void {
+        // (At once, not on the next frame: the pen pointed at is brought forward on the series
+        // this sets, see emphasise.)
         if (this.chart && this.props.option) {
-            this.chart.setOption(this.props.option, { notMerge: true, lazyUpdate: true });
+            this.chart.setOption(this.props.option, { notMerge: true });
         }
     }
 
@@ -241,16 +244,42 @@ export class ChartCanvas extends React.Component<Props, State> {
         return series.map((x) => x.id ?? '').filter((id) => id.endsWith(`:${penId}`) && !id.startsWith('band'));
     }
 
-    /** The pen pointed at in the legend stands out, the others fade (ECharts emphasis and blur). */
-    private emphasise(before: string | null): void {
+    /**
+     * The pen pointed at in the legend stands out, the others fade (ECharts emphasis and blur),
+     * and a new option is set in between. ECharts only takes the fade off series it knows it
+     * faded, and a new option (live values every second) makes new series that do not know it
+     * while their drawn lines stay faded: so the fade comes off every series before the option
+     * is replaced, and is put on again after it, never left to the next frame.
+     */
+    private emphasise(before: string | null, optionChanged: boolean): void {
         if (!this.chart) return;
-        if (before) this.chart.dispatchAction({ type: 'downplay', seriesId: this.seriesOf(before) });
+        if (before) this.chart.dispatchAction({ type: 'downplay' });
+        if (optionChanged) this.apply();
         const now = this.props.emphasis;
         if (now) {
             const ids = this.seriesOf(now);
             if (ids.length) this.chart.dispatchAction({ type: 'highlight', seriesId: ids });
         }
     }
+
+    /**
+     * The series drawn faded or brought forward now, as ECharts holds them (not as asked): for
+     * checks from outside, which cannot read the canvas.
+     */
+    private drawnEmphasis = (): { faded: string[]; forward: string[] } => {
+        const views = ((this.chart as unknown as { _chartsViews?: Array<{ __alive?: boolean; __model?: { id?: string };
+            group: { traverse(cb: (el: { currentStates?: string[] }) => void): void } }> })?._chartsViews) ?? [];
+        const faded = new Set<string>();
+        const forward = new Set<string>();
+        for (const v of views) {
+            if (!v.__alive || !v.__model?.id) continue;
+            v.group.traverse((el) => {
+                if (el.currentStates?.includes('blur')) faded.add(v.__model!.id!);
+                if (el.currentStates?.includes('emphasis')) forward.add(v.__model!.id!);
+            });
+        }
+        return { faded: [...faded].sort(), forward: [...forward].sort() };
+    };
 
     private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
         const r = this.host!.getBoundingClientRect();
@@ -658,7 +687,10 @@ export class ChartCanvas extends React.Component<Props, State> {
                 )}
                 <div className="pcu-canvas__inner" style={{ height }}>
                 <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} style={{ height: g ? g.height : undefined, bottom: g ? 'auto' : undefined }} />
-                <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
+                <div className="pcu-canvas__overlay" ref={(el) => {
+                    this.overlay = el;
+                    if (el) (el as unknown as { pcuEmphasis?: () => unknown }).pcuEmphasis = this.drawnEmphasis;
+                }}
                     style={{ cursor: this.cursor(), touchAction: this.props.locked || (height && this.viewport && height > this.viewport.clientHeight + 1) ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
@@ -668,7 +700,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-limits={this.limitsDrawn()} data-emphasis={this.props.emphasis ?? ''} data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
