@@ -93,3 +93,13 @@ describe('time model', () => {
         expect(popHistory(p2.history)).toBeNull();
     });
 });
+
+describe('a range moved by the user, not by Live creeping forward', () => {
+    const { rangeMoved } = require('../chart/timeModel') as typeof import('../chart/timeModel');
+    const H = 3_600_000;
+    test('a zoom, a pan or a jump moves it; a second of Live does not', () => {
+        expect(rangeMoved({ start: 0, end: 8 * H }, { start: 2 * H, end: 4 * H })).toBe(true);
+        expect(rangeMoved({ start: 0, end: 8 * H }, { start: H, end: 9 * H })).toBe(true);
+        expect(rangeMoved({ start: 0, end: 8 * H }, { start: 1000, end: 8 * H + 1000 })).toBe(false);
+    });
+});

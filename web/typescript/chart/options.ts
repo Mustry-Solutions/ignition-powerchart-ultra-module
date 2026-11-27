@@ -12,6 +12,7 @@ import {
     EXCURSION_STITCH, LIMIT_DASH, LIMIT_EXCURSION_FILL, LIMIT_EXCURSION_HALO, LIMIT_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, limitBreach, Limit,
     LimitExcursion, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits
 } from './limits';
+import { barOverflows } from './bars';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
@@ -53,10 +54,12 @@ const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
 /**
  * A pen's bars, drawn as rectangles in time by the chart itself (a custom series): ECharts' own
  * bars widen the axis they sit on to make room, which would move them off their times. Each bar
- * reaches from zero (or the bottom of the plot when the axis does not show zero) to its value; one
- * whose period has not ended yet is lighter, with a dashed edge.
+ * reaches from zero (or the bottom of the plot when the axis does not show zero) to its value.
+ * One whose period has not ended yet (still filling) is lighter, with a dashed edge; one whose
+ * period the view cuts (at the left or the right edge) fades out towards that edge, as it goes on
+ * outside the view. Under the line pens: a line over a bar stays in view.
  */
-function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number]>,
+function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number, number]>,
     bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = []): Record<string, unknown> {
     // (A bar beyond a limit is in that limit's colour, as a line is.)
     const colorOf = (v: number) => (limits.length ? limitBreach(v, limits) : null)?.level;
@@ -73,7 +76,7 @@ function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[numbe
         animation: false,
         silent: true,
         emphasis: EMPHASIS,
-        z: 3,
+        z: 2,
         renderItem: (params: any, api: any) => {
             const cs = params.coordSys as { x: number; y: number; width: number; height: number };
             const a = api.coord([api.value(0), api.value(2)]);
@@ -84,16 +87,20 @@ function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[numbe
             // (A small gap between neighbours, while a bar is wide enough to keep one.)
             const gap = w > 6 ? 1.5 : 0;
             const running = api.value(3) === 1;
+            const cut = api.value(4) as number;
             const over = colorOf(api.value(2));
             const color = over ? LIMIT_INK[over] : pen.color;
-            const fill = alpha(color, 0.85);
+            const strong = running ? 0.4 : 0.85;
+            // (Drawn as far as the plot's edges, so a cut bar fades out where the view cuts it.)
+            const x0 = Math.max(cs.x, a[0] + gap);
+            const x1 = Math.min(cs.x + cs.width, b[0] - gap);
+            const width = Math.max(1, x1 - x0);
+            const fill = cut ? cutFill(color, strong, (cut & 1) !== 0, (cut & 2) !== 0, width) : alpha(color, strong);
             return {
                 type: 'rect',
-                shape: { x: a[0] + gap, y: Math.min(a[1], base), width: Math.max(1, w - 2 * gap), height: Math.abs(base - a[1]),
-                    r: w > 8 ? [2, 2, 0, 0] : 0 },
-                style: running
-                    ? { fill: alpha(color, 0.4), stroke: color, lineWidth: 1, lineDash: [3, 2] }
-                    : { fill },
+                shape: { x: x0, y: Math.min(a[1], base), width, height: Math.abs(base - a[1]),
+                    r: w > 8 ? [(cut & 1) ? 0 : 2, (cut & 2) ? 0 : 2, 0, 0] : 0 },
+                style: running ? { fill, stroke: color, lineWidth: 1, lineDash: [3, 2] } : { fill },
                 blur: { style: { opacity: 0.18 } }
             };
         },
@@ -105,6 +112,76 @@ function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[numbe
         } : undefined
     };
 }
+
+/**
+ * A cut bar's fill: full strength, fading out over the last 32 px (at most 60% of the bar) towards
+ * each edge the view cuts, the same on either side.
+ */
+function cutFill(color: string, strong: number, left: boolean, right: boolean, width: number): Record<string, unknown> {
+    const weak = strong * 0.2;
+    const fade = Math.min(0.6, 32 / width);
+    const stops = [
+        { offset: 0, color: alpha(color, left ? weak : strong) },
+        { offset: left ? fade : 0, color: alpha(color, strong) },
+        { offset: right ? 1 - fade : 1, color: alpha(color, strong) },
+        { offset: 1, color: alpha(color, right ? weak : strong) }
+    ];
+    return { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: stops, global: false };
+}
+
+/** The text of a bar's overflow cap: "▲ 102,138.9 so far". */
+export function capText(v: number, dir: number, running: boolean, format?: string, unit?: string): string {
+    return `${dir > 0 ? '▲' : '▼'} ${formatValue(v, format, unit || undefined)}${running ? ' so far' : ''}`;
+}
+
+/**
+ * Bars beyond the plot (a period still filling that has outgrown the finished ones, or an axis
+ * scaled by hand): at the edge where the bar is cut, a line across it and its value in a label
+ * ("▲ 102,138.9 so far"), without hovering. Over the lines, so the value is never hidden. A
+ * finished bar too narrow for its label keeps only the mark.
+ */
+function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<[number, number, number, number, number]>,
+    unit: string | undefined): Record<string, unknown> {
+    return {
+        id: `barcap:${pen.id}`,
+        type: 'custom',
+        xAxisIndex: plot,
+        yAxisIndex: yi,
+        encode: { x: [0, 1] },
+        data: caps,
+        clip: true,
+        animation: false,
+        silent: true,
+        emphasis: EMPHASIS,
+        z: 6,
+        tooltip: { show: false },
+        renderItem: (params: any, api: any) => {
+            const cs = params.coordSys as { x: number; y: number; width: number; height: number };
+            const x0 = Math.max(cs.x, api.coord([api.value(0), 0])[0]);
+            const x1 = Math.min(cs.x + cs.width, api.coord([api.value(1), 0])[0]);
+            const v = api.value(2) as number;
+            const running = api.value(3) === 1;
+            const up = (api.value(4) as number) > 0;
+            const edge = up ? cs.y : cs.y + cs.height;
+            const text = capText(v, up ? 1 : -1, running, pen.format, unit);
+            const tw = text.length * 6.3 + 12;
+            const children: any[] = [
+                { type: 'line', shape: { x1: x0 + 1, y1: edge + (up ? 1 : -1), x2: x1 - 1, y2: edge + (up ? 1 : -1) },
+                    style: { stroke: pen.color, lineWidth: 3 }, blur: { style: { opacity: 0.18 } } }
+            ];
+            if (running || x1 - x0 >= tw) {
+                const cx = Math.max(cs.x + 2 + tw / 2, Math.min(cs.x + cs.width - 2 - tw / 2, (x0 + x1) / 2));
+                children.push({ type: 'text', x: cx, y: up ? edge + 5 : edge - 5,
+                    style: { text, align: 'center', verticalAlign: up ? 'top' : 'bottom', fill: INK.primary,
+                        font: '600 11px sans-serif', backgroundColor: 'rgba(255,255,255,0.94)', borderColor: pen.color,
+                        borderWidth: 1, borderRadius: 3, padding: [2, 5] },
+                    blur: { style: { opacity: 0.18 } } });
+            }
+            return { type: 'group', children };
+        }
+    };
+}
+
 const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
 
 export interface AlarmEvent {
@@ -126,6 +203,10 @@ export interface RenderInput {
     end: number;
     /** Where the last value of a pen is held to: now for a live chart, else the end. */
     until: number;
+    /** The clock (a bar holding it is still filling); `until` when not given. */
+    now?: number;
+    /** The view's end follows the clock. */
+    live?: boolean;
     tz: string;
     markers: MarkerMode;
     band: boolean;
@@ -666,9 +747,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // spacing, so a live tail of close values draws as the history before it. Bars likewise, as
         // rectangles in time: see barRects.)
         const marks = style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
-        const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held) : null;
+        const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held, input.now ?? input.until, !!input.live) : null;
         if (rects) {
             series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : []));
+            const caps = barOverflows(rects, axis.min, axis.max);
+            if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
             continue;
         }

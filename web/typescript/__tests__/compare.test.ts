@@ -25,12 +25,19 @@ describe('comparisons from other times', () => {
     test('the preset first, then the times typed nearest first, then the view\'s; labels and tags', () => {
         const list = comparisonsOf({ start: START, compare: 'week', compareShifts: [START - B2, START - B1] }, BXL, [START - Date.UTC(2026, 10, 10, 7)]);
         expect(list.map((c) => [c.label, c.tag, c.index, c.source])).toEqual([
-            ['1 week earlier', '1w ago', 0, 'preset'],
+            ['1 week earlier', '1 week earlier', 0, 'preset'],
             ['From 23 Nov 14:30', '23 Nov 14:30', 1, 'custom'],
             ['From 20 Nov 08:00', '20 Nov 08:00', 2, 'custom'],
             ['From 10 Nov 08:00', '10 Nov 08:00', 3, 'binding']
         ]);
         expect(list[0].shift).toBe(compareShift(START, 'week', BXL));
+        // In an x-trace box: a preset in the legend's words, any other by its value's own time.
+        const { compareTraceTag, comparedAt } = require('../chart/compare') as typeof import('../chart/compare');
+        const at = START + 4 * HOUR;
+        expect(compareTraceTag(list[0], at, BXL, START)).toBe('1 week earlier');
+        expect(compareTraceTag(list[1], at, BXL, START)).toBe(compareTraceTag({ ...list[1], shift: list[1].shift }, at, BXL, START));
+        expect(compareTraceTag(list[2], at, BXL, START)).toBe('20 Nov 12:00');
+        expect(comparedAt(list[0], at, BXL, START)).toBe('19 Nov 10:00');
         // A live chart's comparison moves with it: the same offset, a later "from".
         const later = comparisonsOf({ start: START + HOUR, compare: null, compareShifts: [START - B1] }, BXL);
         expect(later[0].label).toBe('From 20 Nov 09:00');

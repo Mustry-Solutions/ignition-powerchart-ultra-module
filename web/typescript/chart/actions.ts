@@ -52,17 +52,22 @@ export function chartActions(user: UserInfo, chart: OpenChart | null, changed: b
     };
 }
 
-/** Message for a chart that could not be opened. Never contains the chart's title. */
-export function openFailure(status: string, signedIn = true): string {
+/**
+ * Message for a chart that could not be opened. Never contains the chart's title. instead: what is
+ * shown in its place, said after the reason so it is not taken for the chart the link meant: the
+ * view's new chart (its starting pens), or an empty one.
+ */
+export function openFailure(status: string, signedIn = true, instead?: 'new' | 'empty'): string {
+    const then = instead === 'new' ? ' Showing a new chart instead.' : instead === 'empty' ? ' Showing an empty chart instead.' : '';
     switch (status) {
         case 'noAccess':
-            return signedIn ? 'You do not have access to this chart. Ask its owner to share it with you.'
-                : 'You do not have access to this chart. Sign in, or ask its owner to share it with everyone.';
+            return (signedIn ? 'You do not have access to this chart. Ask its owner to share it with you.'
+                : 'You do not have access to this chart. Sign in, or ask its owner to share it with everyone.') + then;
         case 'removed':
-            return 'This chart was deleted.';
+            return `This chart was deleted.${then}`;
         case 'notFound':
-            return 'There is no chart at this link.';
+            return `There is no chart at this link.${then}`;
         default:
-            return 'This chart could not be opened.';
+            return `This chart could not be opened.${then}`;
     }
 }

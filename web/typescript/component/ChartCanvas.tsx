@@ -8,6 +8,7 @@ import { Geometry, hit, timeAt } from '../chart/layout';
 
 export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
+import { rangeMoved } from '../chart/timeModel';
 
 echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     VisualMapPiecewiseComponent,
@@ -34,8 +35,10 @@ export interface TraceView {
     boxes: Array<{ id: string; top: number; y: number;
         /** The pen's label fitted to a box, and its shortest form for a box short of room. */
         name: string; short: string; value: string;
-        /** Bars per period: what the bar is ("sum"), before the value. */
+        /** Bars per period: what the bar is and its period ("sum of 27 Nov 08:00 to 09:00"), on a second line. */
         word?: string;
+        /** 2: on two lines (the value first, then the period or the name), rather than cut short. */
+        lines?: 1 | 2;
         /** The box's tooltip: the whole path, the value, where it comes from. */
         title: string;
         color: string; muted?: boolean;
@@ -167,10 +170,15 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     componentDidUpdate(prev: Props): void {
-        if (prev.option !== this.props.option) this.apply();
-        if (prev.option !== this.props.option || prev.emphasis !== this.props.emphasis) this.emphasise(prev.emphasis ?? null);
+        if (prev.option !== this.props.option || prev.emphasis !== this.props.emphasis) {
+            this.emphasise(prev.emphasis ?? null, prev.option !== this.props.option);
+        }
         // A note list closes when the user moves the range; Live creeping forward leaves it open.
         const span = this.props.end - this.props.start;
+        // The range moved under a pointer that stays where it was (a box zoom, a pan, a group's
+        // member moving this chart): the reading is the time under the pointer again, not the one
+        // it was at before. (Not on Live creeping forward.)
+        if (this.pointerAt && !this.drag && rangeMoved(prev, this.props)) this.hover(this.pointerAt.x, this.pointerAt.y);
         if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) {
             this.setState({ flagList: null });
         } else if (this.state.flagList && prev.flags !== this.props.flags) {
@@ -218,6 +226,13 @@ export class ChartCanvas extends React.Component<Props, State> {
      * the lines on the plot, the number of bands, and whether the line takes the limits' colours.
      * (For checks from outside, which cannot read the canvas.)
      */
+    private capsDrawn(): string | undefined {
+        // The bars beyond the plot, per pen, as capped ("p1:2"), for checks from outside.
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; data?: unknown[] }>;
+        const parts = series.filter((x) => x.id?.startsWith('barcap:')).map((x) => `${x.id!.slice('barcap:'.length)}:${x.data?.length ?? 0}`);
+        return parts.length ? parts.join(' ') : undefined;
+    }
+
     private limitsDrawn(): string | undefined {
         const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number } }>;
         const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
@@ -230,8 +245,10 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     private apply(): void {
+        // (At once, not on the next frame: the pen pointed at is brought forward on the series
+        // this sets, see emphasise.)
         if (this.chart && this.props.option) {
-            this.chart.setOption(this.props.option, { notMerge: true, lazyUpdate: true });
+            this.chart.setOption(this.props.option, { notMerge: true });
         }
     }
 
@@ -241,16 +258,42 @@ export class ChartCanvas extends React.Component<Props, State> {
         return series.map((x) => x.id ?? '').filter((id) => id.endsWith(`:${penId}`) && !id.startsWith('band'));
     }
 
-    /** The pen pointed at in the legend stands out, the others fade (ECharts emphasis and blur). */
-    private emphasise(before: string | null): void {
+    /**
+     * The pen pointed at in the legend stands out, the others fade (ECharts emphasis and blur),
+     * and a new option is set in between. ECharts only takes the fade off series it knows it
+     * faded, and a new option (live values every second) makes new series that do not know it
+     * while their drawn lines stay faded: so the fade comes off every series before the option
+     * is replaced, and is put on again after it, never left to the next frame.
+     */
+    private emphasise(before: string | null, optionChanged: boolean): void {
         if (!this.chart) return;
-        if (before) this.chart.dispatchAction({ type: 'downplay', seriesId: this.seriesOf(before) });
+        if (before) this.chart.dispatchAction({ type: 'downplay' });
+        if (optionChanged) this.apply();
         const now = this.props.emphasis;
         if (now) {
             const ids = this.seriesOf(now);
             if (ids.length) this.chart.dispatchAction({ type: 'highlight', seriesId: ids });
         }
     }
+
+    /**
+     * The series drawn faded or brought forward now, as ECharts holds them (not as asked): for
+     * checks from outside, which cannot read the canvas.
+     */
+    private drawnEmphasis = (): { faded: string[]; forward: string[] } => {
+        const views = ((this.chart as unknown as { _chartsViews?: Array<{ __alive?: boolean; __model?: { id?: string };
+            group: { traverse(cb: (el: { currentStates?: string[] }) => void): void } }> })?._chartsViews) ?? [];
+        const faded = new Set<string>();
+        const forward = new Set<string>();
+        for (const v of views) {
+            if (!v.__alive || !v.__model?.id) continue;
+            v.group.traverse((el) => {
+                if (el.currentStates?.includes('blur')) faded.add(v.__model!.id!);
+                if (el.currentStates?.includes('emphasis')) forward.add(v.__model!.id!);
+            });
+        }
+        return { faded: [...faded].sort(), forward: [...forward].sort() };
+    };
 
     private local(e: { clientX: number; clientY: number }): { x: number; y: number } {
         const r = this.host!.getBoundingClientRect();
@@ -321,8 +364,12 @@ export class ChartCanvas extends React.Component<Props, State> {
         return g ? (this.props.end - this.props.start) / g.plotWidth : 0;
     }
 
+    /** Where the mouse is over the chart, or null. */
+    private pointerAt: { x: number; y: number } | null = null;
+
     private onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
         const p = this.local(e);
+        this.pointerAt = e.pointerType === 'mouse' ? p : null;
         if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
         const d = this.drag;
         if (!d) {
@@ -498,6 +545,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     private tapY = 0;
 
     private onLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+        this.pointerAt = null;
         if (this.props.locked && e.pointerType !== 'mouse' && this.tapX !== null) return;
         cancelAnimationFrame(this.hoverFrame);
         if (!this.drag) this.props.onHover(null);
@@ -537,19 +585,53 @@ export class ChartCanvas extends React.Component<Props, State> {
                     )}
                 </div>
                 {!place.hidden && (place.below ? this.inLegendOrder(tr.boxes) : tr.boxes).map((b, k) => (
-                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}${place.compact ? ' pcu-trace__box--compact' : ''}`}
-                        style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
-                            : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
-                            : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
-                        title={b.title} data-testid="pcu-trace-box" data-id={b.id}>
+                    this.renderBox(b, k, tr, place, right, maxWidth, g.width)
+                ))}
+            </div>
+        );
+    }
+
+    /**
+     * A trace box: the value, then the pen's name; on two lines (a bar's period, or a name too
+     * long beside the value) rather than cutting the name short. Short of room, the value with
+     * the pen's shortest name on one line.
+     */
+    private renderBox(b: TraceView['boxes'][number], k: number, tr: TraceView, place: TracePlacement, right: boolean,
+        maxWidth: number, width: number) {
+        const two = b.lines === 2 && !place.compact && !place.below;
+        const value = (
+            <>
+                <span className="pcu-trace__value">{b.value}</span>
+                {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
+            </>
+        );
+        const name = <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>;
+        const cls = `pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`
+            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ' pcu-trace__box--two' : ''}`;
+        return (
+            <div key={b.id} className={cls}
+                style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
+                    : right ? { top: b.top + place.dy, right: width - tr.x + 8, maxWidth }
+                    : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
+                title={b.title} data-testid="pcu-trace-box" data-id={b.id} data-lines={two ? 2 : 1}>
+                {two ? (
+                    <>
+                        <span className="pcu-trace__row">
+                            <span className="pcu-trace__swatch" style={{ background: b.color }} />
+                            {value}
+                            {b.word && name}
+                        </span>
+                        <span className="pcu-trace__row pcu-trace__row--sub" data-testid="pcu-trace-sub">{b.word ?? name}</span>
+                    </>
+                ) : (
+                    <>
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         {b.word && !place.compact && <span className="pcu-trace__qual">{b.word}</span>}
-                        <span className="pcu-trace__value">{b.value}</span>
-                        {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
-                        <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>
-                    </div>
-                ))}
+                        {value}
+                        {name}
+                    </>
+                )}
             </div>
         );
     }
@@ -612,8 +694,10 @@ export class ChartCanvas extends React.Component<Props, State> {
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0)
-                + (b.limit ? b.limit.name.length + 2 : 0),
+            boxes: tr.boxes.map((b) => ({ top: b.top, lines: b.lines,
+                chars: b.lines === 2
+                    ? Math.max(b.value.length + (b.limit ? b.limit.name.length + 2 : 0) + (b.word ? b.name.length + 1 : 0), (b.word ?? b.name).length)
+                    : b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0) + (b.limit ? b.limit.name.length + 2 : 0),
                 // (A box short of room leaves out what a bar is: the value with the pen's short name.)
                 valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.limit ? b.limit.name.length + 2 : 0),
                 home: b.home, wide: !!b.word })) })),
@@ -658,7 +742,10 @@ export class ChartCanvas extends React.Component<Props, State> {
                 )}
                 <div className="pcu-canvas__inner" style={{ height }}>
                 <div className="pcu-canvas__chart" ref={(el) => { this.host = el; }} style={{ height: g ? g.height : undefined, bottom: g ? 'auto' : undefined }} />
-                <div className="pcu-canvas__overlay" ref={(el) => { this.overlay = el; }}
+                <div className="pcu-canvas__overlay" ref={(el) => {
+                    this.overlay = el;
+                    if (el) (el as unknown as { pcuEmphasis?: () => unknown }).pcuEmphasis = this.drawnEmphasis;
+                }}
                     style={{ cursor: this.cursor(), touchAction: this.props.locked || (height && this.viewport && height > this.viewport.clientHeight + 1) ? 'pan-y' : 'none' }}
                     onPointerDown={this.onPointerDown} onPointerMove={this.onPointerMove}
                     onPointerUp={this.onPointerUp} onPointerCancel={this.onPointerUp}
@@ -668,7 +755,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-limits={this.limitsDrawn()} data-emphasis={this.props.emphasis ?? ''} data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}

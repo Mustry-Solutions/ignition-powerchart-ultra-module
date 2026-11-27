@@ -1,4 +1,4 @@
-import { editorBox, editorKey, PHONE_WIDTH, SHEET_MAX, SHEET_MIN, stepPen } from '../chart/editor';
+import { editorBox, editorKey, PHONE_WIDTH, SHEET_DOCKS, SHEET_MAX, SHEET_MIN, stepPen } from '../chart/editor';
 
 const key = (k: string, mods: Partial<{ altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) =>
     ({ key: k, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -19,7 +19,15 @@ describe('where an editor opens', () => {
     test('too narrow for the sheet and a plot side by side: over the chart', () => {
         expect(editorBox(PHONE_WIDTH, 320)).toEqual({ placement: 'overlay', width: 320 });
         expect(editorBox(739, 320).placement).toBe('overlay');
-        expect(editorBox(740, 320).placement).toBe('dock');
+    });
+
+    test('under 900 px over the chart too, so the chart keeps its plots while the editor is open', () => {
+        expect(editorBox(760, 320).placement).toBe('overlay');
+        expect(editorBox(SHEET_DOCKS - 1, 320).placement).toBe('overlay');
+        expect(editorBox(SHEET_DOCKS, 320).placement).toBe('dock');
+        // (A wide sheet still leaves the plot its room.)
+        expect(editorBox(SHEET_DOCKS, 420).placement).toBe('dock');
+        expect(editorBox(SHEET_DOCKS, 500).placement).toBe('dock');
     });
 
     test('before the component is measured: docked', () => {

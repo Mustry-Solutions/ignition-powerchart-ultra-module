@@ -16,17 +16,21 @@ test('a pen as bars per hour: the period and what a bar is, kept in the link', a
     await bars.getByTestId('pcu-bars-unit').selectOption('hour');
     await bars.getByTestId('pcu-bars-value').selectOption('sum');
     // The default range is 8 hours: 8 or 9 bars (the hour now is still running).
-    await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/^(8|9) bars, sum per hour( \(the last one so far\))?$/, { timeout: 30_000 });
+    await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/^(8|9) bars, sum per hour( \(the last one so far(: [\d,.]+, above the plot)?\))?$/, { timeout: 30_000 });
     await expect.poll(() => page.evaluate(() => decodeURIComponent(location.hash))).toContain('pcu=');
     // The legend says what a bar is; the x-trace says it before the value with the bar's period.
     await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' })).toContainText(/sum per hour|sum\/h/);
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
     const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' });
-    // A rate added up is no amount in m³/h (nor m³): the box says what it is, with the bar's period.
-    await expect(box).toContainText(/^sum of stored values \d\d:\d\d to (\d\d:\d\d|now)(, partly outside the view)?\s*[\d,.]+/);
+    // A rate added up is no amount in m³/h (nor m³): the box says what it is, with the bar's period
+    // in one format for every bar, on a second line under the value and the pen's whole name.
+    await expect(box).toHaveAttribute('data-lines', '2');
+    await expect(box).toContainText(/^[\d,.]+( \(so far\))?Line1\/Flow/);
+    await expect(box.getByTestId('pcu-trace-sub')).toHaveText(/^sum of stored values \d+ \w{3} \d\d:\d\d to (\d+ \w{3} )?(\d\d:\d\d|now)$/);
     await expect(box).not.toContainText('m³/h');
-    await expect(box).toHaveAttribute('title', /\nSum of \d\d:\d\d to (\d\d:\d\d|now, so far)$/);
+    await expect(box).not.toContainText('outside the view');
+    await expect(box).toHaveAttribute('title', /\nSum of \d+ \w{3} \d\d:\d\d to (\d+ \w{3} )?(\d\d:\d\d|now, so far: the period has not ended yet)$/);
     await page.mouse.move(1, 1);
     // Every 15 minutes, the median.
     await bars.getByTestId('pcu-bars-every').fill('15');
@@ -36,4 +40,27 @@ test('a pen as bars per hour: the period and what a bar is, kept in the link', a
     // Back to Automatic.
     await bars.getByTestId('pcu-bars-unit').selectOption('auto');
     await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/points/, { timeout: 30_000 });
+});
+
+test('bars beyond the plot get a cap with their value', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
+    const bars = flow.getByTestId('pcu-pen-bars');
+    await bars.getByTestId('pcu-bars-unit').selectOption('hour');
+    await bars.getByTestId('pcu-bars-value').selectOption('sum');
+    await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/bars, sum per hour/, { timeout: 30_000 });
+    await flow.getByTestId('pcu-pen-editor-done').click();
+    const plot = page.getByTestId('pcu-plot');
+    // The bars' axis scaled by hand far below them (the wheel on the axis): each bar is capped.
+    const handle = page.locator('.pcu-axis-handle').first();
+    const hb = (await handle.boundingBox())!;
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -400);
+    await expect(plot).toHaveAttribute('data-bar-caps', /\S+:\d+/);
+    // Back to automatic: the finished bars fit; only a bar still filling may stand out.
+    await page.getByTestId('pcu-axis-auto').first().click();
+    await expect(plot).not.toHaveAttribute('data-bar-caps', /:([2-9]|\d\d)/);
 });

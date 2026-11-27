@@ -101,7 +101,8 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-toast')).toContainText('Chart deleted');
     await anon.page.reload();
-    await expect(anon.page.getByTestId('pcu-notice')).toContainText('This chart was deleted');
+    // (What shows in its place is said: the view's new chart, not the one the link meant.)
+    await expect(anon.page.getByTestId('pcu-notice')).toContainText('This chart was deleted. Showing a new chart instead.');
     await expect(anon.page.locator('body')).not.toContainText(title);
 
     await anon.context.close();

@@ -53,9 +53,15 @@ test('comparisons with times of your own: legend, x-trace, a link, and clearing 
             await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.4);
             await page.mouse.move(1, 1);
         }
-        const boxes = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
-        await expect(boxes.filter({ hasText: a.tag })).toHaveCount(2);
-        await expect(boxes.filter({ hasText: b.tag })).toHaveCount(2);
+        // Its tooltip names the comparison as the legend does; the box says the time of the value it shows.
+        for (const c of [a, b]) {
+            const boxes = page.locator(`.pcu-trace--pinned [data-testid=pcu-trace-box][title^="From ${c.tag}, "]`);
+            await expect(boxes).toHaveCount(2);
+            const title = (await boxes.first().getAttribute('title'))!;
+            const at = /^From [^,]+, (\d+ \w{3}(?: \d{4})? \d\d:\d\d)/.exec(title)![1];
+            await expect(boxes.first()).toContainText(at);
+            expect(at).not.toBe(c.tag);
+        }
     };
     await check(true);
 
@@ -78,7 +84,7 @@ test('comparisons with times of your own: legend, x-trace, a link, and clearing 
     await page.getByTestId('pcu-dialog-ok').click();
     await expect(legend).toHaveCount(0);
     await expect(page.getByTestId('pcu-compare-chip')).toHaveCount(0);
-    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: a.tag })).toHaveCount(0);
+    await expect(page.locator(`.pcu-trace--pinned [data-testid=pcu-trace-box][title^="From ${a.tag}, "]`)).toHaveCount(0);
 });
 
 test('a preset and a time of your own together, and the preset menu at four', async ({ page }) => {

@@ -73,7 +73,9 @@ export interface PenRow {
     /** Live values were skipped because they came too fast. */
     overrun?: boolean;
     /** Shown as one bar per period: how many bars, and whether the last one is still filling. */
-    bars?: { count: number; running: boolean };
+    bars?: { count: number; running: boolean;
+        /** The last one, still filling, beyond the plot: its value and where ("102,138.9, above the plot"). */
+        beyond?: string };
     /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
     plot: number;
     /** Units on that plot, for its heading. */
@@ -723,7 +725,7 @@ function tagIcon(info: TagNodeInfo | undefined): React.ReactElement {
 /** What a pen shows in the range: its points (raw or aggregated), bars, or why there are none. */
 export function penStat(r: PenRow): string {
     if (!r.pen.visible) return 'Hidden: click its legend entry or tick it to show it';
-    if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ' (the last one so far)' : ''}`;
+    if (r.bars && r.pen.bars) return `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ` (the last one so far${r.bars.beyond ? `: ${r.bars.beyond}` : ''})` : ''}`;
     if (r.points) {
         return `${plural(r.points, 'point')}${r.aggregated
             ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
