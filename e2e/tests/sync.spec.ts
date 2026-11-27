@@ -142,4 +142,38 @@ test.describe('synchronised charts', () => {
         for (const r of [line1, tank, plantTile]) await expect(r).toHaveAttribute('data-span', String(24 * 3600_000));
         for (const r of [other, alone]) await expect(r).toHaveAttribute('data-span', String(8 * 3600_000));
     });
+    test('an editor open in each of two charts: each keeps the focus in its own chart, and closes back to its pencil', async ({ page }) => {
+        const { line1, tank } = await charts(page);
+        const open = async (root: Locator) => {
+            await root.getByTestId('pcu-legend-item').first().hover();
+            const pencil = root.locator('[data-testid=pcu-legend-edit]').first();
+            await pencil.click();
+            await expect(root.getByTestId('pcu-pen-editor')).toBeVisible();
+            return pencil;
+        };
+        const pencil1 = await open(line1);
+        const pencil2 = await open(tank);
+        const first = line1.getByTestId('pcu-pen-editor');
+        const second = tank.getByTestId('pcu-pen-editor');
+        // Both stay open; the newer one has the focus, and Tab goes round in it (no fight over it).
+        await expect(first).toBeVisible();
+        await expect(second.locator(':focus')).toHaveCount(1);
+        for (let i = 0; i < 12; i++) {
+            await page.keyboard.press('Tab');
+            await expect(second.locator(':focus')).toHaveCount(1);
+        }
+        await page.keyboard.press('Shift+Tab');
+        await expect(second.locator(':focus')).toHaveCount(1);
+        // Escape closes it, back to the pencil that opened it; the other chart's editor leaves that be.
+        await page.keyboard.press('Escape');
+        await expect(second).toHaveCount(0);
+        await expect(pencil2).toBeFocused();
+        await expect(first).toBeVisible();
+        // The first editor still works, and closes back to its own pencil.
+        await first.getByTestId('pcu-pen-editor-name-input').click();
+        await expect(first.locator(':focus')).toHaveCount(1);
+        await page.keyboard.press('Escape');
+        await expect(first).toHaveCount(0);
+        await expect(pencil1).toBeFocused();
+    });
 });

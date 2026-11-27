@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { EditorBox, editorKey } from '../chart/editor';
+import { openerNow, traps } from './focusTrap';
 
 export interface SheetNav {
     /** Position of what is edited in its list, from 0. */
@@ -70,12 +71,12 @@ export class EditorSheet extends React.Component<SheetProps> {
     private root: HTMLElement | null = null;
 
     componentDidMount(): void {
-        const a = document.activeElement;
         // (One editor opened from another, such as a calculated pen's expression from its settings,
         // takes over the first one's opener: the focus goes back there in the end.)
-        this.opener = a instanceof HTMLElement && a !== document.body ? a : handOff;
+        this.opener = openerNow(handOff);
         handOff = null;
         this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
+        traps.push(this, this.root ?? document);
         // The first field (not the header's buttons): what one opens an editor for.
         const body = this.box?.querySelector<HTMLElement>('.pcu-sheet__body');
         (tabStops(body ?? null)[0] ?? tabStops(this.box)[0] ?? this.box)?.focus();
@@ -94,6 +95,7 @@ export class EditorSheet extends React.Component<SheetProps> {
 
     componentWillUnmount(): void {
         document.removeEventListener('focusin', this.keepFocus, true);
+        traps.remove(this);
         const opener = this.opener;
         handOff = opener;
         window.setTimeout(() => { if (handOff === opener) handOff = null; }, 0);
@@ -112,12 +114,15 @@ export class EditorSheet extends React.Component<SheetProps> {
         }, 0);
     }
 
-    /** Focus that lands outside the sheet (a click on the legend, the plot) is brought back in. */
+    /**
+     * Focus that lands elsewhere in the chart (a click on the legend, the plot) is brought back
+     * in. Another chart on the page keeps its own, and a dialog over the sheet, such as a
+     * confirmation, keeps the focus while it is open.
+     */
     private keepFocus = (e: FocusEvent) => {
         const t = e.target;
-        if (!this.box || !(t instanceof Node) || this.box.contains(t)) return;
-        // (Another dialog over it, such as a confirmation, keeps its own focus.)
-        if (t instanceof Element && t.closest('.pcu-modal')) return;
+        if (!this.box || !(t instanceof Node)) return;
+        if (!traps.pulls(this, { inScope: (this.root ?? document.body).contains(t), inItem: this.box.contains(t) })) return;
         (tabStops(this.box.querySelector('.pcu-sheet__body'))[0] ?? tabStops(this.box)[0])?.focus();
     };
 

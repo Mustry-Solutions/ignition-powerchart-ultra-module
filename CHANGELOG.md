@@ -45,6 +45,9 @@ All notable changes to PowerChart Ultra. The format follows
 - On a phone (under 600 px) an editor takes the whole component, with a back button to the
   chart. The focus stays in an editor, Escape closes it, and the focus goes back to what
   opened it.
+- With an editor or dialog open in each of two charts on a page, each keeps the focus in its
+  own chart, so the two no longer pull it from each other (Tab stopped working there), and
+  each closes back to the control that opened it.
 
 ### Favourites
 
