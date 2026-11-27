@@ -407,7 +407,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return browser(rules).search(q);
     }
 
-    /** Info for pens that came from a saved chart or URL; refused paths say so per path. */
+    /** When a fresh tag info read was last done (see tagInfo). */
+    private final AtomicLong lastFreshInfo = new AtomicLong();
+    /** Fresh tag info reads at most this often per chart; more often, the cache answers. */
+    static final long FRESH_INFO_MS = 5_000;
+
+    /**
+     * Info for pens that came from a saved chart or URL; refused paths say so per path. With
+     * {@code fresh}, read from the tags rather than the cache (at most every 5 seconds per chart):
+     * the chart asks so every 15 seconds for pens whose limits follow their tag.
+     */
     private JsonObject tagInfo(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         PathRules rules = cfg.pathRules();
@@ -425,7 +434,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 ok.add(t.get());
             }
         }
-        Map<String, TagInfo> info = infos.readAll(ok);
+        long now = System.currentTimeMillis();
+        long last = lastFreshInfo.get();
+        boolean fresh = req.has("fresh") && req.get("fresh").isJsonPrimitive() && req.get("fresh").getAsBoolean()
+            && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
+        Map<String, TagInfo> info = infos.readAll(ok, fresh);
         for (TagRef t : ok) {
             TagInfo i = info.get(t.full().toLowerCase(Locale.ROOT));
             if (i == null || !i.exists()) {

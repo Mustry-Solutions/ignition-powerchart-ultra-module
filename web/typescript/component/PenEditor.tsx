@@ -1,8 +1,10 @@
 import * as React from 'react';
 import { barValueChoice, periodWords, unitChoice } from '../chart/bars';
 import { EditorBox } from '../chart/editor';
+import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 import { AxisSide, BAR_UNITS, BAR_VALUES, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { PenRow, penStat, stateStripes, toHex } from './SidePanel';
 
@@ -15,6 +17,12 @@ export interface PenEditorProps {
     plotCount: number;
     tz: string;
     box: EditorBox;
+    /** What the pen's tag or binding offers as limits (undefined while a tag's info is read). */
+    limitSource?: LimitSource;
+    /** Its limits as drawn now, or null when it shows none. */
+    limits: ResolvedLimits | null;
+    /** Limits were switched on: their tag is read again now. */
+    onLimitsShown(): void;
     onChange(patch: Partial<PenState>): void;
     onPlot(plot: number): void;
     onMove(dir: -1 | 1): void;
@@ -158,12 +166,15 @@ export class PenEditor extends React.Component<PenEditorProps> {
     }
 
     /**
-     * LIMITS SLOT. The pen's limits (LoLo, Lo, Hi, HiHi) go here: return their editor, such as
-     * `<LimitsEditor pen={this.props.row.pen} onChange={this.props.onChange} />`, and the
-     * section "Limits" appears between Place and Calculation. Null: no section.
+     * The pen's limits (HiHi, Hi, Lo, LoLo), between Place and Calculation. None for a step lane:
+     * its states have no levels.
      */
     private renderLimits(): React.ReactNode {
-        return null;
+        const p = this.props;
+        const r = p.row;
+        if (r.discrete) return null;
+        return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
+            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} />;
     }
 
     /**

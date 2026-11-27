@@ -1,7 +1,7 @@
 import * as React from 'react';
 import * as echarts from 'echarts/core';
 import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
-import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
+import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent, VisualMapPiecewiseComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
 import { Geometry, hit, timeAt } from '../chart/layout';
@@ -10,7 +10,15 @@ export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 
 echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
+    VisualMapPiecewiseComponent,
     CanvasRenderer]);
+
+/** A value beyond a limit: ▲ (above) or ▼ (below), the level ("Hi") and its colour. */
+export interface TraceLimit {
+    mark: string;
+    name: string;
+    color: string;
+}
 
 /** A vertical trace with one value box per pen. */
 export interface TraceView {
@@ -31,7 +39,9 @@ export interface TraceView {
         /** A short mark shown in place of the name when room is short (the comparison's period). */
         tag?: string;
         /** Top and bottom of the box's own plot or lane. */
-        home?: [number, number] }>;
+        home?: [number, number];
+        /** Beyond a limit: ▲ or ▼, the level's name and colour, after the value. */
+        limit?: TraceLimit }>;
 }
 
 export interface CanvasHandlers {
@@ -199,6 +209,23 @@ export class ChartCanvas extends React.Component<Props, State> {
     }
 
     private viewport: HTMLDivElement | null = null;
+
+    /**
+     * The limits on the chart, per pen, as drawn ("p1:lines=88/82;bands=2;coloured"): the values of
+     * the lines on the plot, the number of bands, and whether the line takes the limits' colours.
+     * (For checks from outside, which cannot read the canvas.)
+     */
+    private limitsDrawn(): string | undefined {
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; markLine?: { data: Array<{ yAxis: number; lineStyle?: { opacity?: number } }> };
+            markArea?: { data: unknown[] } }>;
+        const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
+        const parts = series.filter((x) => x.id?.startsWith('limits:')).map((x) => {
+            const pen = x.id!.slice('limits:'.length);
+            const lines = (x.markLine?.data ?? []).filter((m) => m.lineStyle?.opacity !== 0).map((m) => m.yAxis).sort((a, b) => b - a);
+            return `${pen}:lines=${lines.join('/')};bands=${x.markArea?.data.length ?? 0}${coloured.has(`pen:${pen}`) ? ';coloured' : ''}`;
+        });
+        return parts.length ? parts.join(' ') : undefined;
+    }
 
     private apply(): void {
         if (this.chart && this.props.option) {
@@ -517,6 +544,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         {b.word && <span className="pcu-trace__qual">{b.word}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
+                        {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
                         <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>
                     </div>
                 ))}
@@ -580,8 +608,10 @@ export class ChartCanvas extends React.Component<Props, State> {
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0),
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.word ? b.word.length + 1 : 0),
+            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0)
+                + (b.limit ? b.limit.name.length + 2 : 0),
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.word ? b.word.length + 1 : 0)
+                    + (b.limit ? b.limit.name.length + 2 : 0),
                 home: b.home })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;
@@ -634,7 +664,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
