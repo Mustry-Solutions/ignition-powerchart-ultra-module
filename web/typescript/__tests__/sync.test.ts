@@ -1,5 +1,5 @@
 import { defaultState, HOUR } from '../chart/state';
-import { clipOf, followTime, fullTime, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
+import { clipOf, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
 import { emptyHistory, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
 import { followClock } from '../chart/timeRange';
 import { UrlKeys } from '../chart/urlKeys';
@@ -117,6 +117,48 @@ describe('a chart with a shorter maximum range than its group', () => {
         // A plain live range moves on with its span.
         const plain = defaultState(NOW, HOUR);
         expect(followClock(plain, NOW + 1000, 'UTC', DAY)).toMatchObject({ start: NOW + 1000 - HOUR, end: NOW + 1000 });
+    });
+});
+
+describe('a chart joining a group', () => {
+    const time = { start: NOW - HOUR, end: NOW, live: true };
+    const group = { time, history: null, traces: [NOW - 60_000], others: 2 };
+
+    it('takes the group\'s time and traces', () => {
+        expect(joinPlan(group, false)).toEqual({ time: 'take', traces: 'take' });
+    });
+
+    it('with a bound range, brings its time (the range moves the group) and still takes the traces pinned there', () => {
+        expect(joinPlan(group, true)).toEqual({ time: 'bring', traces: 'take' });
+        // (Also when no trace is pinned: the group's empty list stays empty, not this chart's own.)
+        expect(joinPlan({ ...group, traces: [] }, true)).toEqual({ time: 'bring', traces: 'take' });
+    });
+
+    it('as the first of its group, brings both', () => {
+        const empty = { time: null, history: null, traces: null, others: 0 };
+        expect(joinPlan(empty, false)).toEqual({ time: 'bring', traces: 'bring' });
+        expect(joinPlan(empty, true)).toEqual({ time: 'bring', traces: 'bring' });
+    });
+
+    it('in a group whose charts are still starting (nothing shared yet), brings both', () => {
+        expect(joinPlan({ time: null, history: null, traces: null, others: 1 }, true)).toEqual({ time: 'bring', traces: 'bring' });
+    });
+
+    it('end to end: the traces pinned in the group stay when a range-bound chart joins', () => {
+        const groups = new SyncGroups();
+        const scope = {};
+        const a = member();
+        groups.join(scope, 'plant', a);
+        groups.shareTime(scope, 'plant', a, time);
+        groups.shareTraces(scope, 'plant', a, [NOW - 60_000]);
+        const b = member();
+        const snap = groups.join(scope, 'plant', b);
+        const plan = joinPlan(snap, true);
+        expect(plan.traces).toBe('take');
+        // b shares only its time; a keeps its trace.
+        groups.shareTime(scope, 'plant', b, { start: NOW - 2 * HOUR, end: NOW, live: true });
+        expect(a.got.traces).toEqual([]);
+        expect(snap.traces).toEqual([NOW - 60_000]);
     });
 });
 

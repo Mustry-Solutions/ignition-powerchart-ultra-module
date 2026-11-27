@@ -178,3 +178,16 @@ export class SyncGroups {
 
 /** The groups of every chart in this browser window. */
 export const syncGroups = new SyncGroups();
+
+/**
+ * What a chart joining a group does with the time and the pinned traces: take the group's, or
+ * bring its own. A chart that follows a bound range (a Time Range component) brings its time,
+ * since the range moves the group, but takes the traces pinned there; any other takes both.
+ * The first chart of a group, or one whose others have shared nothing yet, brings both.
+ */
+export function joinPlan(g: GroupSnapshot, followsRange: boolean): { time: 'take' | 'bring'; traces: 'take' | 'bring' } {
+    return {
+        time: g.time && !followsRange ? 'take' : 'bring',
+        traces: g.others > 0 && g.traces !== null ? 'take' : 'bring'
+    };
+}
