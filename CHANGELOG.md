@@ -57,6 +57,15 @@ All notable changes to PowerChart Ultra. The format follows
   ("Removed chart", "No access"), never the chart's title, until you take it off.
 - Stars are kept in a new table, `<prefix>favourite`, created on the first start after the
   upgrade beside each configuration's chart table; saved charts are untouched.
+- A database account that may not create that table leaves saved charts working: the
+  Favourites section and the star say favourites are unavailable and why, and the
+  configuration's status on the gateway page shows it. Once the table can be created, the
+  next check (Test Connection, or a use a minute later) makes it, without a restart.
+- A star belongs to its user exactly, as a chart belongs to its owner: on a database that
+  compares text without case (SQL Server, MySQL), `Alice` and `alice` keep their own
+  favourites, and a chart id typed in another case is still one star on that chart.
+- Star, unstar and star again quickly: the star ends as last clicked, in the list and beside
+  the title (one request at a time per chart, and a list read in between is not shown).
 
 ### Configuration
 

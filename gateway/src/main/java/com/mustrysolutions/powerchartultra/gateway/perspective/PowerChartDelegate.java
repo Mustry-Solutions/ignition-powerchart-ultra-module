@@ -962,15 +962,30 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private JsonObject listCharts() throws Exception {
         ChartService charts = charts(configuration());
         ChartUser user = user();
-        java.util.Set<String> starred = charts.starredIds(user);
-        java.util.Map<String, Integer> counts = charts.starCounts();
+        // Saved charts list without favourites when those are unavailable (their table could
+        // not be created): the list then says why instead of failing.
+        java.util.Set<String> starred = java.util.Set.of();
+        java.util.Map<String, Integer> counts = java.util.Map.of();
+        List<ChartService.Favourite> favs = List.of();
+        String favouritesProblem = null;
+        try {
+            starred = charts.starredIds(user);
+            counts = charts.starCounts();
+            favs = charts.favourites(user);
+        } catch (ChartException e) {
+            if (charts.favouritesProblem() == null) {
+                throw e;
+            }
+            favouritesProblem = e.getMessage();
+        }
         JsonArray items = new JsonArray();
         for (ChartRecord r : charts.list(user)) {
-            items.add(stars(summary(r, charts.access(user, r)), r, starred.contains(r.id()), counts.getOrDefault(r.id(), 0)));
+            items.add(stars(summary(r, charts.access(user, r)), r, starred.contains(r.id()),
+                favouritesProblem != null ? null : counts.getOrDefault(r.id(), 0)));
         }
         // A star whose chart the user can no longer open says why, by its id and status only.
         JsonArray favourites = new JsonArray();
-        for (ChartService.Favourite f : charts.favourites(user)) {
+        for (ChartService.Favourite f : favs) {
             JsonObject o = new JsonObject();
             o.addProperty("id", f.chartId());
             o.addProperty("status", f.status().key());
@@ -986,18 +1001,29 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         out.add("items", items);
         out.add("favourites", favourites);
         out.addProperty("canStar", user.authenticated());
+        if (favouritesProblem != null) {
+            out.addProperty("favouritesProblem", favouritesProblem);
+        }
         return out;
     }
 
     /** Whether the user starred the chart, and for a shared chart how many people did (never who). */
-    private static JsonObject stars(JsonObject o, ChartRecord r, boolean starred, int count) {
+    private static JsonObject stars(JsonObject o, ChartRecord r, boolean starred, Integer count) {
         o.addProperty("starred", starred);
-        o.addProperty("stars", ChartService.shownStars(r, count));
+        o.addProperty("stars", count == null ? null : ChartService.shownStars(r, count));
         return o;
     }
 
     private JsonObject stars(JsonObject o, ChartService charts, ChartUser user, ChartRecord r) throws ChartException {
-        return stars(o, r, charts.isStarred(user, r.id()), r.visibility() == Visibility.PRIVATE ? 0 : charts.starCount(r.id()));
+        try {
+            return stars(o, r, charts.isStarred(user, r.id()), r.visibility() == Visibility.PRIVATE ? 0 : charts.starCount(r.id()));
+        } catch (ChartException e) {
+            if (charts.favouritesProblem() == null) {
+                throw e;
+            }
+            // (Favourites unavailable: the chart opens without its star; starring says why.)
+            return stars(o, r, false, null);
+        }
     }
 
     private JsonObject starChart(JsonObject req) throws Exception {
@@ -1005,13 +1031,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         ChartUser user = user();
         String id = str(req, "id", "").trim();
         boolean on = bool(req, "on", true);
-        charts.star(user, id, on);
+        String own = charts.star(user, id, on);
         JsonObject out = new JsonObject();
-        out.addProperty("id", id);
+        out.addProperty("id", own);
         out.addProperty("starred", on);
         // The count only for a chart the user may still open.
-        ChartService.Opened o = charts.open(user, id);
-        out.addProperty("stars", o.chart() == null ? null : ChartService.shownStars(o.chart(), charts.starCount(id)));
+        ChartService.Opened o = charts.open(user, own);
+        out.addProperty("stars", o.chart() == null ? null : ChartService.shownStars(o.chart(), charts.starCount(own)));
         return out;
     }
 
