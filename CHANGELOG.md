@@ -5,6 +5,26 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Synchronised charts
+
+- Charts with the same `syncGroup` on a page share their time: pointing at one shows the
+  trace and each pen's value at that time on the others, and a box zoom, wheel zoom, pan,
+  range picked, Back, Reset, Go to now or Live in one moves them all. Pinned x-traces are
+  shared too. Each chart keeps its own pens and axes. It works across embedded views and
+  happens in the browser, without the gateway.
+- A chart that follows a `range` prop (a Time Range component) moves its group when the
+  range changes; a zoom in the group moves that chart too, until the next range.
+- The sample project's `/sync` page: two charts and an embedded tile in one group under a
+  Time Range, beside a tile in another group and one in none.
+
+### Two charts on one page
+
+- Two charts on a page that kept the same `urlKey` (the default `pcu`) wrote one entry of the
+  address: each opened with the other's pens and range after a reload or from a link. Now
+  only the first keeps the key; the other stays out of the URL (it neither reads nor writes
+  it), and in the Designer it says so and how to fix it (its own `urlKey`, or `urlState`
+  off).
+
 ### Configuration
 
 - Maximum pens, maximum range and maximum export points may be left empty: no limit. A new

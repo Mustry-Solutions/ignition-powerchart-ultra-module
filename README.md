@@ -75,6 +75,8 @@ activation, no fee per gateway.
   private, revert, delete with confirmation, and a "Changed" mark.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
   chart can be shared too.
+- **Synchronised charts**: charts with the same `syncGroup` share their time:
+  hover, x-traces, zoom, pan, Go to now and Live (see *Synchronised charts*).
 - **Export** to CSV or Excel: every stored point of the pens on screen over the
   visible range, one column per pen with its name and unit, real timestamps.
   The Excel file has a Chart sheet saying what was exported.
@@ -280,7 +282,8 @@ format. Removing the last trace brings the legend back.
 | `legend` | `true` | In the clean display: show the legend under the plot. |
 | `quickRanges` | the 12 below | The time picker's quick ranges: `[{label, from, to}]`, `from` and `to` as in the time picker. `[]` hides the list (see *Quick ranges*). |
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
-| `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
+| `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own: of two charts with the same key only the first keeps it, and the other stays out of the URL (the Designer warns on it). Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
+| `syncGroup` | `""` | Charts on a page with the same group share their time (see *Synchronised charts*). Empty: not synchronised. |
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
@@ -398,6 +401,37 @@ picker moves every chart; bind queries to its `start` and `end`.
 | `value` | | Written by the component: all of the above together, for a chart's `range`. |
 
 The sample project's `/dashboard` page shows it: one time range above four clean charts.
+
+## Synchronised charts
+
+Give charts on one page the same `syncGroup` (any text, such as `plant`) and they share
+their time:
+
+- **Hover**: pointing at one chart shows the trace line and each pen's value at that time on
+  every chart of the group that shows that time.
+- **Pinned x-traces**: a click pins a trace on every chart; removing it removes it everywhere.
+- **The range**: a box zoom, wheel zoom, pan, a range picked in the time picker, the arrows
+  and zoom out, Back, Reset, Go to now and Live in one chart move them all. The zoom history
+  is shared, so Back on any chart undoes the last move of the group.
+
+Each chart keeps its own pens, axes, plots and options; only time is shared. A chart that
+cannot show as long a range as the group (its configuration's maximum range) shows the
+latest part of it. The charts may be anywhere on the page, in embedded views too. It all
+happens in the browser, so hovering costs the gateway
+nothing; charts on another page or in another tab are not synchronised.
+
+A chart that joins a group later (an embedded view that loads, a chart whose group is set)
+takes on the group's time and traces. The first chart of a group brings its own.
+
+**With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
+group whenever that range changes, also when it joins. A zoom or pan in the group moves that
+chart too; the next range picked in the Time Range moves them all again. Bind one chart of
+the group (or all, to the same Time Range) and leave the others unbound.
+
+Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles
+(`display: "clean"`) can be in a group too: they follow the group's time and show its
+hover. The sample project's `/sync` page shows it: two charts and an embedded tile in the
+group `plant` under a Time Range, beside a tile in another group and one in none.
 
 ## Bound pens
 
@@ -567,7 +601,10 @@ raw data of an export.
 ## URL state
 
 The chart (pens, range or live span, view options, x-traces, notes) is encoded
-after `#pcu=` as `<version>.<base64url JSON>`. The version keeps old links
+after `#pcu=` as `<version>.<base64url JSON>`. Several charts on one page each need
+their own `urlKey`: when two have the same, only the first keeps that entry and the other
+stays out of the URL (its state is not kept in links or over a reload). The Designer shows
+a warning on that chart; the sample's `/twocharts` page shows what happens. The version keeps old links
 opening after an upgrade; a link from a newer version says so instead of
 guessing. A live chart stores its span, so the link opens on the present.
 
@@ -603,7 +640,8 @@ Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
 
 Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
 historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
-`/overview` and `/restricted`, and the gateway page at
+`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts) and
+`/twocharts` (two charts with one `urlKey`), and the gateway page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

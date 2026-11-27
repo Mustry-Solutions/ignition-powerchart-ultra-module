@@ -185,8 +185,9 @@ Perspective session.
   PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `web/typescript/chart/`: pure logic (state, URL state, time model, the time
   picker's expressions and quick ranges, aggregation sizing, series and live
-  appends, bound pens, calculated pens, formats, time axis, axes and plot
-  layouts, trace layout, lanes, export, zip, ECharts option), all Jest tested.
+  appends, sync groups and URL keys of several charts on a page, bound pens,
+  calculated pens, formats, time axis, axes and plot layouts, trace layout,
+  lanes, export, zip, ECharts option), all Jest tested.
   `web/typescript/component/`: the React class component and its parts, and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema

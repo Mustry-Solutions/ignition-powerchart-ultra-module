@@ -29,8 +29,13 @@
         },
         "urlKey": {
             "type": "string",
-            "description": "Name of this chart's entry in the URL fragment (#pcu=...). Give each chart its own when a page has more than one.",
+            "description": "Name of this chart's entry in the URL fragment (#pcu=...). Give each chart its own when a page has more than one: of two charts with the same key, only the first keeps it, and the other stays out of the URL.",
             "default": "pcu"
+        },
+        "syncGroup": {
+            "type": "string",
+            "description": "Charts on a page with the same sync group share their time: the hover trace, pinned x-traces, zoom, pan, the range, Go to now and Live. Each keeps its own pens and axes. Empty: not synchronised.",
+            "default": ""
         },
         "timeZone": {
             "type": "string",

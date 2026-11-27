@@ -1,0 +1,142 @@
+/**
+ * Sync groups: charts with the same syncGroup on one page share their time. A group shares
+ * the range (with Live and a range kept relative to now) and its zoom history (so Back and
+ * Reset do the same on every chart), the pinned x-traces and the time the pointer is at; each
+ * chart keeps its own pens and axes. Everything stays in the browser:
+ * the charts of a group are on one page of one session, so hovering needs no gateway.
+ */
+import { ChartState } from './state';
+import { pickRange, RangeHistory } from './timeModel';
+import { RangeExpr } from './timeRange';
+
+/** The time a group shares. */
+export interface SharedTime {
+    start: number;
+    end: number;
+    live: boolean;
+    /** A range kept relative to now (now-8h, now/d), as the chart that shared it keeps it. */
+    expr?: RangeExpr;
+}
+
+export function sharedTime(c: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>): SharedTime {
+    return c.expr ? { start: c.start, end: c.end, live: c.live, expr: { ...c.expr } } : { start: c.start, end: c.end, live: c.live };
+}
+
+/**
+ * What a time is, in a word: the clock moving a live range on does not change it (the same span,
+ * or the same expression), a zoom, pan, Live or a range picked does.
+ */
+export function timeKey(t: SharedTime): string {
+    const expr = t.expr ? `${t.expr.from}|${t.expr.to}` : '';
+    if (t.live) return expr ? `L|${expr}` : `L|${t.end - t.start}`;
+    return `F|${t.start}|${t.end}|${expr}`;
+}
+
+/** The pinned traces as one word, to tell a change from the same list. */
+export function tracesKey(traces: number[]): string {
+    return traces.join(',');
+}
+
+/**
+ * A chart takes on the time another chart of its group shared: the same range (within its own
+ * maximum range), Live, and the expression. The same chart when it shows that time already.
+ */
+export function followTime<T extends ChartState>(chart: T, time: SharedTime, now: number, maxRange: number): T {
+    // (A fixed range is taken as shared, also one that ends later than now, such as Today.)
+    const next: T = { ...pickRange(chart, time.start, time.end, time.live, now, maxRange), expr: time.expr ? { ...time.expr } : undefined };
+    const sameExpr = (chart.expr?.from ?? null) === (time.expr?.from ?? null) && (chart.expr?.to ?? null) === (time.expr?.to ?? null);
+    return next.start === chart.start && next.end === chart.end && next.live === chart.live && sameExpr ? chart : next;
+}
+
+/** A chart in a group: what it is told when another chart of the group changes. */
+export interface SyncMember {
+    /** The group's time, with the zoom history of the chart that changed it. */
+    time(t: SharedTime, history: RangeHistory | null): void;
+    traces(traces: number[]): void;
+    /** The time another chart is pointed at, or null when the pointer left it. */
+    hover(t: number | null): void;
+}
+
+interface Group {
+    members: Set<SyncMember>;
+    time: SharedTime | null;
+    history: RangeHistory | null;
+    traces: number[] | null;
+}
+
+/** What a chart joining a group finds there: the time and traces its charts share, if any. */
+export interface GroupSnapshot {
+    time: SharedTime | null;
+    history: RangeHistory | null;
+    traces: number[] | null;
+    /** Charts already in the group. */
+    others: number;
+}
+
+/**
+ * The groups of each page (the scope: one object per page, so two pages, or two views open in
+ * the Designer, never share). A group lives while it has charts.
+ */
+export class SyncGroups {
+    private scopes = new WeakMap<object, Map<string, Group>>();
+
+    private group(scope: object, name: string, create: boolean): Group | undefined {
+        let groups = this.scopes.get(scope);
+        if (!groups) {
+            if (!create) return undefined;
+            groups = new Map();
+            this.scopes.set(scope, groups);
+        }
+        let g = groups.get(name);
+        if (!g && create) {
+            g = { members: new Set(), time: null, history: null, traces: null };
+            groups.set(name, g);
+        }
+        return g;
+    }
+
+    join(scope: object, name: string, member: SyncMember): GroupSnapshot {
+        const g = this.group(scope, name, true)!;
+        const others = [...g.members].filter((m) => m !== member).length;
+        g.members.add(member);
+        return { time: g.time, history: g.history, traces: g.traces, others };
+    }
+
+    leave(scope: object, name: string, member: SyncMember): void {
+        const groups = this.scopes.get(scope);
+        const g = groups?.get(name);
+        if (!groups || !g) return;
+        g.members.delete(member);
+        if (!g.members.size) groups.delete(name);
+    }
+
+    /** The group's time is now this; the other charts follow. */
+    shareTime(scope: object, name: string, from: SyncMember, t: SharedTime, history: RangeHistory | null = null): void {
+        const g = this.group(scope, name, false);
+        if (!g || !g.members.has(from)) return;
+        g.time = t;
+        g.history = history;
+        this.others(g, from).forEach((m) => m.time(t, history));
+    }
+
+    shareTraces(scope: object, name: string, from: SyncMember, traces: number[]): void {
+        const g = this.group(scope, name, false);
+        if (!g || !g.members.has(from)) return;
+        g.traces = [...traces];
+        this.others(g, from).forEach((m) => m.traces([...traces]));
+    }
+
+    shareHover(scope: object, name: string, from: SyncMember, t: number | null): void {
+        const g = this.group(scope, name, false);
+        if (!g || !g.members.has(from)) return;
+        this.others(g, from).forEach((m) => m.hover(t));
+    }
+
+    private others(g: Group, from: SyncMember): SyncMember[] {
+        // (A copy: a chart told may leave or join while the others are told.)
+        return [...g.members].filter((m) => m !== from);
+    }
+}
+
+/** The groups of every chart in this browser window. */
+export const syncGroups = new SyncGroups();

@@ -17,6 +17,8 @@ export interface PowerChartProps {
     newChartUrl: string;
     urlState: boolean;
     urlKey: string;
+    /** Charts with the same group on a page share their time (range, Live, x-traces, hover); empty: none. */
+    syncGroup: string;
     timeZone: string;
     initial: { pens: InitialPen[]; span: string; live: boolean; stacked: boolean };
     boundPens: unknown;
@@ -64,6 +66,7 @@ function readAll(tree: PropertyTree): PowerChartProps {
         newChartUrl: tree.readString('newChartUrl', '/trends') ?? '',
         urlState: tree.readBoolean('urlState', true),
         urlKey: (tree.readString('urlKey', 'pcu') || 'pcu').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'pcu',
+        syncGroup: (tree.readString('syncGroup', '') ?? '').trim(),
         timeZone: tree.readString('timeZone', '') ?? '',
         initial: {
             pens: Array.isArray(initial.pens) ? (initial.pens as InitialPen[]) : [],

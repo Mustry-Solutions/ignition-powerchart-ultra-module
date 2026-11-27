@@ -1,0 +1,60 @@
+{
+  "custom": {},
+  "params": {},
+  "propConfig": {},
+  "props": {
+    "defaultSize": {
+      "width": 420,
+      "height": 260
+    }
+  },
+  "root": {
+    "type": "ia.container.flex",
+    "version": 0,
+    "meta": {
+      "name": "root"
+    },
+    "props": {
+      "direction": "column"
+    },
+    "children": [
+      {
+        "type": "mustrysolutions.powerchartultra.chart",
+        "version": 0,
+        "meta": {
+          "name": "tile"
+        },
+        "position": {
+          "grow": 1,
+          "basis": "200px"
+        },
+        "props": {
+          "configuration": "default",
+          "display": "clean",
+          "chartUrl": "",
+          "newChartUrl": "",
+          "urlState": false,
+          "panel": {
+            "open": false,
+            "width": 320
+          },
+          "initial": {
+            "pens": [
+              {
+                "path": "[default]PowerChartDemo/Line2/Flow"
+              }
+            ],
+            "span": "8h",
+            "live": true,
+            "stacked": false
+          },
+          "syncGroup": "plant",
+          "style": {
+            "backgroundColor": "#ffffff"
+          }
+        },
+        "propConfig": {}
+      }
+    ]
+  }
+}

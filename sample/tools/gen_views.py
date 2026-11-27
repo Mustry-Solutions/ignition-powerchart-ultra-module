@@ -58,6 +58,7 @@ def header(title):
                 link("timescale", "Timescale", "/timescale"),
                 link("dashboard", "Dashboard", "/dashboard"),
                 link("batches", "Batches", "/batches"),
+                link("sync", "Synchronised", "/sync"),
                 {"type": "ia.container.flex", "version": 0, "meta": {"name": "spacer"}, "position": {"grow": 1},
                  "props": {}},
                 label("user", binding={"type": "expr", "config": {"expression": user_expr}},
@@ -155,6 +156,112 @@ def batches_chart():
     return c
 
 
+def caption(name, text):
+    return label(name, text, style={"fontSize": "12px", "color": "#52514e", "padding": "0 2px"})
+
+
+def sync_tile(name, pens, group, extra=None):
+    """A clean chart for the synchronised page, in a sync group (or none)."""
+    t = dashboard_tile(name, pens, "8h", dict({"syncGroup": group}, **(extra or {})))
+    t["position"] = {"grow": 1, "basis": "200px"}
+    return t
+
+
+def sync_tile_view():
+    # An embedded view with one clean chart in the group "plant": a group reaches across embedded
+    # views on one page.
+    tile = sync_tile("tile", ["[default]PowerChartDemo/Line2/Flow"], "plant")
+    tile["props"]["style"] = {"backgroundColor": "#ffffff"}
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 420, "height": 260}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column"}, "children": [tile]}}
+
+
+def column(name, children, basis="240px"):
+    return {"type": "ia.container.flex", "version": 0, "meta": {"name": name},
+            "position": {"grow": 1, "shrink": 1, "basis": basis},
+            "props": {"direction": "column", "style": {"gap": "4px", "minHeight": "240px"}}, "children": children}
+
+
+def sync_page():
+    """Charts in one sync group share their time: hover and x-trace, zoom, pan, Go to now and Live."""
+    def full(name, pens, key, range_bound=False):
+        c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": key,
+                   "syncGroup": "plant", "panel": {"open": False, "width": 320},
+                   "initial": {"pens": [{"path": p} for p in pens], "span": "8h", "live": True, "stacked": False}},
+                  chart_id=False)
+        c["meta"]["name"] = name
+        # (Tall enough for the toolbar, the plot and the legend also on a phone, where the toolbar wraps.)
+        c["position"] = {"grow": 1, "shrink": 0, "basis": "400px"}
+        c["props"]["style"] = {"border": "1px solid #e0dfd9", "borderRadius": "6px", "backgroundColor": "#ffffff"}
+        if range_bound:
+            # The time range at the top moves this chart, and with it the whole group.
+            c["propConfig"]["props.range"] = {"binding": {"type": "property",
+                                                          "config": {"path": "/root/bar/timeRange.props.value"}}}
+        return c
+    embedded = {"type": "ia.display.view", "version": 0, "meta": {"name": "embedded"},
+                "position": {"grow": 1, "basis": "200px"},
+                "props": {"path": "SyncTile", "useDefaultViewWidth": False, "useDefaultViewHeight": False,
+                          "style": {"border": "1px solid #e0dfd9", "borderRadius": "6px", "overflow": "hidden"}}}
+    tiles = {"type": "ia.container.flex", "version": 0, "meta": {"name": "tiles"},
+             "position": {"shrink": 0, "basis": "auto"},
+             "props": {"direction": "row", "wrap": "wrap", "style": {"gap": "12px"}},
+             "children": [
+                 column("plantTile", [caption("plantCaption", "Group plant, in an embedded view"), embedded]),
+                 column("otherTile", [caption("otherCaption", "Group other: does not follow plant"),
+                                      sync_tile("other", ["[default]PowerChartDemo/Tank/Level"], "other")]),
+                 column("aloneTile", [caption("aloneCaption", "No group: not synchronised"),
+                                      sync_tile("alone", ["[default]PowerChartDemo/Line2/Pressure"], "")]),
+             ]}
+    charts = {"type": "ia.container.flex", "version": 0, "meta": {"name": "charts"},
+              "position": {"grow": 1, "basis": "600px"},
+              "props": {"direction": "column", "style": {"gap": "12px", "padding": "12px", "overflowY": "auto"}},
+              "children": [
+                  caption("intro", "The charts in group plant share their time: point at one and the others show the "
+                                   "trace there; a zoom, pan, Go to now or Live moves them all. Each keeps its own pens "
+                                   "and axes. The time range above moves the first chart, and so the whole group."),
+                  full("line1", ["[default]PowerChartDemo/Line1/Flow", "[default]PowerChartDemo/Line1/Pressure"],
+                       "line1", range_bound=True),
+                  full("tank", ["[default]PowerChartDemo/Tank/Level", "[default]PowerChartDemo/Line1/Temperature"],
+                       "tank"),
+                  tiles]}
+    time_range = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "timeRange"},
+                  "position": {"shrink": 0},
+                  "props": {"from": "now-8h", "to": "now", "value": {"from": "now-8h", "to": "now"}}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "justify": "flex-end", "alignItems": "center",
+                     "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},
+           "children": [label("rangeLabel", "Time range", style={"fontSize": "12px", "color": "#52514e"}), time_range]}
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 1100}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#f4f4f2"}},
+                     "children": [header("PowerChart Ultra: synchronised charts"), bar, charts]}}
+
+
+def two_charts_page():
+    """Two full charts that both keep the default urlKey: the first keeps the address bar, the second
+    stays out of it (and the Designer says so on it)."""
+    def full(name, pens):
+        c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "panel": {"open": False, "width": 320},
+                   "initial": {"pens": [{"path": p} for p in pens], "span": "8h", "live": True, "stacked": False}},
+                  chart_id=False)
+        c["meta"]["name"] = name
+        c["position"] = {"grow": 1, "shrink": 1, "basis": "300px"}
+        return c
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 900}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: two charts with one urlKey"),
+                                  label("intro", "Both charts keep the default urlKey: only the first keeps its "
+                                                 "chart in the address bar. Give each chart its own urlKey.",
+                                        style={"fontSize": "12px", "color": "#52514e", "padding": "6px 12px"}),
+                                  full("first", ["[default]PowerChartDemo/Line1/Flow"]),
+                                  full("second", ["[default]PowerChartDemo/Tank/Level"])]}}
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -203,6 +310,9 @@ views = {
         "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "1h", "live": True,
                     "stacked": False},
     }, chart_id=False)),
+    "Sync": sync_page(),
+    "SyncTile": sync_tile_view(),
+    "TwoCharts": two_charts_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -232,6 +342,8 @@ pages = {"pages": {
     "/dashboard": {"title": "Dashboard", "viewPath": "Dashboard"},
     "/overview": {"title": "Overview", "viewPath": "Overview"},
     "/batches": {"title": "Batches", "viewPath": "Batches"},
+    "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
+    "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),
