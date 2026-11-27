@@ -125,8 +125,8 @@ test('comparisons from the view: compareTo bound to earlier batches', async ({ p
     await expect(page.getByTestId('pcu-compare-clear')).toBeDisabled();
     await page.keyboard.press('Escape');
     // Narrower: the entries that do not fit fold into "+N" (its tooltip names them); the head stays in the legend.
-    // (Under 900 px the side panel is a drawer: the legend has the whole width, at 640 too little for three.)
-    await page.setViewportSize({ width: 640, height: 900 });
+    // (At 900 px the side panel still sits beside the chart: too little room in the legend for three.)
+    await page.setViewportSize({ width: 900, height: 900 });
     const more = page.getByTestId('pcu-legend-compare-more');
     await expect(more).toBeVisible();
     await expect(more).toHaveAttribute('title', /From \d+ \w{3} \d\d:\d\d: the same pens from /);
