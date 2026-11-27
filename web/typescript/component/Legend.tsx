@@ -212,7 +212,10 @@ export class Legend extends React.Component<Props, State> {
         const widest = Math.max(0, ...pens.map((p) => m(fullLabel(p.label)) + this.chrome(p, p.qualifier?.long, pad)));
         // At least two columns from 340 px wide (a phone too): labels are then fitted to the cell.
         const minCols = W >= 340 ? 2 : 1;
-        const col = Math.min(Math.round(Math.max(lo, Math.min(hi, widest))), Math.floor((W - GAP * (minCols - 1)) / minCols));
+        // (Wider than the usual most when every pen still fits on one row uncut: nothing to cut then.)
+        const natural = Math.max(lo, widest);
+        const oneRow = pens.length * (natural + GAP) - GAP <= W;
+        const col = Math.min(Math.round(oneRow ? natural : Math.max(lo, Math.min(hi, widest))), Math.floor((W - GAP * (minCols - 1)) / minCols));
         const cols = Math.max(1, Math.floor((W + GAP) / (Math.min(col, W) + GAP)));
         const cell = (W - GAP * (cols - 1)) / cols;
         const items = new Map<string, { fit: FittedLabel; qualifier?: string }>();

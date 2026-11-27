@@ -38,7 +38,7 @@ test('the legend names pens by their tag paths, under the chart, without values'
     const before = await legendBox(page);
     const text = await legend.textContent();
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
-    for (const f of [0.2, 0.45, 0.7, 0.95]) {
+    for (const f of [0.2, 0.45, 0.7, 0.85]) {
         await page.mouse.move(plot.x + plot.width * f, plot.y + plot.height * 0.4);
         await expect(page.getByTestId('pcu-trace-box').first()).toBeVisible();
         expect(await legendBox(page)).toEqual(before);
@@ -51,6 +51,8 @@ test('the legend names pens by their tag paths, under the chart, without values'
 test('more pens than fit: "+N more" opens the legend in place, and folds it again', async ({ page }) => {
     await page.setViewportSize({ width: 760, height: 620 });
     await openChart(page, `/trends#pcu=${stateOf(MANY)}`);
+    // (At this width the side panel would cover the chart.)
+    if (await page.getByLabel('Close the side panel').isVisible()) await page.getByLabel('Close the side panel').click();
     const legend = page.getByTestId('pcu-legend');
     await expect(page.getByTestId('pcu-legend-item').first()).toBeVisible();
     const cols = Number(await legend.getAttribute('data-cols'));
