@@ -5,6 +5,26 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Time picker
+
+- The time picker is a range picker with a calendar, after Mustry's own: the quick
+  ranges beside From and To as a date and a 24-hour time, and two months of
+  calendar (one on a narrow window, a sheet on a phone). Click the first day, then
+  the last; a band previews the range, which ends at 24:00 of the last day. Now on
+  To follows the clock. A relative range says that it stays relative when saved or
+  linked; "Relative expression" brings back the typed From and To (`now-6h`,
+  `now/d+6h`). A summary says what Apply will do, with the span; Cancel and Apply
+  are in the footer, Enter applies and Escape cancels. With the span locked, a
+  click on a day moves the range there. Shared by the chart and the Time Range
+  component.
+- `quickRanges` on the chart and on the Time Range component: the quick ranges as
+  `{label, from, to}`, twelve by default (written out in new components), `[]` for
+  none. The range button names a range from the list ("Early shift today").
+- A quick range that does not read, or is longer than the configuration allows,
+  is shown disabled with the reason instead of being left out; after the first
+  click on the calendar, days that would make the range too long are disabled.
+- Typed times take `24:00` as the end of a day (the next day 00:00).
+
 ### Dashboards
 
 - PowerChart Ultra Time Range: the time picker as a component of its own, writing `from`,

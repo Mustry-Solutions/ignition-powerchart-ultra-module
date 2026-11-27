@@ -84,12 +84,36 @@ describe('range labels', () => {
 });
 
 describe('quick ranges and the calendar', () => {
-    it('leaves out ranges longer than allowed', () => {
-        const labels = quickRanges(TZ, NOW, 7 * DAY).map((q) => q.label);
-        expect(labels).toContain('Last 7 days');
-        expect(labels).not.toContain('Last 30 days');
-        expect(labels).toContain('Previous week');
-        expect(labels).not.toContain('Previous month');
+    it('disables ranges longer than allowed, with the reason', () => {
+        const list = quickRanges(TZ, NOW, 7 * DAY);
+        const off = (label: string) => list.find((q) => q.label === label)?.disabled;
+        expect(list).toHaveLength(12);
+        expect(off('Last 7 days')).toBeUndefined();
+        expect(off('Previous week')).toBeUndefined();
+        expect(off('Last 30 days')).toBe('Longer than this configuration allows (7 days)');
+        expect(off('Previous month')).toBe('Longer than this configuration allows (7 days)');
+    });
+
+    it('disables a range that does not read, with the reason, and keeps its place', () => {
+        const list = quickRanges(TZ, NOW, 366 * DAY, [
+            { label: 'Broken', from: 'now-8x', to: 'now' }, { label: 'Backwards', from: 'now', to: 'now-1h' },
+            { label: 'Early shift today', from: 'now/d+6h', to: 'now/d+14h' }]);
+        expect(list.map((q) => q.label)).toEqual(['Broken', 'Backwards', 'Early shift today']);
+        expect(list[0].disabled).toBe('"now-8x" is not a time.');
+        expect(list[1].disabled).toBe('From must come before To.');
+        expect(list[2].disabled).toBeUndefined();
+        expect(formatInput(list[2].start, TZ)).toBe('2026-11-26 06:00:00');
+        expect(formatInput(list[2].end, TZ)).toBe('2026-11-26 14:00:00');
+    });
+
+    it('reads 24:00 as the end of that day', () => {
+        expect(at('2026-11-22 24:00')).toBe('2026-11-23 00:00:00');
+        expect(at('2026-11-30 24:00:00')).toBe('2026-12-01 00:00:00');
+        // (Over the clock change the day is 25 hours long: 24:00 is still the next midnight.)
+        expect(at('2026-10-25 24:00')).toBe('2026-10-26 00:00:00');
+        expect(parseTime('2026-11-22 24:30', TZ, NOW)).toBeNull();
+        const r = resolveRange('2026-11-20 00:00', '2026-11-22 24:00', TZ, NOW);
+        expect(r.ok && r.end - r.start).toBe(3 * DAY);
     });
 
     it('lays out a month from Monday', () => {
