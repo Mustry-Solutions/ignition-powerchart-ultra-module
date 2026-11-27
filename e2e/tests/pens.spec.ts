@@ -62,7 +62,8 @@ test('period comparison draws the same pens a week earlier', async ({ page }) =>
     await page.getByTestId('pcu-compare-week').click();
     const plot = await page.getByTestId('pcu-plot').boundingBox();
     await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.4);
-    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: '1w ago' }))
+    // (Each box says it in the legend's words.)
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: '1 week earlier' }))
         .toHaveCount(2);
 });
 
@@ -93,7 +94,7 @@ test('a sparse bound pen reads the same with a comparison on or off', async ({ p
     const plot = page.getByTestId('pcu-plot');
     const box = (await plot.boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.4);
-    const ph = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Lab pH' }).filter({ hasNotText: 'ago' }).first();
+    const ph = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Lab pH' }).filter({ hasNotText: 'earlier' }).first();
     await page.mouse.move(1, 1);
     await page.waitForTimeout(1500);
     const off = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
@@ -103,7 +104,7 @@ test('a sparse bound pen reads the same with a comparison on or off', async ({ p
     await page.keyboard.press('Escape');
     await page.mouse.move(1, 1);
     // Once the binding has read the earlier day too (its comparison value shows).
-    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'ago' })
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: '1 day earlier' })
         .filter({ hasText: 'Lab pH' })).toHaveCount(1, { timeout: 15_000 });
     const on = (await ph.count()) ? await ph.locator('.pcu-trace__value').textContent() : 'none';
     expect(on).toBe(off);
