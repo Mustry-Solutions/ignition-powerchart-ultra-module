@@ -117,6 +117,8 @@ activation, no fee per gateway.
   `compareTo` prop), up to four at once. Each comparison is the chart's span from
   its start, lined up with the chart's start, drawn in its own dash and a lighter
   shade of the pen's colour, with its own entry in the legend's head and x-trace values.
+  An x-trace box says a preset in the legend's words ("1 week earlier") and any
+  other by the time of the value it shows ("22 Nov 18:15"); its tooltip has both.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
   and notes. A note is put on a pen at a time (or over a period) and stored in
   that pen's historian as an 8.3 annotation, the same record
@@ -335,8 +337,10 @@ more" opens a Pens sheet with every pen, its whole path, a checkbox and a pencil
 for its settings. Tap
 the chart to pin a trace: its values replace the legend (the time, ‹ › between
 pinned traces, × to remove it), each pen's label with its value in its unit and
-format. The readout takes the legend's room (its rows scroll), so the plot keeps its
-size. Removing the last trace brings the legend back.
+format. The readout takes the legend's room (its rows scroll, and "2 more readings ↓"
+says how many are below until they are scrolled to), so the plot keeps its
+size. Removing the last trace brings the legend back. The toolbar's Plots and View
+buttons say their word beside the icon.
 
 ## Editors
 
@@ -350,8 +354,9 @@ times… or from Chart settings.
 - **Where**: on a desktop, a sheet at the left of the chart in the side panel's
   place. With the panel open the chart keeps its size; with it closed the chart
   makes room. Either way no axis and none of the latest values are covered. A
-  component too narrow for both (under about 740 px) gets the sheet over the
-  chart's left. Under 600 px wide (a phone) the editor takes the whole component,
+  component under 900 px wide gets the sheet over the chart's left instead, so
+  the chart keeps its plots (beside the sheet it could be narrow enough to
+  become a plot per unit, and change back on close). Under 600 px wide (a phone) the editor takes the whole component,
   with **‹ Chart** to go back.
 - **Live**: every change applies at once, as the foot of Chart settings and a
   pen's settings says (calculated pens apply with Add or Apply, as a half-typed
@@ -478,7 +483,9 @@ A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setti
 Periods follow the chart's time zone: minutes and hours from the full hour (every 15 minutes
 falls on :00, :15, :30, :45), days from midnight to midnight (also the 23 or 25 hours of a day
 the clocks change), weeks from Monday, months from the first (every 3 months from January).
-A bar is drawn across its whole period; the period that has not ended yet is drawn lighter.
+A bar is drawn across its whole period, under the line pens. The period that has not ended yet
+(it holds now) is drawn lighter with a dashed edge; a bar whose period the view cuts, at the left
+or the right edge, fades out towards that edge, as it goes on outside the view.
 
 The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per period (per hour,
 added up, for days, weeks and months), else every stored value (a historian that cannot
@@ -494,8 +501,13 @@ count has no unit either.
 
 A plot with bars always shows zero, as a bar's height is its value. The period that has not ended
 yet is left out of the automatic range while finished bars are in view, so it never squashes
-them. The x-trace says what a bar is and its period ("sum of 08:00 to 09:00"), and "partly
-outside the view" for a bar whose period reaches beyond the range on screen.
+them. A bar beyond the plot (that period once it outgrows the finished ones, or any bar on an axis
+scaled by hand) is cut at the plot's edge with a cap there that says its value without hovering
+("▲ 102,138.9 so far"); the pen's line in the Pens tab says it too ("the last one so far:
+102,138.9, above the plot"). The x-trace gives the value and the pen, and under them what a bar
+is and its period, in one format for every bar ("sum of 27 Nov 08:00 to 09:00", "sum of 27 Nov
+23:00 to now", a whole day as "27 Nov"). Its tooltip says when the period reaches beyond the
+view, so the value includes values outside it.
 
 In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 `"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;
