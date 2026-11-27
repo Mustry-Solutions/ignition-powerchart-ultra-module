@@ -5,6 +5,29 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Chart, bars, x-trace and layout (UX review, round 2)
+
+- No pen stays faded after its settings close (Done, ×, Escape, from the legend or the Pens tab,
+  on any width). Live values replaced the chart's series every second while the fade stayed on
+  the lines drawn, where taking it off no longer reached it.
+- Bars: one beyond the plot gets a cap at the plot's edge with its value ("▲ 102,138.9 so far"),
+  also said in the pen's line in the Pens tab. A bar the view cuts fades out towards that edge,
+  left and right alike; only the period that holds now is drawn as still filling. Bars are
+  drawn under the line pens.
+- X-trace: a bar's box puts its period on a second line, in one format for every bar ("sum of
+  27 Nov 05:00 to 06:00"), and no longer cuts the pen's name short; whether the period reaches
+  beyond the view is in its tooltip. A box whose value and name do not fit goes on two lines.
+  A comparison's box says a preset in the legend's words ("1 week earlier") and any other by the
+  time of the value shown.
+- Under 900 px an editor goes over the chart, which keeps its plots while it is open. Narrow but
+  no phone, the side panel goes under the chart, which keeps its time axis and legend in view.
+  Between 640 and 1000 px the toolbar keeps two rows with any range or comparison.
+- On a phone Plots and View say their word beside the icon, and a pinned trace's readout says
+  how many readings are below its fold.
+- After a box zoom or a pan the hover reading is the time under the pointer again, on every
+  chart of a sync group.
+- A link to a chart that cannot be opened says a new (or empty) chart is shown in its place.
+
 ### Chart, legend and time picker (UX review)
 
 - A pen stays brought forward only while its settings are open or the mouse points at it in the
@@ -14,8 +37,7 @@ All notable changes to PowerChart Ultra. The format follows
 - Bars: a plot with bars shows zero on its axis; the period still filling is left out of the
   automatic range while finished bars are in view. A sum of a rate (m³/h, kg/min, ...) has no
   unit and says "sum of stored values"; a count has none either. The x-trace says what a bar is
-  and its period ("sum of 08:00 to 09:00"), and "partly outside the view" for a bar cut by the
-  view's edge; such a box may be wider, and short of room shows the value only.
+  and its period; short of room the box shows the value only.
 - Synchronised charts and the Time Range: a chart bound to a Time Range writes the time of its
   group back to it after a zoom, pan, Back or range picked, so the Time Range shows what the
   charts show (and its `from`, `to`, `start`, `end` and `value` follow). A chart cut to its
