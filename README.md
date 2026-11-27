@@ -78,6 +78,9 @@ activation, no fee per gateway.
   (or always, or never).
 - **Saved charts** with folders: save, save a copy, rename, share or make
   private, revert, delete with confirmation, and a "Changed" mark.
+- **Favourites**: star any chart you can open, from the chart list or beside the
+  chart's title; your starred charts head the Charts tab. Shared charts show how
+  many people starred them, and the list sorts by it.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
   chart can be shared too.
 - **Synchronised charts**: charts with the same `syncGroup` share their time:
@@ -196,6 +199,12 @@ editor, a revision and a deletion time. Deleted charts stay as tombstones so a
 link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 
+`<prefix>favourite` holds one row per user and starred chart: a key made from
+the user (user source and user name) and the chart id, the user source, user
+name, chart id and when it was starred. A configuration's stars are in its own
+tables, like its charts. The table is created on the first start of a version
+that has favourites; existing charts are untouched.
+
 ## Saved charts and sharing
 
 - A chart belongs to the Perspective session user: user source plus user name.
@@ -207,6 +216,26 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
+
+### Favourites
+
+- Any signed-in user stars a chart they can open (their own, or one shared with
+  everyone or with one of their roles) with the star at the end of its row in
+  the Charts tab, or the star beside the open chart's title. Starring changes
+  nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
+  their star says "Sign in to star charts".
+- **Favourites** is the first section of the Charts tab: the starred charts by
+  title (or by stars), each with its owner, then the stars whose chart can no
+  longer be opened.
+- A shared chart shows how many people starred it, in the list and beside its
+  title; **Most starred** sorts the list by it. Only a count: never who. A
+  private chart shows no count.
+- A star stays when its chart is deleted, made private or no longer shared with
+  your roles. It then says why ("Removed chart", "No access") without the
+  chart's title, until you take the star off. Deleting a chart keeps its row as
+  a tombstone, so its stars can say "removed" rather than vanish without a word;
+  a chart shared again is back in your favourites as it was.
+- At most 500 favourites per user and configuration.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
 

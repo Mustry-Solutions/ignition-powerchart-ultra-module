@@ -4,6 +4,8 @@ import { barQualifier } from '../chart/bars';
 import { ShowAs } from '../chart/showAs';
 
 import { formatLong } from '../chart/format';
+import { starIcon } from './Star';
+import { ChartSort, Favourite, favouriteRows, byStars, SORT_LABEL, starAction, starsText, unavailable } from '../chart/favourites';
 
 export interface TagNodeInfo {
     path: string;
@@ -36,6 +38,10 @@ export interface ChartSummary {
     mine: boolean;
     canEdit: boolean;
     updatedAt: number;
+    /** The session user starred it. */
+    starred?: boolean;
+    /** How many people starred it: a shared chart only, else null. */
+    stars?: number | null;
 }
 
 export interface PenRow {
@@ -108,6 +114,10 @@ export interface SidePanelProps {
     tz: string;
     charts: ChartSummary[] | null;
     chartsError: string | null;
+    /** The user's starred charts, those that can no longer be opened included (by status only). */
+    favourites?: Favourite<ChartSummary>[] | null;
+    /** The session user may star charts (signed in, with a chart database). */
+    canStar?: boolean;
     currentChartId: string | null;
     browse(path: string | null): Promise<TagNode[]>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
@@ -132,6 +142,8 @@ export interface SidePanelProps {
     onNoteOpen(id: string): void;
     onOpenChart(id: string): void;
     onRefreshCharts(): void;
+    /** Stars a chart or takes the star off (or, when the user may not star, says why). */
+    onStar?(id: string, on: boolean): void;
     onClose(): void;
     /** Out of sight while an editor takes its place (it keeps its state: open folders, search). */
     hidden?: boolean;
@@ -153,6 +165,7 @@ interface State {
     searching: boolean;
     searchError: string | null;
     chartFilter: string;
+    chartSort: ChartSort;
 }
 
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
@@ -166,7 +179,7 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 export class SidePanel extends React.Component<SidePanelProps, State> {
     state: State = {
         folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null,
-        chartFilter: ''
+        chartFilter: '', chartSort: 'name'
     };
     private searchTimer = 0;
     private searchSeq = 0;
@@ -518,9 +531,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     private renderCharts() {
         const p = this.props;
         const f = this.state.chartFilter.toLowerCase();
-        const list = (p.charts ?? []).filter((c) => !f || `${c.title} ${c.folder} ${c.owner}`.toLowerCase().includes(f));
+        const sort = this.state.chartSort;
+        const matches = (c: ChartSummary) => !f || `${c.title} ${c.folder} ${c.owner}`.toLowerCase().includes(f);
+        const list = (p.charts ?? []).filter(matches);
         const mine = list.filter((c) => c.mine);
         const shared = list.filter((c) => !c.mine);
+        const canStar = !!p.canStar;
         const groups = (items: ChartSummary[], key: (c: ChartSummary) => string) => {
             const m = new Map<string, ChartSummary[]>();
             items.forEach((c) => {
@@ -530,40 +546,88 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             });
             return [...m.entries()].sort(([a], [b]) => a.localeCompare(b));
         };
-        const item = (c: ChartSummary) => (
-            <li key={c.id}>
+        // The star of a row: what a click does in its tooltip, with the count of a shared chart.
+        const star = (id: string, title: string | null, starred: boolean, stars: number | null | undefined) => {
+            const count = starsText(stars);
+            return (
+                <button type="button" className={`pcu-star${starred ? ' pcu-star--on' : ''}${canStar ? '' : ' pcu-star--off'}`}
+                    data-testid="pcu-chart-star" data-id={id} aria-pressed={canStar ? starred : undefined}
+                    aria-label={`${canStar ? 'Favourite' : starAction(false, false)}${title ? `: ${title}` : ''}${count ? `. ${count}` : ''}`}
+                    title={[starAction(starred, canStar), count].filter(Boolean).join('\n')}
+                    onClick={() => p.onStar?.(id, !starred)}>
+                    {starIcon(starred)}
+                    {!!stars && <span className="pcu-star__count" data-testid="pcu-chart-stars" aria-hidden="true">{stars.toLocaleString('en')}</span>}
+                </button>
+            );
+        };
+        const item = (c: ChartSummary, where?: string) => (
+            <li key={c.id} className="pcu-chartrow">
                 <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
                     data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
                     title={`${c.title}\n${c.visibility === 'roles' ? `Shared with ${c.roles.join(', ')}` : c.visibility === 'everyone'
-                        ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}`}>
+                        ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}${c.folder ? `\nIn ${c.folder}` : ''}`}>
                     <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
                     <span className="pcu-chart__title">{c.title}</span>
-                    {!c.mine && <span className="pcu-chart__owner">{c.owner}</span>}
+                    {where && <span className="pcu-chart__owner">{where}</span>}
                 </button>
+                {star(c.id, c.title, !!c.starred, c.stars)}
             </li>
         );
-        const section = (title: string, items: ChartSummary[], key: (c: ChartSummary) => string) => (
-            <div className="pcu-section">
-                <h4 className="pcu-h">{title}</h4>
-                {items.length === 0 ? <p className="pcu-muted">None.</p> : groups(items, key).map(([folder, cs]) => (
-                    <div key={folder || '-'} className="pcu-folder">
-                        {folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
-                        <ul className={`pcu-charts${folder ? ' pcu-charts--nested' : ''}`}>{cs.map(item)}</ul>
+        // A star whose chart cannot be opened: why, never the title (the gateway does not send it).
+        const gone = (fav: Favourite<ChartSummary>) => {
+            const u = unavailable(fav.status);
+            return (
+                <li key={fav.id} className="pcu-chartrow">
+                    <div className="pcu-chart pcu-chart--gone" data-testid="pcu-fav-gone" data-id={fav.id} data-status={fav.status}>
+                        <span className="pcu-chart__vis" aria-hidden="true">{GONE_ICON}</span>
+                        <span className="pcu-chart__title">{u.title}<span className="pcu-chart__why">{u.why}</span></span>
                     </div>
-                ))}
+                    {star(fav.id, u.title, true, null)}
+                </li>
+            );
+        };
+        const section = (title: string, items: ChartSummary[], key: (c: ChartSummary) => string, testId: string) => (
+            <div className="pcu-section" data-testid={testId}>
+                <h4 className="pcu-h">{title}</h4>
+                {items.length === 0 ? <p className="pcu-muted">None.</p> : sort === 'stars'
+                    // Most starred: one list, each chart with its folder (and owner) beside it.
+                    ? <ul className="pcu-charts">{byStars(items).map((c) => item(c, key(c)))}</ul>
+                    : groups(items, key).map(([folder, cs]) => (
+                        <div key={folder || '-'} className="pcu-folder">
+                            {folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
+                            <ul className={`pcu-charts${folder ? ' pcu-charts--nested' : ''}`}>{cs.map((c) => item(c))}</ul>
+                        </div>
+                    ))}
             </div>
         );
+        const favs = favouriteRows(p.favourites ?? [], sort, matches, !!f);
         return (
             <div className="pcu-panel__body">
-                <div className="pcu-row">
-                    <input type="search" className="pcu-input pcu-search" placeholder="Filter charts" value={this.state.chartFilter}
-                        aria-label="Filter saved charts" onChange={(e) => this.setState({ chartFilter: e.target.value })} />
+                <input type="search" className="pcu-input pcu-search" placeholder="Filter charts" value={this.state.chartFilter}
+                    aria-label="Filter saved charts" onChange={(e) => this.setState({ chartFilter: e.target.value })} />
+                <div className="pcu-chartbar">
+                    {p.charts && p.charts.length > 0 && <div className="pcu-chartsort" role="group" aria-label="Sort the charts">
+                        {(['name', 'stars'] as ChartSort[]).map((k) => (
+                            <button key={k} type="button" className={`pcu-chartsort__opt${sort === k ? ' pcu-chartsort__opt--on' : ''}`}
+                                aria-pressed={sort === k} data-testid={`pcu-chart-sort-${k}`}
+                                title={k === 'stars' ? 'Shared charts by how many people starred them' : 'By folder and title'}
+                                onClick={() => this.setState({ chartSort: k })}>{SORT_LABEL[k]}</button>
+                        ))}
+                    </div>}
+                    <div className="pcu-spacer" />
                     <button type="button" className="pcu-btn" onClick={p.onRefreshCharts} title="Read the list again" aria-label="Refresh the list">↻ Refresh</button>
                 </div>
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
-                {p.charts && section('My charts', mine, (c) => c.folder)}
-                {p.charts && section('Shared with me', shared, (c) => c.folder ? `${c.owner} / ${c.folder}` : c.owner)}
+                {p.charts && <div className="pcu-section" data-testid="pcu-favourites">
+                    <h4 className="pcu-h">Favourites</h4>
+                    {!canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
+                        : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{f ? 'None match.'
+                            : <>Star a chart ({starIcon(false)}) to keep it here.</>}</p>
+                            : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, x.chart.mine ? undefined : x.chart.owner) : gone(x))}</ul>}
+                </div>}
+                {p.charts && section('My charts', mine, (c) => c.folder, 'pcu-charts-mine')}
+                {p.charts && section('Shared with me', shared, (c) => c.folder ? `${c.owner} / ${c.folder}` : c.owner, 'pcu-charts-shared')}
             </div>
         );
     }
@@ -605,6 +669,9 @@ export function toHex(c: string): string {
 }
 
 const ICON_PROPS = { viewBox: '0 0 16 16', width: 15, height: 15, 'aria-hidden': true } as const;
+
+/** A favourite whose chart cannot be opened. */
+const GONE_ICON = <svg {...VIS_SVG}><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3.8 12.2l8.4-8.4" stroke="currentColor" strokeWidth="1.3" /></svg>;
 
 const ICONS = {
     provider: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--provider"><ellipse cx="8" cy="3.8" rx="5.5" ry="2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M2.5 3.8v8.4c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1V3.8M2.5 8c0 1.2 2.5 2.1 5.5 2.1s5.5-.9 5.5-2.1" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>,
