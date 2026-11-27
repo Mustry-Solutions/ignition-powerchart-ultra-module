@@ -5,6 +5,17 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Bars per period
+
+- A tag pen shown as bars can have one bar per so many minutes, hours, days, weeks or
+  months, on the chart's clock and calendar, each the sum, average, median, minimum,
+  maximum or count of the values stored in its period (Pens tab, the pen's settings,
+  Bars). Read by the gateway from the historian's aggregates, or the stored values when it
+  cannot (and for a median). The period still running is drawn lighter and read again
+  every 30 seconds.
+- `quickRanges` on the chart and the Time Range component: the time picker's quick ranges
+  as an array of `{label, from, to}`. New components start with the 12 built-in ones.
+
 ### Dashboards
 
 - PowerChart Ultra Time Range: the time picker as a component of its own, writing `from`,

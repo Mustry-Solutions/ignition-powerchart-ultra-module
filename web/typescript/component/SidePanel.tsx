@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { AxisSide, PenState } from '../chart/state';
+import { AxisSide, BAR_UNITS, BAR_VALUES, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { barQualifier, barValueChoice, periodWords, unitChoice } from '../chart/bars';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 
 import { formatLong } from '../chart/format';
@@ -59,6 +60,8 @@ export interface PenRow {
     reduced?: boolean;
     /** Live values were skipped because they came too fast. */
     overrun?: boolean;
+    /** Shown as one bar per period: how many bars, and whether the last one is still filling. */
+    bars?: { count: number; running: boolean };
     /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
     plot: number;
     /** Units on that plot, for its heading. */
@@ -410,7 +413,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     )}
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
-                {!r.error && <div className="pcu-pen__stat">{!r.pen.visible ? 'Hidden: click its legend entry or tick it to show it' : r.points ? `${plural(r.points, 'point')}${r.aggregated
+                {!r.error && <div className="pcu-pen__stat">{!r.pen.visible ? 'Hidden: click its legend entry or tick it to show it' : r.bars && r.pen.bars
+                    ? `${plural(r.bars.count, 'bar')}, ${barQualifier(r.pen.bars)}${r.bars.running ? ' (the last one so far)' : ''}` : r.points ? `${plural(r.points, 'point')}${r.aggregated
                     ? (r.calculated ? ', calculated from aggregated data: zoom in for raw' : ', aggregated to the chart width')
                     : r.reduced ? ', changes reduced to the chart width: zoom in for every change'
                         : r.calculated ? ', calculated from raw data' : ', raw'}`
@@ -439,6 +443,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             onChange={(e) => p.onPenChange(r.pen.id, showAsPatch(e.target.value as ShowAs))}>
                             {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select></label>
+                        {r.showAs === 'bar' && this.renderBars(r)}
                         {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
                         {r.discrete && r.states && r.states.length > 0 && (
                             <fieldset className="pcu-states" data-testid="pcu-pen-states">
@@ -466,6 +471,54 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     </div>
                 )}
             </li>
+        );
+    }
+
+    /**
+     * A pen shown as bars: one bar per so many minutes, hours, ... (or Automatic: a bar per point
+     * as the chart reads the pen), and what each bar is of the values stored in its period.
+     */
+    private renderBars(r: PenRow) {
+        const p = this.props;
+        const spec = r.pen.bars;
+        const set = (next: Partial<BarSpec> | null) => p.onPenChange(r.pen.id, {
+            bars: next === null ? undefined : { every: spec?.every ?? 1, unit: spec?.unit ?? 'hour', value: spec?.value ?? 'avg', ...next }
+        });
+        // (Bars per period are read from a tag's history; a bound or calculated pen has bars per point.)
+        if (r.pen.kind !== 'tag') return null;
+        return (
+            <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
+                <legend>Bars</legend>
+                <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
+                <span className="pcu-bars__per">
+                    {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={999} value={spec.every}
+                        aria-label="How many per bar" data-testid="pcu-bars-every"
+                        onChange={(e) => {
+                            const n = Math.round(Number(e.target.value));
+                            if (Number.isFinite(n) && n >= 1 && n <= 999) set({ every: n });
+                        }} />}
+                    <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
+                        onChange={(e) => set(e.target.value === 'auto' ? null : { unit: e.target.value as BarUnit, every: spec?.every ?? 1 })}>
+                        <option value="auto">Automatic</option>
+                        {BAR_UNITS.map((u) => <option key={u} value={u}>{spec?.every === 1 ? u : unitChoice(u)}</option>)}
+                    </select>
+                </span>
+                <span className="pcu-bars__label">Each bar is</span>
+                {spec ? (
+                    <select className="pcu-input" value={spec.value} aria-label="Each bar is" data-testid="pcu-bars-value"
+                        onChange={(e) => set({ value: e.target.value as BarValue })}>
+                        {BAR_VALUES.map((v) => <option key={v} value={v}>{barValueChoice(v)}</option>)}
+                    </select>
+                ) : <span className="pcu-bars__auto">the average of its slice</span>}
+                <p className="pcu-bars__help">
+                    {spec
+                        ? `Bars start on the ${spec.unit === 'week' ? 'Monday' : spec.unit === 'month' ? 'first of the month' : spec.unit === 'day' ? 'day at 00:00' : spec.unit}`
+                            + ` in ${p.tz}. ${spec.value === 'sum' ? `Sum adds the values stored in each ${periodWords(spec)}: right for amounts logged per event (a count, a batch weight). For a rate such as m³/h, pick the average.`
+                                : spec.value === 'median' ? 'The median reads every stored value, so a long range takes longer.'
+                                    : spec.value === 'count' ? 'Count is how many values were stored in each period.' : ''}`
+                        : 'As the chart reads the pen: a bar per stored value, or per slice of the chart\'s width when there are more. Pick a period for a sum, median or count.'}
+                </p>
+            </fieldset>
         );
     }
 
