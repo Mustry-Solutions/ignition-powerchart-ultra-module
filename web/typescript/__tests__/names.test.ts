@@ -1,4 +1,4 @@
-import { barQualifier, fitLabel, fullLabel, LabelPen, labelModel, shortestLabel } from '../chart/names';
+import { fitLabel, fullLabel, LabelPen, labelModel, shortestLabel } from '../chart/names';
 
 // About the UI font at 12 px: 6.6 px a character, as the measurer without a canvas.
 const measure = (s: string) => s.length * 6.6;
@@ -119,20 +119,5 @@ describe('fitting a label to a width', () => {
         const f = fitLabel(n.labels.get('a')!, 80, measure);
         expect(f.text.endsWith('…')).toBe(true);
         expect(f.text.length * 6.6).toBeLessThanOrEqual(80);
-    });
-});
-
-describe('bar qualifiers', () => {
-    it('says what a bar is of, long and short', () => {
-        expect(barQualifier({ every: 1, unit: 'hour', value: 'sum' })).toBe('sum per hour');
-        expect(barQualifier({ every: 15, unit: 'minute', value: 'avg' })).toBe('average per 15 minutes');
-        expect(barQualifier({ every: 1, unit: 'day', value: 'median' })).toBe('median per day');
-        expect(barQualifier({ every: 1, unit: 'week', value: 'max' })).toBe('maximum per week');
-        expect(barQualifier({ every: 8, unit: 'hour', value: 'count' })).toBe('count per 8 hours');
-        expect(barQualifier({ every: 1, unit: 'hour', value: 'sum' }, true)).toBe('sum/h');
-        expect(barQualifier({ every: 15, unit: 'minute', value: 'avg' }, true)).toBe('avg/15 min');
-        expect(barQualifier({ every: 1, unit: 'day', value: 'median' }, true)).toBe('median/d');
-        expect(barQualifier({ every: 1, unit: 'week', value: 'max' }, true)).toBe('max/w');
-        expect(barQualifier({ every: 8, unit: 'hour', value: 'count' }, true)).toBe('count/8 h');
     });
 });
