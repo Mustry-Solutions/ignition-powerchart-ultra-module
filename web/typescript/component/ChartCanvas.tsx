@@ -8,6 +8,7 @@ import { Geometry, hit, timeAt } from '../chart/layout';
 
 export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
+import { rangeMoved } from '../chart/timeModel';
 
 echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     VisualMapPiecewiseComponent,
@@ -174,6 +175,10 @@ export class ChartCanvas extends React.Component<Props, State> {
         }
         // A note list closes when the user moves the range; Live creeping forward leaves it open.
         const span = this.props.end - this.props.start;
+        // The range moved under a pointer that stays where it was (a box zoom, a pan, a group's
+        // member moving this chart): the reading is the time under the pointer again, not the one
+        // it was at before. (Not on Live creeping forward.)
+        if (this.pointerAt && !this.drag && rangeMoved(prev, this.props)) this.hover(this.pointerAt.x, this.pointerAt.y);
         if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) {
             this.setState({ flagList: null });
         } else if (this.state.flagList && prev.flags !== this.props.flags) {
@@ -359,8 +364,12 @@ export class ChartCanvas extends React.Component<Props, State> {
         return g ? (this.props.end - this.props.start) / g.plotWidth : 0;
     }
 
+    /** Where the mouse is over the chart, or null. */
+    private pointerAt: { x: number; y: number } | null = null;
+
     private onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
         const p = this.local(e);
+        this.pointerAt = e.pointerType === 'mouse' ? p : null;
         if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
         const d = this.drag;
         if (!d) {
@@ -536,6 +545,7 @@ export class ChartCanvas extends React.Component<Props, State> {
     private tapY = 0;
 
     private onLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+        this.pointerAt = null;
         if (this.props.locked && e.pointerType !== 'mouse' && this.tapX !== null) return;
         cancelAnimationFrame(this.hoverFrame);
         if (!this.drag) this.props.onHover(null);

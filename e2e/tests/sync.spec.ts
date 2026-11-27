@@ -81,6 +81,19 @@ test.describe('synchronised charts', () => {
         await expect(plantTile).toHaveAttribute('data-live', 'true');
     });
 
+    test('after a box zoom the reading is the time under the pointer, on every chart of the group', async ({ page }) => {
+        const { line1, tank } = await charts(page);
+        await boxZoom(page, tank, 0.3, 0.6);
+        await expect(tank).toHaveAttribute('data-live', 'false');
+        // The pointer stays where the drag ended: the trace line is under it, not at the time the drag began.
+        const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;
+        const line = tank.locator('.pcu-trace:not(.pcu-trace--pinned) .pcu-trace__line');
+        await expect.poll(async () => Math.abs(parseFloat((await line.getAttribute('style'))!.match(/left: ([\d.]+)px/)![1]) - plot.width * 0.6))
+            .toBeLessThan(3);
+        const time = await tank.locator('.pcu-trace:not(.pcu-trace--pinned) .pcu-trace__label').getAttribute('title');
+        await expect(line1.locator('.pcu-trace:not(.pcu-trace--pinned) .pcu-trace__label')).toHaveAttribute('title', time!);
+    });
+
     test('Go to now and a pan in one chart move the group', async ({ page }) => {
         const { line1, tank, plantTile, alone } = await charts(page);
         await boxZoom(page, line1, 0.2, 0.4);

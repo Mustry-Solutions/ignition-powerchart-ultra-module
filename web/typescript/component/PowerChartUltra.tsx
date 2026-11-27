@@ -2861,7 +2861,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.lastHash = null;
                 this.urlHold = chart;
                 this.clearHash();
-                this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated) }, saved: null, chart,
+                this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }, saved: null, chart,
                     history: emptyHistory(chart), data: {}, compare: {}, loaded: null, alarms: [] });
                 this.afterChartChange(chart, false);
                 return;
@@ -3973,7 +3973,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
                     tz={this.tz} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
-                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640}
+                    exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
                     onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
                     onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
@@ -4005,7 +4005,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     </div>
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
-                <div className={`pcu-main${narrow ? ' pcu-main--narrow' : ''}`}>
+                {/* (Narrow but no phone: the panel under the chart, which shrinks above it and keeps its time axis and legend in view.) */}
+                <div className={`pcu-main${narrow ? ` pcu-main--narrow${phone ? '' : ' pcu-main--split'}` : ''}`}>
                     {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
                         <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}

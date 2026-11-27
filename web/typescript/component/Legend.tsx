@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
+import { rowsBelow } from '../chart/traceLayout';
 
 /** How a pen is drawn, for its swatch. */
 export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
@@ -522,11 +523,31 @@ interface ReadoutProps {
  * On a phone, a pinned trace's values where the legend was: the same labels, a value column of a
  * fixed width. It opens on a tap, never on hover or live data, and keeps its height while open.
  */
-export class Readout extends React.Component<ReadoutProps> {
+export class Readout extends React.Component<ReadoutProps, { below: number }> {
     private measure = textMeasurer(FONT);
+    private list: HTMLDivElement | null = null;
+    state = { below: 0 };
+
+    componentDidMount(): void { this.check(); }
+
+    componentDidUpdate(): void { this.check(); }
+
+    /** The rows out of view below: the cue at the bottom says how many, until the list is scrolled to them. */
+    private check = () => {
+        const el = this.list;
+        if (!el) return;
+        const below = rowsBelow(this.props.rows.length, READOUT_ROW_H, el.scrollTop, el.clientHeight);
+        if (below !== this.state.below) this.setState({ below });
+    };
+
+    private more = () => {
+        const el = this.list;
+        if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    };
 
     render() {
         const { time, index, count, rows, width, height } = this.props;
+        const below = this.state.below;
         // The label's room: the row less its padding, swatch, gaps and the 42% value column.
         const room = Math.max(40, (width - 20) * 0.58 - 20 - 16);
         return (
@@ -540,7 +561,7 @@ export class Readout extends React.Component<ReadoutProps> {
                         <button type="button" aria-label="Remove this x-trace" data-testid="pcu-readout-close" onClick={this.props.onClose}>×</button>
                     </span>
                 </div>
-                <div className="pcu-readout__rows">
+                <div className="pcu-readout__rows" ref={(el) => { this.list = el; }} onScroll={this.check}>
                     {rows.map((r) => (
                         <div key={r.pen.id} className="pcu-readout__row" data-testid="pcu-readout-row" data-id={r.pen.id} title={r.title}>
                             <Swatch pen={r.pen} />
@@ -554,7 +575,14 @@ export class Readout extends React.Component<ReadoutProps> {
                         </div>
                     ))}
                 </div>
+                {below > 0 && (
+                    <button type="button" className="pcu-readout__more" data-testid="pcu-readout-more" onClick={this.more}>
+                        {below} more {below === 1 ? 'reading' : 'readings'} ↓</button>
+                )}
             </div>
         );
     }
 }
+
+/** A readout row's height, px (as the stylesheet has it). */
+const READOUT_ROW_H = 28;

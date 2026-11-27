@@ -641,6 +641,9 @@ describe('chart actions', () => {
         expect(openFailure('noAccess')).toMatch(/do not have access/);
         expect(openFailure('removed')).toMatch(/deleted/);
         expect(openFailure('notFound')).toMatch(/no chart/);
+        // What shows in its place is said, so it is not taken for the chart the link meant.
+        expect(openFailure('removed', true, 'new')).toBe('This chart was deleted. Showing a new chart instead.');
+        expect(openFailure('noAccess', false, 'empty')).toMatch(/share it with everyone\. Showing an empty chart instead\.$/);
     });
 });
 
