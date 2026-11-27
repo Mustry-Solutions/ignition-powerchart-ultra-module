@@ -293,6 +293,65 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-chart__title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-chart__owner { font-size: 11px; color: var(--pcu-ink-3); }
 
+// Favourites: a star at the end of each chart row and beside the open chart's title. Amber,
+// drawn darker at its edge so it reads on the light surface; the count is plain ink.
+.pcu-chartrow { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.pcu-chartrow > .pcu-chart { flex: 1 1 auto; min-width: 0; }
+.pcu-chart--gone { cursor: default; align-items: flex-start; padding: 4px 0;
+    &:hover { background: transparent; }
+    .pcu-chart__vis { color: var(--pcu-ink-3); padding-top: 1px; }
+    .pcu-chart__title { color: var(--pcu-ink-2); white-space: normal; }
+}
+.pcu-chart__why { display: block; font-size: 11px; color: var(--pcu-ink-3); }
+.pcu-star {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex: 0 0 auto;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--pcu-ink-3);
+    cursor: pointer;
+    &:hover { background: var(--pcu-surface-2); color: var(--pcu-ink-2); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -1px; }
+    &--on { color: #a86f00; .pcu-star__icon path { fill: #f2b822; } &:hover { color: #8a5b00; } }
+    &--off { color: var(--pcu-ink-3); opacity: 0.7; cursor: help; }
+}
+.pcu-star__icon { display: block; flex: 0 0 auto; }
+.pcu-star__count { font-size: 11px; color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; }
+// (With a mouse, a row's empty star stays faint until the row is pointed at: a list of
+// outlines would be noise. A count, a filled star and the keyboard focus always show.)
+@media (hover: hover) {
+    .pcu-chartrow .pcu-star:not(.pcu-star--on):not(:focus-visible) .pcu-star__icon { opacity: 0.45; }
+    .pcu-chartrow:hover .pcu-star:not(.pcu-star--on) .pcu-star__icon { opacity: 1; }
+}
+.pcu-title .pcu-star--title { align-self: center; height: 24px; min-width: 24px; margin: 0 -2px; }
+.pcu-chartbar { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.pcu-chartrow .pcu-chart__owner { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-chartrow .pcu-chart__title { min-width: 4em; }
+.pcu-chartsort { display: inline-flex; border: 1px solid var(--pcu-line); border-radius: 6px; overflow: hidden; }
+.pcu-chartsort__opt {
+    border: 0;
+    background: #fff;
+    padding: 2px 9px;
+    font-size: 12px;
+    color: var(--pcu-ink-2);
+    cursor: pointer;
+    & + & { border-left: 1px solid var(--pcu-line); }
+    &:hover { background: var(--pcu-surface-2); }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
+    &--on { background: #e6effb; color: #184f95; }
+}
+@media (pointer: coarse) {
+    .pcu-star { min-width: 36px; height: 36px; }
+    .pcu-chartsort__opt { padding: 6px 12px; }
+}
+
 .pcu-plot-area { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 /* A comparison's legend entry and dialog row: its dash, in its shade. */
 .pcu-legend__dash { flex: 0 0 auto; display: block; }
