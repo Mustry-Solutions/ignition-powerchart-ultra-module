@@ -3121,9 +3121,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}${clean && s.size.w >= 520 ? ' pcu-legend--wide' : ''}`}
                             data-testid="pcu-legend"
                             style={clean ? this.legendColumns(pens) : undefined}>
-                            {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
                             {pens.some((x) => x.visible) && <span className="pcu-legend__when" data-testid="pcu-legend-when"
                                 title="The values in the legend are from this time: where the pointer is, else the latest">{this.legendWhen()}</span>}
+                            {/* (Everything after the time: in a wide tile a block beside it, else part of the legend's own flow.) */}
+                            <div className="pcu-legend__rest">
+                            {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
                             {(() => {
                                 // On a phone a long legend would squeeze the plots: three pens and a count, the rest on a tap.
                                 const fold = !clean && s.size.w < 600 && pens.length > 4 && !s.legendAll;
@@ -3192,6 +3194,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 </span>
                             )}
                             {s.notesError && s.showNotes && !clean && <span className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>}
+                            </div>
                         </div>}
                         {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}
                         {s.noteMode && <div className="pcu-notebar" data-testid="pcu-note-hint" role="status">
