@@ -75,6 +75,22 @@ describe('ways to show a pen', () => {
         expect(bars.data).toEqual([[0, 1], [10, 3], [20, 2]]);
         expect(seriesOf('points').type).toBe('scatter');
     });
+
+    test('the min/max band is drawn under a line or an area, not under bars or points', () => {
+        const data = { mode: 'agg' as const, t: [0, 10, 20], v: [1, 3, 2], min: [0, 2, 1], max: [2, 4, 3] };
+        const bandOf = (style: RenderPen['style']) => {
+            const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', style, data };
+            const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 30, false, {});
+            const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 30, until: 30,
+                tz: 'UTC', markers: 'auto', band: true, notes: [], alarms: [] }) as any;
+            return (option.series as any[]).some((x) => x.id === 'band:a');
+        };
+        expect(bandOf(undefined)).toBe(true);
+        expect(bandOf('area')).toBe(true);
+        expect(bandOf('bar')).toBe(false);
+        expect(bandOf('points')).toBe(false);
+    });
 });
 
 describe('bars and points', () => {
@@ -106,5 +122,27 @@ describe('bars and points', () => {
         expect(m.step).toBe(30_000);
         expect(m.data.every(([x]) => x <= 500_000)).toBe(true);
         expect(m.data.length).toBeLessThanOrEqual(17);
+    });
+});
+
+describe('note labels', () => {
+    test('a band\'s label takes the room it is drawn in, so the next band\'s label does not run over it', () => {
+        const data = { mode: 'raw' as const, t: [0, 1000], v: [1, 2] };
+        const pen: RenderPen = { id: 'a', name: 'A', unit: 'bar', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+            line: 'linear', data };
+        const layout = layoutAxes([{ id: 'a', unit: 'bar', side: 'auto', visible: true, discrete: false, data }], 0, 1000, false, {});
+        const g = geometry(1000, 300, layout);
+        // Two overlapping batches with long names: the first is drawn across 400 px of its band,
+        // the second starts 200 px in, inside that.
+        const ms = (px: number) => px * 1000 / g.plotWidth;
+        const notes = [
+            { id: 'n1', t: 0, t2: ms(400), text: 'Batch OM-202611251500 rolling line 01 oat flakes' },
+            { id: 'n2', t: ms(200), t2: ms(700), text: 'Batch OM-202611260400 rolling line 02 oat flakes' }
+        ];
+        const option = buildOption({ pens: [pen], layout, geometry: g, start: 0, end: 1000, until: 1000,
+            tz: 'UTC', markers: 'auto', band: false, notes, alarms: [] }) as any;
+        const overlay = (option.series as any[]).find((x) => x.id === 'overlay:0');
+        const shown = overlay.markArea.data.map((d: any) => d[0].label.show);
+        expect(shown).toEqual([true, false]);
     });
 });

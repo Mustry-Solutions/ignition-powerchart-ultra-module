@@ -2813,6 +2813,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setChart(setRange(this.state.chart, a - pad, b + pad, this.now(), this.maxRange));
     }
 
+    /**
+     * The clean legend's column width: room for the longest pen name and a value, so names are
+     * not cut where the tile has room. It follows the names only, never the values, so hovering
+     * does not change how the legend wraps.
+     */
+    private legendColumns(pens: RenderPen[]): React.CSSProperties {
+        const longest = pens.reduce((n, x) => (this.keyStates(x).length ? n : Math.max(n, x.name.length)), 0);
+        return { ['--pcu-legend-col' as string]: `${Math.round(Math.min(440, Math.max(190, longest * 7 + 120)))}px` };
+    }
+
     /** A step lane's states on a dashboard tile, for the key: up to five, or none with fewer than two. */
     private keyStates(pen: RenderPen): Value[] {
         if (!pen.discrete || !pen.data) return [];
@@ -3108,7 +3118,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onRefreshCharts={() => this.loadCharts()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
                     <div className="pcu-plot-area">
-                        {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}`} data-testid="pcu-legend">
+                        {(!clean || p.legend) && <div className={`pcu-legend${clean ? ' pcu-legend--clean' : ''}`} data-testid="pcu-legend"
+                            style={clean ? this.legendColumns(pens) : undefined}>
                             {clean && s.notice?.kind === 'error' && <span className="pcu-legend__error" title={s.notice.text}>⚠ {s.notice.text}</span>}
                             {pens.some((x) => x.visible) && <span className="pcu-legend__when" data-testid="pcu-legend-when"
                                 title="The values in the legend are from this time: where the pointer is, else the latest">{this.legendWhen()}</span>}
