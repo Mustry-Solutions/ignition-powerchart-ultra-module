@@ -34,8 +34,10 @@ export interface TraceView {
     boxes: Array<{ id: string; top: number; y: number;
         /** The pen's label fitted to a box, and its shortest form for a box short of room. */
         name: string; short: string; value: string;
-        /** Bars per period: what the bar is ("sum"), before the value. */
+        /** Bars per period: what the bar is and its period ("sum of 27 Nov 08:00 to 09:00"), on a second line. */
         word?: string;
+        /** 2: on two lines (the value first, then the period or the name), rather than cut short. */
+        lines?: 1 | 2;
         /** The box's tooltip: the whole path, the value, where it comes from. */
         title: string;
         color: string; muted?: boolean;
@@ -219,6 +221,13 @@ export class ChartCanvas extends React.Component<Props, State> {
      * the lines on the plot, the number of bands, and whether the line takes the limits' colours.
      * (For checks from outside, which cannot read the canvas.)
      */
+    private capsDrawn(): string | undefined {
+        // The bars beyond the plot, per pen, as capped ("p1:2"), for checks from outside.
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string; data?: unknown[] }>;
+        const parts = series.filter((x) => x.id?.startsWith('barcap:')).map((x) => `${x.id!.slice('barcap:'.length)}:${x.data?.length ?? 0}`);
+        return parts.length ? parts.join(' ') : undefined;
+    }
+
     private limitsDrawn(): string | undefined {
         const series = (this.props.option?.series ?? []) as Array<{ id?: string; pcuLimits?: { lines: number[]; bands: number } }>;
         const coloured = new Set(((this.props.option?.visualMap ?? []) as Array<{ seriesIndex: number }>).map((v) => series[v.seriesIndex]?.id ?? ''));
@@ -566,19 +575,53 @@ export class ChartCanvas extends React.Component<Props, State> {
                     )}
                 </div>
                 {!place.hidden && (place.below ? this.inLegendOrder(tr.boxes) : tr.boxes).map((b, k) => (
-                    <div key={b.id} className={`pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}${place.compact ? ' pcu-trace__box--compact' : ''}`}
-                        style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
-                            : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
-                            : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
-                        title={b.title} data-testid="pcu-trace-box" data-id={b.id}>
+                    this.renderBox(b, k, tr, place, right, maxWidth, g.width)
+                ))}
+            </div>
+        );
+    }
+
+    /**
+     * A trace box: the value, then the pen's name; on two lines (a bar's period, or a name too
+     * long beside the value) rather than cutting the name short. Short of room, the value with
+     * the pen's shortest name on one line.
+     */
+    private renderBox(b: TraceView['boxes'][number], k: number, tr: TraceView, place: TracePlacement, right: boolean,
+        maxWidth: number, width: number) {
+        const two = b.lines === 2 && !place.compact && !place.below;
+        const value = (
+            <>
+                <span className="pcu-trace__value">{b.value}</span>
+                {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
+            </>
+        );
+        const name = <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>;
+        const cls = `pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`
+            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ' pcu-trace__box--two' : ''}`;
+        return (
+            <div key={b.id} className={cls}
+                style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
+                    : right ? { top: b.top + place.dy, right: width - tr.x + 8, maxWidth }
+                    : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
+                title={b.title} data-testid="pcu-trace-box" data-id={b.id} data-lines={two ? 2 : 1}>
+                {two ? (
+                    <>
+                        <span className="pcu-trace__row">
+                            <span className="pcu-trace__swatch" style={{ background: b.color }} />
+                            {value}
+                            {b.word && name}
+                        </span>
+                        <span className="pcu-trace__row pcu-trace__row--sub" data-testid="pcu-trace-sub">{b.word ?? name}</span>
+                    </>
+                ) : (
+                    <>
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
                         {b.word && !place.compact && <span className="pcu-trace__qual">{b.word}</span>}
-                        <span className="pcu-trace__value">{b.value}</span>
-                        {b.limit && <span className="pcu-trace__limit" data-testid="pcu-trace-limit"><i style={{ color: b.limit.color }}>{b.limit.mark}</i>{b.limit.name}</span>}
-                        <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>
-                    </div>
-                ))}
+                        {value}
+                        {name}
+                    </>
+                )}
             </div>
         );
     }
@@ -641,8 +684,10 @@ export class ChartCanvas extends React.Component<Props, State> {
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0)
-                + (b.limit ? b.limit.name.length + 2 : 0),
+            boxes: tr.boxes.map((b) => ({ top: b.top, lines: b.lines,
+                chars: b.lines === 2
+                    ? Math.max(b.value.length + (b.limit ? b.limit.name.length + 2 : 0) + (b.word ? b.name.length + 1 : 0), (b.word ?? b.name).length)
+                    : b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0) + (b.limit ? b.limit.name.length + 2 : 0),
                 // (A box short of room leaves out what a bar is: the value with the pen's short name.)
                 valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.limit ? b.limit.name.length + 2 : 0),
                 home: b.home, wide: !!b.word })) })),
@@ -700,7 +745,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     aria-label={this.props.locked ? 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges'
                         : 'Trend chart: Left and Right move the reading (Shift for larger steps), Home and End go to the edges, Enter pins a trace there, Escape takes back the last pinned trace, then the reading'}
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
-                    data-limits={this.limitsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
+                    data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
                         <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}

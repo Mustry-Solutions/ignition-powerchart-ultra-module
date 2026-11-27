@@ -82,12 +82,34 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
 /** The widest trace box, px; a box that says what a bar is and its period: WIDE_BOX. */
 export const BOX = 260;
 export const WIDE_BOX = 520;
+/** The widest box on two lines, px. */
+export const TWO_LINE_BOX = 320;
+/** A box on two lines: its height, px. */
+export const TRACE_BOX_H2 = 34;
+
+/** A box's width for so many characters of 11 px text, px (its swatch and padding included). */
+export function boxWidth(chars: number): number {
+    return chars * 6.6 + 34;
+}
+
+/**
+ * Whether a trace box takes two lines rather than cutting its text short: one that says what a
+ * bar is and its period (the value and pen on the first line, the period on the second), or one
+ * whose value and name do not fit in a box (the value first, the name on the second line).
+ */
+export function boxLines(b: { value: string; name: string; word?: string; extra?: number }): 1 | 2 {
+    if (b.word) return 2;
+    return boxWidth(b.value.length + b.name.length + 1 + (b.extra ?? 0)) > BOX ? 2 : 1;
+}
 
 /** One x-trace for placement: its line's x and its boxes (top, text lengths for the width). */
 export interface TraceIn {
     x: number;
-    /** chars: value and name; valueChars: the value alone (a box short of room shows only that). */
-    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number]; wide?: boolean }>;
+    /**
+     * chars: value and name (the longer line of a box on two lines); valueChars: the value alone
+     * (a box short of room shows only that); lines: 2 for a box on two lines.
+     */
+    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number]; wide?: boolean; lines?: 1 | 2 }>;
     /** A pinned trace is placed before the hover trace, which moves around them. */
     pinned?: boolean;
 }
@@ -152,24 +174,26 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const rightBound = Math.min(width - 2, ...others.filter((x) => x > tr.x).map((x) => x - 4));
         const room = (left: boolean) => (left ? tr.x - 8 - leftBound : rightBound - tr.x - 8);
         // (A box that says what a bar is and its period may be wider; short of room, it shows the value only.)
-        const cap = (b: TraceIn['boxes'][number]) => (b.wide ? WIDE_BOX : BOX);
-        const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), b.chars * 6.6 + 34);
+        const cap = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? TWO_LINE_BOX : b.wide ? WIDE_BOX : BOX);
+        const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), boxWidth(b.chars));
+        // (A box on two lines is taller; shown as the value only, it keeps that room.)
+        const h = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H);
         const short = (b: TraceIn['boxes'][number]) => Math.min(cap(b), (b.valueChars ?? b.chars) * 6 + 22);
         const rects = (left: boolean, compact: boolean, dy: number, space: number): R[] | null => {
             const ws = tr.boxes.map((b) => (compact ? short(b) : full(b)));
             if (ws.some((w) => w > space)) return null;
             return tr.boxes.map((b, k) => {
                 const x0 = left ? tr.x - 8 - ws[k] : tr.x + 8;
-                return { x0, x1: x0 + ws[k], y0: b.top + dy, y1: b.top + dy + TRACE_BOX_H };
+                return { x0, x1: x0 + ws[k], y0: b.top + dy, y1: b.top + dy + h(b) };
             });
         };
         const tops = tr.boxes.map((b) => b.top);
         const lo = Math.min(minY, ...tops);
-        const hi = Math.max(maxY, ...tops.map((t) => t + TRACE_BOX_H));
+        const hi = Math.max(maxY, ...tr.boxes.map((b) => b.top + h(b)));
         const inside = (rs: R[]) => rs.every((r) => r.y0 >= lo && r.y1 <= hi);
         // Value-only boxes only where each sits beside its own plot or lane.
         const atHome = (dy: number) => tr.boxes.every((b) => {
-            const c = b.top + dy + TRACE_BOX_H / 2;
+            const c = b.top + dy + h(b) / 2;
             return !b.home || (c >= b.home[0] - 2 && c <= b.home[1] + 2);
         });
         // Right of the line, unless the left has more room near the right edge, or another
@@ -195,9 +219,9 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             // Still in the chart if there is room anywhere beside the line, higher or lower: with
             // the pen names, so each value still says whose it is. (Below the chart it was out of view.)
             const minTop = Math.min(...tops);
-            const maxTop = Math.max(...tops);
             const shifts: number[] = [];
-            for (let d = lo - minTop; d <= hi - TRACE_BOX_H - maxTop; d += 8) shifts.push(d);
+            const maxBottom = Math.max(...tr.boxes.map((b) => b.top + h(b)));
+            for (let d = lo - minTop; d <= hi - maxBottom; d += 8) shifts.push(d);
             shifts.sort((a, b) => Math.abs(a) - Math.abs(b));
             for (const dy of shifts) {
                 for (const left of sides) {

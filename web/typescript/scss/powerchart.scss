@@ -1058,6 +1058,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (A bar's box says what the bar is and its period before the value: room for the pen's name too.)
 .pcu-trace__box:has(.pcu-trace__qual) { max-width: 520px; }
 .pcu-trace__box:has(.pcu-trace__qual) .pcu-trace__name { min-width: 4em; }
+// (On two lines rather than cut short: the value and the pen, then the bar's period or the name.)
+.pcu-trace__box--two { height: 34px; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; max-width: 320px; }
+.pcu-trace__row { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 15px; }
+.pcu-trace__row--sub { display: block; padding-left: 14px; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
+.pcu-trace__row--sub .pcu-trace__name { color: inherit; }
 
 // ----- Editors: a pen's settings, chart settings, a calculated pen, comparisons -----
 // A sheet in the side panel's place at the left of the chart, which stays in view and shows each

@@ -1,4 +1,5 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
+import { MONTHS, wallTime } from './format';
 import { BarSpec, BarUnit, BarValue } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
@@ -78,7 +79,68 @@ export function barTraceWord(value: BarValue, unit: string): string {
     return `${barValueWord(value)} of`;
 }
 
+/**
+ * How a bar's period meets the view: cut at the left edge (it started before the view), cut at
+ * the right edge (it ends after the view, and values after the view's end exist: not on a live
+ * chart, whose end is now), and running (it holds now, so it is still filling). A running bar is
+ * not cut on the right by a view that ends at or after now: there is nothing there yet.
+ */
+export interface BarCut {
+    left: boolean;
+    right: boolean;
+    running: boolean;
+}
+
+export function barCut(barStart: number, barEnd: number, viewStart: number, viewEnd: number, now: number, live = false): BarCut {
+    const running = barEnd > now && barStart <= now;
+    // (A second's leeway: the view's end and the clock are read at slightly different moments.)
+    const right = !live && Math.min(barEnd, now) > viewEnd + 1000;
+    return { left: barStart < viewStart, right, running };
+}
+
 /** A bar's period cut by the view's edges: some of its values lie outside the view. */
-export function barClipped(barStart: number, barEnd: number, viewStart: number, viewEnd: number): boolean {
-    return barStart < viewStart || barEnd > viewEnd;
+export function barClipped(barStart: number, barEnd: number, viewStart: number, viewEnd: number, now = Infinity, live = false): boolean {
+    const c = barCut(barStart, barEnd, viewStart, viewEnd, now, live);
+    return c.left || c.right;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * A bar's period in words, the same way for every bar: the date, then the times ("27 Nov 05:00
+ * to 06:00", "27 Nov 23:00 to 28 Nov 00:00"), a whole day by its date ("27 Nov", "24 Nov to
+ * 30 Nov"), and "to now" for the bar still filling. The year only when it is not the year of `ref`.
+ */
+export function barPeriodWords(start: number, end: number, now: number, tz: string, ref = start): string {
+    const a = wallTime(start, tz);
+    const refYear = wallTime(ref, tz).year;
+    const date = (w: { day: number; month: number; year: number }) => `${w.day} ${MONTHS[w.month - 1]}${w.year !== refYear ? ` ${w.year}` : ''}`;
+    const running = end > now;
+    const midnight = (w: { hour: number; minute: number; second: number }) => w.hour === 0 && w.minute === 0 && w.second === 0;
+    const b = wallTime(end, tz);
+    if (midnight(a) && midnight(b)) {
+        // Whole days: the last day is the one before the end.
+        if (running) return `${date(a)} to now`;
+        const last = wallTime(end - 1, tz);
+        const sameDay = last.day === a.day && last.month === a.month && last.year === a.year;
+        return sameDay ? date(a) : `${date(a)} to ${date(last)}`;
+    }
+    const time = (w: { hour: number; minute: number }) => `${pad(w.hour)}:${pad(w.minute)}`;
+    if (running) return `${date(a)} ${time(a)} to now`;
+    const sameDay = b.day === a.day && b.month === a.month && b.year === a.year;
+    return `${date(a)} ${time(a)} to ${sameDay ? '' : `${date(b)} `}${time(b)}`;
+}
+
+/**
+ * Bars whose value is beyond the plot (above its top or below its bottom): where the bar is cut,
+ * a cap says the value. Each [from, to, value, running (1) or not, above (1) or below (-1)].
+ */
+export function barOverflows(rects: Array<[number, number, number, number, ...number[]]>, min: number, max: number):
+    Array<[number, number, number, number, number]> {
+    const out: Array<[number, number, number, number, number]> = [];
+    for (const r of rects) {
+        if (r[2] > max) out.push([r[0], r[1], r[2], r[3], 1]);
+        else if (r[2] < min) out.push([r[0], r[1], r[2], r[3], -1]);
+    }
+    return out;
 }

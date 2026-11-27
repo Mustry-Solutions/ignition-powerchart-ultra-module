@@ -1,3 +1,4 @@
+import { barCut } from './bars';
 /**
  * Bars and points as a pen's stored values, at one spacing across the range. Live values come
  * far closer together than the history they follow (every change, against a minute or a bucket
@@ -74,24 +75,27 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
 
 
 /**
- * Bars as rectangles in time: [from, to, value, still running (1) or not (0)]. A bar per period
- * spans its period (the gateway's start and end); other bars are centred on their point and 70%
- * of the usual spacing wide. Drawn by the chart itself, so a bar stays on its time exactly.
+ * Bars as rectangles in time: [from, to, value, still running (1) or not (0), cut by the view]
+ * (cut: 1 at the left edge, 2 at the right, 3 both; see barCut). A bar per period spans its
+ * period (the gateway's start and end); other bars are centred on their point and 70% of the
+ * usual spacing wide, never cut. Drawn by the chart itself, so a bar stays on its time exactly.
+ * now: the clock (a bar holding it is still running); live: the view's end follows the clock.
  */
 export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number,
-    until: number, plotWidth: number, held = Infinity): Array<[number, number, number, number]> {
+    until: number, plotWidth: number, held = Infinity, now = until, live = false): Array<[number, number, number, number, number]> {
     if (d.ends) {
-        const out: Array<[number, number, number, number]> = [];
+        const out: Array<[number, number, number, number, number]> = [];
         for (let k = 0; k < d.t.length; k++) {
             const x = d.v[k];
             const e = d.ends[k] ?? d.t[k];
             if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
-            out.push([d.t[k], e, x, e > until ? 1 : 0]);
+            const c = barCut(d.t[k], e, start, end, now, live);
+            out.push([d.t[k], e, x, c.running ? 1 : 0, (c.left ? 1 : 0) + (c.right ? 2 : 0)]);
         }
         return out;
     }
     const m = spacedMarks(d.t, d.v, start, end, held, plotWidth);
     // (Never wider than 24 px.)
     const half = Math.min(m.step * 0.35, (12 * (end - start)) / Math.max(1, plotWidth));
-    return m.data.map(([t, v]) => [t - half, t + half, v, 0]);
+    return m.data.map(([t, v]) => [t - half, t + half, v, 0, 0]);
 }

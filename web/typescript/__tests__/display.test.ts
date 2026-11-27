@@ -694,3 +694,23 @@ describe('a bar\'s trace box', () => {
         expect(narrow.compact).toBe(true);
     });
 });
+
+describe('trace boxes on two lines rather than cut short', () => {
+    const { boxLines, TRACE_BOX_H2, TWO_LINE_BOX } = require('../chart/traceLayout') as typeof import('../chart/traceLayout');
+
+    test('a bar\'s period, or a name too long beside its value, goes on a second line', () => {
+        expect(boxLines({ value: '102,138.9 (so far)', name: 'Line1/Flow', word: 'sum of stored values 27 Nov 23:00 to now' })).toBe(2);
+        expect(boxLines({ value: '112.3 m³/h', name: 'Line1/Flow' })).toBe(1);
+        expect(boxLines({ value: '0.0148 m³/h/s', name: '1 week earlier · Derivative of Line1/Flow' })).toBe(2);
+    });
+
+    test('a box on two lines is placed at its own height, no wider than a two-line box', () => {
+        const p = placeTraces([{ x: 100, pinned: true, boxes: [{ top: 50, chars: 60, lines: 2 }, { top: 86, chars: 20 }] }], 900, 880, 0, 600);
+        expect(p[0].compact).toBe(false);
+        expect(p[0].bottom).toBe(86 + TRACE_BOX_H);
+        expect(p[0].maxWidth).toBeLessThanOrEqual(TWO_LINE_BOX);
+        // Two boxes on two lines laid out at their height never overlap.
+        const out = layoutLabels([{ id: 'a', y: 60, height: TRACE_BOX_H2 }, { id: 'b', y: 62, height: TRACE_BOX_H2 }], 0, 400);
+        expect(overlaps({ top: out[0].top, height: TRACE_BOX_H2 }, { top: out[1].top, height: TRACE_BOX_H2 })).toBe(false);
+    });
+});
