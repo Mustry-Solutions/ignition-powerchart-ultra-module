@@ -766,8 +766,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             int skip = x.skip[pen];
             Series page = new Series(Series.Mode.RAW);
-            long to = history.pageEnd(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
-            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
+            HistoryService.Page next = history.page(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
+            long to = next.end();
+            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page, next.counted());
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
             int skipped = 0;

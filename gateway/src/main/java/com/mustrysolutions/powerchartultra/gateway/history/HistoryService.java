@@ -72,7 +72,8 @@ public final class HistoryService {
             Series raw = new Series(Series.Mode.RAW);
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
             // is not cut off (and the read not stopped).
-            if (readRaw(tag, start, end, rawLimit + 2, raw)) {
+            // (Counted: a few values stored since the count are read and left out, not stopped for.)
+            if (readRaw(tag, start, end, rawLimit + 2, raw, count >= 0)) {
                 raw.storedUntil(storedAt);
                 return withPrior(tag, start, raw);
             }
@@ -224,7 +225,7 @@ public final class HistoryService {
             return later != null ? later : lastIn(tag, from, mid, depth + 1);
         }
         Series s = new Series(Series.Mode.RAW);
-        boolean complete = readExport(tag, from, to, LAST_READ, s);
+        boolean complete = readExport(tag, from, to, LAST_READ, s, count >= 0);
         if (complete || depth > 40 || to - from < 2) {
             if (s.size() == 0) {
                 return null;
@@ -242,7 +243,16 @@ public final class HistoryService {
      * (then {@code out} holds the first {@code limit}).
      */
     public boolean readRaw(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        TallWriter w = new TallWriter(out, limit);
+        return readRaw(tag, start, end, limit, out, false);
+    }
+
+    /**
+     * With {@code drain}, a read past the limit is not stopped (stopping it makes the platform log
+     * an error): the rest is read and left out. For a range just counted, where at most a few
+     * values stored since can come on top.
+     */
+    public boolean readRaw(TagRef tag, long start, long end, int limit, Series out, boolean drain) throws Exception {
+        TallWriter w = new TallWriter(out, limit, drain);
         run(rawParams(tag, start, end, true), w);
         return !w.limited;
     }
@@ -269,7 +279,12 @@ public final class HistoryService {
      * values. False when there were more than {@code limit}.
      */
     public boolean readExport(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        TallWriter w = new TallWriter(out, limit);
+        return readExport(tag, start, end, limit, out, false);
+    }
+
+    /** As {@link #readRaw(TagRef, long, long, int, Series, boolean)}, without bounding values. */
+    public boolean readExport(TagRef tag, long start, long end, int limit, Series out, boolean drain) throws Exception {
+        TallWriter w = new TallWriter(out, limit, drain);
         run(rawParams(tag, start, end, false), w);
         return !w.limited;
     }
@@ -281,15 +296,22 @@ public final class HistoryService {
      * the historian cannot count.
      */
     public long pageEnd(TagRef tag, long from, long end, int limit) {
+        return page(tag, from, end, limit).end();
+    }
+
+    /** The end of an export page, and whether the historian counted it (then it is read draining). */
+    public record Page(long end, boolean counted) {}
+
+    public Page page(TagRef tag, long from, long end, int limit) {
         long to = end;
         for (int i = 0; i < 48; i++) {
             long count = countPoints(tag, from, to);
             if (count < 0 || count <= limit || to - from < 2) {
-                return to;
+                return new Page(to, count >= 0 && count <= limit);
             }
             to = from + (to - from) / 2;
         }
-        return to;
+        return new Page(to, false);
     }
 
     /**
@@ -494,14 +516,16 @@ public final class HistoryService {
     private static final class TallWriter extends Writer {
         private final Series out;
         private final int limit;
+        private final boolean drain;
         boolean limited;
         private int vi = 1;
         private int qi = 2;
         private int ti = 3;
 
-        TallWriter(Series out, int limit) {
+        TallWriter(Series out, int limit, boolean drain) {
             this.out = out;
             this.limit = limit;
+            this.drain = drain;
         }
 
         @Override
@@ -516,6 +540,9 @@ public final class HistoryService {
         public void write(Object[] row, QualityCode[] qualities) {
             if (out.size() >= limit) {
                 limited = true;
+                if (drain) {
+                    return;
+                }
                 throw new LimitReached();
             }
             out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));

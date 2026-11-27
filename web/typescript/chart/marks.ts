@@ -71,34 +71,27 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
     return gaps[gaps.length - 1];
 }
 
-/**
- * Bars per period, as the gateway made them (a start in t, an end in ends): each drawn in the
- * middle of its period, the step its usual length (a month is not always as long as the next).
- */
-export function periodBars(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number): Marks {
-    const data: Array<[number, number]> = [];
-    const lengths: number[] = [];
-    const ends = d.ends ?? [];
-    for (let k = 0; k < d.t.length; k++) {
-        const x = d.v[k];
-        const e = ends[k] ?? d.t[k];
-        if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
-        data.push([(d.t[k] + e) / 2, x]);
-        lengths.push(e - d.t[k]);
-    }
-    lengths.sort((a, b) => a - b);
-    return { data, step: lengths.length ? lengths[Math.floor(lengths.length / 2)] : 1 };
-}
 
-/** The ends of the periods periodBars draws, in the same order. */
-export function periodEnds(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number): number[] {
-    const out: number[] = [];
-    const ends = d.ends ?? [];
-    for (let k = 0; k < d.t.length; k++) {
-        const x = d.v[k];
-        const e = ends[k] ?? d.t[k];
-        if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
-        out.push(e);
+
+/**
+ * Bars as rectangles in time: [from, to, value, still running (1) or not (0)]. A bar per period
+ * spans its period (the gateway's start and end); other bars are centred on their point and 70%
+ * of the usual spacing wide. Drawn by the chart itself, so a bar stays on its time exactly.
+ */
+export function barRects(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number,
+    until: number, plotWidth: number, held = Infinity): Array<[number, number, number, number]> {
+    if (d.ends) {
+        const out: Array<[number, number, number, number]> = [];
+        for (let k = 0; k < d.t.length; k++) {
+            const x = d.v[k];
+            const e = d.ends[k] ?? d.t[k];
+            if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
+            out.push([d.t[k], e, x, e > until ? 1 : 0]);
+        }
+        return out;
     }
-    return out;
+    const m = spacedMarks(d.t, d.v, start, end, held, plotWidth);
+    // (Never wider than 24 px.)
+    const half = Math.min(m.step * 0.35, (12 * (end - start)) / Math.max(1, plotWidth));
+    return m.data.map(([t, v]) => [t - half, t + half, v, 0]);
 }
