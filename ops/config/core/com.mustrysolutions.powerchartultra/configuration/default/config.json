@@ -15,6 +15,8 @@
   "stateColors": [
     "Auto = #2e7d32",
     "Cleaning = #2f6fb0",
-    "Manual = #b26a00"
+    "Manual = #b26a00",
+    "True = #6a3fc1",
+    "False = #b9b8b2"
   ]
 }

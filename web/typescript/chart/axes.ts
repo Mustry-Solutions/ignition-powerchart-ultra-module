@@ -107,11 +107,24 @@ export function extent(d: PenData, start: number, end: number, linear = true, ba
     return lo <= hi ? [lo, hi] : null;
 }
 
-/** Rounded limits with some room, so lines do not touch the plot edges. */
+/** Largest magnitude an axis bound takes: room to pad and subtract without overflowing to Infinity. */
+const AXIS_LIMIT = 1e300;
+
+/**
+ * Rounded limits with some room, so lines do not touch the plot edges. Always two finite, distinct
+ * bounds far enough apart for ECharts to put ticks between them, whatever the values (one value,
+ * values next to zero, values near the largest double).
+ */
 export function niceRange(lo: number, hi: number): [number, number] {
-    if (lo === hi) {
-        const d = lo === 0 ? 1 : Math.abs(lo) * 0.05;
-        return [lo - d, hi + d];
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return [0, 1];
+    lo = Math.max(-AXIS_LIMIT, Math.min(AXIS_LIMIT, lo));
+    hi = Math.max(-AXIS_LIMIT, Math.min(AXIS_LIMIT, hi));
+    const size = Math.max(Math.abs(lo), Math.abs(hi));
+    // One value, or two too close to tell apart at this size (or next to zero): 5% either side (1 around zero).
+    if (size < 1e-200 || hi - lo <= size * 1e-9) {
+        const mid = lo / 2 + hi / 2;
+        const d = Math.abs(mid) >= 1e-12 ? Math.abs(mid) * 0.05 : 1;
+        return [mid - d, mid + d];
     }
     const pad = (hi - lo) * 0.06;
     let a = lo - pad;
@@ -121,7 +134,8 @@ export function niceRange(lo: number, hi: number): [number, number] {
     if (hi <= 0 && b > 0) b = 0;
     const span = b - a;
     const mag = Math.pow(10, Math.floor(Math.log10(span)) - 1);
-    return [Math.floor(a / mag) * mag, Math.ceil(b / mag) * mag];
+    const out: [number, number] = [Math.floor(a / mag) * mag, Math.ceil(b / mag) * mag];
+    return Number.isFinite(out[0]) && Number.isFinite(out[1]) && out[1] > out[0] ? out : [a, b];
 }
 
 export function layoutAxes(pens: AxisPen[], start: number, end: number, stacked: boolean,

@@ -5,6 +5,8 @@ import { ShowAs } from '../chart/showAs';
 
 import { formatLong } from '../chart/format';
 import { starIcon } from './Star';
+import { watchCover } from './overlays';
+import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { ChartSort, Favourite, favouriteRows, byStars, SORT_LABEL, starAction, starsText, unavailable } from '../chart/favourites';
 
 export interface TagNodeInfo {
@@ -190,13 +192,18 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     private searchTimer = 0;
     private searchSeq = 0;
     private mounted = false;
+    private aside = React.createRef<HTMLElement>();
+    private unwatch: () => void = () => undefined;
 
     componentDidMount(): void {
         this.mounted = true;
         this.loadRoots();
+        // (Its lists scroll their last rows above anything the page floats over the panel's bottom.)
+        this.unwatch = watchCover(() => this.aside.current, () => this.aside.current);
     }
 
     componentWillUnmount(): void {
+        this.unwatch();
         this.mounted = false;
         window.clearTimeout(this.searchTimer);
     }
@@ -253,8 +260,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     private renderTag(node: TagNode, depth: number, showPath = false, tabStop = false) {
         const on = this.props.onPaths.has(node.path.toLowerCase());
         const info = node.info;
-        const label = info?.friendlyName || node.name;
-        const title = `${label !== node.name ? `${label}\n` : ''}${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
+        // The tag's name leads, as the legend names its pen; its tooltip (a friendly name) is grey beside it.
+        const friendly = info?.friendlyName && info.friendlyName !== node.name ? info.friendlyName : '';
+        const title = `${node.name}${friendly ? ` (${friendly})` : ''}\n${node.path}${info?.description ? `\n${info.description}` : ''}${info?.historyProvider ? `\nHistorian: ${info.historyProvider}` : ''}`
             + `${info && !info.history ? '\nNot historised: live values only' : ''}\n${on ? 'On the chart: untick to remove' : 'Click to add to the chart, or drag it onto the chart'}`;
         return (
             <li key={node.path} role="none">
@@ -273,7 +281,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         onClick={(e) => e.stopPropagation()} onChange={() => this.props.onToggleTag(node)} />
                     {tagIcon(info)}
                     <span className="pcu-tree__name">
-                        {label}
+                        {node.name}
+                        {friendly && <span className="pcu-tree__friendly" data-testid="pcu-tag-friendly"> {friendly}</span>}
                         {showPath && <span className="pcu-tree__path">{node.path}</span>}
                     </span>
                     {info?.unit && <span className="pcu-tree__unit">{info.unit}</span>}
@@ -454,21 +463,8 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             return <div className="pcu-panel__body"><p className="pcu-muted">No pens yet. Add tags from the Tags tab.</p></div>;
         }
         // Grouped as the chart draws them: plot by plot, then the step lanes, then hidden pens.
-        const groups: Array<{ key: string; title: string; plot: number; rows: PenRow[] }> = [];
-        const groupOf = (r: PenRow) => (r.discrete ? 'lanes' : r.plot ? `plot${r.plot}` : 'hidden');
-        const order = (k: string) => (k === 'lanes' ? 1000 : k === 'hidden' ? 2000 : parseInt(k.slice(4), 10));
-        for (const r of p.pens) {
-            const k = groupOf(r);
-            let g = groups.find((x) => x.key === k);
-            if (!g) {
-                g = { key: k, plot: r.plot, rows: [],
-                    title: k === 'lanes' ? 'Step lanes' : k === 'hidden' ? 'Hidden' : `Plot ${r.plot}${r.plotUnits ? ` · ${r.plotUnits}` : ''}` };
-                groups.push(g);
-            }
-            g.rows.push(r);
-        }
-        groups.sort((a, b) => order(a.key) - order(b.key));
-        const grouped = p.plotCount > 1 || groups.length > 1;
+        const groups = groupPens(p.pens, penGroup);
+        const grouped = showGroups(p.plotCount, groups.length);
         const notesHere = p.notes.length;
         const drop = (plot: number) => !p.readOnly && plot > 0 ? {
             onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('application/x-pcu-pen')) e.preventDefault(); },
@@ -484,16 +480,19 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         onClick={(e) => e.currentTarget.closest('.pcu-panel__body')?.querySelector('[data-testid=pcu-notes]')?.scrollIntoView({ behavior: 'smooth' })}>
                         {plural(notesHere, 'note')} in this range ↓</button>
                 )}
-                {groups.map((g) => (
-                    <div key={g.key} className={`pcu-plotgroup${grouped ? ' pcu-plotgroup--framed' : ''}`} data-testid="pcu-plot-group"
-                        data-plot={g.plot} {...drop(g.key.startsWith('plot') ? g.plot : 0)}>
-                        {grouped && <h4 className="pcu-h pcu-plotgroup__title">{g.title.split(' · ')[0]}
-                    {g.title.includes(' · ') && <span className="pcu-plotgroup__units"> · {g.title.split(' · ')[1]}</span>}</h4>}
-                        <ul className="pcu-pens">
-                            {g.rows.map((r) => this.renderPen(r))}
-                        </ul>
-                    </div>
-                ))}
+                {groups.map(({ group: g, items }) => {
+                    const plot = g.key.startsWith('plot') ? g.order : 0;
+                    return (
+                        <div key={g.key} className={`pcu-plotgroup${grouped ? ' pcu-plotgroup--framed' : ''}`} data-testid="pcu-plot-group"
+                            data-plot={plot} {...drop(plot)}>
+                            {grouped && <h4 className="pcu-h pcu-plotgroup__title">{g.title}
+                                {g.units && <span className="pcu-plotgroup__units"> · {g.units}</span>}</h4>}
+                            <ul className="pcu-pens">
+                                {items.map((r) => this.renderPen(r))}
+                            </ul>
+                        </div>
+                    );
+                })}
                 {!p.readOnly && p.pens.some((r) => !r.discrete) && (
                     <div className="pcu-plotgroup pcu-plotgroup--new" data-testid="pcu-plot-new" {...drop(Math.max(1, p.plotCount) + 1)}>
                         Drop a pen here for a new plot below
@@ -573,8 +572,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     title={`${c.title}\n${c.visibility === 'roles' ? `Shared with ${c.roles.join(', ')}` : c.visibility === 'everyone'
                         ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}${c.folder ? `\nIn ${c.folder}` : ''}`}>
                     <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
-                    <span className="pcu-chart__title">{c.title}</span>
-                    {where && <span className="pcu-chart__owner">{where}</span>}
+                    {/* (Who and where on a line of its own: a long title then leaves the owner whole.) */}
+                    <span className="pcu-chart__text">
+                        <span className="pcu-chart__title">{c.title}</span>
+                        {where && <span className="pcu-chart__owner" data-testid="pcu-chart-owner">{where}</span>}
+                    </span>
                 </button>
                 {star(c.id, c.title, !!c.starred, c.stars)}
             </li>
@@ -592,18 +594,28 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </li>
             );
         };
-        const section = (title: string, items: ChartSummary[], key: (c: ChartSummary) => string, testId: string) => (
+        // Shared charts are grouped by owner (a person), then by the owner's folder.
+        const byOwner = (c: ChartSummary) => c.folder ? `${c.owner} / ${c.folder}` : c.owner;
+        const section = (title: string, items: ChartSummary[], shared: boolean, testId: string) => (
             <div className="pcu-section" data-testid={testId}>
                 <h4 className="pcu-h">{title}</h4>
                 {items.length === 0 ? <p className="pcu-muted">None.</p> : sort === 'stars'
-                    // Most starred: one list, each chart with its folder (and owner) beside it.
-                    ? <ul className="pcu-charts">{byStars(items).map((c) => item(c, key(c)))}</ul>
-                    : groups(items, key).map(([folder, cs]) => (
-                        <div key={folder || '-'} className="pcu-folder">
-                            {folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
-                            <ul className={`pcu-charts${folder ? ' pcu-charts--nested' : ''}`}>{cs.map((c) => item(c))}</ul>
-                        </div>
-                    ))}
+                    // Most starred: one list, each chart with its folder (and owner) under its title.
+                    ? <ul className="pcu-charts">{byStars(items).map((c) => item(c, shared ? byOwner(c) : c.folder))}</ul>
+                    : groups(items, (c) => shared ? `${c.owner}\u0000${c.folder}` : c.folder).map(([k, cs]) => {
+                        const folder = cs[0].folder;
+                        return (
+                            <div key={k || '-'} className="pcu-folder" data-testid="pcu-chart-group">
+                                {shared ? (
+                                    <div className="pcu-folder__name pcu-folder__name--owner" data-testid="pcu-chart-owner-head">
+                                        {ICONS.person}<span>{cs[0].owner}</span>
+                                        {folder && <span className="pcu-folder__sub">/ {folder}</span>}
+                                    </div>
+                                ) : folder && <div className="pcu-folder__name">{ICONS.folder} {folder}</div>}
+                                <ul className={`pcu-charts${shared || folder ? ' pcu-charts--nested' : ''}`}>{cs.map((c) => item(c))}</ul>
+                            </div>
+                        );
+                    })}
             </div>
         );
         const favs = favouriteRows(p.favourites ?? [], sort, matches, !!f);
@@ -630,11 +642,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     {p.favouritesProblem ? <p className="pcu-error pcu-small" data-testid="pcu-fav-problem">{p.favouritesProblem}</p>
                         : !canStar ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-signin">Sign in to star charts and keep them here.</p>
                         : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{f ? 'None match.'
-                            : <>Star a chart ({starIcon(false)}) to keep it here.</>}</p>
+                            : <>Star a chart with <span className="pcu-inline-star">{starIcon(false)}</span> to keep it here.</>}</p>
                             : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, x.chart.mine ? undefined : x.chart.owner) : gone(x))}</ul>}
                 </div>}
-                {p.charts && section('My charts', mine, (c) => c.folder, 'pcu-charts-mine')}
-                {p.charts && section('Shared with me', shared, (c) => c.folder ? `${c.owner} / ${c.folder}` : c.owner, 'pcu-charts-shared')}
+                {p.charts && section('My charts', mine, false, 'pcu-charts-mine')}
+                {p.charts && section('Shared with me', shared, true, 'pcu-charts-shared')}
             </div>
         );
     }
@@ -646,7 +658,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 data-testid={`pcu-tab-${t}`} onClick={() => p.onTab(t)}>{label}</button>
         );
         return (
-            <aside className="pcu-panel" style={{ width: p.width }} aria-label="Side panel" hidden={p.hidden}>
+            <aside ref={this.aside} className="pcu-panel" style={{ width: p.width }} aria-label="Side panel" hidden={p.hidden}>
                 <div className="pcu-tabs" role="tablist">
                     {!p.readOnly && tab('tags', 'Tags')}
                     {tab('pens', `Pens (${p.pens.length})`)}
@@ -688,6 +700,7 @@ const ICONS = {
     bool: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="4.5" width="13" height="7" rx="3.5" fill="none" stroke="currentColor" strokeWidth="1.2" /><circle cx="11" cy="8" r="2" fill="currentColor" /></svg>,
     text: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4.5 11l2-6 2 6M5.2 9h2.6M10 8.2h2.2M10 10.2h2.2" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" /></svg>,
     bound: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M6.5 9.5l3-3M5 7.5L3.6 8.9a2.3 2.3 0 003.3 3.3L8.3 11M11 8.5l1.4-1.4a2.3 2.3 0 00-3.3-3.3L7.7 5.2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
+    person: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--person"><circle cx="8" cy="5.2" r="2.7" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M2.8 14c.4-3 2.5-4.6 5.2-4.6s4.8 1.6 5.2 4.6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" /></svg>,
     tag: <svg {...ICON_PROPS} className="pcu-tree__icon pcu-tree__icon--tag"><path d="M2 3.2v4.3l6.3 6.3 5.5-5.5L7.5 2H3.2C2.5 2 2 2.5 2 3.2z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /><circle cx="5" cy="5" r="1.1" fill="currentColor" /></svg>
 };
 

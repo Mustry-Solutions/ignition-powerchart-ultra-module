@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { COMPARE_LABEL } from '../chart/compare';
 import { EditorBox } from '../chart/editor';
+import { plotChoice } from '../chart/layout';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS } from '../chart/state';
 import { EditorSheet, SheetSection } from './Sheet';
 import { PlotLayout } from './Toolbar';
@@ -52,6 +53,7 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
     render() {
         const p = this.props;
         const shown: PlotLayout = p.autoStacked ? 'unit' : p.plots;
+        const choice = plotChoice(p.autoStacked);
         const radio = <T extends string>(name: string, value: T, checked: boolean, onPick: (v: T) => void, label: React.ReactNode,
             opts: { help?: string; disabled?: boolean; testId?: string } = {}) => (
             <label key={value} className={`pcu-choice${checked ? ' pcu-choice--on' : ''}${opts.disabled ? ' pcu-choice--off' : ''}`}>
@@ -77,10 +79,10 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
                 <SheetSection title="Plots" testId="pcu-settings-plots">
                     <div className="pcu-choices" role="radiogroup" aria-label="Plots">
                         {PLOTS.filter((o) => o.value !== 'custom' || p.plots === 'custom').map((o) => radio('pcu-set-plots', o.value, shown === o.value, p.onPlots,
-                            o.label, { help: o.help, testId: `pcu-settings-plots-${o.value}`, disabled: !!p.autoStacked && o.value === 'single' }))}
+                            o.label, { help: o.help, testId: `pcu-settings-plots-${o.value}`, disabled: choice.singleDisabled && o.value === 'single' }))}
                     </div>
-                    {p.autoStacked && <p className="pcu-pened__help">{p.autoStacked === 'narrow' ? 'Too narrow for the unit axes side by side'
-                        : 'More than three units'}: shown a plot per unit.</p>}
+                    {/* (The same rule and words as the Plots menu.) */}
+                    {choice.note && <p className="pcu-pened__help" data-testid="pcu-settings-plots-note">{choice.note}</p>}
                 </SheetSection>
                 <SheetSection title="Compare with">
                     <div className="pcu-choices" role="radiogroup" aria-label="Compare with">

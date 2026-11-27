@@ -1,13 +1,13 @@
 import * as echarts from 'echarts';
-import { layoutAxes } from '../chart/axes';
+import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
-    boundLimitsOf, LIMIT_INK, limitBands, limitBreach, limitOrderProblem, limitPieces, limitsInView, limitsOf, parseLimitInput,
-    resolveLimits
+    boundLimitsOf, inheritsLevels, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach, limitOrderProblem, limitPieces, limitsApply,
+    limitsInView, limitsOf, limitValue, parseLimitInput, resolveLimits
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
-import { normalizeState } from '../chart/state';
+import { normalizeState, Note } from '../chart/state';
 import { compact, decodeState, encodeState } from '../chart/urlState';
 
 const tag = { levels: { hi: { value: 80, from: 'alarm High level' }, hihi: { value: 87, from: 'alarm High high' },
@@ -54,8 +54,9 @@ describe('pen limits', () => {
 
     test('visual map pieces colour each stretch beyond a limit up to the next one out', () => {
         const levels = resolveLimits({ lolo: 30 }, tag)!.levels;
+        // (A value on a limit is inside it: below a low limit is lt, above a high one gt.)
         expect(limitPieces(levels)).toEqual([
-            { lte: 30, color: LIMIT_INK.lolo }, { gt: 30, lte: 42, color: LIMIT_INK.lo },
+            { lt: 30, color: LIMIT_INK.lolo }, { gte: 30, lt: 42, color: LIMIT_INK.lo },
             { gt: 80, lte: 87, color: LIMIT_INK.hi }, { gt: 87, color: LIMIT_INK.hihi }]);
     });
 
@@ -71,7 +72,7 @@ describe('pen limits', () => {
     test('with the axis\'s extent every piece has two ends, as ECharts needs to colour a line', () => {
         // (One Hi alone: from it to a span beyond the axis.)
         expect(limitPieces([{ level: 'hi', value: 82, typed: true }], [30, 92])).toEqual([{ gt: 82, lte: 154, color: LIMIT_INK.hi }]);
-        expect(limitPieces([{ level: 'lo', value: 42, typed: true }], [30, 92])).toEqual([{ gt: -32, lte: 42, color: LIMIT_INK.lo }]);
+        expect(limitPieces([{ level: 'lo', value: 42, typed: true }], [30, 92])).toEqual([{ gt: -32, lt: 42, color: LIMIT_INK.lo }]);
     });
 
     test('bands run from each limit to the next out, the outermost to the edge, clipped to the axis', () => {
@@ -161,14 +162,24 @@ describe('limits on the chart', () => {
         return { option, axis: layout.axes[0] };
     };
 
+    const labelsOf = (option: any) => option.series.find((s: any) => s.id === 'limitlabels:a').pcuLimits.labels.map((l: any) => l.text);
+
     test('lines: each level a dashed line with its name and value, HiHi heavier; the line coloured beyond them', () => {
         const limits = resolveLimits({}, tag)!;
         const { option } = build({ limits });
         const ls = option.series.find((s: any) => s.id === 'limits:a');
-        expect(ls.markLine.data.map((m: any) => [m.yAxis, m.lineStyle.color, m.lineStyle.width])).toEqual([
-            [87, LIMIT_INK.hihi, 1.5], [80, LIMIT_INK.hi, 1], [42, LIMIT_INK.lo, 1]]);
-        expect(ls.markLine.data[0].label.formatter()).toBe('{n|HiHi} 87.0');
-        expect(ls.markArea).toBeUndefined();
+        expect(ls.pcuLimits).toEqual({ lines: [87, 80, 42], bands: 0 });
+        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0', '{n|Hi} 80.0', '{n|Lo} 42.0']);
+        const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 800, height: 400 });
+        try {
+            chart.setOption(option, { notMerge: true });
+            // (A width of 1 is not written out.)
+            const dashed = [...chart.renderToSVGString().matchAll(/<path[^>]*stroke-dasharray[^>]*>/g)]
+                .map((m) => [/stroke="([^"]+)"/.exec(m[0])![1], /stroke-width="([\d.]+)"/.exec(m[0])?.[1] ?? '1']);
+            expect(dashed).toEqual(expect.arrayContaining([[LIMIT_INK.hihi, '1.5'], [LIMIT_INK.hi, '1']]));
+        } finally {
+            chart.dispose();
+        }
         const line = option.series.find((s: any) => s.id === 'pen:a');
         // (No colour of its own: the visual map colours it, the pen's colour inside the limits.)
         expect(line.lineStyle.color).toBeUndefined();
@@ -179,27 +190,26 @@ describe('limits on the chart', () => {
     test('band: shading beyond the limits and no lines; plain keeps the pen\'s colour', () => {
         const { option } = build({ limits: resolveLimits({ draw: 'band', plain: true }, tag)! });
         const ls = option.series.find((s: any) => s.id === 'limits:a');
-        expect(ls.markLine).toBeUndefined();
-        expect(ls.markArea.data.length).toBeGreaterThanOrEqual(2);
+        expect(ls.pcuLimits.lines).toEqual([]);
+        expect(ls.pcuLimits.bands).toBeGreaterThanOrEqual(2);
+        expect(labelsOf(option)).toEqual([]);
         expect(option.series.find((s: any) => s.id === 'pen:a').lineStyle.color).toBe('#2a78d6');
         expect(option.visualMap).toBeUndefined();
     });
 
     test('both, and a limit off the axis says so at its edge', () => {
-        const { option, axis } = build({ limits: resolveLimits({ draw: 'both', hihi: 5000 }, tag)! });
+        const { option } = build({ limits: resolveLimits({ draw: 'both', hihi: 5000 }, tag)! });
         const ls = option.series.find((s: any) => s.id === 'limits:a');
-        expect(ls.markArea).toBeDefined();
-        const edge = ls.markLine.data.find((m: any) => m.lineStyle.opacity === 0);
-        expect(edge.yAxis).toBe(axis.max);
-        expect(edge.label.formatter()).toBe('{n|HiHi} 5000.0 ↑');
+        expect(ls.pcuLimits.bands).toBeGreaterThan(0);
+        expect(ls.pcuLimits.lines).not.toContain(5000);
+        const edge = option.series.find((s: any) => s.id === 'limitlabels:a').pcuLimits.labels.find((l: any) => l.text === '{n|HiHi} 5000.0 ↑');
+        expect(edge.top).toBeLessThan(5);
     });
 
     test('labels too close to each other join into one', () => {
         // (Hi 86 and HiHi 87 lie a few pixels apart on a 400 px chart.)
         const { option } = build({ limits: resolveLimits({ hi: 86 }, tag)! });
-        const ls = option.series.find((s: any) => s.id === 'limits:a');
-        const shown = ls.markLine.data.filter((m: any) => m.label.show);
-        expect(shown.map((m: any) => m.label.formatter())).toEqual(['{n|HiHi} 87.0 · {n|Hi} 86.0', '{n|Lo} 42.0']);
+        expect(labelsOf(option)).toEqual(['{n|HiHi} 87.0 · {n|Hi} 86.0', '{n|Lo} 42.0']);
     });
 
     test('bars beyond a limit are drawn in its colour', () => {
@@ -239,5 +249,192 @@ describe('ECharts draws every case', () => {
         } finally {
             chart.dispose();
         }
+    });
+});
+
+describe('review: limits are judged alike everywhere', () => {
+    const at = (pieces: ReturnType<typeof limitPieces>, v: number): string | undefined =>
+        pieces.find((p) => (p.gt === undefined || v > p.gt) && (p.gte === undefined || v >= p.gte)
+            && (p.lt === undefined || v < p.lt) && (p.lte === undefined || v <= p.lte))?.color;
+
+    test('a value on a limit is inside it, for the points as for the trace: Lo 42 and a point at 42', () => {
+        const levels = [{ level: 'lo' as const, value: 42, typed: true }];
+        expect(limitBreach(42, levels)).toBeNull();
+        expect(at(limitPieces(levels, [30, 92]), 42)).toBeUndefined();
+        expect(at(limitPieces(levels, [30, 92]), 41.9)).toBe(LIMIT_INK.lo);
+    });
+
+    test('tied levels: the outer one wins, in the trace, the colours and the bands', () => {
+        const levels = resolveLimits({ hi: 42, hihi: 42, lo: 10, lolo: 10 }, undefined)!.levels;
+        expect(limitBreach(43, levels)?.level).toBe('hihi');
+        expect(limitBreach(9, levels)?.level).toBe('lolo');
+        expect(at(limitPieces(levels), 43)).toBe(LIMIT_INK.hihi);
+        expect(at(limitPieces(levels), 9)).toBe(LIMIT_INK.lolo);
+        expect(limitBands(levels, 0, 50)).toEqual([{ level: 'hihi', from: 42, to: 50 }, { level: 'lolo', from: 0, to: 10 }]);
+    });
+
+    test.each([
+        ['four', { hihi: 88, hi: 82, lo: 42, lolo: 36 }], ['out of order', { hihi: 40, hi: 82, lo: 45, lolo: 90 }],
+        ['ties', { hihi: 82, hi: 82, lo: 36, lolo: 36 }], ['Hi on Lo', { hi: 50, lo: 50, hihi: null, lolo: null }]
+    ])('the colour of every value is the colour of the limit the trace names (%s)', (_n, own) => {
+        const levels = resolveLimits(own as never, undefined)!.levels;
+        for (const extent of [undefined, [0, 100] as [number, number]]) {
+            const pieces = limitPieces(levels, extent);
+            for (let v = 0; v <= 100; v += 0.5) {
+                const over = limitBreach(v, levels);
+                expect([v, at(pieces, v)]).toEqual([v, over ? LIMIT_INK[over.level] : undefined]);
+            }
+        }
+    });
+});
+
+describe('review: limits that cannot break the axis', () => {
+    test('a limit is a number of sensible size from every source', () => {
+        for (const bad of [5e-324, 1e-300, 1e308, -1e308, NaN, Infinity]) {
+            expect(limitValue(bad)).toBeUndefined();
+            expect(parseLimitInput(String(bad))).toBeUndefined();
+            expect(limitsOf({ hi: bad })).toEqual({});
+            expect(boundLimitsOf({ hi: bad })).toBeUndefined();
+            // (A tag's, as the gateway sends it.)
+            expect(resolveLimits({}, { levels: { hi: { value: bad, from: 'alarm' } }, eng: { low: -bad, high: bad } })!.levels).toEqual([]);
+            expect(resolveLimits({ eng: true }, { levels: {}, eng: { low: -bad, high: bad } })!.levels).toEqual([]);
+        }
+        for (const ok of [0, 82, -1e15, 1e-12, 2147483647]) expect(limitValue(ok)).toBe(ok);
+    });
+
+    test('axis bounds are finite and distinct for any values', () => {
+        for (const [lo, hi] of [[5e-324, 5e-324], [0, 0], [-1e308, 1e308], [1e308, 1e308], [1e15, 1e15 + 0.125], [-0, 0],
+            [Number.MAX_VALUE, Number.MAX_VALUE], [-5e-324, 5e-324]]) {
+            const [a, b] = niceRange(lo, hi);
+            expect([lo, hi, Number.isFinite(a) && Number.isFinite(b) && b > a]).toEqual([lo, hi, true]);
+            // (Distinct enough for ECharts to put ticks between them.)
+            expect((b - a) / Math.max(Math.abs(a), Math.abs(b), 1e-300)).toBeGreaterThan(1e-9);
+        }
+    });
+
+    test('ECharts draws a chart with no data and one tiny or huge limit', () => {
+        for (const v of [5e-324, 1e-9, 1e15]) {
+            const pens: RenderPen[] = [{ id: 'a', name: 'L', unit: '%', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+                line: 'linear', data: { mode: 'raw', t: [], v: [] } as never, limits: resolveLimits({ hi: v }, undefined)! }];
+            const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto', visible: true, discrete: false, data: p.data,
+                limits: p.limits?.levels.map((l) => l.value) })), 0, 1000, false, {});
+            const option = buildOption({ pens, layout, geometry: geometry(800, 400, layout), start: 0, end: 1000, until: 1000, tz: 'UTC',
+                markers: 'off', band: true, notes: [], alarms: [] });
+            const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 800, height: 400 });
+            try {
+                chart.setOption(option as never, { notMerge: true });
+                expect(chart.renderToSVGString()).toContain('<svg');
+            } finally {
+                chart.dispose();
+            }
+        }
+    });
+});
+
+describe('review: what limits apply to and when they are read', () => {
+    test('bars of a count or a sum per period are in other units: the pen\'s limits do not apply to them', () => {
+        expect(limitsApply('bar', { value: 'count' })).toBe(false);
+        expect(limitsApply('bar', { value: 'sum' })).toBe(false);
+        expect(limitsApply('bar', { value: 'avg' })).toBe(true);
+        expect(limitsApply('bar', undefined)).toBe(true);
+        expect(limitsApply('line', { value: 'count' })).toBe(true);
+    });
+
+    test('a pen follows its tag only with a level that takes the tag\'s value', () => {
+        expect(inheritsLevels(undefined)).toBe(false);
+        expect(inheritsLevels({ off: true })).toBe(false);
+        expect(inheritsLevels({})).toBe(true);
+        expect(inheritsLevels({ hihi: 1, hi: 2, lo: null, lolo: 0 })).toBe(false);
+        expect(inheritsLevels({ hihi: 1, hi: 2, lo: null })).toBe(true);
+        expect(inheritsLevels({ hihi: null, hi: null, lo: null, lolo: null, eng: true })).toBe(false);
+    });
+});
+
+describe('review: limit labels', () => {
+    const svgOf = async (option: unknown, act?: (c: echarts.ECharts) => void): Promise<string> => {
+        const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 800, height: 400 });
+        try {
+            chart.setOption(option as never, { notMerge: true });
+            if (act) {
+                act(chart);
+                // (Fading is animated: drawn once it is done.)
+                await new Promise((r) => setTimeout(r, 600));
+            }
+            return chart.renderToSVGString();
+        } finally {
+            chart.dispose();
+        }
+    };
+    const wave = (lo: number, hi: number) => {
+        const t: number[] = [];
+        const v: number[] = [];
+        for (let i = 0; i < 50; i++) {
+            t.push(i * 1000);
+            v.push(i % 2 ? hi : lo);
+        }
+        return { mode: 'raw', t, v } as never;
+    };
+    const pen = (id: string, color: string, own: Record<string, unknown>, data = wave(50, 80)): RenderPen => ({ id, name: id, unit: '%',
+        color, dash: 'solid', visible: true, discrete: false, line: 'linear', data, format: '0.0', limits: resolveLimits(limitsOf(own), undefined)! });
+    const build = (pens: RenderPen[], notes: Note[] = [], height = 400) => {
+        const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto', visible: true, discrete: false, data: p.data,
+            limits: p.limits?.levels.map((l) => l.value) })), 0, 49000, false, {});
+        return buildOption({ pens, layout, geometry: geometry(800, height, layout), start: 0, end: 49000, until: 49000, tz: 'UTC',
+            markers: 'off', band: true, notes, alarms: [] }) as any;
+    };
+    /** The limit labels as laid out: top and bottom in the plot, per pen. */
+    const boxes = (option: any) => option.series.filter((s: any) => s.id?.startsWith('limitlabels:'))
+        .flatMap((s: any) => (s.pcuLimits?.labels ?? []).map((l: any) => ({ pen: s.id.slice(12), top: l.top, bottom: l.top + l.height })));
+
+    test('a limit off the axis has its label at the edge, drawn as visibly as any other', async () => {
+        const svg = await svgOf(build([pen('a', '#2a78d6', { hihi: 1000, hi: 75 })]));
+        const label = (svg.match(/<text[^>]*>[^<]*1000\.0 ↑<\/text>/) ?? [''])[0];
+        expect(label).not.toBe('');
+        expect(label).not.toMatch(/opacity="0"/);
+    });
+
+    test('labels of two pens at one value never cover each other', async () => {
+        const option = build([pen('a', '#2a78d6', { hi: 75 }), pen('b', '#eb6834', { hi: 75 })]);
+        const b = boxes(option);
+        expect(b).toHaveLength(2);
+        expect(b[0].bottom <= b[1].top || b[1].bottom <= b[0].top).toBe(true);
+        const svg = await svgOf(option);
+        const at = [...svg.matchAll(/<text[^>]*transform="translate\(([\d.]+) ([\d.]+)\)"[^>]*>Hi<\/text>/g)].map((m) => m[2]);
+        expect(new Set(at).size).toBe(2);
+    });
+
+    test('labels of every axis of a plot are laid out together, and stay inside the plot', () => {
+        const pens = [pen('a', '#2a78d6', { hi: 75, lo: 55 }), { ...pen('b', '#eb6834', { hi: 75, lo: 55 }), unit: '°C' },
+            pen('c', '#1baf7a', { hi: 75.2 })];
+        const all = boxes(build(pens, [], 160)).sort((x: any, y: any) => x.top - y.top);
+        expect(all.length).toBeGreaterThanOrEqual(3);
+        for (let i = 1; i < all.length; i++) expect(all[i].top).toBeGreaterThanOrEqual(all[i - 1].bottom);
+        expect(all[0].top).toBeGreaterThanOrEqual(0);
+    });
+
+    test('a label keeps clear of a note flag at the top of the plot', () => {
+        const flagged = boxes(build([pen('a', '#2a78d6', { hihi: 1000 })], [{ id: 'n1', t: 1000, text: 'Start' } as Note]));
+        expect(flagged[0].top).toBeGreaterThanOrEqual(LIMIT_FLAG_ROOM);
+        // (A flag far to the right leaves the top to the label.)
+        const far = boxes(build([pen('a', '#2a78d6', { hihi: 1000 })], [{ id: 'n1', t: 45000, text: 'Later' } as Note]));
+        expect(far[0].top).toBeLessThan(LIMIT_FLAG_ROOM);
+    });
+
+    test('pointing at another pen fades this pen\'s limits with its line', async () => {
+        const option = build([pen('a', '#2a78d6', { hi: 70 }), pen('b', '#eb6834', { hi: 78 })]);
+        const ids = option.series.map((s: any) => s.id ?? '').filter((id: string) => id.endsWith(':b') && !id.startsWith('band'));
+        const svg = await svgOf(option, (c) => c.dispatchAction({ type: 'highlight', seriesId: ids }));
+        const index = (id: string) => option.series.findIndex((s: any) => s.id === id);
+        const dashed = (i: number) => [...svg.matchAll(/<path[^>]*stroke-dasharray[^>]*>/g)].map((m) => m[0])
+            .filter((p) => p.includes(`ecmeta_series_index="${i}"`));
+        const faded = (el: string) => /opacity="0\.18"/.test(el);
+        expect(dashed(index('limits:a')).length).toBeGreaterThan(0);
+        expect(dashed(index('limits:a')).every(faded)).toBe(true);
+        expect(dashed(index('limits:b')).some(faded)).toBe(false);
+        // (Its labels too.)
+        const hi70 = [...svg.matchAll(/<text[^>]*>[^<]*70\.0<\/text>/g)].map((m) => m[0]);
+        expect(hi70.length).toBeGreaterThan(0);
+        expect(hi70.every(faded)).toBe(true);
+        expect([...svg.matchAll(/<text[^>]*>[^<]*78\.0<\/text>/g)].some((m) => faded(m[0]))).toBe(false);
     });
 });

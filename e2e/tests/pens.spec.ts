@@ -4,10 +4,18 @@ test('calculated pen: derivative of a tag pen', async ({ page }) => {
     await openChart(page);
     await openTab(page, 'tags');
     await page.getByTestId('pcu-add-calc').click();
+    // Inputs named as in the legend, each with its whole path; a worked example of the calculation picked.
+    const calc = page.getByTestId('pcu-calc-dialog');
+    await expect(calc.getByText('Input A', { exact: true })).toBeVisible();
+    await expect(calc.getByTestId('pcu-calc-a-src')).toHaveText('[default]PowerChartDemo/Line1/Flow');
+    await expect(calc.getByTestId('pcu-calc-b-src')).toHaveText('[default]PowerChartDemo/Line1/Pressure');
     await page.getByTestId('pcu-calc-preset-0').click();
     await expect(page.getByTestId('pcu-calc-expr')).toHaveValue('derivative({p1})');
+    await expect(calc.getByTestId('pcu-calc-example')).toHaveText(/^How fast Line1\/Flow changes each second: rising from 100 m³\/h/);
+    // (One input: no Input B.)
+    await expect(calc.getByTestId('pcu-calc-b')).toHaveCount(0);
     await page.getByTestId('pcu-dialog-ok').click();
-    await expect(page.getByTestId('pcu-legend')).toContainText('Derivative of Line 1 outlet flow');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Derivative of Line1/Flow');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Derivative' })).toContainText(/points?/);
 });

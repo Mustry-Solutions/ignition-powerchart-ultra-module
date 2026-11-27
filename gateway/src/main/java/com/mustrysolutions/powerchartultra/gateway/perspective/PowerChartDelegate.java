@@ -10,6 +10,7 @@ import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.strin
 
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -160,16 +161,24 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             return false;
         }
         Configurations.Active act = a.get();
-        if (act != lastActive) {
-            lastActive = act;
-            infos.clear();
-        }
+        noticeActive(act);
         // Live values are tag reads: the browse roots decide, not the historians, and
         // nothing here blocks the shared live scheduler.
         return act.config().pathRules().allowsTag(tag);
     }
 
     private volatile Configurations.Active lastActive;
+
+    /** A configuration other than the one last used (changed, or another name): what was read under the old one is forgotten. */
+    private void noticeActive(Configurations.Active act) {
+        if (act != lastActive) {
+            lastActive = act;
+            TagInfoReader r = infos;
+            if (r != null) {
+                r.clear();
+            }
+        }
+    }
 
     /** The configuration's pen limit now, for live subscriptions made under an older one. */
     private int liveMaxPens() {
@@ -298,9 +307,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (name.startsWith("\u0000")) {
             throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
         }
-        return services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
+        Configurations.Active act = services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
                 + "Services > PowerChart Ultra, or set the component's configuration prop."));
+        noticeActive(act);
+        return act;
     }
 
     private ChartService charts(Configurations.Active a) throws ChartException {
@@ -407,21 +418,23 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return browser(rules).search(q);
     }
 
-    /** When a fresh tag info read was last done (see tagInfo). */
+    /** When a fresh limits read was last done (see tagInfo). */
     private final AtomicLong lastFreshInfo = new AtomicLong();
-    /** Fresh tag info reads at most this often per chart; more often, the cache answers. */
+    /** Fresh limits reads at most this often per chart; more often, the cache answers. */
     static final long FRESH_INFO_MS = 5_000;
 
     /**
-     * Info for pens that came from a saved chart or URL; refused paths say so per path. With
-     * {@code fresh}, read from the tags rather than the cache (at most every 5 seconds per chart):
-     * the chart asks so every 15 seconds for pens whose limits follow their tag.
+     * Info for pens that came from a saved chart or URL; refused paths say so per path. Only the
+     * tags in {@code limits} (pens that show limits from their tag) have their alarms read for
+     * their limits; with {@code fresh}, those are read from the tags rather than the cache (at
+     * most every 5 seconds per chart): the chart asks so every 15 seconds while such a pen is shown.
      */
     private JsonObject tagInfo(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         PathRules rules = cfg.pathRules();
         List<String> paths = strings(req, "paths");
-        if (paths.size() > (long) cfg.penLimit() * 2 + 10) {
+        List<String> limitPaths = strings(req, "limits");
+        if (paths.size() > (long) cfg.penLimit() * 2 + 10 || limitPaths.size() > (long) cfg.penLimit() + 10) {
             throw new IllegalArgumentException("Too many tags.");
         }
         JsonObject items = new JsonObject();
@@ -434,19 +447,38 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 ok.add(t.get());
             }
         }
-        long now = System.currentTimeMillis();
-        long last = lastFreshInfo.get();
-        boolean fresh = req.has("fresh") && req.get("fresh").isJsonPrimitive() && req.get("fresh").getAsBoolean()
-            && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
-        Map<String, TagInfo> info = infos.readAll(ok, fresh);
+        Map<String, TagInfo> info = infos.readAll(ok);
+        // (Limits only of tags that exist and may be shown here, each once.)
+        Set<String> wanted = new HashSet<>();
+        for (String p : limitPaths) {
+            rules.allowedTag(p).ifPresent(t -> wanted.add(t.full().toLowerCase(Locale.ROOT)));
+        }
+        List<TagRef> withLimits = new ArrayList<>();
         for (TagRef t : ok) {
             TagInfo i = info.get(t.full().toLowerCase(Locale.ROOT));
+            if (i != null && i.exists() && (!i.historyEnabled() || rules.allowsHistorian(i.historyProvider()))
+                && wanted.remove(t.full().toLowerCase(Locale.ROOT))) {
+                withLimits.add(t);
+            }
+        }
+        Map<String, TagInfoReader.LimitInfo> limits = Map.of();
+        if (!withLimits.isEmpty()) {
+            long now = System.currentTimeMillis();
+            long last = lastFreshInfo.get();
+            boolean fresh = req.has("fresh") && req.get("fresh").isJsonPrimitive() && req.get("fresh").getAsBoolean()
+                && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
+            limits = infos.readLimits(withLimits, fresh);
+        }
+        for (TagRef t : ok) {
+            String k = t.full().toLowerCase(Locale.ROOT);
+            TagInfo i = info.get(k);
             if (i == null || !i.exists()) {
                 items.add(t.full(), error("notFound", "This tag does not exist."));
             } else if (i.historyEnabled() && !rules.allowsHistorian(i.historyProvider())) {
                 items.add(t.full(), error("forbidden", "This tag's historian is not allowed here."));
             } else {
-                items.add(t.full(), i.toJson());
+                TagInfoReader.LimitInfo l = limits.get(k);
+                items.add(t.full(), (l == null ? i : i.withLimits(l)).toJson());
             }
         }
         JsonObject out = new JsonObject();
@@ -476,8 +508,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (rules.historians().isEmpty()) {
             return;
         }
-        TagInfo i = infos.readFresh(tag);
-        if (i == null || !rules.allowsHistorian(i.historyProvider())) {
+        if (!rules.allowsHistorian(infos.historyProvider(tag))) {
             throw new SecurityException("This tag's historian is not allowed here: " + tag.full());
         }
     }
@@ -490,8 +521,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (!rules.historians().isEmpty()) {
             // Read from the tag now, not the cache: the history read that follows resolves
             // the tag's historian afresh, so the check must see what it will use.
-            TagInfo i = infos.readFresh(tag);
-            if (i == null || !rules.allowsHistorian(i.historyProvider())) {
+            if (!rules.allowsHistorian(infos.historyProvider(tag))) {
                 throw new SecurityException("This tag's historian is not allowed here: " + path);
             }
         }

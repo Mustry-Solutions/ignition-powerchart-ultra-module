@@ -94,6 +94,7 @@ export function compact(state: ChartState): Record<string, unknown> {
     }
     if (state.compareShifts?.length) out.compareShifts = state.compareShifts;
     if (state.plotMode && state.plotMode !== 'unit') out.plotMode = state.plotMode;
+    if (state.onePlot && !state.stacked) out.onePlot = true;
     if (state.expr) out.expr = state.expr;
     if (Object.keys(state.axes).length) out.axes = state.axes;
     if (state.traces.length) out.traces = state.traces;

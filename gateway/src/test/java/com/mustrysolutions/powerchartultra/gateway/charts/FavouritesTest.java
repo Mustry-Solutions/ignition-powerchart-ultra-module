@@ -148,6 +148,21 @@ class FavouritesTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void deletingAChartTakesOffOnlyTheDeletersStar(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord c = s.create(ALICE, "Going", "", Visibility.EVERYONE, List.of(), "{}");
+        s.star(ALICE, c.id(), true);
+        s.star(BOB, c.id(), true);
+        s.delete(ALICE, c.id());
+        // Alice deleted it: no "removed" star of her own. Bob keeps his, saying why.
+        assertTrue(s.favourites(ALICE).isEmpty());
+        List<ChartService.Favourite> bobs = s.favourites(BOB);
+        assertEquals(List.of(c.id()), bobs.stream().map(ChartService.Favourite::chartId).toList());
+        assertEquals(ReadStatus.REMOVED, bobs.get(0).status());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void starsBelongToTheirConfiguration(TestDb db) throws Exception {
         ChartService plant = service(db, "pcu_");
         ChartService lab = service(db, "lab_");

@@ -53,14 +53,30 @@ All notable changes to PowerChart Ultra. The format follows
 - From the tag: the setpoints of its enabled alarms (Above Setpoint alarms give Hi and HiHi, the
   lowest Hi; Below Setpoint alarms Lo and LoLo, the highest Lo; an Outside Setpoints alarm a Lo and a
   Hi; one alarm named as a HiHi or LoLo goes there), the setpoint in force also when it is bound.
-  Or the engineering range as HiHi and LoLo, on request. A tag pen shows none until they are switched
-  on. While shown, they are read from the tag again every 15 seconds, so a changed setpoint shows.
+  Every alarm of the tag counts (up to 500; a tag with more says so), and only one whose enabled
+  setting reads as true. Or the engineering range as HiHi and LoLo, on request. A tag pen shows none
+  until they are switched on.
+- A tag's alarms are read only for pens that show limits from it (and while its pen's settings are
+  open): browsing, history reads and other pens never wait for them. While a visible pen has a level
+  from its tag, the tag is read again every 15 seconds, so a changed setpoint shows; with every
+  level typed or off, or as a step lane, it is not. A reply to an earlier read never replaces a
+  later one's, and a change of configuration drops what was read under the old one.
 - Typed: any level can be typed instead (a decimal comma works) or left out; a level left empty
   shows the tag's value in grey with where it comes from. Levels out of order are pointed out.
 - Beyond a limit the pen's line, points or bars take the limit's colour, and an x-trace box (or the
-  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen.
+  phone readout) adds `▲ Hi` or `▼ LoLo` after the value. It can be switched off per pen. Beyond
+  means strictly beyond, on both sides alike (a value on a limit is inside it), and of two levels at
+  one value the outer one counts, the same for colours, bands and the x-trace.
+- Bars of a count or a sum per period are in other units than the pen: its limits are not drawn on
+  them or named in the x-trace, and its Limits section says so (they apply again with another
+  value per period).
 - Automatic axes take in the limits near the data; a limit far off is noted at the plot's edge
   (`HiHi 1,000 ↑`) instead of flattening the line.
+- The labels of all pens and axes in a plot are placed together, so they never cover each other
+  (two pens with the same Hi get a label each), and keep clear of note flags at the top of the plot.
+  A pen's limit lines, bands and labels fade with it while another pen is pointed at in the legend.
+- A limit is zero or a number from 1e-12 to 1e15 in size, the same check for typed, saved, linked,
+  bound and tag values; anything else is no limit. An axis always gets two finite, distinct bounds.
 - Bound pens pass limits in their binding (`limits: {"lo": 6.9, "hi": 7.3, "draw": "both"}`), shown
   until the chart switches them off. `initial.pens` take `limits` too.
 - Limits are saved with the chart and kept in the link; older charts and links open as before.
@@ -255,6 +271,31 @@ All notable changes to PowerChart Ultra. The format follows
   binding wins over the chart, the chart over the configuration; states with no
   colour set keep their automatic one. The colours follow into the legend and the
   x-trace.
+
+### UX round three: editors, side panel, favourites, sample and gateway page
+
+- The sample project hides Perspective's app bar toggle, which floated over the chart's
+  bottom right on a phone and covered a pen's Done button and a chart's star. The component
+  keeps its editors' footers and the last rows of its side panel clear of anything the page
+  floats over them, and of the device's safe area.
+- Favourites: the empty state is one sentence with the star in it; a row shows its owner on
+  a line of its own under the title; a phone's star is a 44 px target. Deleting a chart takes
+  off the deleter's own star (others keep theirs, which says the chart was removed). Shared
+  with me shows owners with a person icon, not a folder's.
+- The tag tree names a tag as the legend names its pen, its tooltip in grey beside it; search
+  results too.
+- One plot rule in the Plots menu and Chart settings: a fourth unit switches one plot to a plot
+  per unit and says so, with Undo; One plot picked by hand is kept with any number of units;
+  only a chart too narrow for the axes side by side cannot have one plot.
+- Calculated pen editor: Input A and Input B, each with its pen's whole path; a worked example
+  of the calculation picked; the expression reference folded away. Pen settings say that
+  changes show on the chart at once.
+- The phone's Pens sheet heads its pens as the Pens tab does (Plot 1 with its units, Step
+  lanes, Hidden), not "Plots".
+- The sample configuration colours booleans: True purple, False grey.
+- Gateway page: changing the database connection or table prefix of a configuration with saved
+  charts is refused once with what happens to them (they no longer show); Save again to
+  change it. The two fields' descriptions say so.
 
 ### UX round two
 
