@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Actions } from '../chart/actions';
 import { COMPARE_LABEL } from '../chart/compare';
 import { CompareOffset, MarkerMode, MAX_COMPARISONS, PlotMode } from '../chart/state';
-import { RangeExpr } from '../chart/timeRange';
+import { QuickRange, RangeExpr } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
 /** How the chart's pens share plots, as the Plots menu offers it. */
@@ -47,6 +47,8 @@ export interface ToolbarProps {
     canBack: boolean;
     tz: string;
     maxRange: number;
+    /** The time picker's quick ranges; undefined: the built-in list. */
+    quickRanges?: QuickRange[];
     loading: boolean;
     panelOpen: boolean;
     exporting: boolean;
@@ -394,7 +396,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                                 : 'Drag zooms into a box (Shift-drag moves the time). Click to drag-move instead.', testId: 'pcu-panmode' })}
                     </div>}
                     <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock}
-                        compact={p.narrow} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}
+                        compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}
                         onSpanLock={p.onSpanLock} />
                 </div>
             </div>

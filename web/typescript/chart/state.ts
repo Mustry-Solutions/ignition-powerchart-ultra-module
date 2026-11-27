@@ -12,6 +12,18 @@ export const PEN_STYLES: PenStyle[] = ['line', 'area', 'bar', 'points'];
 /** Most state colours one pen keeps. */
 export const MAX_STATE_COLORS = 50;
 export type MarkerMode = 'auto' | 'on' | 'off';
+/** The period one bar covers, on the chart's clock and calendar. */
+export type BarUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
+export const BAR_UNITS: BarUnit[] = ['minute', 'hour', 'day', 'week', 'month'];
+/** What one bar is, of the values stored in its period. */
+export type BarValue = 'sum' | 'avg' | 'median' | 'min' | 'max' | 'count';
+export const BAR_VALUES: BarValue[] = ['sum', 'avg', 'median', 'min', 'max', 'count'];
+/** One bar per so many minutes, hours, days, weeks or months, and what it is of their values. */
+export interface BarSpec {
+    every: number;
+    unit: BarUnit;
+    value: BarValue;
+}
 export type CompareOffset = 'day' | 'week' | 'year';
 export type PlotMode = 'unit' | 'pen' | 'custom';
 
@@ -41,6 +53,8 @@ export interface PenState {
     line: LineMode;
     /** How it is drawn when it is not a step lane. Unset: a line. */
     style?: PenStyle;
+    /** Shown as bars: one bar per period (unset: a bar per point as the chart reads it). */
+    bars?: BarSpec;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
     discrete?: boolean;
     /** Colours for its states (by value or label, such as "Cleaning"), set on this chart. */
@@ -259,6 +273,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         if (typeof p.style === 'string' && (PEN_STYLES as string[]).includes(p.style) && p.style !== 'line') {
             pen.style = p.style as PenStyle;
         }
+        const bars = barSpecOf(p.bars);
+        if (bars) pen.bars = bars;
         if (isObj(p.stateColors)) {
             const colors: Record<string, string> = {};
             for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
@@ -376,4 +392,15 @@ export function stableStringify(x: unknown): string {
 
 export function sameChart(a: ChartState, b: ChartState): boolean {
     return canonical(a) === canonical(b);
+}
+
+/** A pen's bars setting as saved or linked, or undefined when it is not one. */
+export function barSpecOf(raw: unknown): BarSpec | undefined {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const o = raw as Record<string, unknown>;
+    const unit = BAR_UNITS.find((u) => u === o.unit);
+    const value = BAR_VALUES.find((v) => v === o.value);
+    const every = typeof o.every === 'number' && Number.isFinite(o.every) ? Math.round(o.every) : 1;
+    if (!unit || !value || every < 1 || every > 1000) return undefined;
+    return { every, unit, value };
 }

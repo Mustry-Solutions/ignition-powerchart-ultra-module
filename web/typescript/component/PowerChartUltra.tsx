@@ -124,6 +124,8 @@ interface State {
     notice: Notice | null;
     toast: string | null;
     data: Record<string, PenResult>;
+    /** Pens shown as one bar per period: their bars, with the read they are for. */
+    barData: Record<string, PenResult & { spec: string }>;
     /** Tag pens' earlier data per comparison (by its key), then per pen. */
     compare: Record<string, Record<string, PenData>>;
     /** The compareTo prop's times as offsets from the chart's start when they were applied. */
@@ -211,7 +213,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
-            notice: null, toast: null, data: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, alarms: [],
+            notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
@@ -227,6 +229,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // its latest values grow with the day without following the clock as Live does.
         this.futureTicker = window.setInterval(() => {
             const c = this.state.chart;
+            // Bars per period: the newest period grows, read again every 30 seconds while it does.
+            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.barsAt >= 30_000) this.scheduleBars(true);
             if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
             if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
         }, 5_000);
@@ -344,6 +348,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.alarmTicker);
         window.clearInterval(this.notesTicker);
         window.clearInterval(this.futureTicker);
+        window.clearTimeout(this.barsTimer);
         if (this.liveRetry) clearTimeout(this.liveRetry);
         if (this.liveKey) {
             this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
@@ -409,6 +414,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
             this.scheduleQuery(false);
+            this.scheduleBars(false);
             this.syncLive();
             this.syncTicker();
             this.syncNotesTicker();
@@ -568,7 +574,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const behind = this.boundPens().map((b) => (!b.covers ? 0 : b.covers.start > chart.start + 1000 || b.covers.end < chart.start ? 1
             : b.covers.end < wanted ? 2 : 0)).join('');
         this.boundBehind = behind;
-        const key = [chart.pens, this.state.data, this.boundPens(), behind];
+        const key = [chart.pens, this.state.data, this.boundPens(), behind, this.state.barData];
         if (key.every((k, i) => k === this.penDataCache.key[i])) {
             return this.penDataCache.value;
         }
@@ -583,7 +589,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const out: Record<string, PenResult> = {};
         for (const p of chart.pens) {
             if (p.kind === 'tag') {
-                const r = this.state.data[p.id];
+                // (Shown as one bar per period: the bars, once read for its setting; nothing until then.)
+                const spec = this.barsKeyOf(p);
+                const b = spec ? this.state.barData[p.id] : undefined;
+                const r = spec ? (b && b.spec === spec ? b : {}) : this.state.data[p.id];
                 if (r) out[p.id] = r;
             } else if (p.kind === 'bound') {
                 const b = bound.find((x) => x.id === p.ref);
@@ -851,6 +860,69 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         };
         chart.pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
         return chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id));
+    }
+
+    /** A tag pen shown as one bar per period: what its bars are read for (else null). */
+    private barsKeyOf(p: PenState): string | null {
+        if (p.kind !== 'tag' || !p.path || !p.bars || this.penStyle(p) !== 'bar' || this.penDiscrete(p)) return null;
+        return JSON.stringify([p.path, p.bars, this.tz]);
+    }
+
+    private barsTimer = 0;
+    private barsSeq = 0;
+    /** When bars were last read, and the range they cover. */
+    private barsAt = 0;
+    private barsCover: { start: number; end: number; key: string } | null = null;
+
+    /**
+     * Bars per period are read on their own (the gateway sums, averages ... per period), when
+     * a pen's setting changes, when the range leaves what was read, and every 30 seconds while
+     * the newest period still grows (live, or a range ending later than now).
+     */
+    private scheduleBars(force: boolean) {
+        const chart = this.state.chart;
+        const pens = chart.pens.filter((p) => this.barsKeyOf(p) !== null);
+        const key = JSON.stringify(pens.map((p) => [p.id, this.barsKeyOf(p)]));
+        if (!pens.length) {
+            this.barsCover = null;
+            if (Object.keys(this.state.barData).length) this.setState({ barData: {} });
+            return;
+        }
+        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        const c = this.barsCover;
+        // (A live chart's end moves all the time: within 30 seconds of what was read counts as read.)
+        if (!force && c && c.key === key && chart.start >= c.start && end <= c.end + (chart.live ? 30_000 : 1)) return;
+        window.clearTimeout(this.barsTimer);
+        this.barsTimer = window.setTimeout(() => this.queryBars(), force ? 0 : 200);
+    }
+
+    private async queryBars(): Promise<void> {
+        const chart = this.state.chart;
+        const pens = chart.pens.filter((p) => this.barsKeyOf(p) !== null);
+        if (!pens.length) return;
+        const seq = ++this.barsSeq;
+        const start = chart.start;
+        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        const key = JSON.stringify(pens.map((p) => [p.id, this.barsKeyOf(p)]));
+        const specs = Object.fromEntries(pens.map((p) => [p.id, this.barsKeyOf(p)!]));
+        this.barsAt = Date.now();
+        this.barsCover = { start, end, key };
+        try {
+            const res = await this.request('bars', {
+                start, end, tz: this.tz,
+                pens: pens.map((p) => ({ key: p.id, path: p.path, every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value }))
+            }) as { pens?: Record<string, unknown> };
+            if (!this.mounted || seq !== this.barsSeq) return;
+            const barData: Record<string, PenResult & { spec: string }> = {};
+            for (const p of pens) barData[p.id] = { ...readSeries(res?.pens?.[p.id]), spec: specs[p.id] };
+            this.setState({ barData });
+        } catch (e) {
+            if (!this.mounted || seq !== this.barsSeq) return;
+            this.barsCover = null;
+            const barData: Record<string, PenResult & { spec: string }> = {};
+            for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: specs[p.id] };
+            this.setState({ barData });
+        }
     }
 
     private scheduleQuery(force: boolean) {
@@ -2947,7 +3019,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const pin = this.pinnedReadAt();
         if (pin !== null) return `Pinned, at ${formatShort(pin, this.tz, shortDateParts(start, end, this.tz))}`;
         // A dashboard tile names its range instead (it has no time picker to show it).
-        if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr);
+        if (this.props.props.display === 'clean') return rangeLabel(start, end, live, this.tz, Date.now(), this.state.chart.expr, this.props.props.quickRanges);
         // (A range that ends later than now: the latest values there are, said as such.)
         // (The time the values were read, not the clock: they do not change until the next read.)
         if (!live && end > Date.now()) return `Latest, at ${formatShort(Math.min(Date.now(), this.state.loaded?.asOf ?? Date.now()), this.tz, shortDateParts(start, end, this.tz))}`;
@@ -3055,6 +3127,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 {!clean && <Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
                     visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     start={chart.start} end={chart.end} live={chart.live} expr={chart.expr} spanLock={chart.spanLock}
+                    quickRanges={p.quickRanges}
                     plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
                     autoStacked={this.optionCache?.autoStacked}
                     compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}

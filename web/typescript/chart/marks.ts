@@ -70,3 +70,22 @@ function usualGap(pts: Array<[number, number]>, range: number): number {
     }
     return gaps[gaps.length - 1];
 }
+
+/**
+ * Bars per period, as the gateway made them (a start in t, an end in ends): each drawn in the
+ * middle of its period, the step its usual length (a month is not always as long as the next).
+ */
+export function periodBars(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number): Marks {
+    const data: Array<[number, number]> = [];
+    const lengths: number[] = [];
+    const ends = d.ends ?? [];
+    for (let k = 0; k < d.t.length; k++) {
+        const x = d.v[k];
+        const e = ends[k] ?? d.t[k];
+        if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
+        data.push([(d.t[k] + e) / 2, x]);
+        lengths.push(e - d.t[k]);
+    }
+    lengths.sort((a, b) => a - b);
+    return { data, step: lengths.length ? lengths[Math.floor(lengths.length / 2)] : 1 };
+}

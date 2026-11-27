@@ -88,8 +88,8 @@ describe('quick ranges and the calendar', () => {
         const labels = quickRanges(TZ, NOW, 7 * DAY).map((q) => q.label);
         expect(labels).toContain('Last 7 days');
         expect(labels).not.toContain('Last 30 days');
-        expect(labels).toContain('This week');
-        expect(labels).not.toContain('This month');
+        expect(labels).toContain('Previous week');
+        expect(labels).not.toContain('Previous month');
     });
 
     it('lays out a month from Monday', () => {

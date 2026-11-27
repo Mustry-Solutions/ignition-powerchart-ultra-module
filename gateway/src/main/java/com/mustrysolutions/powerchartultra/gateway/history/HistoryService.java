@@ -1,5 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -9,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.inductiveautomation.ignition.common.QualifiedPath;
 import com.inductiveautomation.ignition.common.QualifiedPathUtils;
 import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.sqltags.history.Aggregate;
 import com.inductiveautomation.ignition.common.sqltags.history.AggregationMode;
@@ -340,6 +342,68 @@ public final class HistoryService {
         return out;
     }
 
+    /** Most slices of one bar read through the historian's aggregates. */
+    static final int MAX_BAR_SLICES = 200_000;
+
+    /**
+     * One bar per period (see {@link Periods}): the historian's sum, count, minimum and maximum
+     * per period (or per hour, added up into days, weeks and months), else every stored value
+     * read raw (a historian that cannot aggregate so, and always for a median).
+     */
+    public JsonObject bars(TagRef tag, long[] edges, ZoneId zone, PeriodBars.Value value) throws Exception {
+        long from = edges[0];
+        long to = edges[edges.length - 1];
+        if (value != PeriodBars.Value.MEDIAN) {
+            try {
+                PeriodBars out = new PeriodBars(edges, value);
+                if (barsFromSlices(tag, edges, zone, out)) {
+                    return out.toJson();
+                }
+            } catch (Exception e) {
+                // Not every historian sums: the stored values below.
+            }
+        }
+        PeriodBars out = new PeriodBars(edges, value);
+        long until = Math.min(to, System.currentTimeMillis() + 1);
+        if (value == PeriodBars.Value.MEDIAN) {
+            long count = countPoints(tag, from, until);
+            if (count > PeriodBars.MEDIAN_LIMIT) {
+                throw new IllegalArgumentException("A median reads every stored value, and this range holds " + count
+                    + ": pick a shorter range or another value per bar.");
+            }
+        }
+        run(rawParams(tag, from, until, false), new BarWriter(out));
+        return out.toJson();
+    }
+
+    /** False when the historian answered with nothing usable (then the stored values are read). */
+    private boolean barsFromSlices(TagRef tag, long[] edges, ZoneId zone, PeriodBars out) throws Exception {
+        long from = edges[0];
+        long to = edges[edges.length - 1];
+        long slice = Periods.uniform(edges) ? edges[1] - edges[0] : Periods.commonSlice(edges, zone);
+        long slices = (to - from) / slice;
+        if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
+            return false;
+        }
+        QualifiedPath p = qualified(tag);
+        List<Aggregate> modes = List.of(AggregationMode.Sum, AggregationMode.Count, AggregationMode.Minimum,
+            AggregationMode.Maximum);
+        BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
+            .paths(List.of(p, p, p, p))
+            .aliases(List.of("sum", "count", "min", "max"))
+            .aggregationModes(modes)
+            .aggregationMode(AggregationMode.Sum)
+            .startDate(new Date(from))
+            .endDate(new Date(to))
+            .returnSize((int) slices)
+            .returnFormat(ReturnFormat.Wide)
+            .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
+            .build();
+        SliceWriter w = new SliceWriter(out);
+        run(params, w);
+        return w.rows > 0 && (out.any() || countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0);
+    }
+
     private void run(BasicTagHistoryQueryParams params, Writer w) throws Exception {
         try {
             history.queryHistory(params, w);
@@ -484,6 +548,58 @@ public final class HistoryService {
         @Override
         public void write(Object[] row, QualityCode[] qualities) {
             slices.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        }
+    }
+
+    /** Tall rows into bars, nothing kept but what a median needs. */
+    private static final class BarWriter extends Writer {
+        private final PeriodBars bars;
+        private int vi = 1;
+        private int qi = 2;
+        private int ti = 3;
+
+        BarWriter(PeriodBars bars) {
+            this.bars = bars;
+        }
+
+        @Override
+        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
+            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
+            vi = index("value", 1);
+            qi = index("quality", 2);
+            ti = index("timestamp", 3);
+        }
+
+        @Override
+        public void write(Object[] row, QualityCode[] qualities) {
+            bars.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        }
+    }
+
+    /** Wide rows of sum, count, minimum and maximum per slice into bars; empty slices left out. */
+    static final class SliceWriter extends Writer {
+        private final PeriodBars bars;
+        int rows;
+
+        SliceWriter(PeriodBars bars) {
+            this.bars = bars;
+        }
+
+        @Override
+        public void write(Object[] row, QualityCode[] qualities) {
+            rows++;
+            // (The count decides: a historian gives values, even marked good, for an empty slice.)
+            if (row.length < 5 || !(row[2] instanceof Number c) || c.longValue() <= 0) {
+                return;
+            }
+            double sum = row[1] instanceof Number n && column(qualities, 1) != Series.BAD ? n.doubleValue() : Double.NaN;
+            if (!Double.isFinite(sum)) {
+                // A sum the historian could not make: the bars cannot be made from slices.
+                throw new IllegalStateException("No sum for a slice with values.");
+            }
+            double lo = row[3] instanceof Number n ? n.doubleValue() : Double.NaN;
+            double hi = row[4] instanceof Number n ? n.doubleValue() : Double.NaN;
+            bars.addSlice(time(row[0]), sum, c.longValue(), lo, hi);
         }
     }
 

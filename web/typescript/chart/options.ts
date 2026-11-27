@@ -7,7 +7,7 @@ import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
-import { spacedMarks } from './marks';
+import { periodBars, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
 import { chooseStep, labels, ticks } from './timeAxis';
@@ -357,9 +357,14 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const style = pen.style ?? 'line';
         // (Bars and points are the stored points only, not the line's last value held on to the end,
         // at one spacing, so a live tail of close values draws as the history before it.)
-        const marks = style === 'bar' || style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
-        // Bars as wide as the room between marks allows (thin when they are many), never wider than 24 px.
-        const barWidth = marks ? Math.max(1, Math.min(24, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.7)) : 1;
+        // (Bars per period from the gateway: each across its own period, in the middle of it.)
+        const periods = style === 'bar' && pen.data.ends ? periodBars(pen.data, start, end) : null;
+        const marks = periods ?? (style === 'bar' || style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null);
+        // Bars as wide as the room between marks allows (thin when they are many), never wider than
+        // 24 px; a bar per period fills most of its period.
+        const barWidth = !marks ? 1 : periods
+            ? Math.max(1, Math.min(160, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.8))
+            : Math.max(1, Math.min(24, (marks.step / Math.max(1, end - start)) * g.plotWidth * 0.7));
         series.push({
             id: `pen:${pen.id}`,
             name: pen.name,

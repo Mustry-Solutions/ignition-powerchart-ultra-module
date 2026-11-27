@@ -8,6 +8,7 @@ import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.objec
 import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.str;
 import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.strings;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,6 +51,8 @@ import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
+import com.mustrysolutions.powerchartultra.gateway.history.PeriodBars;
+import com.mustrysolutions.powerchartultra.gateway.history.Periods;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.history.Series;
@@ -256,6 +259,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "search" -> search(req);
             case "tagInfo" -> tagInfo(req);
             case "history" -> history(req);
+            case "bars" -> bars(req);
             case "export.start" -> exportStart(req);
             case "export.page" -> exportPage(req);
             case "live" -> live(req);
@@ -568,6 +572,74 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         out.addProperty("seq", seq);
         out.addProperty("pens", pens.size());
         out.addProperty("timedOut", timedOut);
+        return out;
+    }
+
+    /** Most bars of one pen in one read. */
+    static final int MAX_BARS = 5000;
+
+    /**
+     * Pens shown as one bar per period (an hour, a day, ...), each bar the sum, mean, median,
+     * minimum, maximum or count of the values stored in it, on the chart's time zone. Checked as
+     * a history read is; answered at once, the bars being few.
+     */
+    private JsonObject bars(JsonObject req) throws Exception {
+        ChartConfiguration cfg = configuration().config();
+        List<JsonObject> pens = objects(req, "pens");
+        if (pens.size() > cfg.maxPens()) {
+            throw new IllegalArgumentException("A chart here has at most " + cfg.maxPens() + " pens.");
+        }
+        long start = lng(req, "start", 0);
+        long end = Math.min(lng(req, "end", 0), Math.max(start + 1, System.currentTimeMillis()));
+        checkRange(cfg, start, end);
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(str(req, "tz", "UTC"));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Unknown time zone: " + str(req, "tz", ""));
+        }
+        HistoryService history = new HistoryService(session().getTagHistoryManager());
+        String cfgName = currentConfiguration();
+        Map<String, CompletableFuture<JsonObject>> futures = new LinkedHashMap<>();
+        for (JsonObject pen : pens) {
+            String key = str(pen, "key", "");
+            String path = str(pen, "path", "");
+            int every = integer(pen, "every", 1);
+            String unit = str(pen, "unit", "hour");
+            String value = str(pen, "value", "sum");
+            futures.put(key, CompletableFuture.supplyAsync(() -> {
+                try {
+                    ChartConfiguration now = services.configurations().find(cfgName).map(Configurations.Active::config)
+                        .orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
+                    TagRef tag = checkedTag(now, path);
+                    long[] edges = Periods.edges(start, end, zone, every, Periods.Unit.parse(unit), MAX_BARS);
+                    checkRange(now, start, end);
+                    // (The periods at both ends are read whole, a little outside the range: a bar is
+                    // never a part of its period.)
+                    JsonObject series = history.bars(tag, edges, zone, PeriodBars.Value.parse(value));
+                    recheckHistorian(now, tag);
+                    return series;
+                } catch (SecurityException e) {
+                    return error("forbidden", e.getMessage());
+                } catch (IllegalArgumentException e) {
+                    return error("bars", e.getMessage());
+                } catch (Exception e) {
+                    return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                }
+            }, services.queries()));
+        }
+        long deadline = System.currentTimeMillis() + HISTORY_TIMEOUT_MS;
+        JsonObject out = new JsonObject();
+        JsonObject series = new JsonObject();
+        for (Map.Entry<String, CompletableFuture<JsonObject>> e : futures.entrySet()) {
+            try {
+                series.add(e.getKey(), e.getValue().get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS));
+            } catch (Exception ex) {
+                e.getValue().cancel(true);
+                series.add(e.getKey(), error("timeout", "The historian did not answer in time."));
+            }
+        }
+        out.add("pens", series);
         return out;
     }
 

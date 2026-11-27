@@ -164,3 +164,26 @@ describe('note labels', () => {
         expect(overlay.markLine.data.map((d: any) => d.label.show)).toEqual([true, false]);
     });
 });
+
+describe('bars per period', () => {
+    test('each bar sits in the middle of its period, as wide as most of it', () => {
+        const { periodBars } = require('../chart/marks') as typeof import('../chart/marks');
+        const H = 3_600_000;
+        const m = periodBars({ t: [0, H, 3 * H], v: [5, 7, 2], ends: [H, 2 * H, 4 * H] }, 0, 3.5 * H);
+        expect(m.data).toEqual([[H / 2, 5], [1.5 * H, 7], [3.5 * H, 2]]);
+        expect(m.step).toBe(H);
+        // (A period that ends before the range starts is left out.)
+        expect(periodBars({ t: [0, H], v: [1, 2], ends: [H, 2 * H] }, H, 2 * H).data).toEqual([[1.5 * H, 2]]);
+    });
+
+    test('the pen setting is kept with the chart and in the link, nonsense left out', () => {
+        const { barSpecOf } = require('../chart/state') as typeof import('../chart/state');
+        expect(barSpecOf({ every: 1, unit: 'hour', value: 'sum' })).toEqual({ every: 1, unit: 'hour', value: 'sum' });
+        expect(barSpecOf({ every: 15, unit: 'minute', value: 'median' })).toEqual({ every: 15, unit: 'minute', value: 'median' });
+        expect(barSpecOf({ every: 1, unit: 'fortnight', value: 'sum' })).toBeUndefined();
+        expect(barSpecOf({ every: 0, unit: 'day', value: 'sum' })).toBeUndefined();
+        const s = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A', color: '#2a78d6', style: 'bar',
+            bars: { every: 1, unit: 'day', value: 'avg' } }], start: 0, end: 1 }, 0);
+        expect(s.pens[0].bars).toEqual({ every: 1, unit: 'day', value: 'avg' });
+    });
+});
