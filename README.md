@@ -31,14 +31,21 @@ activation, no fee per gateway.
   the **Plots** menu in one click. To lay plots out by hand, pick a plot for a
   pen in the Pens tab (or drag the pen onto another plot, or onto "new plot");
   the Pens tab lists the pens plot by plot.
-- **One time model, picked as in Grafana**: the range button says what is shown
-  ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens From and To,
-  which take relative expressions (`now-6h`, `now-1d/d` for yesterday 00:00,
-  `now/w` for this week) or absolute times on a 24-hour clock in the chart's time
-  zone, a calendar for a day or a range of days, recently used ranges, and a
-  searchable list of quick ranges. A To of `now` follows the clock (Live). Next
-  to it: back and forward by half the range, zoom out, Live, and Lock the span in
-  the picker. Live appends new values as they arrive; it never re-queries the
+- **One time model, one time picker**: the range button says what is shown
+  ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens a range
+  picker: the quick ranges (your own list, see `quickRanges`) beside From and To
+  as a date and a time on a 24-hour clock in the chart's time zone, and a
+  calendar of two months (one on a narrow screen, a sheet on a phone). Click the
+  first day, then the last: a band previews the range, which runs to the end of
+  the last day (shown as `24:00`). **Now** on To makes the range follow the clock
+  (Live). A range relative to now (`now-8h`) stays relative when the chart is
+  saved or linked, and the picker says so; "Relative expression" swaps the date
+  and time fields for Grafana-style expressions (`now-6h`, `now-1d/d` for
+  yesterday 00:00, `now/w` for this week, `now/d+6h` for today 06:00). The last
+  ranges you applied are listed under Recent. Enter applies, Escape cancels.
+  Next to the button: back and forward by half the range, zoom out, and Live;
+  Lock the span is in the picker (a click on a day then moves the whole range
+  there). Live appends new values as they arrive; it never re-queries the
   window, so values on screen do not move.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
   months in the chart's time zone, with the date written where the day changes.
@@ -271,11 +278,54 @@ format. Removing the last trace brings the legend back.
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
 | `legend` | `true` | In the clean display: show the legend under the plot. |
+| `quickRanges` | the 12 below | The time picker's quick ranges: `[{label, from, to}]`, `from` and `to` as in the time picker. `[]` hides the list (see *Quick ranges*). |
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
 | `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
+
+### Quick ranges
+
+`quickRanges` lists the ranges the time picker offers in one click, in its order.
+A new component starts with these twelve, written out in its props so you can
+change, reorder or remove them:
+
+```json
+[
+  { "label": "Last 15 minutes",   "from": "now-15m",  "to": "now" },
+  { "label": "Last 1 hour",       "from": "now-1h",   "to": "now" },
+  { "label": "Last 8 hours",      "from": "now-8h",   "to": "now" },
+  { "label": "Last 24 hours",     "from": "now-24h",  "to": "now" },
+  { "label": "Last 7 days",       "from": "now-7d",   "to": "now" },
+  { "label": "Last 30 days",      "from": "now-30d",  "to": "now" },
+  { "label": "Today so far",      "from": "now/d",    "to": "now" },
+  { "label": "Yesterday",         "from": "now-1d/d", "to": "now-1d/d" },
+  { "label": "This week so far",  "from": "now/w",    "to": "now" },
+  { "label": "Previous week",     "from": "now-1w/w", "to": "now-1w/w" },
+  { "label": "This month so far", "from": "now/M",    "to": "now" },
+  { "label": "Previous month",    "from": "now-1M/M", "to": "now-1M/M" }
+]
+```
+
+`from` and `to` take the time picker's expressions: `now` with offsets (`s`, `m`,
+`h`, `d`, `w`, `M`, `y`), a rounding to the start of a unit (`now/d` is today
+00:00; as `to`, the end of today), offsets after the rounding, or an absolute
+time. A `to` of `now` follows the clock. Weeks start on Monday, and rounding
+works in the chart's time zone. Ranges of your own, for example shifts:
+
+```json
+{ "label": "Early shift today", "from": "now/d+6h", "to": "now/d+14h" },
+{ "label": "Production day, yesterday", "from": "now-1d/d+6h", "to": "now/d+6h" }
+```
+
+The range button then says "Early shift today" when that range is shown. An
+entry without a `label` is named from its range. An entry that does not read
+as a range (`now-8x`), or that is longer than the configuration's maximum
+range, stays in the list but cannot be picked: it shows a warning sign and the
+reason in its tooltip, and the browser console names the entries that do not
+read. With more than 12 entries the list gets a search field. The prop is
+read when it changes, so it can be bound.
 
 ### Comparisons
 
@@ -333,8 +383,8 @@ In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 ## Time Range component
 
 **PowerChart Ultra Time Range** (same palette category) is the chart's time picker on its own,
-for the top of a dashboard: quick ranges, From and To with relative expressions, a calendar,
-back and forward, zoom out and Live. Bind each chart's `range` prop to its `value`, and one
+for the top of a dashboard: the same panel (quick ranges, From and To, the calendar, relative
+expressions), back and forward, zoom out and Live. Bind each chart's `range` prop to its `value`, and one
 picker moves every chart; bind queries to its `start` and `end`.
 
 | Prop | Default | Meaning |
@@ -342,6 +392,7 @@ picker moves every chart; bind queries to its `start` and `end`.
 | `from`, `to` | `now-8h`, `now` | The range, as in the time picker. Written back when the user picks one; set them to move it. |
 | `timeZone` | `""` | IANA zone for the range. Empty: the browser's. |
 | `maxRangeDays` | `366` | Longest range that can be picked. |
+| `quickRanges` | the 12 above | The quick ranges, as on the chart (see *Quick ranges*). |
 | `refreshSeconds` | `10` | While live: how often `start` and `end` are written again. |
 | `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
 | `value` | | Written by the component: all of the above together, for a chart's `range`. |

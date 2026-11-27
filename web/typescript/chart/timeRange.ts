@@ -80,6 +80,12 @@ export function parseTime(text: string, tz: string, now: number, roundUp = false
         }
         return t;
     }
+    // 24:00 ends a day: the next day 00:00 (as the calendar shows a range of whole days).
+    const midnight = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+24:00(?::00)?$/.exec(s);
+    if (midnight) {
+        const t = fromInputValue(`${midnight[1]}-${midnight[2]}-${midnight[3]} 00:00:00`, tz);
+        return t === null ? null : add(t, 1, 'd', tz);
+    }
     const date = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
     if (date) {
         const t = fromInputValue(`${date[1]}-${date[2]}-${date[3]} 00:00:00`, tz);
@@ -218,17 +224,24 @@ export function parseQuickRanges(raw: unknown): QuickRange[] | undefined {
     return out;
 }
 
-/** The quick ranges a configuration allows (its longest range), now resolved; a range without a label is said in words. */
-export function quickRanges(tz: string, now: number, maxRange: number, list: QuickRange[] = QUICK_RANGES):
-    Array<QuickRange & { start: number; end: number; live: boolean }> {
-    const out: Array<QuickRange & { start: number; end: number; live: boolean }> = [];
-    for (const q of list) {
-        const r = resolveRange(q.from, q.to, tz, now, maxRange);
-        if (!r.ok) continue;
+/** A quick range resolved now: disabled (with the reason) when it cannot be used here. */
+export type ResolvedQuickRange = QuickRange & { start: number; end: number; live: boolean; disabled?: string };
+
+/**
+ * The quick ranges, now resolved; a range without a label is said in words. One that does not
+ * read as a range, or is longer than the configuration allows, stays in the list, disabled with
+ * the reason, so an integrator sees what is wrong instead of a range that went missing.
+ */
+export function quickRanges(tz: string, now: number, maxRange: number, list: QuickRange[] = QUICK_RANGES): ResolvedQuickRange[] {
+    return list.map((q) => {
+        const r = resolveRange(q.from, q.to, tz, now);
+        if (!r.ok) {
+            return { ...q, label: q.label || `${q.from} to ${q.to}`, start: NaN, end: NaN, live: false, disabled: r.error };
+        }
         const label = q.label || rangeLabel(r.start, r.end, r.live, tz, now, r.expr, []);
-        out.push({ ...q, label, start: r.start, end: r.end, live: r.live });
-    }
-    return out;
+        const disabled = r.end - r.start > maxRange ? `Longer than this configuration allows (${spanWords(maxRange)})` : undefined;
+        return { ...q, label, start: r.start, end: r.end, live: r.live, ...(disabled ? { disabled } : {}) };
+    });
 }
 
 /** "8 hours", "15 minutes", "7 days", "1 year", "1.5 hours"; else the largest whole unit. */
