@@ -161,6 +161,16 @@ def view(title, chart_component, params=None):
                      "children": [header(title), chart_component]}}
 
 
+# The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
+# (see quickRanges in the README).
+TREND_RANGES = json.load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'common', 'src', 'main', 'resources',
+                                           'powerchartultra.quickranges.json'))) + [
+    {"label": "Today", "from": "now/d", "to": "now/d"},
+    {"label": "Last 1 year", "from": "now-1y", "to": "now"},
+    {"label": "Early shift today", "from": "now/d+6h", "to": "now/d+14h"},
+    {"label": "Production day, yesterday", "from": "now-1d/d+6h", "to": "now/d+6h"},
+]
+
 views = {
     "Trends": view("PowerChart Ultra", chart({
         "configuration": "default",
@@ -169,6 +179,7 @@ views = {
         "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
                              {"path": "[default]PowerChartDemo/Line1/Pressure"}],
                     "span": "8h", "live": True, "stacked": False},
+        "quickRanges": TREND_RANGES,
         "boundPens": [], "annotations": [],
     }, bound=True), {"chartId": ""}),
     "Timescale": view("PowerChart Ultra: TimescaleDB historian", chart({

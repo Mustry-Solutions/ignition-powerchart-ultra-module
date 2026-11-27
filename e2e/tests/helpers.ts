@@ -108,9 +108,16 @@ export async function preset(page: Page, key: string): Promise<void> {
     await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
 }
 
-/** Types From and To in the time picker and applies them. */
+/** The time picker's expression fields (From and To as text), from its date and time fields. */
+export async function expressionMode(page: Page): Promise<void> {
+    if (!(await page.getByTestId('pcu-tp-from').isVisible())) await page.getByTestId('pcu-tp-mode').click();
+    await expect(page.getByTestId('pcu-tp-from')).toBeVisible();
+}
+
+/** Types From and To as expressions in the time picker and applies them. */
 export async function setRange(page: Page, from: string, to: string): Promise<void> {
     await page.getByTestId('pcu-range').click();
+    await expressionMode(page);
     await page.getByTestId('pcu-tp-from').fill(from);
     await page.getByTestId('pcu-tp-to').fill(to);
     await page.getByTestId('pcu-tp-apply').click();

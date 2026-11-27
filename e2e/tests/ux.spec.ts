@@ -1,4 +1,4 @@
-import { expect, fromText, openChart, openTab, plots, preset, setRange, spanMs, test } from './helpers';
+import { expect, expressionMode, fromText, openChart, openTab, plots, preset, setRange, spanMs, test } from './helpers';
 
 test.describe('time picker', () => {
     test('quick ranges, relative expressions, a calendar, the arrows and zoom out', async ({ page }) => {
@@ -19,19 +19,40 @@ test.describe('time picker', () => {
         expect(await spanMs(page)).toBe(2 * 3_600_000);
         await page.getByTestId('pcu-zoom-out').click();
         await expect.poll(() => spanMs(page)).toBe(4 * 3_600_000);
-        // Two days picked on the calendar: the first day 00:00 to the end of the second.
+        // Two days picked on the calendar: the first day 00:00 to the end of the second, 24:00.
         await page.getByTestId('pcu-range').click();
-        await page.getByTestId('pcu-tp-cal-from').click();
-        const days = page.locator('[data-testid=pcu-calendar] .pcu-cal__day:not(.pcu-cal__day--out)');
+        const days = page.getByTestId('pcu-tp-day');
         await days.nth(9).click();
+        await expect(page.getByTestId('pcu-tp-summary')).toContainText('Now click the last day.');
+        await days.nth(10).hover();
+        await expect(days.nth(10)).toHaveClass(/pcu-tp__day--end/);
         await days.nth(10).click();
-        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(/-10$/);
-        await expect(page.getByTestId('pcu-tp-to')).toHaveValue(/-11$/);
+        await expect(page.getByTestId('pcu-tp-from-date')).toHaveValue(/-10$/);
+        await expect(page.getByTestId('pcu-tp-from-time')).toHaveValue('00:00');
+        await expect(page.getByTestId('pcu-tp-to-date')).toHaveValue(/-11$/);
+        await expect(page.getByTestId('pcu-tp-to-time')).toHaveValue('24:00');
+        await expect(page.getByTestId('pcu-tp-span')).toHaveText('2 d');
         await page.getByTestId('pcu-tp-apply').click();
         expect(await spanMs(page)).toBe(2 * 86_400_000);
         await expect(page.getByTestId('pcu-range-label')).toHaveText(/^10 \w{3} 00:00 to 12 \w{3} 00:00$/);
+        // A time of day typed in the fields, Enter applies.
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-from-time').fill('06:00');
+        await page.getByTestId('pcu-tp-to-time').fill('14:00');
+        await page.getByTestId('pcu-tp-to-time').press('Enter');
+        await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+        await expect(page.getByTestId('pcu-range-label')).toHaveText(/^10 \w{3} 06:00 to 11 \w{3} 14:00$/);
+        // Now on To: the range follows the clock from the From typed.
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-now').click();
+        await expect(page.getByTestId('pcu-tp-now')).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByTestId('pcu-tp-summary')).toContainText('to now, following the clock');
+        await page.getByTestId('pcu-tp-apply').click();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+        await expect.poll(() => fromText(page)).toMatch(/-10 06:00:00$/);
         // A mistake is explained, not applied.
         await page.getByTestId('pcu-range').click();
+        await expressionMode(page);
         await page.getByTestId('pcu-tp-from').fill('yesterday morning');
         await page.getByTestId('pcu-tp-apply').click();
         await expect(page.getByTestId('pcu-tp-panel').getByRole('alert')).toContainText('is not a time');
@@ -126,7 +147,9 @@ test.describe('readings', () => {
         await page.waitForTimeout(2500);
         expect(await fromText(page)).toBe(`${today} 00:30:00`);
         await page.getByTestId('pcu-range').click();
-        await expect(page.getByTestId('pcu-tp-from')).toHaveValue(`${today} 00:30`);
+        await expect(page.getByTestId('pcu-tp-from-date')).toHaveValue(today);
+        await expect(page.getByTestId('pcu-tp-from-time')).toHaveValue('00:30');
+        await expect(page.getByTestId('pcu-tp-now')).toHaveAttribute('aria-pressed', 'true');
         await page.keyboard.press('Escape');
     });
 });
