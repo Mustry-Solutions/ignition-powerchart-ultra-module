@@ -4,7 +4,6 @@ import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
-import { shortNames } from '../chart/names';
 import { Geometry, hit, timeAt } from '../chart/layout';
 
 export type { NoteFlag };
@@ -21,7 +20,14 @@ export interface TraceView {
     /** The time in fewer characters, for badges that crowd. */
     short?: string;
     pinned: boolean;
-    boxes: Array<{ id: string; top: number; y: number; name: string; value: string; color: string; muted?: boolean;
+    boxes: Array<{ id: string; top: number; y: number;
+        /** The pen's label fitted to a box, and its shortest form for a box short of room. */
+        name: string; short: string; value: string;
+        /** Bars per period: what the bar is ("sum"), before the value. */
+        word?: string;
+        /** The box's tooltip: the whole path, the value, where it comes from. */
+        title: string;
+        color: string; muted?: boolean;
         /** A short mark shown in place of the name when room is short (the comparison's period). */
         tag?: string;
         /** Top and bottom of the box's own plot or lane. */
@@ -57,8 +63,10 @@ interface Props extends CanvasHandlers {
     hover: TraceView | null;
     /** A chart on a dashboard (display "clean"): hover values only, the range cannot be changed. */
     locked?: boolean;
-    /** A pinned trace's time was picked: the legend reads that trace (on a phone). */
-    onSelectTrace?(t: number): void;
+    /** A phone: pinned traces show only their line and time (their values are in the readout). */
+    phone?: boolean;
+    /** The pen pointed at in the legend: emphasised, the others faded. */
+    emphasis?: string | null;
     /** The pens in legend order: a readout below the chart lists them so, the same for every trace. */
     penOrder?: string[];
     /** The chart follows now: the keyboard reading starts at its newest edge. */
@@ -147,6 +155,7 @@ export class ChartCanvas extends React.Component<Props, State> {
 
     componentDidUpdate(prev: Props): void {
         if (prev.option !== this.props.option) this.apply();
+        if (prev.option !== this.props.option || prev.emphasis !== this.props.emphasis) this.emphasise(prev.emphasis ?? null);
         // A note list closes when the user moves the range; Live creeping forward leaves it open.
         const span = this.props.end - this.props.start;
         if (this.state.flagList && (prev.end - prev.start !== span || Math.abs(prev.start - this.props.start) > span * 0.05)) {
@@ -194,6 +203,23 @@ export class ChartCanvas extends React.Component<Props, State> {
     private apply(): void {
         if (this.chart && this.props.option) {
             this.chart.setOption(this.props.option, { notMerge: true, lazyUpdate: true });
+        }
+    }
+
+    /** The series of a pen (its line, lane, comparisons), by their ids. */
+    private seriesOf(penId: string): string[] {
+        const series = (this.props.option?.series ?? []) as Array<{ id?: string }>;
+        return series.map((x) => x.id ?? '').filter((id) => id.endsWith(`:${penId}`) && !id.startsWith('band'));
+    }
+
+    /** The pen pointed at in the legend stands out, the others fade (ECharts emphasis and blur). */
+    private emphasise(before: string | null): void {
+        if (!this.chart) return;
+        if (before) this.chart.dispatchAction({ type: 'downplay', seriesId: this.seriesOf(before) });
+        const now = this.props.emphasis;
+        if (now) {
+            const ids = this.seriesOf(now);
+            if (ids.length) this.chart.dispatchAction({ type: 'highlight', seriesId: ids });
         }
     }
 
@@ -465,7 +491,6 @@ export class ChartCanvas extends React.Component<Props, State> {
         const maxWidth = place.maxWidth;
         const top = g.plots[0]?.top ?? g.lanes[0]?.top ?? 0;
         const bottom = g.timeAxis.top;
-        const shorts = shortNames(tr.boxes.map((b) => b.name));
         return (
             <div key={key} className={`pcu-trace${tr.pinned ? ' pcu-trace--pinned' : ''}`}>
                 <div className="pcu-trace__line" style={{ left: tr.x, top, height: bottom - top }} />
@@ -475,11 +500,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     </div>
                 )}
                 <div className="pcu-trace__time" style={{ left: badge.x, top: badgeTop(bottom, badge.row, UNDER_LABELS, g.lanes[0]?.top ?? bottom) }}>
-                    {/* (A pinned trace's time is a button: on a phone the legend then reads that trace.) */}
-                    {tr.pinned && this.props.onSelectTrace
-                        ? <button type="button" className="pcu-trace__label pcu-trace__label--pick" title={`${tr.header}: read in the legend`}
-                            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); this.props.onSelectTrace?.(tr.t); }}>{label}</button>
-                        : <span className="pcu-trace__label" title={tr.header}>{label}</span>}
+                    <span className="pcu-trace__label" title={tr.header}>{label}</span>
                     {tr.pinned && (
                         <button type="button" className="pcu-trace__close" aria-label="Remove this x-trace"
                             onPointerDown={(e) => e.stopPropagation()}
@@ -491,12 +512,12 @@ export class ChartCanvas extends React.Component<Props, State> {
                         style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }
                             : right ? { top: b.top + place.dy, right: g.width - tr.x + 8, maxWidth }
                             : { top: b.top + place.dy, left: tr.x + 8, maxWidth }}
-                        title={`${b.name}: ${b.value}`} data-testid="pcu-trace-box">
+                        title={b.title} data-testid="pcu-trace-box" data-id={b.id}>
                         <span className="pcu-trace__swatch" style={{ background: b.color }} />
                         {place.compact && b.tag && <span className="pcu-trace__tag">{b.tag}</span>}
+                        {b.word && <span className="pcu-trace__qual">{b.word}</span>}
                         <span className="pcu-trace__value">{b.value}</span>
-                        {!place.compact && <span className="pcu-trace__name">{b.name}</span>}
-                        {place.compact && <span className="pcu-trace__name pcu-trace__name--short">{shorts[k]}</span>}
+                        <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>
                     </div>
                 ))}
             </div>
@@ -512,7 +533,9 @@ export class ChartCanvas extends React.Component<Props, State> {
         if (!g) return { nodes: null, bottom: 0, below: false };
         // (No hover readout while a note list is open: its boxes would sit under the list.)
         const all = (this.props.hover && !this.state.flagList ? [...this.props.traces, this.props.hover] : this.props.traces)
-            .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1);
+            .filter((tr) => tr.x >= g.plotLeft - 1 && tr.x <= g.plotLeft + g.plotWidth + 1)
+            // (On a phone a pinned trace's values are in the readout under the chart: only its line and time here.)
+            .map((tr) => (this.props.phone && tr.pinned ? { ...tr, boxes: [] } : tr));
         // Pinned traces outside the range: a chip at that edge says they are still there.
         const outside = (side: 'left' | 'right') => this.props.traces.filter((tr) => side === 'left' ? tr.x < g.plotLeft - 1 : tr.x > g.plotLeft + g.plotWidth + 1);
         const edgeChips = (['left', 'right'] as const).filter((side) => outside(side).length).map((side) => (
@@ -557,8 +580,8 @@ export class ChartCanvas extends React.Component<Props, State> {
         // The time labels: a readout below the chart starts under them.
         badgeRects.push({ x0: 0, x1: g.width, y0: g.timeAxis.top + 3, y1: g.timeAxis.top + g.timeAxis.height, pinned: true });
         const places = placeTraces(all.map((tr) => ({ x: tr.x, pinned: tr.pinned,
-            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length,
-                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + shortNames(tr.boxes.map((x) => x.name))[tr.boxes.indexOf(b)].length + 1,
+            boxes: tr.boxes.map((b) => ({ top: b.top, chars: b.value.length + b.name.length + (b.word ? b.word.length + 1 : 0),
+                valueChars: b.value.length + (b.tag ? b.tag.length + 1 : 0) + b.short.length + 1 + (b.word ? b.word.length + 1 : 0),
                 home: b.home })) })),
             g.width, g.plotLeft + g.plotWidth, top, g.timeAxis.top, badgeRects);
         let bottom = 0;

@@ -1,0 +1,469 @@
+import * as React from 'react';
+import { FittedLabel, fitLabel, fullLabel, PenLabel, textMeasurer } from '../chart/names';
+
+/** How a pen is drawn, for its swatch. */
+export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
+
+/** One pen in the legend: what names it and how it looks, never a value. */
+export interface LegendPen {
+    id: string;
+    label: PenLabel;
+    color: string;
+    dash: 'solid' | 'dashed' | 'dotted';
+    style: SwatchStyle;
+    /** A step lane's state colours (up to four are shown). */
+    laneColors?: string[];
+    unit: string;
+    /** Bars per period: what a bar is ("sum per hour"), and short ("sum/h") for a narrow cell. */
+    qualifier?: { long: string; short: string };
+    visible: boolean;
+    error?: string;
+    /** Nothing in the range: the swatch is drawn hollow. */
+    noData?: boolean;
+    flash?: boolean;
+    /** Tooltip lines: where the label comes from, the tag tooltip, the unit, the error. */
+    tip: string;
+    /** The Pens tab's group ("Plot 1", "Step lanes"), for the phone's Pens sheet. */
+    group?: string;
+}
+
+export type LegendMode = 'full' | 'clean' | 'phone';
+
+interface Props {
+    pens: LegendPen[];
+    /** The folders every path pen shares, said once in the head (not in a clean legend). */
+    prefix: string;
+    mode: LegendMode;
+    /** Width of the legend's grid, px. */
+    width: number;
+    /** Rows shown while folded. */
+    rows: number;
+    /** Height the expanded legend's grid may take (full display), px. */
+    expandMax: number;
+    /** Height the popover may take (clean display), px. */
+    popMax: number;
+    /** Right of the head: comparisons, the alarm count, the notes error. */
+    head?: React.ReactNode;
+    /** A clean tile's chart error, in the head. */
+    error?: string | null;
+    onToggle(id: string): void;
+    /** Alt-click: only this pen (again: every pen). */
+    onSolo(id: string): void;
+    /** The pen pointed at (emphasised on the chart), or null. */
+    onPoint(id: string | null): void;
+}
+
+interface State {
+    /** Full display: every pen, the plot giving way. */
+    expanded: boolean;
+    /** Clean display: the list of every pen over the tile. */
+    pop: boolean;
+    /** Phone: the Pens sheet. */
+    sheet: boolean;
+    /** The item that takes the keyboard focus (one tab stop for the grid). */
+    focus: number;
+    font: string;
+}
+
+const GAP = 8;
+const FONT = '12px "Noto Sans", "Segoe UI", system-ui, sans-serif';
+export const LEGEND_ROW = { full: 22, clean: 20, phone: 36 } as const;
+const ROW_GAP = { full: 2, clean: 0, phone: 2 } as const;
+
+const DASH: Record<string, string | undefined> = { dashed: '5 3', dotted: '0.1 3.4' };
+
+const CHAIN = (
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+        <path d="M6.5 9.5l3-3M7 4.6l1.2-1.2a2.6 2.6 0 013.7 3.7L10.7 8.3M9 11.4l-1.2 1.2a2.6 2.6 0 01-3.7-3.7L5.3 7.7" fill="none"
+            stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+);
+
+/** A pen's swatch, 20 x 10: its line in its dash, an area, bars, a dot, or a lane's state colours. */
+export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' | 'laneColors' | 'noData'>; compareDash?: number[] }) {
+    const { pen, compareDash } = props;
+    const c = pen.color;
+    let inner: React.ReactNode;
+    if (compareDash) {
+        inner = <line x1="0" y1="5" x2="20" y2="5" stroke={c} strokeWidth="2" strokeDasharray={compareDash.join(' ')} />;
+    } else if (pen.noData) {
+        inner = <rect x="1.5" y="2" width="17" height="6" rx="1.5" fill="none" stroke={c} strokeWidth="1" />;
+    } else if (pen.style === 'lane') {
+        const colors = (pen.laneColors?.length ? pen.laneColors : [c]).slice(0, 4);
+        const w = 20 / colors.length;
+        inner = (
+            <>
+                {colors.map((x, i) => <rect key={i} x={i * w} y="1" width={w} height="8" fill={x} />)}
+                <rect x="0" y="1" width="20" height="8" rx="1.5" fill="none" stroke="rgba(0,0,0,.08)" />
+            </>
+        );
+    } else if (pen.style === 'area') {
+        inner = (
+            <>
+                <rect x="0" y="2" width="20" height="8" fill={c} opacity=".25" />
+                <line x1="0" y1="2" x2="20" y2="2" stroke={c} strokeWidth="2.5" />
+            </>
+        );
+    } else if (pen.style === 'bar') {
+        inner = (
+            <>
+                <rect x="2" y="3" width="6" height="7" rx="1" fill={c} />
+                <rect x="11" y="0" width="6" height="10" rx="1" fill={c} />
+            </>
+        );
+    } else if (pen.style === 'points') {
+        inner = <circle cx="10" cy="5" r="3.5" fill={c} />;
+    } else {
+        inner = <line x1="1.5" y1="5" x2="18.5" y2="5" stroke={c} strokeWidth="2.5" strokeLinecap="round" strokeDasharray={DASH[pen.dash]} />;
+    }
+    return <svg className="pcu-legend__swatch" viewBox="0 0 20 10" width="20" height="10" aria-hidden="true">{inner}</svg>;
+}
+
+/** A fitted label, what was left out drawn lighter. */
+export function LabelText(props: { fit: FittedLabel }) {
+    return <>{props.fit.parts.map((x, i) => (x.cut ? <span key={i} className="cut">{x.text}</span> : <React.Fragment key={i}>{x.text}</React.Fragment>))}</>;
+}
+
+/** The kind glyph of a calculated (ƒ) or bound (a chain) pen. */
+export function KindGlyph(props: { label: PenLabel }) {
+    if (props.label.kind === 'calc') return <span className="pcu-legend__kind" title="Calculated pen">ƒ</span>;
+    if (props.label.kind === 'bound') return <span className="pcu-legend__kind" title="Bound pen">{CHAIN}</span>;
+    return null;
+}
+
+interface Layout {
+    cols: number;
+    cell: number;
+    items: Map<string, { fit: FittedLabel; qualifier?: string }>;
+}
+
+/**
+ * The legend, under the time axis: a grid whose columns follow the pens' labels and the width only
+ * (never a value or the time), so pointing at the chart or live data never changes its size.
+ * Folded to a few rows; "+N more" opens the rest (in place, in a popover on a tile, in a sheet on
+ * a phone).
+ */
+export class Legend extends React.Component<Props, State> {
+    state: State = { expanded: false, pop: false, sheet: false, focus: 0, font: FONT };
+    private root: HTMLDivElement | null = null;
+    private layoutCache: { key: string; value: Layout } | null = null;
+    private measureCache: { font: string; measure: (s: string) => number } | null = null;
+
+    componentDidMount(): void {
+        // The legend's own font, read once: labels are measured in it.
+        const grid = this.root?.querySelector('.pcu-legend__grid') ?? this.root;
+        if (grid && typeof getComputedStyle === 'function') {
+            const cs = getComputedStyle(grid);
+            const font = cs.fontSize && cs.fontFamily ? `${cs.fontWeight || 400} ${cs.fontSize} ${cs.fontFamily}` : '';
+            if (font && font !== this.state.font) this.setState({ font });
+        }
+        document.addEventListener('pointerdown', this.onOutside, true);
+        document.addEventListener('keydown', this.onEscape, true);
+    }
+
+    componentWillUnmount(): void {
+        document.removeEventListener('pointerdown', this.onOutside, true);
+        document.removeEventListener('keydown', this.onEscape, true);
+    }
+
+    componentDidUpdate(prev: Props): void {
+        if (prev.mode !== this.props.mode && (this.state.expanded || this.state.pop || this.state.sheet)) {
+            this.setState({ expanded: false, pop: false, sheet: false });
+        }
+    }
+
+    private onOutside = (e: PointerEvent) => {
+        if (!this.state.pop) return;
+        const t = e.target as Element | null;
+        if (t && t.closest && (t.closest('.pcu-legend-pop') || t.closest('.pcu-legend__more'))) return;
+        this.setState({ pop: false });
+    };
+
+    private onEscape = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || !(this.state.pop || this.state.sheet)) return;
+        this.setState({ pop: false, sheet: false });
+    };
+
+    private measure(): (s: string) => number {
+        if (!this.measureCache || this.measureCache.font !== this.state.font) {
+            this.measureCache = { font: this.state.font, measure: textMeasurer(this.state.font) };
+        }
+        return this.measureCache.measure;
+    }
+
+    /** What an item takes besides its label: padding, swatch, glyph, unit, qualifier, status. */
+    private chrome(p: LegendPen, qualifier: string | undefined, pad: number): number {
+        const m = this.measure();
+        const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
+        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
+            + (p.error ? 6 + 14 : 0) + 2;
+    }
+
+    /** Columns and each label fitted to its cell; laid out again only when what it depends on changes. */
+    private layout(): Layout {
+        const { pens, width, mode } = this.props;
+        const key = JSON.stringify([width, mode, this.state.font, pens.map((p) => [p.id, fullLabel(p.label), p.label.kind, [...p.label.keep],
+            p.unit, p.qualifier?.long, !!p.error])]);
+        if (this.layoutCache && this.layoutCache.key === key) return this.layoutCache.value;
+        const m = this.measure();
+        const pad = mode === 'clean' ? 8 : 12;
+        const W = Math.max(60, width);
+        const [lo, hi] = mode === 'clean' ? [120, 240] : [150, 260];
+        const widest = Math.max(0, ...pens.map((p) => m(fullLabel(p.label)) + this.chrome(p, p.qualifier?.long, pad)));
+        // At least two columns from 340 px wide (a phone too): labels are then fitted to the cell.
+        const minCols = W >= 340 ? 2 : 1;
+        const col = Math.min(Math.round(Math.max(lo, Math.min(hi, widest))), Math.floor((W - GAP * (minCols - 1)) / minCols));
+        const cols = Math.max(1, Math.floor((W + GAP) / (Math.min(col, W) + GAP)));
+        const cell = (W - GAP * (cols - 1)) / cols;
+        const items = new Map<string, { fit: FittedLabel; qualifier?: string }>();
+        for (const p of pens) {
+            // A qualifier that leaves the label too little room is shortened, never the label first.
+            let qualifier = p.qualifier?.long;
+            if (p.qualifier && m(fullLabel(p.label)) > cell - this.chrome(p, qualifier, pad)) qualifier = p.qualifier.short;
+            items.set(p.id, { fit: fitLabel(p.label, cell - this.chrome(p, qualifier, pad), m), qualifier });
+        }
+        const value = { cols, cell, items };
+        this.layoutCache = { key, value };
+        return value;
+    }
+
+    private onGridKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        const keys: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+        const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-legend-key]'));
+        if (!items.length) return;
+        const at = Math.max(0, items.indexOf(document.activeElement as HTMLElement));
+        let next = at;
+        if (e.key in keys) next = Math.max(0, Math.min(items.length - 1, at + keys[e.key]));
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = items.length - 1;
+        else return;
+        e.preventDefault();
+        this.setState({ focus: next });
+        items[next].focus();
+    };
+
+    private tip(p: LegendPen): string {
+        if (this.props.mode === 'clean') return p.tip;
+        return `${p.tip}\n${p.visible ? 'Click to hide. Alt-click to show only this pen.' : 'Hidden. Click to show. Alt-click to show only this pen.'}`;
+    }
+
+    private item(p: LegendPen, fit: FittedLabel, qualifier: string | undefined, index: number, wide = false) {
+        const { mode } = this.props;
+        const cls = `pcu-legend__item${p.visible ? '' : ' pcu-legend__item--off'}${p.flash ? ' pcu-legend__item--flash' : ''}`
+            + `${p.noData ? ' pcu-legend__item--nodata' : ''}${wide ? ' pcu-legend__item--row' : ''}`;
+        const content = (
+            <>
+                <Swatch pen={p} />
+                <KindGlyph label={p.label} />
+                <span className="pcu-legend__label"><LabelText fit={fit} /></span>
+                {p.unit && <span className="pcu-legend__unit">{p.unit}</span>}
+                {qualifier && <span className="pcu-legend__qual">{qualifier}</span>}
+                {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
+            </>
+        );
+        const point = {
+            onMouseEnter: () => this.props.onPoint(p.visible ? p.id : null),
+            onMouseLeave: () => this.props.onPoint(null)
+        };
+        if (mode === 'clean') {
+            return (
+                <span key={p.id} className={`${cls} pcu-legend__item--static`} data-testid="pcu-legend-item" data-id={p.id}
+                    title={this.tip(p)} {...point}>{content}</span>
+            );
+        }
+        return (
+            <button key={p.id} type="button" className={cls} aria-pressed={p.visible} data-testid="pcu-legend-item" data-id={p.id}
+                data-legend-key={p.id} tabIndex={index === this.state.focus ? 0 : -1} title={this.tip(p)} {...point}
+                onFocus={() => { if (this.state.focus !== index) this.setState({ focus: index }); }}
+                onClick={(e) => (e.altKey ? this.props.onSolo(p.id) : this.props.onToggle(p.id))}>
+                {content}
+            </button>
+        );
+    }
+
+    render() {
+        const { pens, prefix, mode, rows, head, error } = this.props;
+        const s = this.state;
+        const layout = this.layout();
+        const capacity = layout.cols * rows;
+        const overflow = pens.length > capacity;
+        const expanded = mode === 'full' && s.expanded && overflow;
+        const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;
+        const rowH = LEGEND_ROW[mode];
+        const gap = ROW_GAP[mode];
+        const folded = rows * rowH + (rows - 1) * gap;
+        const prefixShown = mode !== 'clean' && !!prefix;
+        const hasHead = prefixShown || !!head || !!error;
+        const more = overflow && (
+            <button type="button" className="pcu-legend__more" data-testid="pcu-legend-more"
+                aria-expanded={mode === 'full' ? expanded : mode === 'clean' ? s.pop : s.sheet}
+                onClick={() => {
+                    if (mode === 'full') this.setState({ expanded: !expanded });
+                    else if (mode === 'clean') this.setState({ pop: !s.pop });
+                    else this.setState({ sheet: true });
+                }}>
+                {expanded ? 'Show fewer' : `+${pens.length - shown.length} more`}
+            </button>
+        );
+        return (
+            <div ref={(el) => { this.root = el; }} className={`pcu-legend pcu-legend--${mode}${expanded ? ' pcu-legend--expanded' : ''}`}
+                data-testid="pcu-legend" data-cols={layout.cols} data-rows={rows}>
+                {hasHead && (
+                    <div className="pcu-legend__head">
+                        {prefixShown && (
+                            <span className="pcu-legend__prefix" data-testid="pcu-legend-prefix" title={`Every tag pen's path starts with ${prefix}`}>
+                                <bdi>{prefix}</bdi>
+                            </span>
+                        )}
+                        {error && <span className="pcu-legend__error" title={error}>⚠ {error}</span>}
+                        <span className="pcu-spacer" />
+                        {head}
+                    </div>
+                )}
+                {pens.length > 0 && (
+                    <div className="pcu-legend__grid" role={mode === 'clean' ? undefined : 'group'} aria-label="Pens"
+                        onKeyDown={mode === 'clean' ? undefined : this.onGridKey}
+                        style={{ gridTemplateColumns: `repeat(${layout.cols}, minmax(0, 1fr))`, gridAutoRows: rowH, rowGap: gap,
+                            maxHeight: expanded ? Math.max(folded, this.props.expandMax) : folded }}>
+                        {shown.map((p, i) => {
+                            const it = layout.items.get(p.id)!;
+                            return this.item(p, it.fit, it.qualifier, i);
+                        })}
+                        {more}
+                    </div>
+                )}
+                {s.pop && mode === 'clean' && this.renderPopover()}
+                {s.sheet && mode === 'phone' && this.renderSheet()}
+            </div>
+        );
+    }
+
+    /** Clean tile: every pen over the tile, which keeps its size. */
+    private renderPopover() {
+        const { pens, prefix, width } = this.props;
+        const m = this.measure();
+        return (
+            <div className="pcu-legend-pop" role="dialog" aria-label="Pens" data-testid="pcu-legend-pop" style={{ maxHeight: this.props.popMax }}>
+                <div className="pcu-legend-pop__head">
+                    <span className="pcu-legend-pop__title">{pens.length} pens{prefix ? <>, in <bdi>{prefix}</bdi></> : null}</span>
+                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-pop-close"
+                        onClick={() => this.setState({ pop: false })}>×</button>
+                </div>
+                {pens.map((p, i) => {
+                    let qualifier = p.qualifier?.long;
+                    const room = width - 16 - this.chrome(p, qualifier, 8);
+                    if (p.qualifier && m(fullLabel(p.label)) > room) qualifier = p.qualifier.short;
+                    return this.item(p, fitLabel(p.label, width - 16 - this.chrome(p, qualifier, 8), m), qualifier, i, true);
+                })}
+            </div>
+        );
+    }
+
+    /** Phone: every pen, its label in full and its whole path under it, shown or hidden with a tap. */
+    private renderSheet() {
+        const { pens } = this.props;
+        let group: string | undefined;
+        return (
+            <div className="pcu-sheet-scrim" onClick={() => this.setState({ sheet: false })}>
+                <div className="pcu-legend-sheet" role="dialog" aria-label="Pens" data-testid="pcu-legend-sheet" onClick={(e) => e.stopPropagation()}>
+                    <div className="pcu-legend-sheet__head">
+                        <span>Pens</span>
+                        <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-legend-sheet-close"
+                            onClick={() => this.setState({ sheet: false })}>×</button>
+                    </div>
+                    {pens.map((p) => {
+                        const heading = p.group && p.group !== group ? p.group : null;
+                        group = p.group;
+                        return (
+                            <React.Fragment key={p.id}>
+                                {heading && <div className="pcu-legend-sheet__group">{heading}</div>}
+                                <label className={`pcu-legend-sheet__row${p.visible ? '' : ' pcu-legend__item--off'}`} data-testid="pcu-legend-sheet-row" data-id={p.id}>
+                                    <input type="checkbox" checked={p.visible} onChange={() => this.props.onToggle(p.id)} />
+                                    <Swatch pen={p} />
+                                    <span className="pcu-legend-sheet__text">
+                                        <span className="pcu-legend-sheet__label">
+                                            <KindGlyph label={p.label} />{fullLabel(p.label)}
+                                            {p.unit && <span className="pcu-legend__unit"> {p.unit}</span>}
+                                            {p.qualifier && <span className="pcu-legend__qual"> {p.qualifier.long}</span>}
+                                            {p.error && <span className="pcu-legend__status" title={p.error}> ⚠</span>}
+                                        </span>
+                                        <span className="pcu-legend-sheet__path"><bdi>{p.label.kind === 'calc' ? 'Calculated pen'
+                                            : p.label.kind === 'bound' ? p.tip.split('\n')[0] : p.label.full}</bdi></span>
+                                    </span>
+                                </label>
+                            </React.Fragment>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    }
+}
+
+/** One pen's row in the phone readout. */
+export interface ReadoutRow {
+    pen: LegendPen;
+    /** Its reading at the trace's time, in its unit and format. */
+    value: string;
+    /** Bars per period: what the bar is ("sum"), said before the value. */
+    word?: string;
+    /** No reading there ("no data", bad quality): said lighter. */
+    noReading: boolean;
+    /** A step lane's state colour. */
+    state?: string;
+    title?: string;
+}
+
+interface ReadoutProps {
+    /** The trace's time, such as "Fri 27 Nov, 11:06:00". */
+    time: string;
+    index: number;
+    count: number;
+    rows: ReadoutRow[];
+    width: number;
+    /** Its fixed height: 42% of the plot area. */
+    height: number;
+    onPrev(): void;
+    onNext(): void;
+    onClose(): void;
+}
+
+/**
+ * On a phone, a pinned trace's values where the legend was: the same labels, a value column of a
+ * fixed width. It opens on a tap, never on hover or live data, and keeps its height while open.
+ */
+export class Readout extends React.Component<ReadoutProps> {
+    private measure = textMeasurer(FONT);
+
+    render() {
+        const { time, index, count, rows, width, height } = this.props;
+        // The label's room: the row less its padding, swatch, gaps and the 42% value column.
+        const room = Math.max(40, (width - 20) * 0.58 - 20 - 16);
+        return (
+            <div className="pcu-readout" data-testid="pcu-readout" style={{ height }}>
+                <div className="pcu-readout__head">
+                    <span className="pcu-readout__time" data-testid="pcu-readout-time">{time}</span>
+                    <span className="pcu-readout__nav">
+                        {count > 1 && <button type="button" aria-label="Previous pinned trace" data-testid="pcu-readout-prev" onClick={this.props.onPrev}>‹</button>}
+                        {count > 1 && <span className="pcu-readout__count">{index + 1} of {count}</span>}
+                        {count > 1 && <button type="button" aria-label="Next pinned trace" data-testid="pcu-readout-next" onClick={this.props.onNext}>›</button>}
+                        <button type="button" aria-label="Remove this x-trace" data-testid="pcu-readout-close" onClick={this.props.onClose}>×</button>
+                    </span>
+                </div>
+                <div className="pcu-readout__rows">
+                    {rows.map((r) => (
+                        <div key={r.pen.id} className="pcu-readout__row" data-testid="pcu-readout-row" data-id={r.pen.id} title={r.title}>
+                            <Swatch pen={r.pen} />
+                            <span className="pcu-readout__label"><LabelText fit={fitLabel(r.pen.label, room, this.measure)} /></span>
+                            <span className={`pcu-readout__value${r.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
+                                {r.state && <i style={{ background: r.state }} />}
+                                {r.word && <span className="q">{r.word} </span>}
+                                {r.value}
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        );
+    }
+}
