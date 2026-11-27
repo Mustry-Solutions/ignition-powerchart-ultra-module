@@ -6,6 +6,7 @@ import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
 import { EditorBox } from '../chart/editor';
 import { EditorSheet } from './Sheet';
+import { openerNow, traps } from './focusTrap';
 import { MonthCalendar } from './TimePicker';
 
 interface ModalProps {
@@ -30,14 +31,16 @@ export class Modal extends React.Component<ModalProps> {
     private root: HTMLElement | null = null;
 
     componentDidMount(): void {
-        this.opener = document.activeElement as HTMLElement | null;
+        this.opener = openerNow(null);
         this.root = this.box?.closest<HTMLElement>('.pcu') ?? null;
+        traps.push(this, this.root ?? document);
         this.tabStops()[0]?.focus();
         document.addEventListener('focusin', this.keepFocus, true);
     }
 
     componentWillUnmount(): void {
         document.removeEventListener('focusin', this.keepFocus, true);
+        traps.remove(this);
         // Back to what opened it; if that is gone (a menu item, the plot), the chart's first control.
         const root = this.root;
         const opener = this.opener;
@@ -65,9 +68,11 @@ export class Modal extends React.Component<ModalProps> {
             });
     }
 
-    /** Focus that lands outside the open dialog (behind it) is brought back in. */
+    /** Focus that lands behind the open dialog, in its chart, is brought back in (another chart keeps its own). */
     private keepFocus = (e: FocusEvent) => {
-        if (this.box && e.target instanceof Node && !this.box.contains(e.target)) this.tabStops()[0]?.focus();
+        const t = e.target;
+        if (!this.box || !(t instanceof Node)) return;
+        if (traps.pulls(this, { inScope: (this.root ?? document.body).contains(t), inItem: this.box.contains(t) })) this.tabStops()[0]?.focus();
     };
 
     /** Tab and Shift+Tab stay inside the dialog. */
