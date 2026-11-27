@@ -261,12 +261,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-pen__src { display: block; font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; }
 .pcu-pen__stat { font-size: 11px; color: var(--pcu-ink-3); padding-left: 52px; }
-.pcu-pen__edit {
-    display: grid;
-    gap: 6px;
-    padding: 8px 0 4px 26px;
-    label { display: grid; gap: 2px; font-size: 12px; color: var(--pcu-ink-2); }
-}
+.pcu-pen--editing { background: #eef4fc; box-shadow: inset 3px 0 0 var(--pcu-accent); }
+.pcu-panel[hidden] { display: none; }
 .pcu-check { display: flex !important; align-items: center; gap: 6px; grid-template-columns: none; }
 .pcu-notes { list-style: none; margin: 0; padding: 0;
     li { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; padding: 4px 0; border-bottom: 1px solid var(--pcu-line); }
@@ -942,7 +938,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     padding: 0 4px 0 16px; background: #fff; border-bottom: 1px solid var(--pcu-line); font-weight: 600;
     .pcu-icon { width: 44px; height: 44px; font-size: 18px; } }
 .pcu-legend-sheet__group { padding: 10px 16px 4px; font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
-.pcu-legend-sheet__row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 16px; border-bottom: 1px solid var(--pcu-surface-2);
+.pcu-legend-sheet__line { display: flex; align-items: stretch; border-bottom: 1px solid var(--pcu-surface-2); }
+.pcu-legend-sheet__row { display: flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 10px; min-height: 48px; padding: 4px 4px 4px 16px;
     input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; accent-color: var(--pcu-accent); } }
 .pcu-legend-sheet__text { display: grid; min-width: 0; }
 .pcu-legend-sheet__label { overflow-wrap: anywhere; .pcu-legend__kind { display: inline-block; margin-right: 5px; } }
@@ -972,3 +969,114 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 // ----- X-trace boxes: what a bar is, before its value ("sum 1,154 pcs") -----
 .pcu-trace__qual { flex: 0 0 auto; color: var(--pcu-ink-2); }
+
+// ----- Editors: a pen's settings, chart settings, a calculated pen, comparisons -----
+// A sheet in the side panel's place at the left of the chart, which stays in view and shows each
+// change at once (over the chart's left when the component is too narrow for both), or the whole
+// component on a phone. Modal for the keyboard: the toolbar waits meanwhile.
+.pcu-toolbar-slot { display: contents; }
+.pcu-toolbar-slot[inert] .pcu-toolbar { opacity: 0.55; }
+.pcu-sheet { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; background: #fff; border-right: 1px solid var(--pcu-line);
+    &:focus { outline: none; }
+    .pcu-input { color: var(--pcu-ink); }
+    select.pcu-input { padding-right: 4px; } }
+.pcu-sheet--overlay { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.14); }
+.pcu-sheet--takeover { position: absolute; z-index: 60; inset: 0; border-right: 0; }
+.pcu-sheet__top { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 6px 6px 14px;
+    border-bottom: 1px solid var(--pcu-line); }
+.pcu-sheet__title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-sheet__nav { display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; }
+.pcu-sheet__count { min-width: 46px; text-align: center; font-size: 12px; color: var(--pcu-ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pcu .pcu-sheet__step, .pcu .pcu-sheet__close { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+    border-radius: 6px;
+    &:disabled { color: var(--pcu-ink-3); opacity: 0.45; cursor: default; background: transparent; }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
+.pcu .pcu-sheet__close { font-size: 20px; }
+.pcu-sheet__head { flex: 0 0 auto; padding: 10px 14px; border-bottom: 1px solid var(--pcu-line); background: var(--pcu-surface); }
+.pcu-sheet__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 14px 8px; }
+.pcu-sheet__section { padding: 12px 0 14px; border-bottom: 1px solid var(--pcu-surface-2);
+    &:last-child { border-bottom: 0; } }
+.pcu .pcu-sheet__h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.pcu-sheet__aside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.pcu-sheet__footer { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--pcu-line); background: #fff; }
+.pcu-sheet__more { margin-top: 6px; }
+// The comparison editor's earlier start: the field, the calendar and Add on one line.
+.pcu-sheet span.pcu-tp__input { display: flex; align-items: center; gap: 6px; color: var(--pcu-ink);
+    .pcu-input { flex: 1 1 auto; min-width: 0; }
+    .pcu-icon { flex: 0 0 auto; width: 32px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+        border: 1px solid var(--pcu-line); border-radius: 6px; background: #fff; }
+    .pcu-btn { height: 30px; } }
+.pcu-sheet--takeover span.pcu-tp__input { .pcu-icon, .pcu-btn { height: 38px; } .pcu-icon { width: 40px; } }
+// (The calculated pen and comparison editors keep their form layout from the dialog they were.)
+.pcu-sheet__body > label, .pcu-sheet__body .pcu-row label, .pcu-sheet__body .pcu-form__row { display: grid; gap: 3px; color: var(--pcu-ink-2); font-size: 12px; }
+.pcu-sheet__body > .pcu-form__row:first-child, .pcu-sheet__body > p:first-child { margin-top: 12px; }
+.pcu-sheet__body > label, .pcu-sheet__body > .pcu-row, .pcu-sheet__body > .pcu-form__row { margin-bottom: 10px; }
+.pcu-sheet__body > p { margin: 0 0 10px; }
+// A phone: the whole component, a back button to the chart, touch-sized steps.
+.pcu-sheet--takeover {
+    .pcu-sheet__top { min-height: 52px; padding: 4px 4px 4px 4px; gap: 4px; }
+    .pcu-sheet__title { font-size: 15px; }
+    .pcu-sheet__step { width: 44px; height: 44px; }
+    .pcu-sheet__head, .pcu-sheet__body, .pcu-sheet__footer { padding-left: 16px; padding-right: 16px; }
+    .pcu-input { height: 38px; font-size: 15px; }
+    .pcu-sheet__footer .pcu-btn { height: 40px; padding: 0 14px; } }
+.pcu .pcu-sheet__back { height: 40px; padding: 0 10px 0 4px; gap: 2px; border: 0; background: transparent; color: var(--pcu-accent); font-weight: 600;
+    svg { width: 18px; height: 18px; } }
+
+// A pen's settings.
+.pcu-pened__who { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.pcu-pened__swatch { flex: 0 0 auto; width: 14px; height: 14px; margin-top: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.pcu-pened__text { display: grid; gap: 1px; min-width: 0; }
+.pcu-pened__name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+.pcu-pened__src { font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+    bdi { direction: ltr; unicode-bidi: isolate; } }
+.pcu .pcu-pened__stat { padding: 0; font-size: 11.5px; color: var(--pcu-ink-2); }
+.pcu .pcu-pened__stat.pcu-error { color: #9b2424; }
+.pcu-pened__field { display: grid; gap: 3px; min-width: 0; margin-bottom: 10px; font-size: 12px; color: var(--pcu-ink-2); }
+.pcu-pened__pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; align-items: end;
+    .pcu-pened__field { margin-bottom: 10px; } }
+.pcu-pened__color { display: flex; align-items: center; gap: 8px; height: 30px; color: var(--pcu-ink-2);
+    input[type="color"] { width: 44px; height: 30px; padding: 2px; border: 1px solid var(--pcu-line); border-radius: 6px; background: #fff; cursor: pointer; } }
+.pcu-pened__shown { align-self: end; .pcu-check { height: 30px; color: var(--pcu-ink); font-size: 13px; cursor: pointer; } }
+.pcu-pened__help { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--pcu-ink-2); }
+.pcu-pened__order { display: flex; align-items: center; gap: 6px; }
+.pcu-pened__label { flex: 1 1 auto; font-size: 12px; color: var(--pcu-ink-2); }
+.pcu-pened__expr { display: block; margin: 0 0 8px; padding: 6px 8px; border-radius: 6px; background: var(--pcu-surface-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.pcu-sheet .pcu-states, .pcu-sheet .pcu-bars { margin: 2px 0 6px; }
+.pcu .pcu-btn--quiet-danger { color: #9b2424; &:hover:not(:disabled) { background: #fdecec; border-color: #f2c2c2; } }
+
+// Chart settings: a choice per row, its help under it.
+.pcu-choices { display: grid; gap: 1px; }
+.pcu-choice { display: flex; align-items: flex-start; gap: 9px; padding: 6px 8px; margin: 0 -8px; border-radius: 6px; cursor: pointer; color: var(--pcu-ink);
+    font-size: 13px;
+    &:hover { background: var(--pcu-surface-2); }
+    input { flex: 0 0 auto; margin: 2px 0 0; accent-color: var(--pcu-accent); }
+    &--on { background: #eef4fc; &:hover { background: #e6effb; } }
+    &--off { color: var(--pcu-ink-3); cursor: default; &:hover { background: transparent; } } }
+.pcu-choice__text { display: grid; gap: 1px; min-width: 0; }
+.pcu-choice__help { font-size: 11.5px; color: var(--pcu-ink-2); }
+.pcu-choice--off .pcu-choice__help { color: var(--pcu-ink-3); }
+.pcu-menu__sep { height: 1px; margin: 4px 0; background: var(--pcu-line); }
+
+// The legend's way into a pen's settings: a pencil over the item's end on hover and focus (with a
+// mouse), beside every item on a phone or touch screen; the pen being edited stays marked.
+.pcu-legend__cell { position: relative; display: flex; align-items: stretch; min-width: 0; height: 100%;
+    > .pcu-legend__item { flex: 1 1 auto; } }
+.pcu .pcu-legend__edit { position: absolute; top: 50%; right: 0; transform: translateY(-50%); display: flex; align-items: center; justify-content: center;
+    width: 26px; height: 100%; max-height: 22px; padding: 0; border: 0; border-radius: 4px; color: var(--pcu-ink-2); cursor: pointer;
+    background: linear-gradient(to right, rgba(244, 243, 239, 0), var(--pcu-surface-2) 30%); opacity: 0; pointer-events: none;
+    &:hover { color: var(--pcu-accent); }
+    &:focus { outline: none; }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
+.pcu-legend__cell:hover .pcu-legend__edit, .pcu-legend__cell:focus-within .pcu-legend__edit, .pcu-legend__cell--editing .pcu-legend__edit {
+    opacity: 1; pointer-events: auto; }
+.pcu-legend__cell:hover > .pcu-legend__item { background: var(--pcu-surface-2); }
+.pcu-legend__cell--always .pcu-legend__edit { position: static; transform: none; flex: 0 0 26px; max-height: none; background: transparent; opacity: 1;
+    pointer-events: auto; color: var(--pcu-ink-3); }
+.pcu-legend--phone .pcu-legend__cell--always .pcu-legend__edit { flex-basis: 32px; }
+.pcu-legend__cell--editing {
+    > .pcu-legend__item, &:hover > .pcu-legend__item { background: #e6effb; box-shadow: inset 0 0 0 1px #86b6ef; }
+    .pcu-legend__edit { color: var(--pcu-accent); background: transparent; } }
+.pcu .pcu-legend-sheet__edit { flex: 0 0 52px; display: flex; align-items: center; justify-content: center; border: 0; background: transparent;
+    color: var(--pcu-ink-2); cursor: pointer; svg { width: 16px; height: 16px; } }

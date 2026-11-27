@@ -25,6 +25,27 @@ All notable changes to PowerChart Ultra. The format follows
   it), and in the Designer it says so and how to fix it (its own `urlKey`, or `urlState`
   off).
 
+### Editors
+
+- A pen's settings are an editor beside the chart instead of a form inside the Pens tab: a
+  sheet in the side panel's place, so the chart stays in view (the chart makes room when the
+  panel was closed) and shows every change at once. Previous and next (the header's arrows,
+  or Alt+↑ and Alt+↓) step through the pens without closing it. It keeps everything the Pens
+  tab had: colour, Show as with the Bars settings and state colours, name, unit, format, plot,
+  axis, the place in the legend (Move up, Move down) and the expression of a calculated pen,
+  and adds Shown on the chart and Remove from chart.
+- A pencil on each legend entry opens its pen's settings (on hover and focus with a mouse,
+  always on a phone or touch screen, and in the phone's Pens sheet). The pen being edited is
+  brought forward on the chart and marked in the legend and the Pens tab.
+- **Chart settings** (View > Chart settings…): plots, comparisons, data point markers, the
+  min/max band, notes, alarms and traces in one editor.
+- The calculated pen and comparison dialogs are editors too. One opened from another
+  (a calculated pen's expression from its settings, Other times from Chart settings) goes back
+  to it when it closes.
+- On a phone (under 600 px) an editor takes the whole component, with a back button to the
+  chart. The focus stays in an editor, Escape closes it, and the focus goes back to what
+  opened it.
+
 ### Configuration
 
 - Maximum pens, maximum range and maximum export points may be left empty: no limit. A new
