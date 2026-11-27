@@ -1,0 +1,149 @@
+import { Page } from '@playwright/test';
+import { expect, openChart, test } from './helpers';
+
+const ROOT = '[default]PowerChartDemo/';
+
+/** A version-1 URL state with these pens (tag paths, or calculated pens as { expr }). */
+function stateOf(pens: Array<string | { expr: string }>, extra: Record<string, unknown> = {}): string {
+    const state = {
+        pens: pens.map((p, i) => (typeof p === 'string'
+            ? { id: `p${i + 1}`, kind: 'tag', color: '#2a78d6', path: p }
+            : { id: `p${i + 1}`, kind: 'calc', color: '#e8590c', expr: p.expr })),
+        live: true, span: 3_600_000, ...extra
+    };
+    return `1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+}
+
+const TAGS = ['Line1/Flow', 'Line2/Flow', 'Line1/Pressure', 'Line2/Pressure', 'Line1/Temperature', 'Tank/Level'].map((p) => ROOT + p);
+const MANY = [...TAGS, { expr: 'derivative({#p1}, 3600)' }, { expr: '{#p1} - {#p2}' }, { expr: 'avg({#p3}, {#p4})' },
+    { expr: 'offset({#p5}, -2)' }, { expr: 'sum({#p1}, {#p2})' }, { expr: 'scale({#p6}, 0.5)' }];
+
+async function legendBox(page: Page) {
+    const b = (await page.getByTestId('pcu-legend').boundingBox())!;
+    return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
+}
+
+test('the legend names pens by their tag paths, under the chart, without values', async ({ page }) => {
+    await openChart(page);
+    const legend = page.getByTestId('pcu-legend');
+    // The folders every pen shares, once; each pen by the rest of its path.
+    await expect(page.getByTestId('pcu-legend-prefix')).toHaveText('[default]PowerChartDemo/');
+    await expect(page.getByTestId('pcu-legend-item').nth(0)).toHaveText(/^Line1\/Flow\s*m³\/h$/);
+    await expect(page.getByTestId('pcu-legend-item').nth(1)).toHaveText(/^Line1\/Pressure\s*bar$/);
+    await expect(page.getByTestId('pcu-legend-item').first()).toHaveAttribute('title', /^\[default\]PowerChartDemo\/Line1\/Flow\nTag tooltip: Line 1 outlet flow/);
+    // Under the time axis.
+    const canvas = (await page.getByTestId('pcu-canvas').boundingBox())!;
+    expect((await legend.boundingBox())!.y).toBeGreaterThanOrEqual(canvas.y + canvas.height - 1);
+    // No value and no time in it, also while hovering, and its size never changes.
+    const before = await legendBox(page);
+    const text = await legend.textContent();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    for (const f of [0.2, 0.45, 0.7, 0.85]) {
+        await page.mouse.move(plot.x + plot.width * f, plot.y + plot.height * 0.4);
+        await expect(page.getByTestId('pcu-trace-box').first()).toBeVisible();
+        expect(await legendBox(page)).toEqual(before);
+        expect(await legend.textContent()).toBe(text);
+    }
+    await expect(page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' })).toContainText(/[\d,.]+ m³\/h/);
+    expect(text).not.toMatch(/\d+\.\d+ (m³\/h|bar)|Latest|At \d/);
+});
+
+test('more pens than fit: "+N more" opens the legend in place, and folds it again', async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 620 });
+    await openChart(page, `/trends#pcu=${stateOf(MANY)}`);
+    // (At this width the side panel would cover the chart.)
+    if (await page.getByLabel('Close the side panel').isVisible()) await page.getByLabel('Close the side panel').click();
+    const legend = page.getByTestId('pcu-legend');
+    await expect(page.getByTestId('pcu-legend-item').first()).toBeVisible();
+    const cols = Number(await legend.getAttribute('data-cols'));
+    const rows = Number(await legend.getAttribute('data-rows'));
+    expect(cols * rows).toBeLessThan(MANY.length);
+    const more = page.getByTestId('pcu-legend-more');
+    await expect(more).toHaveText(`+${MANY.length - (cols * rows - 1)} more`);
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(cols * rows - 1);
+    // A calculated pen names its inputs by their labels.
+    await more.click();
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(MANY.length);
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow - Line2/Flow' })).toHaveCount(1);
+    await expect(more).toHaveText('Show fewer');
+    await more.click();
+    await expect(page.getByTestId('pcu-legend-item')).toHaveCount(cols * rows - 1);
+});
+
+test('a click hides a pen, Alt-click shows only it, and again every pen', async ({ page }) => {
+    await openChart(page, `/trends#pcu=${stateOf(TAGS.slice(0, 3))}`);
+    const items = page.getByTestId('pcu-legend-item');
+    await expect(items).toHaveCount(3);
+    const before = await legendBox(page);
+    await items.nth(1).click();
+    await expect(items.nth(1)).toHaveAttribute('aria-pressed', 'false');
+    // A hidden pen keeps its place.
+    await expect(items.nth(1)).toContainText('Line2/Flow');
+    expect(await legendBox(page)).toEqual(before);
+    await items.nth(1).click();
+    await items.nth(2).click({ modifiers: ['Alt'] });
+    await expect(items.nth(0)).toHaveAttribute('aria-pressed', 'false');
+    await expect(items.nth(1)).toHaveAttribute('aria-pressed', 'false');
+    await expect(items.nth(2)).toHaveAttribute('aria-pressed', 'true');
+    await items.nth(2).click({ modifiers: ['Alt'] });
+    for (let i = 0; i < 3; i++) await expect(items.nth(i)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('on a phone a pinned trace\'s values take the legend\'s place', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([...TAGS, ROOT + 'Line1/Mode'])}`);
+    const legend = page.getByTestId('pcu-legend');
+    // Two columns, three rows, the rest in a sheet with the whole paths.
+    await expect(legend).toHaveAttribute('data-cols', '2');
+    await expect(legend).toHaveAttribute('data-rows', '3');
+    await page.getByTestId('pcu-legend-more').click();
+    await expect(page.getByTestId('pcu-legend-sheet-row')).toHaveCount(7);
+    await expect(page.getByTestId('pcu-legend-sheet')).toContainText('[default]PowerChartDemo/Line1/Mode');
+    await page.getByTestId('pcu-legend-sheet-close').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + 100);
+    const readout = page.getByTestId('pcu-readout');
+    await expect(readout).toBeVisible();
+    await expect(legend).toHaveCount(0);
+    // Every visible pen with its value; no boxes on the plot.
+    await expect(page.getByTestId('pcu-readout-row')).toHaveCount(7);
+    await expect(page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-readout-value')).toHaveText(/[\d,.]+ m³\/h/);
+    await expect(page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Mode' }).getByTestId('pcu-readout-value')).toHaveText(/Auto|Manual|Cleaning/);
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]')).toHaveCount(0);
+    for (const r of await page.getByTestId('pcu-readout-row').all()) expect((await r.boundingBox())!.x + (await r.boundingBox())!.width).toBeLessThanOrEqual(390.5);
+    // A second trace: the readout goes between them; removing both brings the legend back.
+    const time = await page.getByTestId('pcu-readout-time').textContent();
+    await page.touchscreen.tap(plot.x + plot.width * 0.25, plot.y + 100);
+    await expect(page.locator('.pcu-trace--pinned')).toHaveCount(1);
+    await expect(page.getByTestId('pcu-readout-time')).not.toHaveText(time ?? '');
+    await page.getByTestId('pcu-readout-close').click();
+    await expect(readout).toHaveCount(0);
+    await expect(legend).toBeVisible();
+    await context.close();
+});
+
+test('dashboard tiles: path labels, step lanes named on the plot, a range chip only on a tile with its own range', async ({ page }) => {
+    await page.setViewportSize({ width: 452, height: 1660 });
+    await page.goto('/data/perspective/client/powerchart/dashboard');
+    const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
+    await expect(charts).toHaveCount(5, { timeout: 60_000 });
+    await expect(charts.first().getByTestId('pcu-legend')).toContainText('Line1/Flow');
+    // A tile of step lanes only has no legend: each lane's header names it.
+    await expect(charts.nth(3).getByTestId('pcu-legend')).toHaveCount(0);
+    // The tiles that follow the dashboard's range do not repeat it; the one with its own says it.
+    for (let i = 0; i < 4; i++) await expect(charts.nth(i).getByTestId('pcu-range-tag')).toHaveCount(0);
+    await expect(charts.nth(4).getByTestId('pcu-range-tag')).toHaveText('Last 24 hours');
+    // A small tile: one row, the rest in a popover over the tile, which keeps its size.
+    const tile = charts.nth(4);
+    await tile.scrollIntoViewIfNeeded();
+    await expect(tile.getByTestId('pcu-legend')).toHaveAttribute('data-rows', '1');
+    const canvas = await tile.getByTestId('pcu-canvas').boundingBox();
+    await tile.getByTestId('pcu-legend-more').click();
+    const pop = tile.getByTestId('pcu-legend-pop');
+    await expect(pop).toContainText('4 pens, in [default]PowerChartDemo/');
+    await expect(pop.getByTestId('pcu-legend-item')).toHaveCount(4);
+    expect(await tile.getByTestId('pcu-canvas').boundingBox()).toEqual(canvas);
+    await page.keyboard.press('Escape');
+    await expect(pop).toHaveCount(0);
+});

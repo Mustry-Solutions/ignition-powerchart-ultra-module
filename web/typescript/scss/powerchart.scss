@@ -294,23 +294,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-chart__owner { font-size: 11px; color: var(--pcu-ink-3); }
 
 .pcu-plot-area { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
-.pcu-legend { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 6px 10px 0; min-height: 28px; }
-.pcu-legend__item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: 0;
-    background: transparent;
-    padding: 2px 4px;
-    border-radius: 4px;
-    cursor: pointer;
-    max-width: 100%;
-    &:hover { background: var(--pcu-surface-2); }
-    &--off { color: var(--pcu-ink-3); .pcu-swatch { opacity: 0.35; } }
-}
-.pcu-legend__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.pcu-legend__value { font-variant-numeric: tabular-nums; color: var(--pcu-ink-2); }
-.pcu-legend__error { color: #9b2424; font-size: 12px; }
 /* A comparison's legend entry and dialog row: its dash, in its shade. */
 .pcu-legend__dash { flex: 0 0 auto; display: block; }
 .pcu-menu__count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 8px; background: #e6effb; color: #184f95; }
@@ -319,15 +302,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:hover { background: var(--pcu-surface-2); } }
 .pcu-cmp-list__text { display: grid; flex: 1 1 auto; min-width: 0; }
 .pcu-cmp-list__label { font-weight: 600; }
-.pcu-swatch {
-    display: inline-block;
-    width: 16px;
-    height: 0;
-    border-top: 3px solid;
-    border-radius: 2px;
-    &--dashed { border-top-style: dashed; }
-    &--dotted { border-top-style: dotted; }
-}
 
 .pcu-canvas-wrap { position: relative; flex: 1 1 auto; min-height: 160px; &--note .pcu-canvas__overlay { cursor: copy !important; } }
 .pcu-canvas { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; }
@@ -668,8 +642,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 
 // ----- The clean display, for dashboards: only the chart -----
 .pcu[data-display="clean"] { min-height: 120px; min-width: 160px; background: transparent; }
-.pcu-legend--clean { padding: 4px 8px 0; min-height: 22px; font-size: 12px; }
-.pcu-legend__item--static { cursor: default; &:hover { background: transparent; } }
 
 @media (max-width: 640px) {
     .pcu-tp__button { min-width: 0; max-width: 180px; }
@@ -698,11 +670,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-toolbar--narrow .pcu-toolbar__row--tools { gap: 4px; flex-wrap: nowrap; }
 .pcu-toolbar--narrow .pcu-toolbar__row--tools .pcu-spacer { flex: 0 1 auto; min-width: 0; }
 .pcu-tree__check--live { pointer-events: auto; cursor: pointer; }
-@media (max-width: 640px) {
-    .pcu-legend:not(.pcu-legend--clean) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { flex: 0 0 auto; }
-}
-.pcu-legend__when { font-size: 11px; color: var(--pcu-ink-2); background: var(--pcu-surface-2); border-radius: 9px; padding: 1px 8px; align-self: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pcu-tp__lock { color: var(--pcu-ink-2); flex: 0 0 auto; }
 .pcu-toolbar--narrow .pcu-toolbar__row--tools .pcu-tp { flex: 1 1 auto; min-width: 0; }
 .pcu-toolbar--narrow .pcu-tp__bar { display: flex; width: 100%; }
@@ -724,10 +691,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tab:focus:not(:focus-visible), .pcu-btn:focus:not(:focus-visible), .pcu-tree__row:focus:not(:focus-visible) { outline: none; }
 .pcu-tp__dur { font-size: 11px; color: var(--pcu-ink-2); background: var(--pcu-surface-2); border-radius: 8px; padding: 0 6px; flex: 0 0 auto; }
 
-@media (max-width: 640px) {
-    // More legend entries than fit: a fade at the right edge says it scrolls.
-    .pcu-legend:not(.pcu-legend--clean) { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
-}
 .pcu-badge--dot { width: 9px; height: 9px; padding: 0; border-radius: 50%; align-self: center; }
 .pcu-flag--many { width: 16px; height: 15px; font-size: 9px; font-weight: 700; line-height: 11px; color: inherit;
     clip-path: none; border-radius: 8px; background: currentColor; }
@@ -739,9 +702,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         &:disabled { cursor: default; color: var(--pcu-ink); } } }
 .pcu-flaglist__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex: 0 0 auto; }
 .pcu-alarms-wrap { position: static; display: inline-flex; align-items: center; }
-// (The alarm list hangs from the legend's right edge: wherever the count sits, it opens inside the chart.)
-.pcu-legend { position: relative; }
-.pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
 .pcu-alarmlist { position: absolute; top: 100%; right: 8px; z-index: 30; width: min(560px, 92vw); max-width: calc(100% - 16px); max-height: 300px; overflow: auto; background: #fff;
     border: 1px solid var(--pcu-line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,0.14); padding: 4px;
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
@@ -751,7 +711,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-alarmlist__dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 
 .pcu-btn--primary:disabled { background: #a9c4e8; border-color: #a9c4e8; color: #fff; }
-.pcu-legend__item--flash { animation: pcu-flash 1.4s ease-out; }
 @keyframes pcu-flash { 0%, 40% { background: #fff1b8; box-shadow: 0 0 0 2px #f0c75e; } 100% { background: transparent; box-shadow: none; } }
 .pcu-trace-edge { position: absolute; z-index: 4; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(11,11,11,0.7); color: #fff; pointer-events: auto; }
 @media (max-width: 640px) {
@@ -772,18 +731,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         td.pcu-alarmlist__cleared::before { content: 'Cleared '; color: var(--pcu-ink-3); }
         td.pcu-alarmlist__active { color: #9b2424; font-weight: 600; } }
 }
-.pcu-legend__states { display: inline-flex; gap: 6px; font-size: 11px; color: var(--pcu-ink-2); }
-.pcu-legend__state { display: inline-flex; align-items: center; gap: 3px; }
-.pcu-legend__state i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .pcu-trace__name--short { color: var(--pcu-ink-2); }
-@media (max-width: 600px) {
-    // The legend as a grid of name and value: every pen readable at once, nothing to scroll.
-    .pcu-legend:not(.pcu-legend--clean) { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; padding: 4px 8px 0;
-        overflow: visible; mask-image: none; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { min-width: 0; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { max-width: none; }
-    .pcu-legend__when { grid-column: 1 / -1; justify-self: start; }
-}
 @media (pointer: coarse) {
     // Fingers: at least 40 px to hit.
     .pcu-btn { height: 40px; min-width: 40px; }
@@ -793,16 +741,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-flag-hit { width: 40px; height: 40px; margin-left: -20px; margin-top: -8px; }
     .pcu-flag { width: 14px; height: 16px; margin-top: 8px; }
     .pcu-flag--many { width: 24px; height: 20px; font-size: 11px; line-height: 20px; margin-top: 6px; }
-    .pcu-legend__item { min-height: 40px; }
 }
 .pcu-warning { color: #6b4a00; background: #fff4d6; border: 1px solid #f0c75e; border-radius: 6px; padding: 6px 8px; }
 .pcu-btn[aria-label^="Save: "] { color: var(--pcu-ink-3); }
 .pcu-trace-edge { border: 0; cursor: pointer; font: inherit; font-size: 10px; } .pcu-trace-edge:hover { background: #0b0b0b; }
-@media (max-width: 600px) {
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { display: flex; overflow: hidden; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-    .pcu-legend__value { white-space: nowrap; flex: 0 0 auto; }
-}
 .pcu-flaglist__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
     margin: 0 -4px 2px; padding: 2px 4px 2px 12px; background: #fff; border-bottom: 1px solid var(--pcu-surface-2);
     font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
@@ -814,21 +756,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
         border-radius: 12px; box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.18); }
     .pcu-menu__note { max-width: none; }
 }
-@media (max-width: 600px) {
-    // One column: a full pen name and its value on each row.
-    .pcu-legend:not(.pcu-legend--clean) { grid-template-columns: 1fr; max-height: 30vh; overflow-y: auto; }
-}
 @media (pointer: coarse) {
     .pcu-menu__list button, .pcu-tp__quick button, .pcu-flaglist button { min-height: 40px; }
 }
 .pcu-alarmlist__head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 2px 8px;
     font-size: 12px; font-weight: 600; color: var(--pcu-ink-2); }
 .pcu .pcu-trace-edge { color: #fff; background: rgba(11, 11, 11, 0.78); } .pcu .pcu-trace-edge:hover { background: #0b0b0b; color: #fff; }
-@media (max-width: 600px) {
-    // A long name wraps within its row, so the tag at its end stays readable.
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
-    .pcu-legend:not(.pcu-legend--clean) .pcu-legend__item { align-items: center; padding-top: 3px; padding-bottom: 3px; }
-}
 @media (max-width: 640px) {
     // Sheets keep their last row clear of a status dock in the page's bottom corner.
     .pcu-alarmlist, .pcu-menu__list { padding-bottom: 48px; }
@@ -862,15 +795,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-tp__title .pcu-icon::after, .pcu-menu__sheethead .pcu-icon::after, .pcu-alarmlist__head .pcu-icon::after, .pcu-flaglist__head .pcu-icon::after,
     .pcu-panel__close::after { content: none; }
 }
-.pcu-legend__more { justify-self: start; padding: 2px 4px; font-size: 12px; min-height: 32px; }
 @media (max-width: 640px) {
     // Menu rows a finger can hit.
     .pcu-menu__list button { min-height: 40px; }
 }
 .pcu-notes__why { display: block; font-size: 11px; color: var(--pcu-ink-3); }
 .pcu-flaglist__text { white-space: pre-line; }
-@media (max-width: 640px), (pointer: coarse) { .pcu-legend__more { min-height: 40px; } }
-@media (max-width: 640px), (pointer: coarse) { .pcu-legend__alarms { min-height: 40px; } }
 // The plot takes the keyboard focus: a ring only when it came from the keyboard.
 .pcu-canvas__overlay:focus { outline: none; }
 .pcu-canvas__overlay:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; }
@@ -923,38 +853,22 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     font: inherit; font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
 // Trace times above every trace line, so a line never runs through a time.
 .pcu-trace__time { z-index: 3; }
-.pcu .pcu-trace__label--pick { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; pointer-events: auto; }
 // A step lane's state colours in the pen's settings.
 .pcu-states { border: 1px solid var(--pcu-line); border-radius: 6px; padding: 4px 8px 6px; margin: 2px 0;
     legend { color: var(--pcu-ink-2); font-size: 12px; padding: 0 4px; } }
 .pcu-states__row { display: flex; align-items: center; gap: 8px; min-height: 28px;
     input[type="color"] { width: 28px; height: 22px; padding: 0; border: 1px solid var(--pcu-line); border-radius: 4px; background: none; cursor: pointer; } }
+// A pen shown as bars: the period per bar and what each bar is (Pens tab, the pen's settings).
+.pcu-bars { display: grid; grid-template-columns: 86px 1fr; gap: 6px 10px; align-items: center; margin: 4px 0 2px;
+    padding: 6px 10px 8px; border: 1px solid var(--pcu-line); border-radius: 6px;
+    legend { padding: 0 4px; font-size: 12px; color: var(--pcu-ink-2); }
+    label, .pcu-bars__label { font-size: 12px; color: var(--pcu-ink-2); }
+    .pcu-input { height: 28px; } }
+.pcu-bars__per { display: flex; gap: 6px; min-width: 0; select { flex: 1 1 auto; min-width: 0; } }
+.pcu-bars__every { width: 56px; flex: 0 0 56px; text-align: right; }
+.pcu-bars__auto { font-size: 12px; color: var(--pcu-ink-2); }
+.pcu-bars__help { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--pcu-ink-2); }
 .pcu-states__name { flex: 1 1 auto; font-size: 13px; }
-// The clean legend in cells of a fixed width: what changes while hovering (the time, a value) never
-// changes how the legend wraps, so the chart below it keeps its height and does not flicker.
-// (The width comes from the longest pen name, set by the component; never wider than the legend.)
-.pcu-legend.pcu-legend--clean { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
-    gap: 0 10px; align-items: center; }
-// What follows the time is part of the legend's own flow...
-.pcu-legend__rest { display: contents; }
-// ...except in a wide tile: there the time the values are from has a narrow column of its own,
-// and the pens their columns in a block beside it, row after row.
-.pcu-legend.pcu-legend--clean.pcu-legend--wide { grid-template-columns: 120px minmax(0, 1fr); align-items: start; }
-.pcu-legend--wide > .pcu-legend__when { align-self: start; margin-top: 1px; }
-.pcu-legend--wide > .pcu-legend__rest { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pcu-legend-col, 190px)), 1fr));
-    gap: 0 10px; align-items: center; min-width: 0; }
-.pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
-// (A long reading, such as "interpolated, avg of 4 minutes" while hovering, is cut before the name is.)
-// (The name does not shrink at all, not even by a fraction of a pixel, which would cut its last
-// letters; only a name longer than its column is cut, there.)
-.pcu-legend--clean .pcu-legend__name { flex: 0 0 auto; min-width: 0; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-legend--clean .pcu-legend__value { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-legend--clean .pcu-legend__item--keyed { grid-column: 1 / -1; }
-.pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__name { flex: 0 0 auto; max-width: 45%; }
-.pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__states { min-width: 0; overflow: hidden; flex-wrap: wrap; row-gap: 0; }
-.pcu-legend__state--now { color: var(--pcu-ink); font-weight: 600; }
-.pcu-legend__state--now i { outline: 1px solid var(--pcu-ink-2); outline-offset: 1px; }
 // The time picker's panel, drawn on the page itself (see TimePicker.place): a point at the picker's
 // top right corner, which the panel hangs from as it would inside the picker.
 // (Above Perspective's docked views, which sit at 11000: the panel is open only while used.)
@@ -962,3 +876,96 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     overflow: visible; background: transparent; }
 // The time range component: only the picker, on the page's own background.
 .pcu.pcu-timerange { display: inline-flex; align-items: center; background: transparent; min-height: 0; overflow: visible; }
+
+// ----- The legend, under the time axis -----
+// Its size follows the pens and the width only: no values, no time, nothing that moves while the
+// pointer is over the chart. The grid's columns and rows are set by the component (Legend.tsx).
+.pcu-legend { position: relative; flex: 0 0 auto; border-top: 1px solid var(--pcu-line); padding: 5px 8px 6px; font-size: 12px; line-height: 16px;
+    background: var(--pcu-surface); }
+.pcu-legend__head { display: flex; align-items: center; gap: 14px; min-height: 18px; margin: 0 0 3px 6px; color: var(--pcu-ink-2); font-size: 11px;
+    white-space: nowrap; min-width: 0;
+    .pcu-spacer { flex: 1 1 auto; } }
+// (The prefix is cut from its start when the head is short: the folders nearest the tags stay.)
+.pcu-legend__prefix { overflow: hidden; text-overflow: ellipsis; min-width: 0; direction: rtl; text-align: left; flex: 0 1 auto;
+    bdi { direction: ltr; unicode-bidi: isolate; } }
+.pcu-legend__compare { display: inline-flex; align-items: center; gap: 6px; color: var(--pcu-ink-2); font-size: 12px; flex: 0 0 auto; }
+.pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
+.pcu-legend__error { color: #9b2424; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pcu-legend__grid { display: grid; column-gap: 8px; overflow: hidden; }
+.pcu-legend--expanded .pcu-legend__grid { overflow-y: auto; scrollbar-width: thin; }
+.pcu .pcu-legend__item { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 6px; border: 0; border-radius: 4px;
+    background: transparent; text-align: left; cursor: pointer; white-space: nowrap; font-size: 12px; line-height: 16px;
+    &:hover { background: var(--pcu-surface-2); }
+    &:focus { outline: none; }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
+.pcu .pcu-legend__item--static { cursor: default; padding: 0 4px; }
+.pcu-legend__swatch { flex: 0 0 20px; width: 20px; height: 10px; display: block; overflow: visible; }
+.pcu-legend__kind { flex: 0 0 auto; color: var(--pcu-ink-2); font-style: italic; font-family: Georgia, serif; font-size: 13px; margin-right: -2px;
+    svg { display: block; } }
+.pcu-legend__label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink);
+    .cut { color: var(--pcu-ink-3); } }
+.pcu-legend__unit, .pcu-legend__qual { flex: 0 0 auto; color: var(--pcu-ink-2); }
+.pcu-legend__status { flex: 0 0 14px; width: 14px; text-align: center; font-size: 12px; color: var(--pcu-critical); }
+// A hidden pen keeps its cell: its swatch faint, its words light.
+.pcu-legend__item--off { .pcu-legend__label, .pcu-legend__unit, .pcu-legend__qual { color: var(--pcu-ink-3); }
+    .pcu-legend__swatch { opacity: 0.35; } }
+.pcu .pcu-legend__more { height: 100%; padding: 0 6px; border: 0; border-radius: 4px; background: transparent; color: var(--pcu-accent-ink, #184f95);
+    text-align: left; cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap;
+    &:hover { background: var(--pcu-surface-2); }
+    &:focus { outline: none; }
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: -2px; } }
+.pcu-legend__item--flash { animation: pcu-flash 1.4s ease-out; }
+// The alarm list hangs above the legend's right edge, inside the chart.
+@media (min-width: 641px) { .pcu-legend .pcu-alarmlist { top: auto; bottom: 100%; } }
+// A dashboard tile: static items, rows of 20 px, no rule above.
+.pcu-legend--clean { border-top: 0; padding: 2px 6px 4px; background: transparent; }
+// A phone: rows of 36 px a finger can hit.
+.pcu-legend--phone .pcu-legend__item, .pcu-legend--phone .pcu-legend__more { font-size: 13px; }
+
+// Every pen of a tile, over the tile (which keeps its size).
+.pcu-legend-pop { position: absolute; left: 8px; right: 8px; bottom: 100%; z-index: 20; overflow: auto; background: #fff; border: 1px solid var(--pcu-line);
+    border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14); padding: 4px 6px 6px; font-size: 12px;
+    .pcu-legend__item { width: 100%; height: 22px; } }
+.pcu-legend-pop__head { position: sticky; top: -4px; display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: -4px -6px 4px;
+    padding: 2px 4px 2px 12px; background: #fff; color: var(--pcu-ink-2); font-size: 11px; border-bottom: 1px solid var(--pcu-surface-2);
+    .pcu-icon { flex: 0 0 auto; } }
+.pcu-legend-pop__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+// The phone's Pens sheet: every pen with its whole path, shown or hidden with a tap.
+.pcu-sheet-scrim { position: fixed; inset: 0; z-index: 30; background: rgba(0, 0, 0, 0.28); }
+.pcu-legend-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 80%; overflow: auto; background: #fff; border-radius: 12px 12px 0 0;
+    padding: 0 0 48px; font-size: 13px; }
+.pcu-legend-sheet__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; height: 48px;
+    padding: 0 4px 0 16px; background: #fff; border-bottom: 1px solid var(--pcu-line); font-weight: 600;
+    .pcu-icon { width: 44px; height: 44px; font-size: 18px; } }
+.pcu-legend-sheet__group { padding: 10px 16px 4px; font-size: 11px; color: var(--pcu-ink-3); text-transform: uppercase; letter-spacing: 0.05em; }
+.pcu-legend-sheet__row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 16px; border-bottom: 1px solid var(--pcu-surface-2);
+    input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; accent-color: var(--pcu-accent); } }
+.pcu-legend-sheet__text { display: grid; min-width: 0; }
+.pcu-legend-sheet__label { overflow-wrap: anywhere; .pcu-legend__kind { display: inline-block; margin-right: 5px; } }
+.pcu-legend-sheet__path { font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+    bdi { direction: ltr; unicode-bidi: isolate; } }
+
+// ----- A phone's readout of a pinned trace, in the legend's place -----
+.pcu-readout { flex: 0 0 auto; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--pcu-line); background: var(--pcu-surface);
+    font-size: 12px; }
+.pcu-readout__head { flex: 0 0 36px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border-bottom: 1px solid var(--pcu-surface-2); }
+.pcu-readout__time { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pcu-readout__nav { margin-left: auto; display: flex; align-items: center; gap: 2px; color: var(--pcu-ink-2);
+    button { width: 40px; height: 36px; padding: 0; border: 0; background: transparent; font-size: 16px; color: var(--pcu-ink-2); cursor: pointer; } }
+.pcu-readout__count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pcu-readout__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.pcu-readout__row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 42%; align-items: center; gap: 8px; height: 28px; padding: 0 10px;
+    border-bottom: 1px solid var(--pcu-surface-2); }
+.pcu-readout__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; .cut { color: var(--pcu-ink-3); } }
+.pcu-readout__value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+    .q { font-weight: 400; color: var(--pcu-ink-2); } }
+.pcu-readout__value--none { font-weight: 400; color: var(--pcu-ink-2); }
+
+// ----- The range a tile shows, fixed at the plot's top right (it changes only with the range) -----
+.pcu-range-tag { position: absolute; top: 4px; right: 10px; z-index: 2; padding: 1px 8px; border-radius: 9px; background: var(--pcu-surface-2);
+    color: var(--pcu-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+
+// ----- X-trace boxes: what a bar is, before its value ("sum 1,154 pcs") -----
+.pcu-trace__qual { flex: 0 0 auto; color: var(--pcu-ink-2); }

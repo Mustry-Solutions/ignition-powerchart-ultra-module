@@ -25,8 +25,12 @@ test('bound pen from the database with its unit', async ({ page }) => {
     await openChart(page);
     await openTab(page, 'tags');
     await page.locator('[data-testid=pcu-bound][data-id=lab-ph]').click();
-    await expect(page.getByTestId('pcu-legend')).toContainText(/Lab pH\s*\d+\.\d\d/);
+    await expect(page.getByTestId('pcu-legend')).toContainText('Lab pH');
     await preset(page, '7d');
+    // Its value is in the x-trace, in its format.
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5);
+    await expect(page.getByTestId('pcu-trace-box').filter({ hasText: 'Lab pH' }).first()).toContainText(/\d+\.\d\d/);
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ points?/);
 });
@@ -38,7 +42,10 @@ test('bound pen from a dataset', async ({ page }) => {
     await preset(page, '7d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab turbidity' })).toContainText(/[1-9]\d* points?/);
-    await expect(page.getByTestId('pcu-legend')).toContainText(/Lab turbidity\s*\d+\.\d\d NTU/);
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Lab turbidity' })).toContainText('NTU');
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5);
+    await expect(page.getByTestId('pcu-trace-box').filter({ hasText: 'Lab turbidity' }).first()).toContainText(/\d+\.\d\d NTU/);
 });
 
 test('period comparison draws the same pens a week earlier', async ({ page }) => {
@@ -110,11 +117,11 @@ test('alarm overlay and notes', async ({ page }) => {
     await page.getByTestId('pcu-note').click();
     const plot = await page.getByTestId('pcu-plot').boundingBox();
     await page.mouse.click(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);
-    await page.getByTestId('pcu-note-pen').selectOption({ label: 'Buffer tank level' });
+    await page.getByTestId('pcu-note-pen').selectOption({ label: 'Tank/Level' });
     await page.getByTestId('pcu-note-text').fill(text);
     await page.getByTestId('pcu-dialog-ok').click();
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toContainText('Buffer tank level');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toContainText('Tank/Level');
     // Another session reads it back from the historian.
     await page.reload();
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });

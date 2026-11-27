@@ -89,3 +89,16 @@ export function periodBars(d: { t: number[]; v: Array<number | string | null>; e
     lengths.sort((a, b) => a - b);
     return { data, step: lengths.length ? lengths[Math.floor(lengths.length / 2)] : 1 };
 }
+
+/** The ends of the periods periodBars draws, in the same order. */
+export function periodEnds(d: { t: number[]; v: Array<number | string | null>; ends?: number[] }, start: number, end: number): number[] {
+    const out: number[] = [];
+    const ends = d.ends ?? [];
+    for (let k = 0; k < d.t.length; k++) {
+        const x = d.v[k];
+        const e = ends[k] ?? d.t[k];
+        if (typeof x !== 'number' || !Number.isFinite(x) || e <= start || d.t[k] >= end) continue;
+        out.push(e);
+    }
+    return out;
+}
