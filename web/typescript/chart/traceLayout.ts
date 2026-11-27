@@ -297,3 +297,13 @@ export function placeBadges(items: Array<{ x: number; w: number; pinned?: boolea
     }
     return out;
 }
+
+/**
+ * How many rows of a list that scrolls are below what is in view (a row half in view counts as
+ * in view): what a "3 more readings" cue says.
+ */
+export function rowsBelow(count: number, rowHeight: number, scrollTop: number, viewHeight: number): number {
+    if (rowHeight <= 0) return 0;
+    const seen = Math.floor((scrollTop + viewHeight + rowHeight / 2) / rowHeight);
+    return Math.max(0, count - seen);
+}

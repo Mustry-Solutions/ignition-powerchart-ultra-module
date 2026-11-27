@@ -286,6 +286,31 @@ test.describe('time picker by keyboard', () => {
     });
 });
 
+test.describe('a phone\'s toolbar and readout', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('Plots and View say what they are beside their icons', async ({ page }) => {
+        await openChart(page);
+        await expect(page.getByTestId('pcu-plots').locator('.pcu-btn__text')).toBeVisible();
+        await expect(page.getByTestId('pcu-plots')).toContainText('Plots');
+        await expect(page.getByTestId('pcu-view').locator('.pcu-btn__text')).toBeVisible();
+        await expect(page.getByTestId('pcu-view')).toContainText('View');
+    });
+
+    test('a readout with more readings than fit says how many are below', async ({ page }) => {
+        await openChart(page, '/overview');
+        await expect(page.getByTestId('pcu-legend-item')).toHaveCount(4);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + plot.height * 0.3);
+        await expect(page.getByTestId('pcu-readout-row')).toHaveCount(4);
+        const more = page.getByTestId('pcu-readout-more');
+        await expect(more).toHaveText(/^\d+ more readings? ↓$/);
+        await more.click();
+        await expect(more).toHaveCount(0);
+        await expect(page.getByTestId('pcu-readout-row').last()).toBeInViewport();
+    });
+});
+
 test.describe('time picker on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 

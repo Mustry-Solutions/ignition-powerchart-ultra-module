@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { expect, openChart, openTab, test } from './helpers';
+import { expect, openChart, openTab, test, toggleTag } from './helpers';
 
 // The editors: a pen's settings, chart settings, a calculated pen and comparisons. On a desktop a
 // sheet in the side panel's place beside the chart, which shows each change at once; on a phone
@@ -239,5 +239,46 @@ test.describe('at 760 px wide', () => {
         await expect(page.getByTestId('pcu-pen-editor')).toBeVisible();
         await expect(toolbar).not.toHaveClass(/pcu-toolbar--narrow/);
         await expect(page.getByTestId('pcu-view')).toContainText('View');
+    });
+
+    test('an editor goes over the chart, which keeps its plots while it is open', async ({ page }) => {
+        await openChart(page);
+        await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+        await expect(page.getByTestId('pcu-legend-item')).toHaveCount(3);
+        await page.getByTestId('pcu-panel-toggle').click();
+        const plots = page.getByTestId('pcu-plots');
+        // Three units on one plot, side by side.
+        await expect(plots).toHaveText(/^Plots/);
+        await openTab(page, 'pens');
+        await row(page, 'Line1/Flow').getByTestId('pcu-pen-edit').click();
+        await expect(page.getByTestId('pcu-pen-editor')).toHaveAttribute('data-placement', 'overlay');
+        // (Beside the editor the chart was narrow enough to become three plots.)
+        await expect(plots).toHaveText(/^Plots/);
+        await page.getByTestId('pcu-pen-editor-done').click();
+        await expect(plots).toHaveText(/^Plots/);
+    });
+
+    test('the side panel goes under the chart, whose time axis and legend stay in view', async ({ page }) => {
+        await openChart(page);
+        await openTab(page, 'tags');
+        const panel = (await page.locator('aside.pcu-panel').boundingBox())!;
+        const legend = (await page.getByTestId('pcu-legend').boundingBox())!;
+        const area = (await page.locator('.pcu-plot-area').boundingBox())!;
+        expect(legend.y + legend.height).toBeLessThanOrEqual(panel.y + 1);
+        expect(area.y + area.height).toBeLessThanOrEqual(panel.y + 1);
+    });
+
+    test('the toolbar keeps its two rows with a fixed range and a comparison', async ({ page }) => {
+        await openChart(page);
+        const toolbar = page.locator('.pcu-toolbar');
+        const before = (await toolbar.boundingBox())!.height;
+        await page.getByTestId('pcu-live').click();
+        await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+        await page.getByTestId('pcu-view').click();
+        await page.getByTestId('pcu-compare-week').click();
+        await expect(page.getByTestId('pcu-compare-chip')).toBeVisible();
+        expect((await toolbar.boundingBox())!.height).toBe(before);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        expect(plot.y).toBeGreaterThan(before);
     });
 });

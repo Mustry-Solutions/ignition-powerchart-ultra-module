@@ -65,6 +65,12 @@ export interface ToolbarProps {
     panelOpen: boolean;
     exporting: boolean;
     narrow: boolean;
+    /**
+     * A tablet's width (not narrow, under about 1000 px): what the chart shows goes up beside the
+     * title, so the zoom buttons and the time picker have a row of their own and the toolbar keeps
+     * two rows whatever the range's label says (a fixed range's label is longer than "Last 8 hours").
+     */
+    medium?: boolean;
     onRange(start: number, end: number, live: boolean, expr?: RangeExpr): void;
     onShift(direction: -1 | 1): void;
     onZoomOut(): void;
@@ -306,7 +312,8 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         if (p.plots === 'custom') options.push('custom');
         return (
             <div className="pcu-menu">
-                {this.button(<>{ICON[shown]}<span className="pcu-btn__text">{p.plotCount > 1 ? `${p.plotCount} plots` : 'Plots'}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
+                {/* (A word beside the icon on a phone too: no tooltip there says what the icon is.) */}
+                {this.button(<>{ICON[shown]}<span className="pcu-btn__text pcu-btn__text--keep">{p.plotCount > 1 ? `${p.plotCount} plots` : 'Plots'}</span><span aria-hidden="true" className="pcu-caret">▾</span></>,
                     () => this.toggle('plots'), { testId: 'pcu-plots', haspopup: true, expanded: this.state.menu === 'plots',
                         ariaLabel: `Plots: ${PLOT_LABEL[shown]}`,
                         title: `${PLOT_LABEL[shown]}${p.autoStacked ? ` (${AUTO_REASON[p.autoStacked]})` : ''}` })}
@@ -330,7 +337,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         return (
             <div className="pcu-menu">
                 {/* (Narrow, the eye says "View" too: an eye alone was a riddle, and a phone shows no tooltip.) */}
-                {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text">View</span></>
+                {this.button(p.narrow ? <>{ICON.view}<span className="pcu-btn__text pcu-btn__text--keep">View</span></>
                     : <>View{p.compareChip && <span className="pcu-btn__chip" data-testid="pcu-compare-chip">vs {p.compareChip}</span>}<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('view'),
                     { testId: 'pcu-view', haspopup: true, expanded: this.state.menu === 'view', ariaLabel: 'View',
                         title: 'View: comparisons, data points, min/max band, notes, alarms and chart settings' })}
@@ -403,7 +410,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
             </div>
         );
         return (
-            <div className={`pcu-toolbar${p.narrow ? ' pcu-toolbar--narrow' : ''}`} ref={this.root}>
+            <div className={`pcu-toolbar${p.narrow ? ' pcu-toolbar--narrow' : p.medium ? ' pcu-toolbar--medium' : ''}`} ref={this.root}>
                 <div className="pcu-toolbar__row">
                     {this.button(<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.3" />{p.panelOpen && <rect x="2" y="3" width="3.5" height="10" fill="currentColor" opacity="0.35" />}</svg>,
                         p.onPanel, { title: p.panelOpen ? 'Hide tags, pens and charts' : 'Show tags, pens and charts', ariaLabel: p.panelOpen ? 'Hide the side panel' : 'Show the side panel',
@@ -418,11 +425,11 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                     </div>
                     {p.loading && <span className="pcu-loading" data-testid="pcu-loading" role="status"><span className="pcu-spinner" aria-hidden="true" />Loading</span>}
                     <div className="pcu-spacer" />
-                    {p.narrow && tools}
+                    {(p.narrow || p.medium) && tools}
                     {this.renderChartActions()}
                 </div>
                 <div className="pcu-toolbar__row pcu-toolbar__row--tools">
-                    {!p.narrow && tools}
+                    {!p.narrow && !p.medium && tools}
                     {!p.narrow && <div className="pcu-spacer" />}
                     {!p.narrow && <div className="pcu-group pcu-group--tight" role="group" aria-label="Zoom">
                         {this.button(ICON.back, p.onBack, { disabled: !p.canBack, title: 'Back to the previous range (or double-click the plot)',
