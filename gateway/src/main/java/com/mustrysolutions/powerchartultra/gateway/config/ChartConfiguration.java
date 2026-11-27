@@ -51,10 +51,10 @@ public record ChartConfiguration(
     @FormCategory(SAVED_CHARTS)
     @Label("Database Connection")
     @FormField(FormFieldType.SELECT)
-    @Description("Saved charts are stored in this Ignition database connection. Tables are created and "
-        + "extended automatically. None: charts can be explored and shared as links, not saved. Changing it "
-        + "(or the table prefix) points this configuration at other tables: the charts saved so far stay in "
-        + "the old ones, and changing it back shows them again.")
+    @Description("Saved charts are stored in this Ignition database connection; tables are created and "
+        + "extended automatically. None: charts can be explored and shared as links, not saved. Changing it on "
+        + "a configuration with saved charts hides them all: they stay in the old tables (changing back shows "
+        + "them again), and Save asks you to confirm.")
     String databaseConnection,
 
     @FormCategory(SAVED_CHARTS)
@@ -63,7 +63,9 @@ public record ChartConfiguration(
     @DefaultValue(TablePrefix.DEFAULT)
     @Pattern(TablePrefix.PATTERN)
     @Description("Put in front of every table name, such as pcu_ for pcu_chart: a letter, then letters, digits "
-        + "and underscores, at most 20. Two configurations on one database need different prefixes.")
+        + "and underscores, at most 20. Two configurations on one database need different prefixes. Changing it "
+        + "on a configuration with saved charts hides them all, as a database change does, and Save asks you "
+        + "to confirm.")
     String tablePrefix,
 
     @FormCategory(PERMISSIONS)

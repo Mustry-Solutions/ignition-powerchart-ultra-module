@@ -271,7 +271,8 @@ export interface CalcValues {
 }
 
 interface CalcProps {
-    pens: Array<{ id: string; name: string; unit?: string; discrete?: boolean }>;
+    /** The pens to calculate from: named as in the legend, with where they come from (a tag's path). */
+    pens: Array<{ id: string; name: string; unit?: string; discrete?: boolean; source?: string }>;
     initial: CalcValues;
     editing: boolean;
     validate(expr: string): string | null;
@@ -289,12 +290,14 @@ interface CalcState extends CalcValues {
     autoName: { preset: number; a: string; b: string } | null;
     /** The unit was filled in from the pen, not typed. */
     autoUnit?: boolean;
+    /** The ready-made calculation picked last, for its worked example; null once the expression is typed. */
+    picked: number | null;
 }
 
 export class CalcDialog extends React.Component<CalcProps, CalcState> {
     constructor(props: CalcProps) {
         super(props);
-        this.state = { ...props.initial, a: props.pens[0]?.id ?? '', b: props.pens[1]?.id ?? props.pens[0]?.id ?? '', autoName: null };
+        this.state = { ...props.initial, a: props.pens[0]?.id ?? '', b: props.pens[1]?.id ?? props.pens[0]?.id ?? '', autoName: null, picked: null };
     }
 
     private autoName(n: NonNullable<CalcState['autoName']>): string {
@@ -314,17 +317,30 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
         const other = this.props.pens.find((x) => x.id === b)?.unit ?? '';
         const mixed = p.inputs > 1 && src !== other;
         const unit = this.state.unit.trim() && !this.state.autoUnit ? this.state.unit : mixed ? '' : p.unit ? p.unit(src) : src;
-        this.setState({ expr: p.expr(a, b), autoName: typed ? null : { preset: i, a, b }, unit, autoUnit: true });
+        this.setState({ expr: p.expr(a, b), autoName: typed ? null : { preset: i, a, b }, unit, autoUnit: true, picked: i });
     }
 
     render() {
         const s = { ...this.state, name: this.state.autoName ? this.autoName(this.state.autoName) : this.state.name };
         const error = s.expr.trim() ? this.props.validate(s.expr) : 'Write an expression or pick one below.';
-        const select = (value: string, onChange: (v: string) => void, label: string) => (
-            <label>{label} <select className="pcu-input" value={value} onChange={(e) => onChange(e.target.value)}>
-                {this.props.pens.map((p) => <option key={p.id} value={p.id}>{p.name}{p.discrete ? ' (step lane)' : ''} {'{'}{p.id}{'}'}</option>)}
-            </select></label>
-        );
+        const pen = (id: string) => this.props.pens.find((x) => x.id === id);
+        // (An input, and under it where the chosen pen comes from, in full: a long path wraps.)
+        const select = (value: string, onChange: (v: string) => void, label: string, testId: string) => {
+            const chosen = pen(value);
+            return (
+                <label className="pcu-calc__input"><span>{label}</span>
+                    <select className="pcu-input" value={value} data-testid={testId} onChange={(e) => onChange(e.target.value)}>
+                        {this.props.pens.map((p) => <option key={p.id} value={p.id}>{p.name}{p.discrete ? ' (step lane)' : ''} {'{'}{p.id}{'}'}</option>)}
+                    </select>
+                    {chosen?.source && chosen.source !== chosen.name && <span className="pcu-calc__src" data-testid={`${testId}-src`}>{chosen.source}</span>}
+                </label>
+            );
+        };
+        const picked = s.picked !== null ? CALC_PRESETS[s.picked] : null;
+        // (Two pens of different units: the example's numbers go without one.)
+        const exampleUnit = picked && picked.inputs > 1 && (pen(s.a)?.unit ?? '') !== (pen(s.b)?.unit ?? '') ? '' : pen(s.a)?.unit ?? '';
+        const example = picked && picked.example(pen(s.a)?.name ?? 'A', pen(s.b)?.name ?? 'B', exampleUnit);
+        const twoInputs = !picked || picked.inputs > 1;
         return (
             <EditorSheet title={this.props.editing ? 'Calculated pen' : 'Add a calculated pen'} box={this.props.box} onClose={this.props.onClose}
                 backLabel={this.props.backLabel} testId="pcu-calc-dialog" returnFocus={(opener) => opener ?? document.querySelector<HTMLElement>('[data-testid=pcu-add-calc]')}
@@ -338,13 +354,18 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                 </>}>
                 {this.props.pens.length > 0 && (
                     <div className="pcu-form__row">
-                        <div className="pcu-row">{select(s.a, (a) => this.setState({ a }), 'A')}{select(s.b, (b) => this.setState({ b }), 'B')}</div>
-                        <div className="pcu-chips">
+                        {select(s.a, (a) => this.setState({ a }), 'Input A', 'pcu-calc-a')}
+                        {twoInputs && select(s.b, (b) => this.setState({ b }), 'Input B', 'pcu-calc-b')}
+                        <div className="pcu-calc__what">Calculate</div>
+                        <div className="pcu-chips" role="group" aria-label="Calculate">
                             {CALC_PRESETS.map((p, i) => (
-                                <button key={p.label} type="button" className="pcu-chip" data-testid={`pcu-calc-preset-${i}`}
+                                <button key={p.label} type="button" className={`pcu-chip${s.picked === i ? ' pcu-chip--on' : ''}`}
+                                    aria-pressed={s.picked === i} data-testid={`pcu-calc-preset-${i}`}
                                     onClick={() => this.preset(i)}>{p.label}</button>
                             ))}
                         </div>
+                        <p className="pcu-calc__example" data-testid="pcu-calc-example">
+                            {example ?? 'Pick a calculation for Input A (and B), or write your own expression below.'}</p>
                     </div>
                 )}
                 <label className="pcu-form__row">Expression
@@ -354,12 +375,15 @@ export class CalcDialog extends React.Component<CalcProps, CalcState> {
                             // A typed expression's unit follows from its pens, unless a unit was typed.
                             const expr = e.target.value;
                             const auto = this.state.autoUnit || !this.state.unit.trim();
-                            this.setState({ expr, autoName: null, name: this.state.autoName ? '' : this.state.name,
+                            this.setState({ expr, autoName: null, name: this.state.autoName ? '' : this.state.name, picked: null,
                                 unit: auto ? unitOf(expr, (ref) => (this.props.pens.find((x) => x.id === ref) ?? this.props.pens.find((x) => x.name === ref))?.unit)
                                     : this.state.unit, autoUnit: auto });
                         }} /></label>
-                <p className="pcu-muted pcu-small">Pens in braces by id, such as {'{p1}'}. Operators + - * / ^ and derivative(x), derivative(x, 3600),
-                    delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
+                <details className="pcu-calc__ref" data-testid="pcu-calc-ref">
+                    <summary>How to write an expression</summary>
+                    <p className="pcu-muted pcu-small">Name pens in braces by id, such as {'{p1}'}: {'{p1} * 2 + {p2}'}. Operators + - * / ^,
+                        and derivative(x), derivative(x, 3600), delta(x), offset(x, k), scale(x, k), sum(...), avg(...), min(...), max(...), abs(x).</p>
+                </details>
                 {error && s.expr.trim() && <div className="pcu-error" role="alert">{error}</div>}
                 {(() => {
                     // Adding, subtracting, averaging or comparing pens of different units gives a number with no unit:

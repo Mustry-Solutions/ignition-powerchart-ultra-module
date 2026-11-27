@@ -101,6 +101,9 @@ export interface ChartState {
     stacked: boolean;
     /** Stacked: a plot per unit (default), a plot per pen, or each pen's own plot number. */
     plotMode?: PlotMode;
+    /** Not stacked, and One plot was picked by hand: kept with more than three units (a chart
+     * too narrow for the axes side by side still shows a plot per unit). */
+    onePlot?: true;
     compare: CompareOffset | null;
     /** Comparisons from earlier starts: how far back each reads, in ms from the chart's start,
      * nearest first. With the preset at most four in all. Absent when there are none. */
@@ -348,6 +351,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
         ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),
+        ...(raw.onePlot === true && raw.stacked !== true ? { onePlot: true as const } : {}),
         compare,
         ...(shifts.length ? { compareShifts: shifts } : {}),
         markers: raw.markers === 'on' || raw.markers === 'off' ? raw.markers : 'auto',
