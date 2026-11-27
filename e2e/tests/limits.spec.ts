@@ -1,0 +1,199 @@
+import { Page } from '@playwright/test';
+import { expect, openChart, openTab, preset, sessionAs, test, unique } from './helpers';
+
+// Pen limits: HiHi, Hi, Lo and LoLo per pen, from the tag's alarms and engineering range, from a
+// binding, or typed; drawn as lines, a band or both; the line in the limit's colour beyond them;
+// kept in the link and with a saved chart. The demo tank level has four alarms (Hi 82, HiHi 88,
+// Lo 42, LoLo 36, see pcudemo._limit_tags) and an engineering range of 0 to 100 %.
+
+const LEVEL = '[default]PowerChartDemo/Tank/Level';
+
+/** A link to a chart of the tank level over a day, with these limits on it (none when undefined). */
+function link(limits?: Record<string, unknown>): string {
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, ...(limits ? { limits } : {}) }], live: true, span: 86_400_000 };
+    return `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+}
+
+/** A pen's limits in the link the chart keeps: the first pen, or the bound pen of this binding id. */
+async function limitsInLink(page: Page, ref?: string): Promise<unknown> {
+    return page.evaluate((r) => {
+        const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(location.hash);
+        if (!m) return 'no state';
+        const json = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const pens = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0)))).pens as Array<{ ref?: string; limits?: unknown }>;
+        return (r ? pens.find((p) => p.ref === r) : pens[0])?.limits ?? null;
+    }, ref);
+}
+
+/** What the chart draws of the limits (ChartCanvas.limitsDrawn). */
+const drawn = (page: Page) => page.getByTestId('pcu-plot').getAttribute('data-limits');
+
+async function openLevelSettings(page: Page) {
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Tank/Level' }).getByTestId('pcu-pen-edit').click();
+    const limits = page.getByTestId('pcu-pen-limits');
+    await expect(limits).toBeVisible();
+    return limits;
+}
+
+/** Canvas pixels near a colour (within a small distance), over the whole chart. */
+async function pixelsNear(page: Page, hex: string): Promise<number> {
+    return page.evaluate((h) => {
+        const want = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+        let n = 0;
+        document.querySelectorAll<HTMLCanvasElement>('[data-testid=pcu-root] canvas').forEach((c) => {
+            const ctx = c.getContext('2d');
+            if (!ctx || !c.width) return;
+            const d = ctx.getImageData(0, 0, c.width, c.height).data;
+            for (let i = 0; i < d.length; i += 4) {
+                if (d[i + 3] > 200 && Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]) < 40) n++;
+            }
+        });
+        return n;
+    }, hex);
+}
+
+test('limits from the tag: off until switched on, then its four alarm setpoints, in the link', async ({ page }) => {
+    await openChart(page, link());
+    const limits = await openLevelSettings(page);
+    // Off at first, saying what the tag offers.
+    await expect(limits.getByTestId('pcu-limits-on')).not.toBeChecked();
+    await expect(limits.getByTestId('pcu-limits-hint')).toHaveText('Its alarms give HiHi 88.0, Hi 82.0, Lo 42.0, LoLo 36.0 %.');
+    expect(await drawn(page)).toBeNull();
+    await limits.getByTestId('pcu-limits-on').check();
+    // Each level from its alarm, in grey (the field is empty, the tag's value its placeholder).
+    const row = (level: string) => limits.locator(`[data-testid=pcu-limit-row][data-level=${level}]`);
+    await expect(row('hihi').getByTestId('pcu-limit-value')).toHaveAttribute('placeholder', '88.0');
+    await expect(row('hihi').getByTestId('pcu-limit-value')).toHaveValue('');
+    await expect(row('hihi').getByTestId('pcu-limit-from')).toHaveText('alarm High high level');
+    await expect(row('lo').getByTestId('pcu-limit-from')).toHaveText('alarm Low level');
+    await expect.poll(() => drawn(page)).toBe('p1:lines=88/82/42/36;bands=0;coloured');
+    await expect.poll(() => limitsInLink(page)).toEqual({});
+    // The engineering range as HiHi and LoLo.
+    await limits.getByTestId('pcu-limits-eng').check();
+    await expect(row('hihi').getByTestId('pcu-limit-from')).toHaveText('engineering high');
+    await expect.poll(() => drawn(page)).toBe('p1:lines=100/82/42/0;bands=0;coloured');
+    await expect.poll(() => limitsInLink(page)).toEqual({ eng: true });
+    // Switched off: nothing drawn, nothing in the link.
+    await limits.getByTestId('pcu-limits-on').uncheck();
+    await expect.poll(() => drawn(page)).toBeNull();
+    await expect.poll(() => limitsInLink(page)).toBeNull();
+});
+
+test('typed limits, a level switched off, lines, band and both, opened again from the link', async ({ browser, page }) => {
+    await openChart(page, link({}));
+    const limits = await openLevelSettings(page);
+    const row = (level: string) => limits.locator(`[data-testid=pcu-limit-row][data-level=${level}]`);
+    await row('hi').getByTestId('pcu-limit-value').fill('75,5');
+    await expect(row('hi').getByTestId('pcu-limit-from')).toHaveText('typed');
+    await row('lolo').getByTestId('pcu-limit-shown').uncheck();
+    await expect(row('lolo').getByTestId('pcu-limit-value')).toBeDisabled();
+    await expect.poll(() => drawn(page)).toBe('p1:lines=88/75.5/42;bands=0;coloured');
+    // Not a number: said, and not applied.
+    await row('lo').getByTestId('pcu-limit-value').fill('4x');
+    await expect(row('lo').getByTestId('pcu-limit-from')).toHaveText('not a number');
+    await expect(row('lo').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
+    await row('lo').getByTestId('pcu-limit-value').fill('');
+    // Out of order: said.
+    await row('hihi').getByTestId('pcu-limit-value').fill('70');
+    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('HiHi is below Hi');
+    await row('hihi').getByTestId('pcu-limit-value').fill('');
+    await expect(limits.getByTestId('pcu-limits-problem')).toHaveCount(0);
+    // Band: no lines, a band beyond each limit; both: the two.
+    await limits.getByTestId('pcu-limits-draw-band').click();
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=;bands=[1-9];coloured$/);
+    await limits.getByTestId('pcu-limits-draw-both').click();
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=88\/75\.5\/42;bands=[1-9];coloured$/);
+    await expect(limits.getByTestId('pcu-limits-draw-both')).toHaveAttribute('aria-checked', 'true');
+    await expect.poll(() => limitsInLink(page)).toEqual({ hi: 75.5, lolo: null, draw: 'both' });
+    // The link opens the chart with the same limits.
+    const url = page.url();
+    const other = await browser.newPage();
+    await other.goto(url);
+    await expect(other.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 60_000 });
+    await expect.poll(() => drawn(other), { timeout: 30_000 }).toMatch(/^p1:lines=88\/75\.5\/42;bands=[1-9];coloured$/);
+    await other.close();
+});
+
+test('beyond a limit the line takes its colour, and the x-trace says so', async ({ page }) => {
+    // Only a band (no limit lines in the limits' ink), so the ink on the canvas is the line's own.
+    await openChart(page, link({ draw: 'band' }));
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/coloured$/);
+    // The demo level runs above Hi (82) and below Lo (42) every few hours: in a day, both inks show.
+    await expect.poll(() => pixelsNear(page, '#a66f00'), { timeout: 30_000 }).toBeGreaterThan(100);
+    const coloured = await pixelsNear(page, '#a66f00');
+    const limits = await openLevelSettings(page);
+    await limits.getByTestId('pcu-limits-outside').uncheck();
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=;bands=\d+$/);
+    await expect.poll(() => pixelsNear(page, '#a66f00')).toBeLessThan(coloured / 10);
+    await expect.poll(() => limitsInLink(page)).toEqual({ draw: 'band', plain: true });
+    // A Hi typed below every value: anywhere on the chart is above it, and the trace box says so.
+    await limits.getByTestId('pcu-limits-outside').check();
+    await limits.locator('[data-testid=pcu-limit-row][data-level=hi]').getByTestId('pcu-limit-value').fill('1');
+    await limits.locator('[data-testid=pcu-limit-row][data-level=hihi]').getByTestId('pcu-limit-shown').uncheck();
+    await page.getByTestId('pcu-pen-editor-done').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+    const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Tank/Level' }).first();
+    await expect(box.getByTestId('pcu-trace-limit')).toHaveText('▲Hi');
+    await expect(box).toHaveAttribute('title', /, above Hi 1\.0 %/);
+});
+
+test('a bound pen\'s limits come from its binding, and the chart can switch them off', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'tags');
+    await page.locator('[data-testid=pcu-bound][data-id=lab-ph]').click();
+    await preset(page, '7d');
+    // The sample's binding passes the pH spec and action limits, drawn as lines and band.
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p\d+:lines=7\.4\/7\.3\/6\.9\/6\.8;bands=[1-9];coloured$/);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' }).getByTestId('pcu-pen-edit').click();
+    const limits = page.getByTestId('pcu-pen-limits');
+    await expect(limits.getByTestId('pcu-limits-on')).toBeChecked();
+    await expect(limits.getByTestId('pcu-limits-draw-both')).toHaveAttribute('aria-checked', 'true');
+    await expect(limits.locator('[data-testid=pcu-limit-row][data-level=hi]').getByTestId('pcu-limit-from')).toHaveText('the binding');
+    await expect(limits.locator('[data-testid=pcu-limit-row][data-level=hi]').getByTestId('pcu-limit-value')).toHaveAttribute('placeholder', '7.30');
+    await limits.getByTestId('pcu-limits-on').uncheck();
+    await expect.poll(() => drawn(page)).toBeNull();
+    // (Kept as off in the link: the binding would show them again.)
+    await expect.poll(() => limitsInLink(page, 'lab-ph')).toEqual({ off: true });
+    await limits.getByTestId('pcu-limits-on').check();
+    await expect.poll(() => drawn(page)).toMatch(/lines=7\.4\/7\.3\/6\.9\/6\.8/);
+});
+
+test('limits are saved with the chart', async ({ browser }) => {
+    const title = unique('E2E limits');
+    const alice = await sessionAs(browser, 'alice', link({ hi: 75, draw: 'both' }));
+    await expect.poll(() => drawn(alice.page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/75\/42\/36;bands=[1-9];coloured$/);
+    await alice.page.getByTestId('pcu-save').click();
+    await alice.page.getByTestId('pcu-dialog-title').fill(title);
+    await alice.page.getByTestId('pcu-vis-private').check();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const url = alice.page.url().split('#')[0];
+    // Opened again without the link's state: from the saved chart alone.
+    await alice.page.goto('about:blank');
+    await alice.page.goto(url);
+    await expect(alice.page.getByTestId('pcu-title')).toContainText(title, { timeout: 60_000 });
+    await expect.poll(() => drawn(alice.page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/75\/42\/36;bands=[1-9];coloured$/);
+    await alice.context.close();
+});
+
+test('limits from the tag follow it: its info is read again from the tag every 15 seconds, only while shown', async ({ page }) => {
+    test.setTimeout(90_000);
+    const fresh: number[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        if (/"op":"tagInfo"/.test(String(f.payload)) && /"fresh":true/.test(String(f.payload))) fresh.push(Date.now());
+    }));
+    await openChart(page, link({}));
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toBe('p1:lines=88/82/42/36;bands=0;coloured');
+    const from = Date.now();
+    await page.waitForTimeout(32_000);
+    expect(fresh.filter((t) => t >= from).length).toBeGreaterThanOrEqual(2);
+    // Switched off: no more reads.
+    const limits = await openLevelSettings(page);
+    await limits.getByTestId('pcu-limits-on').uncheck();
+    const off = Date.now();
+    await page.waitForTimeout(17_000);
+    expect(fresh.filter((t) => t >= off).length).toBe(0);
+});

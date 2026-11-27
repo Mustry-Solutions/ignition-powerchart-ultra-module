@@ -6,7 +6,9 @@
 import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
 import { segments, STATE_PALETTE, stateColor } from './discrete';
+import { formatValue } from './format';
 import { Geometry } from './layout';
+import { LIMIT_FILL, LIMIT_INK, LIMIT_NAMES, limitBands, limitBreach, Limit, limitPieces, ResolvedLimits } from './limits';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
@@ -35,6 +37,8 @@ export interface RenderPen {
      * data (up to five, then how many more).
      */
     laneHead?: { label: string; key: Array<{ text: string; color: string }>; more: number };
+    /** The limits it shows (a numeric pen), with how they are drawn. */
+    limits?: ResolvedLimits;
 }
 
 /**
@@ -50,8 +54,9 @@ const EMPHASIS = { focus: 'series', blurScope: 'global' } as const;
  * whose period has not ended yet is lighter, with a dashed edge.
  */
 function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[number, number, number, number]>,
-    bad: Array<[number, number]>, start: number, end: number): Record<string, unknown> {
-    const fill = alpha(pen.color, 0.85);
+    bad: Array<[number, number]>, start: number, end: number, limits: Limit[] = []): Record<string, unknown> {
+    // (A bar beyond a limit is in that limit's colour, as a line is.)
+    const colorOf = (v: number) => (limits.length ? limitBreach(v, limits) : null)?.level;
     return {
         id: `pen:${pen.id}`,
         name: pen.name,
@@ -76,12 +81,15 @@ function barSeries(pen: RenderPen, plot: number, yi: number, rects: Array<[numbe
             // (A small gap between neighbours, while a bar is wide enough to keep one.)
             const gap = w > 6 ? 1.5 : 0;
             const running = api.value(3) === 1;
+            const over = colorOf(api.value(2));
+            const color = over ? LIMIT_INK[over] : pen.color;
+            const fill = alpha(color, 0.85);
             return {
                 type: 'rect',
                 shape: { x: a[0] + gap, y: Math.min(a[1], base), width: Math.max(1, w - 2 * gap), height: Math.abs(base - a[1]),
                     r: w > 8 ? [2, 2, 0, 0] : 0 },
                 style: running
-                    ? { fill: alpha(pen.color, 0.4), stroke: pen.color, lineWidth: 1, lineDash: [3, 2] }
+                    ? { fill: alpha(color, 0.4), stroke: color, lineWidth: 1, lineDash: [3, 2] }
                     : { fill },
                 blur: { style: { opacity: 0.18 } }
             };
@@ -225,6 +233,77 @@ function showSymbols(mode: MarkerMode, points: number, plotWidth: number): boole
     return points > 0 && points <= plotWidth / 10;
 }
 
+/**
+ * A pen's limits on its axis, as a series of their own (no data): lines with their level and value
+ * at the plot's left end (away from the newest values), and bands beyond them in the levels' fills.
+ * HiHi and LoLo are drawn heavier than Hi and Lo. A limit off the axis's range is not drawn; its
+ * label sits at that edge with an arrow ("HiHi 1,000 ↑"). On an axis several pens share, each
+ * label starts with a square in its pen's colour.
+ */
+export function limitSeries(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; max: number; plot: number }, yi: number, plotHeight: number,
+    shared: boolean): Record<string, unknown> {
+    const { min, max } = axis;
+    const lines = lim.draw !== 'band';
+    const bands = lim.draw !== 'line';
+    const px = (v: number) => ((v - min) / Math.max(1e-12, max - min)) * plotHeight;
+    const text = (l: Limit, arrow = '') => `${shared ? '{s|■} ' : ''}{n|${LIMIT_NAMES[l.level]}} ${formatValue(l.value, pen.format)}${arrow}`;
+    const rich = { s: { color: pen.color, fontSize: 10 }, n: { color: INK.secondary, fontSize: 10, fontWeight: 600 } };
+    const marks: any[] = [];
+    // (From the outermost in, per side: a label closer than 13 px to one already placed joins that
+    // one, "HiHi 88.0 · Hi 82.0", so none overlap and none is lost on a low plot.)
+    const placed: Array<{ y: number; texts: string[] }> = [];
+    const room = (y: number, t: string): { texts: string[] } | null => {
+        const near = placed.find((p) => Math.abs(p.y - y) < 13);
+        if (near) {
+            near.texts.push(t);
+            return null;
+        }
+        const own = { y, texts: [t] };
+        placed.push(own);
+        return own;
+    };
+    const outward = lim.levels.slice().sort((a, b) => {
+        const high = (l: Limit) => l.level === 'hi' || l.level === 'hihi';
+        return high(a) === high(b) ? (high(a) ? b.value - a.value : a.value - b.value) : high(a) ? -1 : 1;
+    });
+    for (const l of outward) {
+        const high = l.level === 'hi' || l.level === 'hihi';
+        const heavy = l.level === 'hihi' || l.level === 'lolo';
+        // (The label's text is read when drawn: labels that join it are in by then.)
+        const label = (own: { texts: string[] }, position: string) => ({ show: true, formatter: () => own.texts.join(' · '), position,
+            color: INK.secondary, fontSize: 10, rich, backgroundColor: 'rgba(252,252,251,0.85)', padding: [0, 3], borderRadius: 2, distance: 2 });
+        if (l.value > max || l.value < min) {
+            // Off the axis: its label at the edge it is beyond (when the line is drawn).
+            const above = l.value > max;
+            const own = lines ? room(above ? plotHeight : 0, text(l, above ? ' ↑' : ' ↓')) : null;
+            if (own) marks.push({ yAxis: above ? max : min, lineStyle: { opacity: 0 }, label: label(own, above ? 'insideStartBottom' : 'insideStartTop') });
+            continue;
+        }
+        if (!lines) continue;
+        const own = room(px(l.value), text(l));
+        marks.push({ yAxis: l.value, lineStyle: { color: LIMIT_INK[l.level], width: heavy ? 1.5 : 1, type: heavy ? [10, 3] : [5, 4] },
+            label: own ? label(own, high ? 'insideStartTop' : 'insideStartBottom') : { show: false } });
+    }
+    const areas = bands ? limitBands(lim.levels, min, max).map((b) => [
+        { yAxis: b.from, itemStyle: { color: LIMIT_FILL[b.level] } }, { yAxis: b.to }]) : [];
+    return {
+        id: `limits:${pen.id}`,
+        name: `${pen.name} limits`,
+        type: 'line',
+        xAxisIndex: axis.plot,
+        yAxisIndex: yi,
+        data: [],
+        silent: true,
+        animation: false,
+        emphasis: EMPHASIS,
+        blur: { lineStyle: { opacity: 0.18 } },
+        z: 1,
+        markLine: marks.length ? { symbol: 'none', silent: true, animation: false, data: marks,
+            blur: { lineStyle: { opacity: 0.18 }, label: { opacity: 0.18 } } } : undefined,
+        markArea: areas.length ? { silent: true, animation: false, data: areas, blur: { itemStyle: { opacity: 0.18 } } } : undefined
+    };
+}
+
 export function buildOption(input: RenderInput): Record<string, unknown> {
     const { geometry: g, layout, start, end, tz } = input;
     // (A narrow chart keeps at least three time labels: closer together, they still fit.)
@@ -325,6 +404,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     });
 
     const series: Record<string, unknown>[] = [];
+    const visualMaps: Record<string, unknown>[] = [];
     for (const pen of input.pens) {
         // (A pen whose data is not here yet can still have its comparison drawn.)
         const curves = pen.compare ?? [];
@@ -398,6 +478,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const axis = layout.axes.find((a) => a.penIds.includes(pen.id));
         if (!axis) continue;
         const yi = axisIndex.get(axisId(axis))!;
+        const lim = pen.limits?.levels.length ? pen.limits : undefined;
+        // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
+        const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max]) : [];
         if (pen.data) {
         const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
@@ -428,17 +511,27 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const marks = style === 'points' ? spacedMarks(pen.data.t, pen.data.v, start, end, held, g.plotWidth) : null;
         const rects = style === 'bar' ? barRects(pen.data, start, end, input.until, g.plotWidth, held) : null;
         if (rects) {
-            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end));
+            series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : []));
+            if (lim) series.push(limitSeries(pen, lim, axis, yi, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
             continue;
+        }
+        // (A colour set here would win over the visual map's: left out when the limits colour the line.
+        // One piece for every value, from levels out of order, is simply the line's colour: ECharts
+        // draws no gradient without a bound.)
+        const whole = pieces.length === 1 && pieces[0].gt === undefined && pieces[0].lte === undefined;
+        const own = pieces.length && !whole ? {} : { color: whole ? pieces[0].color : pen.color };
+        if (pieces.length && !whole) {
+            visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 1, pieces,
+                outOfRange: { color: pen.color } });
         }
         series.push({
             id: `pen:${pen.id}`,
             name: pen.name,
             ...(style === 'points'
-                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { color: pen.color } }
+                    ? { type: 'scatter', symbol: 'circle', symbolSize: 5, itemStyle: { ...own } }
                     : { type: 'line', showSymbol: symbols, symbol: 'circle', symbolSize: 6, step: pen.line === 'step' ? 'end' : false,
-                        connectNulls: false, sampling: undefined, lineStyle: { color: pen.color, width: 2, type: pen.dash },
-                        itemStyle: { color: pen.color, borderColor: INK.surface, borderWidth: 1 },
+                        connectNulls: false, sampling: undefined, lineStyle: { ...own, width: 2, type: pen.dash },
+                        itemStyle: { ...own, borderColor: INK.surface, borderWidth: 1 },
                         // An area fills down to the bottom of the plot, lightly, so lines over it still read.
                         ...(style === 'area' ? { areaStyle: { color: alpha(pen.color, 0.22), origin: 'start' } } : {}) }),
             xAxisIndex: axis.plot,
@@ -457,6 +550,8 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             } : undefined
         });
         }
+        // (Bars have theirs pushed with them, above.)
+        if (lim) series.push(limitSeries(pen, lim, axis, yi, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
         for (const c of curves) {
             series.push({
                 // (The first keeps the id it always had.)
@@ -621,6 +716,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         xAxis,
         yAxis,
         series,
+        ...(visualMaps.length ? { visualMap: visualMaps } : {}),
         graphic,
         axisPointer: { link: [{ xAxisIndex: 'all' }], lineStyle: { color: INK.secondary, type: 'dashed' } }
     };

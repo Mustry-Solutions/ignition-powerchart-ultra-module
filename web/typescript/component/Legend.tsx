@@ -470,6 +470,8 @@ export interface ReadoutRow {
     /** A step lane's state colour. */
     state?: string;
     title?: string;
+    /** Beyond a limit: ▲ or ▼, the level and its colour, after the value. */
+    limit?: { mark: string; name: string; color: string };
 }
 
 interface ReadoutProps {
@@ -517,6 +519,7 @@ export class Readout extends React.Component<ReadoutProps> {
                                 {r.state && <i style={{ background: r.state }} />}
                                 {r.word && <span className="q">{r.word} </span>}
                                 {r.value}
+                                {r.limit && <span className="pcu-trace__limit" data-testid="pcu-readout-limit"><i style={{ color: r.limit.color }}>{r.limit.mark}</i>{r.limit.name}</span>}
                             </span>
                         </div>
                     ))}

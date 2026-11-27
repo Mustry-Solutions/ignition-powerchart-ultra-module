@@ -64,6 +64,9 @@ activation, no fee per gateway.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
+- **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
+  setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
+  them, or both. Beyond a limit the line takes the limit's colour and the x-trace says "▲ Hi".
 - **Bars per period**: a tag pen shown as bars can have one bar per so many minutes, hours,
   days, weeks or months (see below), each the sum, average, median, minimum, maximum or count
   of the values stored in it.
@@ -288,7 +291,7 @@ times… or from Chart settings.
 - **A pen's settings**: colour and whether it is shown; Show as, with the
   **Bars** settings or the **State colours** of a step lane; name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
-  and its place in the legend; its expression for a calculated pen; and **Remove
+  and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
   previous and next pen in the legend's order without closing.
 - **Chart settings**: plots, comparisons (with Other times…), data point
@@ -310,7 +313,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?}]`), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
@@ -421,6 +424,54 @@ In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 `"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;
 `value`: sum, avg, median, min, max, count).
 
+## Limits
+
+A pen's settings have a **Limits** section (not for step lanes): **Show limits**, how they are
+**drawn** (Lines, Band, Both), a row per level (HiHi, Hi, Lo, LoLo) and **Colour the line beyond
+its limits** (on by default).
+
+- **From the tag.** A tag pen shows no limits until they are switched on, then the levels its
+  alarms give. Left empty, a level's field shows the tag's value in grey with where it comes from
+  (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
+- **How alarms map to the levels.** Only enabled alarms with a setpoint count. An *Above Setpoint*
+  alarm is a high limit, a *Below Setpoint* alarm a low one, and an *Outside Setpoints* alarm gives
+  a low and a high (its two setpoints). Of the high limits, the lowest is **Hi** and the highest
+  **HiHi**; of the low ones, the highest is **Lo** and the lowest **LoLo**. A tag with only one high
+  limit has a Hi, unless its alarm is named as a HiHi (`HiHi`, `High High`, `HH`, ...); likewise
+  LoLo (`LoLo`, `Low Low`, `LL`). Other modes (Between Setpoints, Equal, Bit, Out of Range,
+  conditions) set no level. The value is the setpoint in force, also when it is bound to another
+  tag or an expression.
+- **Engineering range.** *HiHi and LoLo from the engineering range* uses the tag's `EngHigh` and
+  `EngLow` for those two levels instead (every tag has a range, 0 to 100 by default, so this is a
+  choice, never automatic).
+- **Following the tag.** While a pen shows limits from its tag, the chart reads the tag's alarms
+  and range again every 15 seconds, so a changed setpoint (in the Designer, a script, or an
+  operator's setpoint tag it is bound to) shows within 15 seconds. The limits are the tag's current
+  ones, drawn across the whole range: a trend of last week shows today's setpoints.
+- **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
+  chart switches them off; **calculated pens** take typed values only.
+
+**Drawing.** Lines are dashed, Hi and Lo thin in amber, HiHi and LoLo heavier in burnt orange,
+each with its level and value at the plot's left end (away from the newest values); on an axis
+several pens share, a square in the pen's colour starts the label. The band shades the plot beyond
+each limit, lightly, out to the next limit and the edge. Red stays for bad quality and critical
+alarms. Beyond a limit the pen's line (or bar) takes that limit's colour, and an x-trace box adds
+`▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.
+Automatic axes take in the limits near the data (within one data span of it), so a limit far away,
+such as an engineering high of 1,000 over values of 50, does not flatten the line: it is not drawn,
+and its label waits at the plot's edge (`HiHi 1,000 ↑`).
+
+**In the chart state** (saved charts and links) a pen's limits are `"limits": {...}`: the levels
+`hihi`, `hi`, `lo`, `lolo` as typed numbers (`null`: that level left out; absent: the tag's or
+binding's), `draw` (`line`, `band`, `both`), `eng: true` (the engineering range as HiHi and
+LoLo), `plain: true` (the line keeps its colour beyond them), and `off: true` for a bound pen whose
+binding's limits are switched off. `{}` is the tag's limits as they are. Charts and links from
+before limits open as they did.
+
+The sample project gives the demo tank level four alarms (Hi 82, HiHi 88, Lo 42, LoLo 36) and a
+range of 0 to 100 %, the line 1 temperature an *Outside Setpoints* alarm (58 to 66), and the lab
+pH bound pen limits in its binding.
+
 ## Time Range component
 
 **PowerChart Ultra Time Range** (same palette category) is the chart's time picker on its own,
@@ -522,6 +573,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
 | `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. |
 | `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
+| `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
 | `data` | yes | The rows, as below. |
 
 **Rows.** `data` can be:
@@ -583,6 +635,8 @@ def transform(self, value, quality, timestamp):
     return [{
         "id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00",
         "start": start, "end": end,
+        # The pH spec (Lo and Hi) and action limits (LoLo and HiHi).
+        "limits": {"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"},
         "data": [{"t": system.date.toMillis(r["sampled_at"]), "v": r["value"],
                   "q": 192 if r["approved"] else "Uncertain"} for r in rows],
     }]
