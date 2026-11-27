@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { formatValue } from '../chart/format';
 import {
-    LIMIT_INK, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitOrderProblem, LimitSource, parseLimitInput, PenLimits,
-    ResolvedLimits
+    checkLimitChange, conflictNotes, LIMIT_INK, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, parseLimitInput,
+    PenLimits, ResolvedLimits, resolveLimits, typedConflicts
 } from '../chart/limits';
 import { PenKind, PenState } from '../chart/state';
 
@@ -21,11 +21,19 @@ export interface LimitsEditorProps {
     onShown(): void;
     /** Why the limits are not drawn on the pen as it is drawn now (bars of a count or a sum per period), if so. */
     notApplied?: string;
+    /** Limits typed out of order were left behind as the editor closed (the chart kept its last ones): says why. */
+    onDiscarded?(why: string): void;
 }
 
 interface LimitsEditorState {
     /** What is typed in each level's field while it does not read as a number yet. */
     drafts: Partial<Record<LimitLevel, string>>;
+    /**
+     * The limits as typed while they are out of order (HiHi typed below Hi): not taken on by the
+     * chart, which keeps its last limits on the plot and in the link until they are put right or
+     * restored. Null when what is typed is what the chart has.
+     */
+    held: PenLimits | null;
 }
 
 const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', label: 'Lines' }, { value: 'band', label: 'Band' },
@@ -35,10 +43,11 @@ const DRAWS: Array<{ value: LimitDraw; label: string }> = [{ value: 'line', labe
  * A pen's limits in its settings: whether they are shown, how (lines, a band beyond them, or both),
  * and each level's value: typed, or left empty to take the tag's (or binding's), shown in grey with
  * where it comes from, which then follows the tag. A level can be switched off on its own. Every
- * change applies at once.
+ * change applies at once, except values typed out of order: those wait beside the fields, with the
+ * chart's limits as they were, until they are put right or restored (closing drops them, and says so).
  */
 export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEditorState> {
-    state: LimitsEditorState = { drafts: {} };
+    state: LimitsEditorState = { drafts: {}, held: null };
     /** Editors made so far, for ids of this one's own (two charts on a page can edit pens of the same id). */
     private static made = 0;
     private readonly uid = `pcu-limits${++LimitsEditor.made}`;
@@ -47,8 +56,48 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         this.props.onChange({ limits: next });
     }
 
-    private own(): PenLimits {
+    /** The limits the chart has. */
+    private kept(): PenLimits {
         return this.props.pen.limits && !this.props.pen.limits.off ? this.props.pen.limits : {};
+    }
+
+    /** The limits as the editor shows them: as typed while out of order, else the chart's. */
+    private own(): PenLimits {
+        return this.state.held ?? this.kept();
+    }
+
+    componentDidUpdate(prev: LimitsEditorProps) {
+        // (The tag's levels changed while values out of order wait: they may be in order now.)
+        if (this.state.held && prev.source !== this.props.source && JSON.stringify(prev.source) !== JSON.stringify(this.props.source)) {
+            this.commit(this.state.held);
+        }
+    }
+
+    componentWillUnmount() {
+        const held = this.state.held;
+        if (!held) return;
+        const r = resolveLimits(held, this.props.source, this.props.kind === 'bound');
+        const c = r ? typedConflicts(r.levels)[0] : undefined;
+        if (!c) return;
+        // (Said of the level typed: "Lo 90.0 was above Hi 82.0".)
+        const [one, word, other] = c.below.typed && !c.above.typed ? [c.below, 'above', c.above] : [c.above, 'below', c.below];
+        this.props.onDiscarded?.(`${LIMIT_NAMES[one.level]} ${this.fmt(one.value)} was ${word} ${LIMIT_NAMES[other.level]} ${this.fmt(other.value)}, so the chart keeps its last limits`);
+    }
+
+    private fmt(v: number): string {
+        return formatValue(v, this.props.format);
+    }
+
+    /** Takes on the limits as typed, unless a typed level is out of order: then they wait (held). */
+    private commit(next: PenLimits) {
+        const { apply, held } = checkLimitChange(this.kept(), next, this.props.source, this.props.kind === 'bound');
+        if (JSON.stringify(apply) !== JSON.stringify(this.kept())) this.set(apply);
+        this.setState({ held });
+    }
+
+    /** Back to the limits the chart has: what is typed out of order is dropped. */
+    private restore() {
+        this.setState({ held: null, drafts: {} });
     }
 
     private toggle(on: boolean) {
@@ -63,13 +112,13 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
             // (A bound pen keeps "off" against its binding's limits; any other pen simply has none.)
             this.set(p.kind === 'bound' ? { off: true } : undefined);
         }
-        this.setState({ drafts: {} });
+        this.setState({ drafts: {}, held: null });
     }
 
     private patch(change: Partial<PenLimits>) {
         const next: PenLimits = { ...this.own(), ...change };
         for (const k of Object.keys(next) as Array<keyof PenLimits>) if (next[k] === undefined) delete next[k];
-        this.set(next);
+        this.commit(next);
     }
 
     private type(level: LimitLevel, text: string) {
@@ -133,7 +182,13 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
             );
         }
         const draw = p.resolved!.draw;
-        const problem = limitOrderProblem(p.resolved!.levels);
+        // (What is typed out of order is checked as typed; the chart's own limits as they are drawn.)
+        const shown = this.state.held ? resolveLimits(this.state.held, p.source, p.kind === 'bound') ?? p.resolved! : p.resolved!;
+        // (Typed values out of order: waiting, or come so with the chart from a link or a saved chart.)
+        const held = typedConflicts(shown.levels);
+        const notes = conflictNotes(held, fmt);
+        // (Out of order on the tag or in the binding itself: drawn as it is, and said.)
+        const theirs = held.length ? null : limitConflicts(shown.levels)[0];
         return (
             <div className="pcu-limits" data-testid="pcu-limits">
                 <label className="pcu-check pcu-limits__on"><input type="checkbox" checked data-testid="pcu-limits-on"
@@ -159,10 +214,16 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                         const draft = this.state.drafts[level];
                         const value = draft ?? (typeof typed === 'number' ? String(typed) : '');
                         const bad = draft !== undefined && parseLimitInput(draft) === undefined;
-                        const from = offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from : p.kind === 'calc' ? '' : `none from ${sourceWord}`;
+                        // (A level its source does not give and nothing typed: not set, so not drawn.)
+                        const unset = !offLevel && typeof typed !== 'number' && !src;
+                        const conflict = notes[level];
+                        const from = offLevel ? 'off' : typeof typed === 'number' ? 'typed' : src ? src.from
+                            : p.kind === 'calc' ? '' : `${sourceWord === 'the tag' ? 'the tag has' : 'the binding gives'} none`;
                         const id = `${this.uid}-${level}`;
+                        const noteId = `${id}-note`;
                         return (
-                            <div key={level} className={`pcu-limits__row${offLevel ? ' pcu-limits__row--off' : ''}`} data-testid="pcu-limit-row" data-level={level}>
+                            <div key={level} className={`pcu-limits__row${offLevel ? ' pcu-limits__row--off' : ''}${unset ? ' pcu-limits__row--unset' : ''}${conflict ? ' pcu-limits__row--conflict' : ''}`}
+                                data-testid="pcu-limit-row" data-level={level}>
                                 <input type="checkbox" checked={!offLevel} aria-label={`Show ${LIMIT_NAMES[level]}`} data-testid="pcu-limit-shown"
                                     onChange={(e) => {
                                         this.setState((s) => ({ drafts: { ...s.drafts, [level]: undefined } }));
@@ -173,16 +234,27 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                                         style={{ color: LIMIT_INK[level] }} aria-hidden="true" />
                                     {LIMIT_NAMES[level]}
                                 </label>
-                                <input id={id} className={`pcu-input pcu-limits__value${bad ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
-                                    value={offLevel ? '' : value} disabled={offLevel} aria-invalid={bad || undefined}
-                                    placeholder={offLevel ? 'Off' : src ? fmt(src.value) : 'None'} data-testid="pcu-limit-value"
+                                <input id={id} className={`pcu-input pcu-limits__value${bad || conflict ? ' pcu-invalid' : ''}`} inputMode="decimal" spellCheck={false}
+                                    value={offLevel ? '' : value} disabled={offLevel} aria-invalid={bad || !!conflict || undefined} aria-describedby={noteId}
+                                    placeholder={offLevel ? 'Off' : src ? fmt(src.value) : 'Not set'} data-testid="pcu-limit-value"
                                     onChange={(e) => this.type(level, e.target.value)}
                                     onBlur={() => this.setState((s) => ({ drafts: { ...s.drafts, [level]: bad ? s.drafts[level] : undefined } }))} />
-                                <span className="pcu-limits__from" title={from} data-testid="pcu-limit-from">{bad ? 'not a number' : from}</span>
+                                <span id={noteId} className={`pcu-limits__from${bad || conflict ? ' pcu-limits__from--wrong' : ''}`} title={bad ? undefined : conflict ?? from}
+                                    data-testid="pcu-limit-from">{bad ? 'not a number' : conflict ?? from}</span>
                             </div>
                         );
                     })}
                 </div>
+                {held.length > 0 && (
+                    <div className="pcu-limits__held" role="status" data-testid="pcu-limits-problem">
+                        <p>Out of order: {LIMIT_NAMES[held[0].above.level]} must be above {LIMIT_NAMES[held[0].below.level]}.
+                            {this.state.held ? ' The chart keeps its last limits until the values are in order.' : ' Put the values in order.'}</p>
+                        {this.state.held && (
+                            <button type="button" className="pcu-btn pcu-limits__restore" data-testid="pcu-limits-restore" onClick={() => this.restore()}>
+                                Restore the last limits</button>
+                        )}
+                    </div>
+                )}
                 {p.kind === 'tag' && p.source?.eng && (
                     <label className="pcu-check pcu-limits__opt"><input type="checkbox" checked={!!own.eng} data-testid="pcu-limits-eng"
                         onChange={(e) => this.patch({ eng: e.target.checked || undefined })} />
@@ -190,8 +262,12 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                             <span className="pcu-limits__muted">{fmt(p.source.eng.low)} to {fmt(p.source.eng.high)}{unit}</span></span></label>
                 )}
                 <label className="pcu-check pcu-limits__opt"><input type="checkbox" checked={!own.plain} data-testid="pcu-limits-outside"
-                    onChange={(e) => this.patch({ plain: e.target.checked ? undefined : true })} /> Colour the line beyond its limits</label>
-                {problem && <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-problem">{problem}: check the values.</p>}
+                    onChange={(e) => this.patch({ plain: e.target.checked ? undefined : true })} /> Mark the line beyond its limits</label>
+                {theirs && (
+                    <p className="pcu-pened__help pcu-limits__problem" role="status" data-testid="pcu-limits-problem">
+                        {LIMIT_NAMES[theirs.above.level]} is below {LIMIT_NAMES[theirs.below.level]} {p.kind === 'tag' ? 'in the tag\'s alarms: check them'
+                            : 'in the binding: check it'}, or type the levels in order.</p>
+                )}
                 <p className="pcu-pened__help">
                     {p.kind === 'calc' ? 'Typed values are kept with the chart.'
                         : `Left empty, a level takes ${sourceWord}'s value (in grey)${p.kind === 'tag' ? ' and follows the tag when it changes' : ''}. Typed values are kept with the chart.`}

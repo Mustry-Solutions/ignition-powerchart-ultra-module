@@ -94,11 +94,18 @@ test('typed limits, a level switched off, lines, band and both, opened again fro
     await expect(row('lo').getByTestId('pcu-limit-from')).toHaveText('not a number');
     await expect(row('lo').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
     await row('lo').getByTestId('pcu-limit-value').fill('');
-    // Out of order: said.
+    // Out of order: said beside both fields, and not taken on: the chart and the link keep the last limits.
     await row('hihi').getByTestId('pcu-limit-value').fill('70');
-    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('HiHi is below Hi');
-    await row('hihi').getByTestId('pcu-limit-value').fill('');
+    await expect(limits.getByTestId('pcu-limits-problem')).toContainText('HiHi must be above Hi');
+    await expect(row('hihi').getByTestId('pcu-limit-from')).toHaveText('must be above Hi 75.5');
+    await expect(row('hi').getByTestId('pcu-limit-from')).toHaveText('must be below HiHi 70.0');
+    await expect(row('hi').getByTestId('pcu-limit-value')).toHaveAttribute('aria-invalid', 'true');
+    await expect.poll(() => drawn(page)).toBe('p1:lines=88/75.5/42;bands=0;coloured');
+    await expect.poll(() => limitsInLink(page)).toEqual({ hi: 75.5, lolo: null });
+    // Restored: back to the limits the chart has.
+    await limits.getByTestId('pcu-limits-restore').click();
     await expect(limits.getByTestId('pcu-limits-problem')).toHaveCount(0);
+    await expect(row('hihi').getByTestId('pcu-limit-value')).toHaveValue('');
     // Band: no lines, a band beyond each limit; both: the two.
     await limits.getByTestId('pcu-limits-draw-band').click();
     await expect.poll(() => drawn(page)).toMatch(/^p1:lines=;bands=[1-9];coloured$/);
@@ -115,6 +122,22 @@ test('typed limits, a level switched off, lines, band and both, opened again fro
     await other.close();
 });
 
+test('closing the settings with limits out of order drops them, and says so', async ({ page }) => {
+    await openChart(page, link({ draw: 'both' }));
+    const limits = await openLevelSettings(page);
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=88\/82\/42\/36;/);
+    await limits.locator('[data-testid=pcu-limit-row][data-level=hihi]').getByTestId('pcu-limit-value').fill('70');
+    await expect(limits.getByTestId('pcu-limits-problem')).toBeVisible();
+    await page.getByTestId('pcu-pen-editor-done').click();
+    await expect(page.getByText('Limits of Tank/Level not changed: HiHi 70.0 was below Hi 82.0')).toBeVisible();
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=88\/82\/42\/36;/);
+    expect(await limitsInLink(page)).toEqual({ draw: 'both' });
+    // Opened again: the chart's limits, nothing waiting.
+    const again = await openLevelSettings(page);
+    await expect(again.getByTestId('pcu-limits-problem')).toHaveCount(0);
+    await expect(again.locator('[data-testid=pcu-limit-row][data-level=hihi]').getByTestId('pcu-limit-value')).toHaveValue('');
+});
+
 test('beyond a limit the line takes its colour, and the x-trace says so', async ({ page }) => {
     // Only a band (no limit lines in the limits' ink), so the ink on the canvas is the line's own.
     await openChart(page, link({ draw: 'band' }));
@@ -127,10 +150,14 @@ test('beyond a limit the line takes its colour, and the x-trace says so', async 
     await expect.poll(() => drawn(page)).toMatch(/^p1:lines=;bands=\d+$/);
     await expect.poll(() => pixelsNear(page, '#a66f00')).toBeLessThan(coloured / 10);
     await expect.poll(() => limitsInLink(page)).toEqual({ draw: 'band', plain: true });
-    // A Hi typed below every value: anywhere on the chart is above it, and the trace box says so.
+    // A Hi typed below every value (Lo and LoLo off first, so it is in order): anywhere on the chart is
+    // above it, and the trace box says so.
     await limits.getByTestId('pcu-limits-outside').check();
+    for (const level of ['lo', 'lolo', 'hihi']) {
+        await limits.locator(`[data-testid=pcu-limit-row][data-level=${level}]`).getByTestId('pcu-limit-shown').uncheck();
+    }
     await limits.locator('[data-testid=pcu-limit-row][data-level=hi]').getByTestId('pcu-limit-value').fill('1');
-    await limits.locator('[data-testid=pcu-limit-row][data-level=hihi]').getByTestId('pcu-limit-shown').uncheck();
+    await expect.poll(() => limitsInLink(page)).toEqual({ draw: 'band', lo: null, lolo: null, hihi: null, hi: 1 });
     await page.getByTestId('pcu-pen-editor-done').click();
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);

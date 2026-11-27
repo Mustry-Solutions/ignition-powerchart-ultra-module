@@ -9,8 +9,8 @@ import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { formatValue } from './format';
 import { Geometry } from './layout';
 import {
-    LIMIT_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, limitBreach, Limit, limitPieces, layoutLimitLabels,
-    ResolvedLimits
+    LIMIT_EXCURSION_FILL, LIMIT_EXCURSION_HALO, LIMIT_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, limitBreach, Limit,
+    LimitExcursion, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits
 } from './limits';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
@@ -245,35 +245,41 @@ interface LimitDrawing {
 }
 
 /**
- * A pen's limits on its axis: dashed lines with their level and value at the plot's left end (away
- * from the newest values), and bands beyond them in the levels' fills. HiHi and LoLo are drawn
+ * A pen's limits on its axis: dashed lines with their level, value and unit at the plot's left end
+ * (away from the newest values), and bands beyond them in the levels' fills. HiHi and LoLo are drawn
  * heavier than Hi and Lo. A limit off the axis's range is not drawn; its label sits at that edge with
- * an arrow ("HiHi 1,000 ↑"). On an axis several pens share, each label starts with a square in its
- * pen's colour. A high limit's label sits above its line, a low one's below. Where (pixels from the
- * plot's top) is settled for all labels of a plot together, see buildOption.
+ * an arrow ("HiHi 1,000 % ↑"). On a plot with several pens, each label starts with a square in its
+ * pen's colour and, where the plot is wide enough (`nameRoom`, pixels), the pen's name. A high limit's
+ * label sits above its line, a low one's below. Where (pixels from the plot's top) is settled for all
+ * labels of a plot together, see buildOption.
  */
 function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; max: number }, plotHeight: number,
-    shared: boolean): LimitDrawing {
+    shared: boolean, nameRoom = 0): LimitDrawing {
     const { min, max } = axis;
     const lines = lim.draw !== 'band';
     const bands = lim.draw !== 'line';
     const h = LIMIT_LABEL_HEIGHT;
     const yOf = (v: number) => plotHeight - ((v - min) / Math.max(1e-300, max - min)) * plotHeight;
-    const plain = (l: Limit, arrow = '') => `${LIMIT_NAMES[l.level]} ${formatValue(l.value, pen.format)}${arrow}`;
-    const text = (l: Limit, arrow = '') => `${shared ? '{s|■} ' : ''}{n|${LIMIT_NAMES[l.level]}} ${formatValue(l.value, pen.format)}${arrow}`;
+    const unit = pen.unit ? ` ${pen.unit}` : '';
+    const value = (l: Limit, arrow: string) => `${formatValue(l.value, pen.format)}${unit}${arrow}`;
+    // (The pen's name only where it fits: a fifth of the plot's width at most, with the label.)
+    const named = shared && nameRoom > 0 && (pen.name.length + 16) * 6 <= nameRoom;
+    const plain = (l: Limit, arrow = '', lead = true) => `${lead && named ? `${pen.name} ` : ''}${LIMIT_NAMES[l.level]} ${value(l, arrow)}`;
+    const text = (l: Limit, arrow = '', lead = true) =>
+        `${lead && shared ? '{s|■} ' : ''}${lead && named ? `{p|${pen.name.replace(/[{}|]/g, ' ')}} ` : ''}{n|${LIMIT_NAMES[l.level]}} ${value(l, arrow)}`;
     const out: LimitDrawing = { lines: [], bands: bands ? limitBands(lim.levels, min, max) : [], labels: [] };
-    // (From the outermost in, per side: a label closer than 13 px to one already placed joins that
-    // one, "HiHi 88.0 · Hi 82.0", so a pen's labels stay few on a low plot.)
+    // (From the outermost in, per side: a label closer than its height to one already placed joins
+    // that one, "HiHi 88.0 % · Hi 82.0 %", so a pen's labels stay few on a low plot.)
     const placed: Array<{ at: number; label: LimitDrawing['labels'][number] }> = [];
-    const add = (at: number, want: number, t: string, words: string) => {
-        const width = words.length * 6 + (shared ? 12 : 0) + 8;
+    const add = (at: number, want: number, l: Limit, arrow = '') => {
         const near = placed.find((p) => Math.abs(p.at - at) < h);
         if (near) {
-            near.label.texts.push(t);
-            near.label.width += width + 10;
+            near.label.texts.push(text(l, arrow, false));
+            near.label.width += plain(l, arrow, false).length * 6 + 10;
             return;
         }
-        const label = { id: `${pen.id}:${placed.length}`, texts: [t], want, width };
+        const width = plain(l, arrow).length * 6 + (shared ? 12 : 0) + 10;
+        const label = { id: `${pen.id}:${placed.length}`, texts: [text(l, arrow)], want, width };
         placed.push({ at, label });
         out.labels.push(label);
     };
@@ -287,12 +293,12 @@ function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; 
         if (l.value > max || l.value < min) {
             // Off the axis: its label at the edge it is beyond, inside the plot.
             const above = l.value > max;
-            add(above ? 0 : plotHeight, above ? 1 : plotHeight - h - 1, text(l, above ? ' ↑' : ' ↓'), plain(l, ' ↑'));
+            add(above ? 0 : plotHeight, above ? 1 : plotHeight - h - 1, l, above ? ' ↑' : ' ↓');
             continue;
         }
         out.lines.push(l);
         const y = yOf(l.value);
-        add(y, high ? y - 1 - h : y + 1, text(l), plain(l));
+        add(y, high ? y - 1 - h : y + 1, l);
     }
     return out;
 }
@@ -306,7 +312,8 @@ function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; 
 function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: number; plot: number }, yi: number,
     start: number): Record<string, unknown>[] {
     const fade = { style: { opacity: 0.18 } };
-    const rich = { s: { fill: pen.color, fontSize: 10 }, n: { fill: INK.secondary, fontSize: 10, fontWeight: 600 } };
+    const rich = { s: { fill: pen.color, fontSize: 10 }, p: { fill: INK.secondary, fontSize: 10 },
+        n: { fill: INK.primary, fontSize: 10, fontWeight: 600 } };
     const base = {
         type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi, data: [[start, axis.min]], encode: { x: 0, y: 1 },
         silent: true, animation: false, emphasis: EMPHASIS, clip: false
@@ -347,14 +354,46 @@ function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: 
                 type: 'group',
                 children: d.labels.filter((l) => l.top !== undefined).map((l) => ({
                     type: 'text', x: cs.x + 3, y: cs.y + l.top!,
+                    // (A light chip, so a label reads over the lines, bands and the trend under it.)
                     style: { text: l.texts.join(' · '), rich, fill: INK.secondary, fontSize: 10, verticalAlign: 'top',
-                        backgroundColor: 'rgba(252,252,251,0.85)', padding: [1, 3, 0, 3], borderRadius: 2 },
+                        backgroundColor: 'rgba(255,255,255,0.92)', borderColor: 'rgba(11,11,11,0.14)', borderWidth: 1,
+                        padding: [1, 4, 1, 4], borderRadius: 3 },
                     blur: fade
                 }))
             };
         }
     };
     return [shapes, labels];
+}
+
+/**
+ * Where a pen's line is beyond a limit: the shapes between the limit and the line, each in a light
+ * shade of its limit's colour, and a halo along the line there, under the line (a custom series, so
+ * they fade with the pen).
+ */
+function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: { plot: number; min: number }, yi: number, start: number):
+    Record<string, unknown> {
+    return {
+        id: `excursion:${pen.id}`, name: `${pen.name} beyond its limits`, type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi,
+        // (One item on the axis, so it is drawn; the shapes are its drawing.)
+        data: [[start, axis.min]], encode: { x: 0, y: 1 }, silent: true, animation: false, emphasis: EMPHASIS, clip: true, z: 2,
+        tooltip: { show: false },
+        pcuExcursions: shapes.length,
+        renderItem: (_params: any, api: any) => ({
+            type: 'group',
+            children: shapes.flatMap((x) => {
+                const at = x.points.map((pt) => api.coord(pt));
+                const fill = { fill: LIMIT_EXCURSION_FILL[x.level], stroke: null };
+                // (And a halo along the line itself, so it reads thicker there: a small excursion has little shade.)
+                const halo = { fill: null, stroke: LIMIT_EXCURSION_HALO[x.level], lineWidth: 5, lineJoin: 'round', lineCap: 'round' };
+                const blur = { style: { opacity: 0.18 } };
+                return [
+                    { type: 'polygon', shape: { points: at }, style: fill, emphasis: { style: fill }, blur },
+                    { type: 'polyline', shape: { points: at.slice(1, -1) }, style: halo, emphasis: { style: halo }, blur }
+                ];
+            })
+        })
+    };
 }
 
 export function buildOption(input: RenderInput): Record<string, unknown> {
@@ -471,7 +510,9 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
     for (const pen of input.pens) {
         const axis = !pen.discrete && pen.visible && pen.limits?.levels.length ? layout.axes.find((a) => a.penIds.includes(pen.id)) : undefined;
         if (!axis || (!pen.data && !pen.compare?.length)) continue;
-        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, sharedPens(axis).length > 1));
+        // (Several pens on its plot, on one axis or two: each label says whose it is.)
+        const onPlot = input.pens.filter((p) => p.visible && !p.discrete && layout.axes.some((a) => a.plot === axis.plot && a.penIds.includes(p.id)));
+        limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3));
     }
     g.plots.forEach((plot, i) => {
         const here = input.pens.filter((p) => limitDraw.has(p.id) && layout.axes.find((a) => a.penIds.includes(p.id))?.plot === i);
@@ -615,6 +656,11 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // One piece for every value, from levels out of order, is simply the line's colour: ECharts
         // draws no gradient without a bound.)
         const whole = pieces.length === 1 && pieces[0].gt === undefined && pieces[0].lte === undefined;
+        // (Beyond a limit, the stretch between the limit and the line shaded in the limit's colour: seen
+        // by more than the line's colour, also on a pen whose own colour is close to the limit's.)
+        if (pieces.length && !whole && style !== 'points') {
+            series.push(excursionSeries(pen, limitExcursions(points, lim!.levels, pen.line === 'step'), axis, yi, start));
+        }
         const own = pieces.length && !whole ? {} : { color: whole ? pieces[0].color : pen.color };
         if (pieces.length && !whole) {
             visualMaps.push({ type: 'piecewise', show: false, seriesIndex: series.length, dimension: 1, pieces,

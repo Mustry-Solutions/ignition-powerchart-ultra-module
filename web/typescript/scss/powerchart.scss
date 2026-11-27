@@ -1201,6 +1201,15 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     input { margin: 2px 0 0; accent-color: var(--pcu-accent); } }
 .pcu-limits__muted { font-size: 11.5px; color: var(--pcu-ink-2); }
 .pcu .pcu-limits__problem { color: #7a5200; }
+// A level its source does not give, nothing typed: "Not set", greyed, so it never reads as a level drawn.
+.pcu-limits__row--unset { .pcu-limits__name { color: var(--pcu-ink-2); font-weight: 400; } .pcu-limits__key { opacity: 0.35; }
+    .pcu-limits__from { color: var(--pcu-ink-3); } }
+// Typed out of order: the conflict beside each field it concerns, and below them what the chart does and the way back.
+.pcu .pcu-limits__from--wrong { color: #a12c2c; font-weight: 600; }
+.pcu-limits__held { display: grid; gap: 6px; justify-items: start; padding: 8px 10px; border: 1px solid #f2c2c2; border-radius: 6px;
+    background: #fdf3f3; color: #7d1f1f; font-size: 12px; line-height: 1.35;
+    p { margin: 0; } }
+.pcu .pcu-limits__restore { height: 28px; }
 .pcu-sheet--takeover .pcu-limits__row { grid-template-columns: 20px 62px minmax(72px, 104px) minmax(0, 1fr); min-height: 40px; }
 .pcu-sheet--takeover .pcu-seg__item { height: 36px; padding: 0 12px; }
 // A value beyond a limit, in an x-trace box or the phone readout: ▲ or ▼ in the limit's colour and
