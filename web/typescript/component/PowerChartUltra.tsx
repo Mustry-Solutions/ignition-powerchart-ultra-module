@@ -3095,6 +3095,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
                 pen, name: this.penName(pen), unit: this.penUnit(pen), format: this.penFormat(pen), source: this.penSource(pen),
                 discrete: this.penDiscrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
+                bars: d?.ends ? { count: d.t.length, running: d.ends.length > 0 && d.ends[d.ends.length - 1] > Date.now() } : undefined,
                 error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
                 plot: pen.visible && !this.penDiscrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
                 plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ')

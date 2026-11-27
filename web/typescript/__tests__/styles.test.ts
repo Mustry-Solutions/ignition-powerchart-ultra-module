@@ -187,3 +187,16 @@ describe('bars per period', () => {
         expect(s.pens[0].bars).toEqual({ every: 1, unit: 'day', value: 'avg' });
     });
 });
+
+describe('words for bars per period', () => {
+    const { barQualifier, periodWords, barValueWord } = require('../chart/bars') as typeof import('../chart/bars');
+    test('what a bar holds, in full and short', () => {
+        expect(barQualifier({ every: 1, unit: 'hour', value: 'sum' })).toBe('sum per hour');
+        expect(barQualifier({ every: 15, unit: 'minute', value: 'avg' })).toBe('average per 15 minutes');
+        expect(barQualifier({ every: 8, unit: 'hour', value: 'count' })).toBe('count per 8 hours');
+        expect(barQualifier({ every: 1, unit: 'hour', value: 'sum' }, true)).toBe('sum/h');
+        expect(barQualifier({ every: 15, unit: 'minute', value: 'avg' }, true)).toBe('avg/15 min');
+        expect(periodWords({ every: 1, unit: 'day' })).toBe('day');
+        expect(barValueWord('max')).toBe('max');
+    });
+});
