@@ -395,7 +395,7 @@ public final class HistoryService {
         return v;
     }
 
-    private abstract static class Writer implements StreamingDatasetWriter {
+    abstract static class Writer implements StreamingDatasetWriter {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Exception> error = new AtomicReference<>();
         String[] columns = new String[0];
@@ -504,7 +504,7 @@ public final class HistoryService {
     }
 
     /** Wide rows: timestamp, avg, min, max, count, share of good samples. */
-    private static final class WideWriter extends Writer {
+    static final class WideWriter extends Writer {
         private final Series out;
         /** Slices starting after this one reach the range's end (and maybe beyond now). */
         private final long lastSliceFrom;
@@ -527,9 +527,12 @@ public final class HistoryService {
             // here, as it reports one for empty slices as well.)
             if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
                 // Nothing stored here. After the series has begun, a share of good of exactly 0
-                // means the value held through the slice was bad: the gap starts (once).
+                // means the value held through the slice was bad: the gap starts (once). A share
+                // that is itself marked bad is no share at all (the TimescaleDB historian gives 0,
+                // Bad_Stale, for a slice with nothing in it): the line runs on, as raw data draws.
                 if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
-                        && row[5] instanceof Number pg && fraction(pg.doubleValue()) == 0.0) {
+                        && row[5] instanceof Number pg && fraction(pg.doubleValue()) == 0.0
+                        && column(qualities, 5) != Series.BAD) {
                     out.add(time(row[0]), null, null, null, Series.BAD);
                 }
                 return;
