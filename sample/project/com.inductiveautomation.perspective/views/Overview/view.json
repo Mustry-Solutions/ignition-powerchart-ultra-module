@@ -170,6 +170,24 @@
             }
           },
           {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "sync"
+            },
+            "props": {
+              "text": "Synchronised",
+              "url": "/sync",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
             "type": "ia.container.flex",
             "version": 0,
             "meta": {

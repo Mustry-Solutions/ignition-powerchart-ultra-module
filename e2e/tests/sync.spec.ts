@@ -1,0 +1,145 @@
+import { Locator, Page } from '@playwright/test';
+import { expect, openChart, test } from './helpers';
+
+// The sample's /sync page: two full charts and an embedded tile in group "plant" (the first
+// chart follows the Time Range at the top), a tile in group "other" and a tile in no group.
+
+async function charts(page: Page) {
+    await openChart(page, '/sync');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(5, { timeout: 60_000 });
+    for (let i = 0; i < 5; i++) await expect(roots.nth(i).getByTestId('pcu-plot')).toBeVisible();
+    const [line1, tank, plantTile, other, alone] = [0, 1, 2, 3, 4].map((i) => roots.nth(i));
+    await expect(plantTile).toHaveAttribute('data-sync-group', 'plant');
+    await expect(other).toHaveAttribute('data-sync-group', 'other');
+    await expect(alone).not.toHaveAttribute('data-sync-group', /./);
+    return { line1, tank, plantTile, other, alone };
+}
+
+const hoverBoxes = (root: Locator) => root.locator('.pcu-trace:not(.pcu-trace--pinned) [data-testid=pcu-trace-box]');
+const range = async (root: Locator) => [await root.getAttribute('data-start'), await root.getAttribute('data-end'),
+    await root.getAttribute('data-live')];
+
+async function boxZoom(page: Page, root: Locator, from: number, to: number) {
+    const plot = (await root.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * from, plot.y + plot.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(plot.x + plot.width * to, plot.y + plot.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+}
+
+test.describe('synchronised charts', () => {
+    test('hovering one chart shows the trace and values on the others of its group', async ({ page }) => {
+        const { line1, tank, plantTile, other, alone } = await charts(page);
+        const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5);
+        await expect(hoverBoxes(tank)).toHaveCount(2);
+        // The same time, with each chart's own pens in their units.
+        await expect(hoverBoxes(line1)).toHaveCount(2);
+        await expect(hoverBoxes(line1).filter({ hasText: 'Line1/Flow' })).toContainText('m³/h');
+        await expect(hoverBoxes(line1).filter({ hasText: 'Line1/Pressure' })).toContainText('bar');
+        await expect(hoverBoxes(plantTile)).toHaveCount(1);
+        const time = await tank.locator('.pcu-trace:not(.pcu-trace--pinned) .pcu-trace__label').getAttribute('title');
+        await expect(line1.locator('.pcu-trace:not(.pcu-trace--pinned) .pcu-trace__label')).toHaveAttribute('title', time!);
+        // Not in another group, nor without one.
+        await expect(other).toHaveAttribute('data-hover', 'false');
+        await expect(alone).toHaveAttribute('data-hover', 'false');
+        // The pointer leaves: the trace goes everywhere.
+        await page.mouse.move(2, 2);
+        await expect(line1).toHaveAttribute('data-hover', 'false');
+        await expect(plantTile).toHaveAttribute('data-hover', 'false');
+    });
+
+    test('a box zoom in one chart moves the group; Back and Live follow; other charts stay', async ({ page }) => {
+        const { line1, tank, plantTile, other, alone } = await charts(page);
+        const otherBefore = await range(other);
+        await boxZoom(page, tank, 0.3, 0.6);
+        await expect(tank).toHaveAttribute('data-live', 'false');
+        const zoomed = await range(tank);
+        await expect.poll(() => range(line1)).toEqual(zoomed);
+        await expect.poll(() => range(plantTile)).toEqual(zoomed);
+        expect(Number(await line1.getAttribute('data-span'))).toBeLessThan(8 * 3600_000);
+        // Another group and no group keep following the clock with their own 8 hours.
+        for (const r of [other, alone]) {
+            await expect(r).toHaveAttribute('data-live', 'true');
+            await expect(r).toHaveAttribute('data-span', String(8 * 3600_000));
+        }
+        expect((await range(other))[0]! >= otherBefore[0]!).toBe(true);
+        // Back on another chart of the group undoes the zoom for all of them.
+        await line1.getByTestId('pcu-back').click();
+        await expect(tank).toHaveAttribute('data-live', 'true');
+        await expect(tank).toHaveAttribute('data-span', String(8 * 3600_000));
+        // Live off in one chart stops them all where they are; on again goes to now everywhere.
+        await line1.getByTestId('pcu-live').click();
+        await expect(line1).toHaveAttribute('data-live', 'false');
+        await expect(tank).toHaveAttribute('data-live', 'false');
+        await expect(plantTile).toHaveAttribute('data-live', 'false');
+        await expect(other).toHaveAttribute('data-live', 'true');
+        await expect(alone).toHaveAttribute('data-live', 'true');
+        await tank.getByTestId('pcu-live').click();
+        await expect(line1).toHaveAttribute('data-live', 'true');
+        await expect(plantTile).toHaveAttribute('data-live', 'true');
+    });
+
+    test('Go to now and a pan in one chart move the group', async ({ page }) => {
+        const { line1, tank, plantTile, alone } = await charts(page);
+        await boxZoom(page, line1, 0.2, 0.4);
+        await expect(line1).toHaveAttribute('data-live', 'false');
+        await expect.poll(() => range(tank)).toEqual(await range(line1));
+        // Shift-drag pans the range; the group goes along.
+        const before = await range(tank);
+        const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;
+        await page.keyboard.down('Shift');
+        await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5);
+        await page.mouse.down();
+        await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.5, { steps: 5 });
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        await expect.poll(() => range(tank)).not.toEqual(before);
+        await expect.poll(() => range(line1)).toEqual(await range(tank));
+        await expect.poll(() => range(plantTile)).toEqual(await range(tank));
+        // Go to now (the Live button on a stopped chart): the group follows the clock again, with the zoomed span.
+        const span = await tank.getAttribute('data-span');
+        await tank.getByTestId('pcu-live').click();
+        for (const r of [line1, tank, plantTile]) {
+            await expect(r).toHaveAttribute('data-live', 'true');
+            await expect(r).toHaveAttribute('data-span', span!);
+        }
+        await expect(alone).toHaveAttribute('data-span', String(8 * 3600_000));
+    });
+
+    test('a pinned x-trace shows on every chart of the group', async ({ page }) => {
+        const { line1, tank, plantTile, other } = await charts(page);
+        const plot = (await line1.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+        await page.mouse.move(2, 2);
+        await expect(line1.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]')).toHaveCount(2);
+        await expect(tank.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]')).toHaveCount(2);
+        await expect(plantTile.locator('.pcu-trace--pinned')).toHaveCount(1);
+        await expect(other.locator('.pcu-trace--pinned')).toHaveCount(0);
+        const label = await line1.locator('.pcu-trace--pinned .pcu-trace__label').innerText();
+        await expect(tank.locator('.pcu-trace--pinned .pcu-trace__label')).toHaveText(label);
+        // Removed in one, gone in all.
+        await tank.locator('.pcu-trace--pinned .pcu-trace__close').click();
+        await expect(line1.locator('.pcu-trace--pinned')).toHaveCount(0);
+        await expect(plantTile.locator('.pcu-trace--pinned')).toHaveCount(0);
+    });
+
+    test('the Time Range moves the chart that follows it, and with it the whole group', async ({ page }) => {
+        const { line1, tank, plantTile, other, alone } = await charts(page);
+        const picker = page.getByTestId('pcu-timerange');
+        await picker.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 1 hour$/ }).click();
+        for (const r of [line1, tank, plantTile]) {
+            await expect(r).toHaveAttribute('data-span', String(3600_000));
+            await expect(r).toHaveAttribute('data-live', 'true');
+        }
+        // A zoom in the group after that moves the chart that follows the Time Range too; the next pick wins again.
+        await boxZoom(page, tank, 0.4, 0.7);
+        await expect.poll(() => range(line1)).toEqual(await range(tank));
+        await picker.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 24 hours$/ }).click();
+        for (const r of [line1, tank, plantTile]) await expect(r).toHaveAttribute('data-span', String(24 * 3600_000));
+        for (const r of [other, alone]) await expect(r).toHaveAttribute('data-span', String(8 * 3600_000));
+    });
+});

@@ -26,6 +26,8 @@ import {
 import { parseTime as parseTimeExpr, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { layoutLabels } from '../chart/traceLayout';
 import { decodeState, encodeState, stateOf, withStateInHash } from '../chart/urlState';
+import { followTime, SharedTime, sharedTime, SyncMember, syncGroups, timeKey, tracesKey } from '../chart/sync';
+import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
@@ -143,6 +145,8 @@ interface State {
     alarmsTruncated: boolean;
     history: RangeHistory;
     hoverT: number | null;
+    /** The time another chart of the sync group is pointed at. */
+    groupHoverT: number | null;
     size: { w: number; h: number };
     panelOpen: boolean;
     tab: Tab;
@@ -178,6 +182,8 @@ interface State {
 
 const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
 const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
+/** The scope of sync groups and URL keys for a chart that cannot say which page it is on. */
+const NO_PAGE = {};
 
 function errorText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
@@ -221,7 +227,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
             notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, alarms: [],
-            alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, size: { w: 800, h: 400 },
+            alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, exporting: null,
             hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, multiPin: false,
@@ -250,6 +256,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.addEventListener('hashchange', this.onHashChange);
         window.addEventListener('popstate', this.onPopState);
         window.addEventListener('pagehide', this.flushUrl);
+        this.claimUrl();
         this.start();
     }
 
@@ -261,7 +268,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner()) return;
         const id = this.chartIdOfPath(window.location.pathname);
         if (id === undefined) return; // not an address of this project
-        const encoded = this.props.props.urlState ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
+        const encoded = this.urlOn() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
         const shown = this.state.saved?.id ?? this.routeId ?? null;
         // Nothing to do when the address shows what is on screen already.
         if (id === shown && (encoded ?? null) === this.lastHash) return;
@@ -305,7 +312,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A link pasted into the same tab only changes the hash: apply its chart. */
     private onHashChange = () => {
-        if (!this.mounted || this.state.phase !== 'ready' || !this.props.props.urlState || this.isDesigner()) return;
+        if (!this.mounted || this.state.phase !== 'ready' || !this.urlOn() || this.isDesigner()) return;
         const encoded = stateOf(window.location.hash, this.props.props.urlKey);
         if (!encoded || encoded === this.lastHash) return;
         const d = decodeState(encoded, Date.now());
@@ -404,6 +411,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentWillUnmount(): void {
         this.mounted = false;
+        this.leaveGroup();
+        this.releaseUrl();
         window.removeEventListener('hashchange', this.onHashChange);
         window.removeEventListener('popstate', this.onPopState);
         window.removeEventListener('pagehide', this.flushUrl);
@@ -450,8 +459,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
+        if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState) this.claimUrl();
         this.followRange();
         if (this.state.phase !== 'ready') return;
+        if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.joinGroup();
+        else this.shareWithGroup();
         const chart = this.state.chart;
         if (JSON.stringify(prev.props.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
         const keys = new Set(this.comparisons().map((c) => c.key));
@@ -570,7 +582,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen).
         let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
         let notice = this.state.notice;
-        const hash = this.props.props.urlState && !this.isDesigner() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
+        const hash = this.urlOn() && !this.isDesigner() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
         let fromUrl: ChartState | null = null;
         if (hash) {
             const d = decodeState(hash, now);
@@ -1746,8 +1758,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const changed = !saved || !sameChart(chart, saved.state);
         const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
-        const hash = this.props.props.urlState ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
-        this.lastHash = encoded;
+        const hash = this.urlOn() ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
+        // (A chart out of the address has nothing there: browser Back on the page leaves it as it is.)
+        this.lastHash = this.urlOn() ? encoded : null;
         const path = window.location.pathname;
         if (hash !== window.location.hash) {
             window.history.replaceState(window.history.state, '', path + window.location.search + hash);
@@ -1760,7 +1773,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
-        const url = path + window.location.search + (this.props.props.urlState
+        const url = path + window.location.search + (this.urlOn()
             ? withStateInHash(window.location.hash, null, this.props.props.urlKey) : window.location.hash);
         if (push) window.history.pushState(window.history.state, '', url);
         else window.history.replaceState(window.history.state, '', url);
@@ -1840,15 +1853,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private linkToChart(): string {
         const { chart, saved } = this.state;
         const changed = !saved || !sameChart(chart, saved.state);
-        const encoded = changed && (chart.pens.length || saved) && this.props.props.urlState ? encodeState(chart) : null;
+        const encoded = changed && (chart.pens.length || saved) && this.urlOn() ? encodeState(chart) : null;
         const path = (saved ? this.chartPath(saved.id) : null) ?? window.location.pathname;
-        return window.location.origin + path + window.location.search + withStateInHash(window.location.hash, encoded, this.props.props.urlKey);
+        // (A chart that stays out of the address leaves the entry of the chart that keeps its key.)
+        return window.location.origin + path + window.location.search
+            + (this.urlOn() ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash);
     }
 
     private onCopyLink = async () => {
         const link = this.linkToChart();
         const s = this.state;
-        const what = !s.saved ? 'It opens this chart as it is now, without saving it.'
+        const what = this.urlShared() ? (s.saved ? `It opens "${s.saved.title}" as saved: another chart on this page keeps this chart's urlKey.`
+            : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
+            : !s.saved ? 'It opens this chart as it is now, without saving it.'
             : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
                 : `It opens "${s.saved.title}" with your unsaved changes on top.`;
         try {
@@ -2052,6 +2069,152 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }]);
         }
         this.setState({ dialog: null, tab: 'pens', panelOpen: true });
+    };
+
+    // ----- sync group and URL key -----
+
+    /** The page this chart is on: sync groups and URL keys are per page (embedded views included). */
+    private pageScope(): object {
+        const page = (this.props.store as unknown as { view?: { page?: object } }).view?.page;
+        return page ?? NO_PAGE;
+    }
+
+    private urlClaim: { scope: object; key: string } | null = null;
+    private urlClaimant: UrlKeyClaimant = {
+        changed: () => {
+            if (!this.mounted) return;
+            // The chart that kept this key left: this one keeps the address from now on.
+            if (this.urlOn() && this.state.phase === 'ready') this.scheduleUrl();
+            this.forceUpdate();
+        }
+    };
+
+    /** Lines up for this chart's URL key (with urlState on; a dashboard tile has it off). */
+    private claimUrl() {
+        const p = this.props.props;
+        const scope = this.pageScope();
+        const key = p.urlState ? p.urlKey : null;
+        if (this.urlClaim?.key === key && this.urlClaim?.scope === scope) return;
+        this.releaseUrl();
+        if (key === null) return;
+        this.urlClaim = { scope, key };
+        if (!urlKeys.claim(scope, key, this.urlClaimant) && !this.isDesigner()) {
+            console.warn(`PowerChart Ultra: another chart on this page keeps urlKey "${key}", so this chart stays out of the URL. `
+                + 'Give it its own urlKey, or set urlState to false.');
+        }
+    }
+
+    private releaseUrl() {
+        if (!this.urlClaim) return;
+        urlKeys.release(this.urlClaim.scope, this.urlClaim.key, this.urlClaimant);
+        this.urlClaim = null;
+    }
+
+    /** This chart keeps its state in the URL: urlState is on and no other chart on the page keeps its key. */
+    private urlOn(): boolean {
+        const c = this.urlClaim;
+        return this.props.props.urlState && !!c && c.key === this.props.props.urlKey && urlKeys.keeps(c.scope, c.key, this.urlClaimant);
+    }
+
+    /** Another chart on the page keeps this chart's urlKey: this one stays out of the URL. */
+    private urlShared(): boolean {
+        const c = this.urlClaim;
+        return !!c && urlKeys.sharedWith(c.scope, c.key, this.urlClaimant);
+    }
+
+    private group: { scope: object; name: string } | null = null;
+    /** The time, zoom history and traces last shared with the group or taken from it. */
+    private sharedKey = '';
+    private sharedHistory: RangeHistory | null = null;
+    private sharedTraces = '';
+    private syncMember: SyncMember = {
+        time: (t, history) => this.onGroupTime(t, history),
+        traces: (traces) => this.onGroupTraces(traces),
+        hover: (t) => {
+            if (this.mounted && t !== this.state.groupHoverT) this.setState({ groupHoverT: t });
+        }
+    };
+
+    /**
+     * Joins the chart's sync group (once it is ready, and when the prop changes). A chart that
+     * follows a range prop (a Time Range component) moves the group to its range; any other
+     * takes on the group's time and traces, when the group has charts already.
+     */
+    private joinGroup() {
+        this.leaveGroup();
+        const name = this.props.props.syncGroup;
+        if (!name) return;
+        const scope = this.pageScope();
+        this.group = { scope, name };
+        const g = syncGroups.join(scope, name, this.syncMember);
+        const follows = Object.keys(this.props.props.range ?? {}).length > 0;
+        if (g.time && !follows) {
+            this.onGroupTime(g.time, g.history);
+            this.onGroupTraces(g.traces ?? []);
+        } else {
+            this.sharedKey = '';
+            this.sharedTraces = '\u0000';
+            this.shareWithGroup();
+        }
+    }
+
+    private leaveGroup() {
+        const g = this.group;
+        if (!g) return;
+        if (this.state.hoverT !== null) syncGroups.shareHover(g.scope, g.name, this.syncMember, null);
+        syncGroups.leave(g.scope, g.name, this.syncMember);
+        this.group = null;
+        if (this.mounted && this.state.groupHoverT !== null) this.setState({ groupHoverT: null });
+    }
+
+    /**
+     * Tells the group when this chart's time, zoom history or traces changed (by the user, a
+     * link, a saved chart, a range prop), not when the clock moved a live range on.
+     */
+    private shareWithGroup() {
+        const g = this.group;
+        if (!g || this.state.phase !== 'ready') return;
+        const { chart, history } = this.state;
+        const t = sharedTime(chart);
+        const key = timeKey(t);
+        if (key !== this.sharedKey || history !== this.sharedHistory) {
+            this.sharedKey = key;
+            this.sharedHistory = history;
+            syncGroups.shareTime(g.scope, g.name, this.syncMember, t, history);
+        }
+        const traces = tracesKey(chart.traces);
+        if (traces !== this.sharedTraces) {
+            this.sharedTraces = traces;
+            syncGroups.shareTraces(g.scope, g.name, this.syncMember, chart.traces);
+        }
+    }
+
+    /** Another chart of the group changed the time: this one shows it too, with its zoom history. */
+    private onGroupTime(t: SharedTime, history: RangeHistory | null) {
+        if (!this.mounted || this.state.phase !== 'ready') return;
+        this.setState((s) => {
+            const chart = followTime(s.chart, t, this.now(), this.maxRange);
+            const h = history ?? s.history;
+            // (Taken from the group, so not shared back to it.)
+            this.sharedKey = timeKey(sharedTime(chart));
+            this.sharedHistory = h;
+            return chart === s.chart && h === s.history ? null : { chart, history: h };
+        });
+    }
+
+    private onGroupTraces(traces: number[]) {
+        if (!this.mounted || this.state.phase !== 'ready') return;
+        this.setState((s) => {
+            this.sharedTraces = tracesKey(traces);
+            return tracesKey(s.chart.traces) === this.sharedTraces ? null : { chart: { ...s.chart, traces: [...traces] } };
+        });
+    }
+
+    /** The pointer is at a time on this chart (null: it left): the group's other charts show it too. */
+    private onHover = (t: number | null) => {
+        if (t !== this.state.hoverT) this.setState({ hoverT: t });
+        const g = this.group;
+        if (g) syncGroups.shareHover(g.scope, g.name, this.syncMember, t);
     };
 
     // ----- time model handlers -----
@@ -2320,7 +2483,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Drops the chart state from the address, keeping anything else in the fragment. */
     private clearHash() {
-        if (!this.props.props.urlState || this.isDesigner()) return;
+        if (!this.urlOn() || this.isDesigner()) return;
         const hash = withStateInHash(window.location.hash, null, this.props.props.urlKey);
         if (hash === window.location.hash) return;
         const url = window.location.pathname + window.location.search + hash;
@@ -3188,9 +3351,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const traces = g && layout ? chart.traces.map((t) => this.traceView(t, true, pens, layout, g)) : [];
         // (No hover readout right on a pinned trace: it would only repeat its boxes.)
-        const onPinned = g !== null && s.hoverT !== null && chart.traces.some((t) =>
-            Math.abs(xOf(g, t, chart.start, chart.end) - xOf(g, s.hoverT!, chart.start, chart.end)) < 4);
-        const hover = g && layout && s.hoverT !== null && !onPinned ? this.traceView(s.hoverT, false, pens, layout, g) : null;
+        // The pointer on this chart, or on another chart of its sync group at a time this one shows.
+        const hoverT = s.hoverT ?? (s.groupHoverT !== null && s.groupHoverT >= chart.start && s.groupHoverT <= chart.end ? s.groupHoverT : null);
+        const onPinned = g !== null && hoverT !== null && chart.traces.some((t) =>
+            Math.abs(xOf(g, t, chart.start, chart.end) - xOf(g, hoverT, chart.start, chart.end)) < 4);
+        const hover = g && layout && hoverT !== null && !onPinned ? this.traceView(hoverT, false, pens, layout, g) : null;
         const visible = pens.filter((x) => x.visible);
         const comparisons = this.comparisons();
         // A value held from before the range counts: the line runs across the chart.
@@ -3261,7 +3426,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return (
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
-                data-span={chart.end - chart.start}
+                data-span={chart.end - chart.start} data-sync-group={p.syncGroup || undefined}
+                data-url={this.urlOn() ? 'own' : this.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
                 onKeyDown={(e) => {
                     if (e.key !== 'Escape') return;
                     if (s.noteMode) this.setState({ noteMode: false });
@@ -3303,6 +3469,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
                         <span>{s.notice.text}</span>
                         <button type="button" className="pcu-icon" aria-label="Dismiss" onClick={() => this.setState({ notice: null })}>×</button>
+                    </div>
+                )}
+                {this.isDesigner() && this.urlShared() && (
+                    <div className="pcu-notice pcu-notice--error" role="alert" data-testid="pcu-urlkey-warning">
+                        <span>Another chart on this page has urlKey "{p.urlKey}" too, so this chart stays out of the URL: its
+                            state is not kept in links or over a reload. Give it its own urlKey, or set urlState to false.</span>
                     </div>
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
@@ -3357,7 +3529,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     this.sized = true;
                                     this.setState((st) => ({ size: { w, h }, panelOpen: first && window.innerWidth < 640 ? false : st.panelOpen }));
                                 }}
-                                onHover={(t) => this.setState({ hoverT: t })} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
+                                onHover={this.onHover} onClickTime={this.onClickTime} onBoxZoom={this.onBoxZoom}
                                 onPan={this.onPan} onWheelZoom={this.onWheelZoom} onAxisDrag={this.onAxisDrag} onAxisZoom={this.onAxisZoom}
                                 onAxisReset={this.onAxisReset} onBack={this.onBack} onRemoveTrace={this.onRemoveTrace} />
                             {/* A tile says its range, fixed; one that follows a Time Range component leaves that to it. */}

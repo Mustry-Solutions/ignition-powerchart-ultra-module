@@ -35,6 +35,14 @@
     "/batches": {
       "title": "Batches",
       "viewPath": "Batches"
+    },
+    "/sync": {
+      "title": "Synchronised charts",
+      "viewPath": "Sync"
+    },
+    "/twocharts": {
+      "title": "Two charts",
+      "viewPath": "TwoCharts"
     }
   },
   "sharedDocks": {}
