@@ -11,6 +11,14 @@ describe('URL state', () => {
         }
     });
 
+    test('one plot picked by hand travels in the link, and only while not stacked', () => {
+        const one = { ...defaultState(NOW), onePlot: true as const };
+        const back = decodeState(encodeState(one), NOW);
+        expect(back.ok && back.state.onePlot).toBe(true);
+        expect(normalizeState({ ...one, stacked: true }, NOW).onePlot).toBeUndefined();
+        expect(normalizeState(defaultState(NOW), NOW).onePlot).toBeUndefined();
+    });
+
     test('a fixed chart round trips exactly', () => {
         const s = normalizeState({
             pens: [{ id: 'p1', kind: 'tag', path: '[default]Line 1/Flow é', color: '#2a78d6', name: 'Flow', unit: 'm³/h' },

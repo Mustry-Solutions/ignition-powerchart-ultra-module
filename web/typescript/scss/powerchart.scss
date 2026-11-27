@@ -184,7 +184,8 @@
     &--on { color: var(--pcu-ink); border-bottom-color: var(--pcu-accent); font-weight: 600; }
 }
 .pcu-panel__close { margin-left: auto; }
-.pcu-panel__body { flex: 1 1 auto; overflow: auto; padding: 8px; }
+// (Room at the bottom for the device's safe area and for anything the page floats over it, see overlays.ts.)
+.pcu-panel__body { flex: 1 1 auto; overflow: auto; padding: 8px 8px calc(max(8px, env(safe-area-inset-bottom)) + var(--pcu-cover, 0px)); }
 
 .pcu-input {
     width: 100%;
@@ -239,6 +240,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tree__tag--on { font-weight: 600; }
 .pcu-tree__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-tree__sub { color: var(--pcu-ink-3); font-weight: 400; }
+.pcu-tree__friendly { color: var(--pcu-ink-3); font-weight: 400; }
 .pcu-tree__path { display: block; color: var(--pcu-ink-3); font-size: 11px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .pcu-tree__unit { color: var(--pcu-ink-2); font-size: 11px; font-weight: 400; }
 .pcu-tree__flag { font-size: 10px; padding: 0 5px; border-radius: 8px; background: var(--pcu-surface-2); color: var(--pcu-ink-2); }
@@ -286,8 +288,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:hover { background: var(--pcu-surface-2); }
     &--current { background: #e6effb; }
 }
+.pcu-chart__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 3px 0; }
 .pcu-chart__title { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-chart__owner { font-size: 11px; color: var(--pcu-ink-3); }
+.pcu-chart__owner { font-size: 11px; color: var(--pcu-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-folder__name--owner { color: var(--pcu-ink-2); .pcu-tree__icon { color: var(--pcu-ink-3); } }
+.pcu-folder__sub { color: var(--pcu-ink-3); }
+// The star inside a sentence ("Star a chart with * to keep it here"): on the line, not a block.
+.pcu-inline-star { white-space: nowrap; color: var(--pcu-ink-2);
+    .pcu-star__icon { display: inline-block; vertical-align: -2px; } }
 
 // Favourites: a star at the end of each chart row and beside the open chart's title. Amber,
 // drawn darker at its edge so it reads on the light surface; the count is plain ink.
@@ -328,8 +336,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-title .pcu-star--title { align-self: center; height: 24px; min-width: 24px; margin: 0 -2px; }
 .pcu-chartbar { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
-.pcu-chartrow .pcu-chart__owner { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcu-chartrow .pcu-chart__title { min-width: 4em; }
 .pcu-chartsort { display: inline-flex; border: 1px solid var(--pcu-line); border-radius: 6px; overflow: hidden; }
 .pcu-chartsort__opt {
     border: 0;
@@ -344,7 +350,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &--on { background: #e6effb; color: #184f95; }
 }
 @media (pointer: coarse) {
-    .pcu-star { min-width: 36px; height: 36px; }
+    // (A finger's target: 44 px, the row as tall.)
+    .pcu-star { min-width: 44px; height: 44px; }
     .pcu-chartsort__opt { padding: 6px 12px; }
 }
 
@@ -463,7 +470,13 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     color: #fff;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
     max-width: 90%;
+    &--action { display: flex; align-items: center; gap: 12px; padding-right: 6px; }
 }
+.pcu-toast__action { flex: 0 0 auto; border: 0; border-radius: 5px; background: transparent; color: #9cc3f5; font: inherit; font-weight: 600;
+    padding: 4px 8px; min-height: 28px; cursor: pointer;
+    &:hover { background: rgba(255, 255, 255, 0.12); }
+    &:focus-visible { outline: 2px solid #9cc3f5; outline-offset: 1px; } }
+@media (pointer: coarse) { .pcu-toast__action { min-height: 40px; padding: 0 12px; } }
 
 .pcu-modal {
     position: absolute;
@@ -1057,7 +1070,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:last-child { border-bottom: 0; } }
 .pcu .pcu-sheet__h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
 .pcu-sheet__aside { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
-.pcu-sheet__footer { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--pcu-line); background: #fff; }
+.pcu-sheet__footer { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 10px 14px;
+    padding-bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--pcu-cover, 0px)); border-top: 1px solid var(--pcu-line); background: #fff; }
 .pcu-sheet__more { margin-top: 6px; }
 // The comparison editor's earlier start: the field, the calendar and Add on one line.
 .pcu-sheet span.pcu-tp__input { display: flex; align-items: center; gap: 6px; color: var(--pcu-ink);
@@ -1178,3 +1192,16 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     color: var(--pcu-ink-2); white-space: nowrap;
     i { font-style: normal; font-size: 8.5px; } }
 .pcu-readout__value .pcu-trace__limit { margin-left: 4px; }
+
+// The calculated pen editor: an input per line with its pen's whole path under it, the
+// calculations, and a worked example of the one picked.
+.pcu-calc__input { display: grid; gap: 3px; color: var(--pcu-ink-2); font-size: 12px; margin-bottom: 6px;
+    .pcu-input { width: 100%; min-width: 0; } }
+.pcu-calc__src { color: var(--pcu-ink-3); font-size: 11px; overflow-wrap: anywhere; }
+.pcu-calc__what { color: var(--pcu-ink-2); font-size: 12px; margin-top: 4px; }
+.pcu-calc__example { margin: 6px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--pcu-surface-2); color: var(--pcu-ink);
+    font-size: 12.5px; line-height: 1.4; }
+.pcu-calc__ref { margin: 0 0 10px; font-size: 12px; color: var(--pcu-ink-2);
+    summary { cursor: pointer; color: var(--pcu-accent); }
+    p { margin: 6px 0 0; } }
+.pcu-sheet__cue { text-align: right; line-height: 1.3; }

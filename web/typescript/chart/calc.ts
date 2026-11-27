@@ -33,16 +33,33 @@ const FUNCTIONS: Record<string, [number, number]> = {
     abs: [1, 1]
 };
 
-/** The unit a preset's result has, from its first pen's unit: a rate adds "/s" or "/h". */
-export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number; unit?: (u: string) => string }> = [
-    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1, unit: (u) => (u ? `${u}/s` : '') },
-    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1, unit: (u) => (u ? `${u}/h` : '') },
-    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1, unit: (u) => `Δ ${u}`.trim() },
-    { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1 },
-    { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1 },
-    { label: 'Sum', expr: (a, b) => `sum({${a}}, {${b}})`, inputs: 2 },
-    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2, unit: (u) => `Δ ${u}`.trim() }
+/**
+ * The ready-made calculations. `unit`: the result's unit from its first pen's unit (a rate adds
+ * "/s" or "/h"). `example`: what it gives, worked through with the pens' names and the first pen's
+ * unit, for the editor to lead with.
+ */
+export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number; unit?: (u: string) => string;
+    example: (a: string, b: string, u: string) => string }> = [
+    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1, unit: (u) => (u ? `${u}/s` : ''),
+        example: (a, _b, u) => `How fast ${a} changes each second: rising from ${v(100, u)} to ${v(160, u)} in one minute gives ${v(1, u ? `${u}/s` : '')}.` },
+    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1, unit: (u) => (u ? `${u}/h` : ''),
+        example: (a, _b, u) => `How fast ${a} changes each hour: rising from ${v(100, u)} to ${v(112, u)} in 30 minutes gives ${v(24, u ? `${u}/h` : '')}.` },
+    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1, unit: (u) => `Δ ${u}`.trim(),
+        example: (a, _b, u) => `The change of ${a} since its previous point: ${v(100, u)}, then ${v(104, u)}, then ${v(101, u)} gives 4, then -3.` },
+    { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1,
+        example: (a, _b, u) => `${a} plus a fixed amount: with offset({…}, 5), ${v(100, u)} shows as ${v(105, u)}. Change the 0 in the expression to your amount.` },
+    { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1,
+        example: (a, _b, u) => `${a} times a factor: with scale({…}, 2), ${v(100, u)} shows as ${v(200, u)}. Change the 1 in the expression to your factor.` },
+    { label: 'Sum', expr: (a, b) => `sum({${a}}, {${b}})`, inputs: 2,
+        example: (a, b, u) => `${a} plus ${b} at each moment: ${v(100, u)} and ${v(40, u)} give ${v(140, u)}.` },
+    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2, unit: (u) => `Δ ${u}`.trim(),
+        example: (a, b, u) => `${a} minus ${b} at each moment: ${v(100, u)} and ${v(40, u)} give ${v(60, u)}.` }
 ];
+
+/** "100 m³/h", or "100" without a unit. */
+function v(n: number, unit: string): string {
+    return unit ? `${n} ${unit}` : `${n}`;
+}
 
 type Tok = { k: 'num'; v: number } | { k: 'ref'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string };
 

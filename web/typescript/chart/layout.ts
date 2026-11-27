@@ -118,25 +118,45 @@ export function hit(rects: Rect[], x: number, y: number): number {
     return rects.findIndex((r) => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height);
 }
 
+/** Why the chart shows a plot per unit although one plot was asked for. */
+export type AutoStacked = 'narrow' | 'many';
+
 /**
  * Axis layout and geometry for a chart of the given size. Unit axes side by side that would
  * leave too little room to plot (many units on a phone) are stacked instead, one plot per
- * unit with its own readable axis; drawing and pointer use this one result.
+ * unit with its own readable axis ('narrow': one plot cannot be shown). More than three units
+ * are stacked too, a plot per unit reading better than two scales a side ('many'), unless one
+ * plot was picked by hand (`keepOne`). Drawing and pointer use this one result.
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
     manual: Record<string, AxisScale>, width: number, height: number,
-    mode: PlotMode = 'unit'): { layout: AxisLayout; geometry: Geometry; autoStacked?: 'narrow' | 'many' } {
+    mode: PlotMode = 'unit', keepOne = false): { layout: AxisLayout; geometry: Geometry; autoStacked?: AutoStacked } {
     let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
     let g = geometry(width, height, layout, laneLabel);
-    // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
-    // (And more than three units anywhere: a plot per unit reads better than two scales a side.)
-    if (!stacked && layout.axes.length > 1 && (g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2)
-        || layout.axes.length > 3)) {
-        const reason = layout.axes.length > 3 ? 'many' : 'narrow';
-        layout = layoutAxes(pens, start, end, true, manual);
-        g = geometry(width, height, layout, laneLabel);
-        return { layout, geometry: g, autoStacked: reason };
+    if (!stacked && layout.axes.length > 1) {
+        // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
+        const narrow = g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2);
+        const reason: AutoStacked | undefined = narrow ? 'narrow' : layout.axes.length > 3 && !keepOne ? 'many' : undefined;
+        if (reason) {
+            layout = layoutAxes(pens, start, end, true, manual);
+            g = geometry(width, height, layout, laneLabel);
+            return { layout, geometry: g, autoStacked: reason };
+        }
     }
     return { layout, geometry: g };
+}
+
+/**
+ * The one rule the Plots menu and the chart settings show: whether One plot can be picked, and
+ * the note under the choices. Too narrow: it cannot. Many units: it can, and is then kept.
+ */
+export function plotChoice(autoStacked: AutoStacked | undefined): { singleDisabled: boolean; note: string | null } {
+    if (autoStacked === 'narrow') {
+        return { singleDisabled: true, note: 'Too narrow for the unit axes side by side: shown a plot per unit.' };
+    }
+    if (autoStacked === 'many') {
+        return { singleDisabled: false, note: 'More than three units: shown a plot per unit. Pick One plot to keep them together.' };
+    }
+    return { singleDisabled: false, note: null };
 }

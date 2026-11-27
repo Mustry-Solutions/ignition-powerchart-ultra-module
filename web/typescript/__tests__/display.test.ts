@@ -2,7 +2,7 @@ import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, f
     wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
-import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
+import { arrange, BOTTOM, geometry, MIN_PLOT, plotChoice } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
 import { segments, stateColor } from '../chart/discrete';
 import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
@@ -502,6 +502,22 @@ describe('many unit axes on a narrow chart', () => {
         expect(arrange(pens, 0, 100, false, {}, 1400, 700).autoStacked).toBe('many');
         expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 360, 700).autoStacked).toBe('narrow');
         expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 1400, 700).autoStacked).toBeUndefined();
+    });
+
+    test('one plot picked by hand is kept with many units, not when too narrow', () => {
+        const four = pens.slice(0, 4);
+        expect(arrange(four, 0, 100, false, {}, 1400, 700, 'unit', true).layout.plots).toBe(1);
+        expect(arrange(four, 0, 100, false, {}, 1400, 700, 'unit', true).autoStacked).toBeUndefined();
+        // (Too narrow is not a choice: still a plot per unit, and it says so.)
+        expect(arrange(four, 0, 100, false, {}, 360, 700, 'unit', true).autoStacked).toBe('narrow');
+        expect(arrange(pens, 0, 100, false, {}, 360, 700).autoStacked).toBe('narrow');
+    });
+
+    test('the Plots menu and the chart settings follow one rule', () => {
+        expect(plotChoice('narrow')).toEqual({ singleDisabled: true, note: 'Too narrow for the unit axes side by side: shown a plot per unit.' });
+        expect(plotChoice('many').singleDisabled).toBe(false);
+        expect(plotChoice('many').note).toContain('Pick One plot to keep them together');
+        expect(plotChoice(undefined)).toEqual({ singleDisabled: false, note: null });
     });
 
     test('a unit keeps its side when another unit is hidden', () => {
