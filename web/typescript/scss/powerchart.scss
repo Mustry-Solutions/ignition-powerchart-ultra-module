@@ -853,7 +853,9 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-legend--clean .pcu-legend__when { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend--clean .pcu-legend__item { min-width: 0; max-width: 100%; overflow: hidden; }
 // (A long reading, such as "interpolated, avg of 4 minutes" while hovering, is cut before the name is.)
-.pcu-legend--clean .pcu-legend__name { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+// (The name does not shrink at all, not even by a fraction of a pixel, which would cut its last
+// letters; only a name longer than its column is cut, there.)
+.pcu-legend--clean .pcu-legend__name { flex: 0 0 auto; min-width: 0; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend--clean .pcu-legend__value { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend--clean .pcu-legend__item--keyed { grid-column: 1 / -1; }
 .pcu-legend--clean .pcu-legend__item--keyed .pcu-legend__name { flex: 0 0 auto; max-width: 45%; }
