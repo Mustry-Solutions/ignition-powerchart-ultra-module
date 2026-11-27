@@ -685,7 +685,7 @@ describe('a bar\'s trace box', () => {
         const [wide] = placeTraces([{ x: 100, boxes: [bar] }], 1200, 1190, 30, 400);
         expect(wide.compact).toBe(false);
         expect(wide.maxWidth).toBeGreaterThan(260);
-        expect(wide.maxWidth).toBeLessThanOrEqual(440);
+        expect(wide.maxWidth).toBeLessThanOrEqual(520);
         // A line pen's box keeps the usual cap.
         const [line] = placeTraces([{ x: 100, boxes: [{ top: 100, chars: 60 }] }], 1200, 1190, 30, 400);
         expect(line.maxWidth).toBeLessThanOrEqual(260);

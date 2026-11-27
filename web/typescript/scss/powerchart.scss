@@ -1056,7 +1056,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // ----- X-trace boxes: what a bar is, before its value ("sum 1,154 pcs") -----
 .pcu-trace__qual { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
 // (A bar's box says what the bar is and its period before the value: room for the pen's name too.)
-.pcu-trace__box:has(.pcu-trace__qual) { max-width: 440px; }
+.pcu-trace__box:has(.pcu-trace__qual) { max-width: 520px; }
 .pcu-trace__box:has(.pcu-trace__qual) .pcu-trace__name { min-width: 4em; }
 
 // ----- Editors: a pen's settings, chart settings, a calculated pen, comparisons -----

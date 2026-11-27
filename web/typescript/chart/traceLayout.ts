@@ -81,7 +81,7 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
 
 /** The widest trace box, px; a box that says what a bar is and its period: WIDE_BOX. */
 export const BOX = 260;
-export const WIDE_BOX = 440;
+export const WIDE_BOX = 520;
 
 /** One x-trace for placement: its line's x and its boxes (top, text lengths for the width). */
 export interface TraceIn {
