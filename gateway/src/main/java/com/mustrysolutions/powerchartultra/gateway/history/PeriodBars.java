@@ -1,0 +1,193 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import java.util.Arrays;
+import java.util.Locale;
+
+import com.inductiveautomation.ignition.common.gson.JsonArray;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+
+/**
+ * One bar per period, from the values stored in it: their sum, mean, median, minimum, maximum
+ * or count. Fed either value by value (a raw read) or slice by slice (the historian's sum,
+ * count, minimum and maximum per slice, each slice inside one period). Only good and
+ * uncertain values count; a period with none has no bar. Pure.
+ */
+public final class PeriodBars {
+
+    public enum Value {
+        SUM, AVERAGE, MEDIAN, MINIMUM, MAXIMUM, COUNT;
+
+        public static Value parse(String s) {
+            return switch (s.trim().toLowerCase(Locale.ROOT)) {
+                case "sum" -> SUM;
+                case "avg", "average", "mean" -> AVERAGE;
+                case "median" -> MEDIAN;
+                case "min", "minimum" -> MINIMUM;
+                case "max", "maximum" -> MAXIMUM;
+                case "count" -> COUNT;
+                default -> throw new IllegalArgumentException("Unknown bar value: " + s);
+            };
+        }
+    }
+
+    /** Most values a median keeps in memory for one read. */
+    public static final long MEDIAN_LIMIT = 2_000_000;
+
+    private final long[] edges;
+    private final Value value;
+    private final double[] sum;
+    private final long[] count;
+    private final double[] lo;
+    private final double[] hi;
+    private final double[][] values;
+    private final int[] filled;
+    private long kept;
+
+    public PeriodBars(long[] edges, Value value) {
+        if (edges.length < 2) {
+            throw new IllegalArgumentException("A bar needs a start and an end.");
+        }
+        this.edges = edges;
+        this.value = value;
+        int n = edges.length - 1;
+        this.sum = new double[n];
+        this.count = new long[n];
+        this.lo = new double[n];
+        this.hi = new double[n];
+        Arrays.fill(lo, Double.POSITIVE_INFINITY);
+        Arrays.fill(hi, Double.NEGATIVE_INFINITY);
+        this.values = value == Value.MEDIAN ? new double[n][] : null;
+        this.filled = value == Value.MEDIAN ? new int[n] : null;
+    }
+
+    public Value value() {
+        return value;
+    }
+
+    /** The bar a time falls in, or -1 outside every period. */
+    int barOf(long t) {
+        if (t < edges[0] || t >= edges[edges.length - 1]) {
+            return -1;
+        }
+        int k = Arrays.binarySearch(edges, t);
+        return k >= 0 ? k : -k - 2;
+    }
+
+    /** One stored value; bad ones and text do not count. */
+    public void add(long t, Object v, int quality) {
+        if (quality == Series.BAD) {
+            return;
+        }
+        double d;
+        if (v instanceof Number n) {
+            d = n.doubleValue();
+        } else if (v instanceof Boolean b) {
+            d = b ? 1 : 0;
+        } else {
+            return;
+        }
+        if (!Double.isFinite(d)) {
+            return;
+        }
+        int k = barOf(t);
+        if (k < 0) {
+            return;
+        }
+        sum[k] += d;
+        count[k]++;
+        lo[k] = Math.min(lo[k], d);
+        hi[k] = Math.max(hi[k], d);
+        if (values != null) {
+            if (++kept > MEDIAN_LIMIT) {
+                throw new IllegalArgumentException("A median reads every stored value, and this range holds more than "
+                    + MEDIAN_LIMIT + ": pick a shorter range or another value per bar.");
+            }
+            double[] a = values[k];
+            if (a == null) {
+                a = values[k] = new double[16];
+            } else if (filled[k] == a.length) {
+                a = values[k] = Arrays.copyOf(a, a.length * 2);
+            }
+            a[filled[k]++] = d;
+        }
+    }
+
+    /** The historian's sum, count, minimum and maximum of one slice that starts at {@code t}. */
+    public void addSlice(long t, double s, long n, double min, double max) {
+        if (values != null) {
+            throw new IllegalStateException("A median cannot be made from slices.");
+        }
+        int k = barOf(t);
+        if (k < 0 || n <= 0) {
+            return;
+        }
+        sum[k] += s;
+        count[k] += n;
+        if (Double.isFinite(min)) {
+            lo[k] = Math.min(lo[k], min);
+        }
+        if (Double.isFinite(max)) {
+            hi[k] = Math.max(hi[k], max);
+        }
+    }
+
+    /** The bar's value, or null when nothing was stored in its period. */
+    Double barValue(int k) {
+        if (count[k] == 0) {
+            return null;
+        }
+        return switch (value) {
+            case SUM -> sum[k];
+            case AVERAGE -> sum[k] / count[k];
+            case MINIMUM -> lo[k];
+            case MAXIMUM -> hi[k];
+            case COUNT -> (double) count[k];
+            case MEDIAN -> median(values[k], filled[k]);
+        };
+    }
+
+    static double median(double[] a, int n) {
+        double[] s = Arrays.copyOf(a, n);
+        Arrays.sort(s);
+        return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+    }
+
+    /** Whether any period holds a value. */
+    public boolean any() {
+        for (long c : count) {
+            if (c > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * As the browser reads a series: a point at each bar's start, with the end of its period
+     * ({@code ends}) and how many values made it ({@code counts}). Periods without values are left out.
+     */
+    public JsonObject toJson() {
+        JsonArray ts = new JsonArray();
+        JsonArray vs = new JsonArray();
+        JsonArray ends = new JsonArray();
+        JsonArray counts = new JsonArray();
+        for (int k = 0; k < count.length; k++) {
+            Double v = barValue(k);
+            if (v == null) {
+                continue;
+            }
+            ts.add(edges[k]);
+            vs.add(v);
+            ends.add(edges[k + 1]);
+            counts.add(count[k]);
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("mode", "raw");
+        o.add("t", ts);
+        o.add("v", vs);
+        o.add("ends", ends);
+        o.add("counts", counts);
+        o.addProperty("barValue", value.name().toLowerCase(Locale.ROOT));
+        return o;
+    }
+}

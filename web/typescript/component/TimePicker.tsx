@@ -1,7 +1,7 @@
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import { formatLong, offsetAt, wallTime } from '../chart/format';
-import { monthGrid, parseTime, QUICK_RANGES, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
+import { KNOWN_RANGES, monthGrid, parseTime, QuickRange, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange, shortSpan } from '../chart/timeRange';
 import { MONTHS } from '../chart/format';
 
 export interface TimePickerProps {
@@ -15,6 +15,8 @@ export interface TimePickerProps {
     spanLock: boolean;
     /** A compact button (phones): the label only, no arrows text. */
     compact?: boolean;
+    /** The quick ranges (the component's quickRanges prop); undefined: the built-in list. */
+    ranges?: QuickRange[];
     /** expr: From and To as picked when relative to now, kept so the range means the same later. */
     onApply(start: number, end: number, live: boolean, expr?: RangeExpr): void;
     onShift(direction: -1 | 1): void;
@@ -262,7 +264,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         const s = this.state;
         const now = Date.now();
         const q = s.search.trim().toLowerCase();
-        const quick = quickRanges(p.tz, now, p.maxRange).filter((r) => !q || r.label.toLowerCase().includes(q)
+        const quick = quickRanges(p.tz, now, p.maxRange, p.ranges).filter((r) => !q || r.label.toLowerCase().includes(q)
             || r.from.toLowerCase().includes(q));
         const recent = readRecent();
         const field = (f: Field, label: string, ref?: React.RefObject<HTMLInputElement>) => (
@@ -324,7 +326,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                                         <li key={`${r.from}|${r.to}`}>
                                             <button type="button" onClick={() => this.apply(r.from, r.to)}>
                                                 {/* (A relative range that has no name is listed as typed: its times move with the clock.) */}
-                                                {QUICK_RANGES.some((q) => q.from === r.from && q.to === r.to) || (r.to === 'now' && !r.from.includes('/'))
+                                                {KNOWN_RANGES.some((q) => q.from === r.from && q.to === r.to) || (r.to === 'now' && !r.from.includes('/'))
                                                     || !/now/i.test(`${r.from}${r.to}`)
                                                     ? rangeLabel(res.start, res.end, res.live, p.tz, now, res.expr) : `${r.from} to ${r.to}`}
                                             </button>
@@ -367,7 +369,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     render() {
         const p = this.props;
-        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr);
+        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges);
         return (
             <div className={`pcu-tp${p.compact ? ' pcu-tp--compact' : ''}`} ref={this.root}>
                 <div className="pcu-tp__bar" role="group" aria-label="Time range">

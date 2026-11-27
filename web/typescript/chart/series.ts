@@ -35,6 +35,12 @@ export interface PenData {
      * values after it are not in the history yet.
      */
     storedUntil?: number;
+    /** Bars per period: where each bar's period ends (its start is t), from the gateway. */
+    ends?: number[];
+    /** Bars per period: how many stored values each bar was made of. */
+    counts?: number[];
+    /** Bars per period: what each bar is of its values (sum, avg, median, min, max, count). */
+    barValue?: string;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
@@ -99,6 +105,11 @@ export function readSeries(raw: unknown): PenResult {
     }
     if (typeof o.stored === 'number') {
         data.storedUntil = o.stored;
+    }
+    if (Array.isArray(o.ends) && o.ends.length === o.t.length) {
+        data.ends = o.ends as number[];
+        if (Array.isArray(o.counts) && o.counts.length === o.t.length) data.counts = o.counts as number[];
+        if (typeof o.barValue === 'string') data.barValue = o.barValue;
     }
     if (typeof o.exact === 'object' && o.exact !== null) {
         const exact: Record<number, string> = {};

@@ -156,7 +156,24 @@ export interface QuickRange {
     to: string;
 }
 
+/** The quick ranges a component starts with (its quickRanges prop can list others). */
 export const QUICK_RANGES: QuickRange[] = [
+    { label: 'Last 15 minutes', from: 'now-15m', to: 'now' },
+    { label: 'Last 1 hour', from: 'now-1h', to: 'now' },
+    { label: 'Last 8 hours', from: 'now-8h', to: 'now' },
+    { label: 'Last 24 hours', from: 'now-24h', to: 'now' },
+    { label: 'Last 7 days', from: 'now-7d', to: 'now' },
+    { label: 'Last 30 days', from: 'now-30d', to: 'now' },
+    { label: 'Today so far', from: 'now/d', to: 'now' },
+    { label: 'Yesterday', from: 'now-1d/d', to: 'now-1d/d' },
+    { label: 'This week so far', from: 'now/w', to: 'now' },
+    { label: 'Previous week', from: 'now-1w/w', to: 'now-1w/w' },
+    { label: 'This month so far', from: 'now/M', to: 'now' },
+    { label: 'Previous month', from: 'now-1M/M', to: 'now-1M/M' }
+];
+
+/** Every range the picker has a name for, so one picked by hand is still said in words. */
+export const KNOWN_RANGES: QuickRange[] = [
     { label: 'Last 5 minutes', from: 'now-5m', to: 'now' },
     { label: 'Last 15 minutes', from: 'now-15m', to: 'now' },
     { label: 'Last 30 minutes', from: 'now-30m', to: 'now' },
@@ -180,15 +197,36 @@ export const QUICK_RANGES: QuickRange[] = [
     { label: 'Previous week', from: 'now-1w/w', to: 'now-1w/w' },
     { label: 'This month', from: 'now/M', to: 'now/M' },
     { label: 'Previous month', from: 'now-1M/M', to: 'now-1M/M' },
+    { label: 'This month so far', from: 'now/M', to: 'now' },
     { label: 'This year', from: 'now/y', to: 'now/y' }
 ];
 
-/** The quick ranges a configuration allows (its longest range), now resolved. */
-export function quickRanges(tz: string, now: number, maxRange: number): Array<QuickRange & { start: number; end: number; live: boolean }> {
+/**
+ * Quick ranges as a component's quickRanges prop gives them: each with a From and To that read
+ * as a range, the label trimmed (an empty one is said from the range). Not a list: undefined
+ * (the built-in list).
+ */
+export function parseQuickRanges(raw: unknown): QuickRange[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const out: QuickRange[] = [];
+    for (const x of raw.slice(0, 100)) {
+        if (typeof x !== 'object' || x === null) continue;
+        const o = x as Record<string, unknown>;
+        if (typeof o.from !== 'string' || typeof o.to !== 'string' || !o.from.trim() || !o.to.trim()) continue;
+        out.push({ label: typeof o.label === 'string' ? o.label.trim().slice(0, 80) : '', from: o.from.trim(), to: o.to.trim() });
+    }
+    return out;
+}
+
+/** The quick ranges a configuration allows (its longest range), now resolved; a range without a label is said in words. */
+export function quickRanges(tz: string, now: number, maxRange: number, list: QuickRange[] = QUICK_RANGES):
+    Array<QuickRange & { start: number; end: number; live: boolean }> {
     const out: Array<QuickRange & { start: number; end: number; live: boolean }> = [];
-    for (const q of QUICK_RANGES) {
+    for (const q of list) {
         const r = resolveRange(q.from, q.to, tz, now, maxRange);
-        if (r.ok) out.push({ ...q, start: r.start, end: r.end, live: r.live });
+        if (!r.ok) continue;
+        const label = q.label || rangeLabel(r.start, r.end, r.live, tz, now, r.expr, []);
+        out.push({ ...q, label, start: r.start, end: r.end, live: r.live });
     }
     return out;
 }
@@ -242,9 +280,12 @@ export function shortSpan(ms: number): string {
  * What the picker button says: "Last 8 hours" while live, the quick range's name when a
  * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
  */
-export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, expr?: RangeExpr): string {
+export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, expr?: RangeExpr,
+    list: QuickRange[] = QUICK_RANGES): string {
     if (expr) {
-        const q = QUICK_RANGES.find((x) => x.from === expr.from && x.to === expr.to);
+        // (A quick range's own label, from the component's list, else the built-in one.)
+        const q = list.find((x) => x.label && x.from === expr.from && x.to === expr.to)
+            ?? KNOWN_RANGES.find((x) => x.from === expr.from && x.to === expr.to);
         if (q) return q.label;
         // A fixed start up to now: since that time, not a count of seconds.
         if (expr.to === 'now' && !/now/i.test(expr.from)) {
@@ -259,14 +300,14 @@ export function rangeLabel(start: number, end: number, live: boolean, tz: string
     }
     if (live) {
         // The quick range's own name when the span is one ("Last 24 hours", not "Last 1 day").
-        for (const q of QUICK_RANGES) {
+        for (const q of KNOWN_RANGES) {
             if (q.to !== 'now') continue;
             const from = parseTime(q.from, tz, now);
             if (from !== null && Math.abs(now - from - (end - start)) < 1000) return q.label;
         }
         return `Last ${spanWords(end - start)}`;
     }
-    for (const q of QUICK_RANGES) {
+    for (const q of KNOWN_RANGES) {
         if (q.to === 'now') continue;
         const r = resolveRange(q.from, q.to, tz, now);
         if (r.ok && r.start === start && r.end === end) return q.label;

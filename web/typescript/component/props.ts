@@ -1,5 +1,6 @@
 /** The component's props, read from the property tree. */
 import { PropertyTree } from '@inductiveautomation/perspective-client';
+import { parseQuickRanges, QuickRange } from '../chart/timeRange';
 
 export interface InitialPen {
     path?: string;
@@ -30,6 +31,8 @@ export interface PowerChartProps {
     legend: boolean;
     /** A range to follow (a Time Range component's value): from and to, or start and end. */
     range: { from?: string; to?: string; start?: number; end?: number };
+    /** The time picker's quick ranges; undefined: the built-in list. */
+    quickRanges?: QuickRange[];
 }
 
 function plain(x: unknown): unknown {
@@ -78,7 +81,8 @@ function readAll(tree: PropertyTree): PowerChartProps {
         readOnly: tree.readBoolean('readOnly', false),
         display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
         legend: tree.readBoolean('legend', true),
-        range: rangeOf(plain(tree.read('range', {})))
+        range: rangeOf(plain(tree.read('range', {}))),
+        quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined)))
     };
 }
 

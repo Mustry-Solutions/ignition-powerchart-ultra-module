@@ -26,3 +26,30 @@ describe('an absolute start up to now', () => {
         expect(rel.ok && rel.expr).toEqual({ from: 'now-6h', to: 'now' });
     });
 });
+
+describe('configurable quick ranges', () => {
+    const { parseQuickRanges, quickRanges, rangeLabel, QUICK_RANGES } = require('../chart/timeRange') as typeof import('../chart/timeRange');
+    const fs = require('fs') as typeof import('fs');
+    const path = require('path') as typeof import('path');
+
+    test('new components start with the built-in list, the same as the picker\'s own', () => {
+        const file = path.join(__dirname, '../../../common/src/main/resources/powerchartultra.quickranges.json');
+        expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(QUICK_RANGES);
+    });
+
+    test('the prop is read as a list of ranges, ones without From or To left out', () => {
+        expect(parseQuickRanges(undefined)).toBeUndefined();
+        expect(parseQuickRanges([])).toEqual([]);
+        expect(parseQuickRanges([{ label: ' Last shift ', from: 'now-8h', to: 'now' }, { from: 'now/d' }, 'x', { from: 'now-1d/d', to: 'now-1d/d' }]))
+            .toEqual([{ label: 'Last shift', from: 'now-8h', to: 'now' }, { label: '', from: 'now-1d/d', to: 'now-1d/d' }]);
+    });
+
+    test('a range of your own keeps its label; one without a label is said from the range', () => {
+        const now = Date.UTC(2026, 10, 20, 12, 0);
+        const list = quickRanges('UTC', now, 366 * 86_400_000, [
+            { label: 'Last shift', from: 'now-8h', to: 'now' }, { label: '', from: 'now-1d/d', to: 'now-1d/d' }]);
+        expect(list.map((q) => q.label)).toEqual(['Last shift', 'Yesterday']);
+        expect(rangeLabel(now - 8 * 3_600_000, now, true, 'UTC', now, { from: 'now-8h', to: 'now' },
+            [{ label: 'Last shift', from: 'now-8h', to: 'now' }])).toBe('Last shift');
+    });
+});

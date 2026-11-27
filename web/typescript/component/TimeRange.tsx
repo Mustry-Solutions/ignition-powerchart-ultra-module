@@ -7,7 +7,7 @@
 import * as React from 'react';
 import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
 import { browserTimeZone, validTimeZone } from '../chart/format';
-import { RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
 export const TIME_RANGE_TYPE = 'mustrysolutions.powerchartultra.timerange';
@@ -21,6 +21,8 @@ export interface TimeRangeProps {
     maxRangeDays: number;
     /** While live: how often start and end are written again, in seconds. */
     refreshSeconds: number;
+    /** The picker's quick ranges; undefined: the built-in list. */
+    quickRanges?: QuickRange[];
 }
 
 export interface RangeValue {
@@ -48,8 +50,19 @@ function readTimeRangeProps(tree: PropertyTree): TimeRangeProps {
         to: tree.readString('to', 'now') || 'now',
         timeZone: tree.readString('timeZone', '') ?? '',
         maxRangeDays: num(tree.read('maxRangeDays', 366), 366, 1, 36600),
-        refreshSeconds: num(tree.read('refreshSeconds', 10), 10, 1, 3600)
+        refreshSeconds: num(tree.read('refreshSeconds', 10), 10, 1, 3600),
+        quickRanges: parseQuickRanges(plainOf(tree.read('quickRanges', undefined)))
     };
+}
+
+/** Property tree values may be observable proxies: plain data for the parser. */
+function plainOf(x: unknown): unknown {
+    if (x === null || x === undefined || typeof x !== 'object') return x;
+    try {
+        return JSON.parse(JSON.stringify(x));
+    } catch {
+        return x;
+    }
 }
 
 /** "2026-11-20 08:00" from an epoch time in a time zone, for From and To written as absolute times. */
@@ -141,7 +154,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     private write() {
         const s = this.state;
         const { from, to } = this.fromTo();
-        const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr);
+        const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
         const value: RangeValue = { from, to, start: s.start, end: s.end, live: s.live, label };
         const w = this.props.store.props;
         w.write('from', from);
@@ -186,6 +199,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         return (
             <div {...this.props.emit({ classes: ['pcu', 'pcu-timerange'] })} data-testid="pcu-timerange">
                 <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} maxRange={this.maxRange}
+                    ranges={this.props.props.quickRanges}
                     spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}
                     onSpanLock={(on) => this.setState({ spanLock: on })} />
             </div>

@@ -158,7 +158,9 @@
         "compareTo": {
             "type": "array",
             "description": "Earlier starts to compare the chart with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is the chart's span from that time, lined up with the chart's start. At most 4 comparisons in all.",
-            "items": { "description": "Epoch milliseconds or ISO text." },
+            "items": {
+                "description": "Epoch milliseconds or ISO text."
+            },
             "default": []
         },
         "panel": {
@@ -219,6 +221,31 @@
                 "live": {
                     "type": "boolean"
                 }
+            }
+        },
+        "quickRanges": {
+            "type": "array",
+            "description": "The time picker's quick ranges, in order: each a label and the From and To it sets, as typed in the picker (now-8h, now/d, now-1d/d, 2026-11-26 08:00). A To of now follows the clock (Live). New components start with the built-in list; empty: no quick ranges. Unset (a component made before this property): the built-in list.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "description": "What the picker and the range button say, such as \"Last shift\". Empty: said from the range itself."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "The start: now-8h, now/d (today 00:00), now-1d/d, or a time such as 2026-11-26 06:00."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "The end: now (follows the clock), now/d (the end of today), or a time."
+                    }
+                },
+                "required": [
+                    "from",
+                    "to"
+                ]
             }
         },
         "output": {

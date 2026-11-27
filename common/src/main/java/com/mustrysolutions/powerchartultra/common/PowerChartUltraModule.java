@@ -76,6 +76,7 @@ public final class PowerChartUltraModule {
             .setId(TIME_RANGE_ID)
             .setModuleId(MODULE_ID)
             .setSchema(schema("/powerchartultra.timerange.props.json"))
+            .setDefaultProps(ComponentDefaults.props("/powerchartultra.timerange.props.json"))
             .setName("PowerChart Ultra Time Range")
             .setIcon(new ImageIcon(icon))
             .addPaletteEntry("", "PowerChart Ultra Time Range",
@@ -94,6 +95,7 @@ public final class PowerChartUltraModule {
             .setId(COMPONENT_ID)
             .setModuleId(MODULE_ID)
             .setSchema(schema("/powerchartultra.props.json"))
+            .setDefaultProps(ComponentDefaults.props("/powerchartultra.props.json"))
             .setName("PowerChart Ultra")
             .setIcon(new ImageIcon(icon))
             .addPaletteEntry("", "PowerChart Ultra",
