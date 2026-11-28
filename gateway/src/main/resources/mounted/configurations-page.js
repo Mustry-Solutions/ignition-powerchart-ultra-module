@@ -40,10 +40,10 @@ System.register(
       execute: function () {
         var h = React.createElement;
 
-        /** A configuration as the form edits it: each list as text, one entry per line. */
+        /** A configuration as the form edits it: each list as text, one entry per line, Switch Chart Storage clear. */
         function asFormValues(values) {
           if (!values || !values.config) { return values; }
-          var config = Object.assign({}, values.config);
+          var config = Object.assign({}, values.config, { switchChartStorage: false });
           LISTS.forEach(function (k) {
             if (Array.isArray(config[k])) { config[k] = config[k].join("\n"); }
           });
@@ -64,8 +64,8 @@ System.register(
         /**
          * In the edit drawer, as soon as the database connection or table prefix differs from the
          * stored one on a configuration with saved charts: what Save Changes will do, before it is
-         * pressed (the gateway then refuses the first Save once, with the same words, as the
-         * confirmation step; the platform can only show that refusal as an error toast).
+         * pressed, and how to confirm it (the gateway refuses a Save without Switch Chart Storage
+         * ticked, with the same words; the platform can only show that refusal as an error toast).
          */
         function StorageWarning(props) {
           var ctx = props.context;
@@ -105,8 +105,8 @@ System.register(
             h(ui.Alert, { id: "pcu-storage-warning", state: ui.AlertStates.WARNING, embedded: false, isDismissible: false,
               title: "Saving switches this configuration to other tables",
               description: "Its " + charts + " stay in the " + stored.prefix + " tables on database " + stored.db
-                + " and would stop showing (changing back shows " + them + " again). To switch, press Save Changes "
-                + "twice: the first press asks you to confirm, the second within 10 minutes stores the change." }));
+                + " and would stop showing (changing back shows " + them + " again). To switch, tick Switch Chart "
+                + "Storage (Saved Charts) and press Save Changes; without it, Save Changes stores nothing." }));
         }
 
         function statusOf(row) {
@@ -209,7 +209,15 @@ System.register(
             return function () { live = false; };
           }, []);
 
+          // (A field marked editOnly, Switch Chart Storage, is for the edit drawer only.)
           var CreateForm = React.useCallback(function (props) {
+            return h(lib.GeneratedForm, Object.assign({}, props, {
+              formConfig: { fields: form ? form.fields.filter(function (f) { return !f.editOnly; }) : [] },
+              advancedGroups: form ? form.advancedGroups : []
+            }));
+          }, [form]);
+
+          var EditFields = React.useCallback(function (props) {
             return h(lib.GeneratedForm, Object.assign({}, props, {
               formConfig: { fields: form ? form.fields : [] },
               advancedGroups: form ? form.advancedGroups : []
@@ -217,7 +225,8 @@ System.register(
           }, [form]);
 
           // The edit drawer fills its form with the stored configuration (fetched again when it
-          // opens): once that has arrived, the lists become text, as the unchanged state.
+          // opens): once that has arrived, the lists become text, as the unchanged state, and
+          // Switch Chart Storage is clear (it confirms one Save only; the gateway clears it too).
           var EditForm = React.useCallback(function (props) {
             var ctx = props.context;
             React.useEffect(function () {
@@ -231,8 +240,8 @@ System.register(
             });
             return h(React.Fragment, null,
               h(StorageWarning, { context: ctx }),
-              h(CreateForm, Object.assign({}, props, { defaultValues: asFormValues(props.defaultValues) })));
-          }, [CreateForm]);
+              h(EditFields, Object.assign({}, props, { defaultValues: asFormValues(props.defaultValues) })));
+          }, [EditFields]);
 
           var showMore = React.useMemo(function () {
             return [{

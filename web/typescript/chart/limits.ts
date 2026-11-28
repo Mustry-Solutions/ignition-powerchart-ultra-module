@@ -5,6 +5,8 @@
  * and the pen's line takes the limit's colour while it is outside a limit. Pure.
  */
 
+import { formatValue } from './format';
+
 export type LimitLevel = 'hihi' | 'hi' | 'lo' | 'lolo';
 /** From the top down, as the editor lists them. */
 export const LIMIT_LEVELS: LimitLevel[] = ['hihi', 'hi', 'lo', 'lolo'];
@@ -95,8 +97,8 @@ export interface Limit {
     /** Where a value that is not typed comes from. */
     from?: string;
     /**
-     * Read from the tag on a range that does not reach now: the tag's setpoint now, which need not
-     * be what applied then (see markCurrent). Said on the plot and in the x-trace.
+     * Read from the tag on a range that reaches back more than an hour: the tag's setpoint now, which
+     * need not be what applied then (see markCurrent). Said on the plot and in the x-trace.
      */
     current?: true;
 }
@@ -346,6 +348,29 @@ export function limitConflicts(levels: Limit[]): LimitConflict[] {
     return out;
 }
 
+/**
+ * A limit's value as the chart says it (labels, the editor, its messages): in the pen's number
+ * format, with a long whole part grouped in thousands also where that format does not group, so
+ * 1e9 reads 1,000,000,000.0 and not 1000000000.0.
+ */
+export function formatLimit(v: number, pattern?: string): string {
+    return formatValue(v, pattern).replace(/(^|[^\d.,])(\d{5,})/, (_m, lead: string, d: string) =>
+        lead + d.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+}
+
+/**
+ * The first conflict in words, said of the level marked wrong (see conflictMarks), as the editor
+ * shows it and as the chart says it when the editor closes on it: "Hi 1,000,000,000.0 must be below
+ * HiHi 99.0"; with both marked, "HiHi must be above Hi".
+ */
+export function conflictWords(c: LimitConflict, marks: Partial<Record<LimitLevel, string>>, fmt: (v: number) => string): string {
+    const a = marks[c.above.level] !== undefined;
+    const b = marks[c.below.level] !== undefined;
+    if (a && !b) return `${LIMIT_NAMES[c.above.level]} ${fmt(c.above.value)} must be above ${LIMIT_NAMES[c.below.level]} ${fmt(c.below.value)}`;
+    if (b && !a) return `${LIMIT_NAMES[c.below.level]} ${fmt(c.below.value)} must be below ${LIMIT_NAMES[c.above.level]} ${fmt(c.above.value)}`;
+    return `${LIMIT_NAMES[c.above.level]} must be above ${LIMIT_NAMES[c.below.level]}`;
+}
+
 /** What is wrong with the order of the levels, such as "HiHi is below Hi", or null. */
 export function limitOrderProblem(levels: Limit[]): string | null {
     const c = limitConflicts(levels)[0];
@@ -414,21 +439,28 @@ export function readLimitInput(text: string): { value?: number; problem?: string
     return { problem: !Number.isFinite(x) || Math.abs(x) > 1e15 ? `too large: at most ${LIMIT_MAX_TEXT}` : 'too close to zero: at least 1e-12, or 0' };
 }
 
-/** A range ends this close to now, or later, and still reaches now (a range picked a moment ago, not live). */
-export const NOW_REACH = 5 * 60_000;
+/**
+ * How far back a tag's setpoints read now are taken as those that applied: a chart of the last hour
+ * or less (live or a moment ago) shows them as the limits; one reaching back further, also a live
+ * chart of a week or a range that ended a minute ago, draws them over older samples and calls them
+ * current.
+ */
+export const RECENT = 60 * 60_000;
+/** The slack on RECENT, so a live chart of the last hour never flickers as its range moves on. */
+export const RECENT_SLACK = 5 * 60_000;
 
-/** Whether a range reaches now: live, or ending at most NOW_REACH before it. */
-export function reachesNow(end: number, now: number, live: boolean): boolean {
-    return live || end >= now - NOW_REACH;
+/** Whether a range starting at `start` holds samples older than RECENT before now. */
+export function coversPast(start: number, now: number): boolean {
+    return start < now - RECENT - RECENT_SLACK;
 }
 
 /**
- * A tag pen's limits on a range that does not reach now: the levels read from the tag (its alarm
- * setpoints and engineering range) are its setpoints now, so they are marked current; typed levels,
- * and a binding's, are as given and stay as they are.
+ * A tag pen's limits on a range that covers the past (see coversPast): the levels read from the tag
+ * (its alarm setpoints and engineering range) are its setpoints now, so they are marked current;
+ * typed levels, and a binding's, are as given and stay as they are.
  */
-export function markCurrent(r: ResolvedLimits, fromTag: boolean, inPast: boolean): ResolvedLimits {
-    if (!fromTag || !inPast || !r.levels.some((l) => !l.typed)) return r;
+export function markCurrent(r: ResolvedLimits, fromTag: boolean, past: boolean): ResolvedLimits {
+    if (!fromTag || !past || !r.levels.some((l) => !l.typed)) return r;
     return { ...r, levels: r.levels.map((l) => (l.typed ? l : { ...l, current: true })) };
 }
 
