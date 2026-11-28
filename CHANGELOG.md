@@ -35,6 +35,25 @@ All notable changes to PowerChart Ultra. The format follows
   again) brings its curves and x-trace boxes forward and fades the others, so crossing curves of
   earlier batches can be followed.
 
+### UX review round 3: storage switch, limits, bars
+
+- Gateway page: a change of database connection or table prefix on a configuration with saved
+  charts is stored only with **Switch Chart Storage** ticked in that very Save. The earlier
+  confirmation (the same change saved again within 10 minutes) was remembered on the gateway, so
+  a refused and cancelled edit could confirm a later Save in another session. The box is never
+  kept, and nothing is remembered between Saves.
+- Limits: shading beyond the limits no longer stays drawn after the limits change so the line is
+  no longer beyond them (it showed on a range in the past until a reload). ECharts kept a custom
+  series' old shapes when it drew none.
+- Limits from the tag are called current on any range reaching back more than an hour, live or
+  not (a live week, a day that ended a minute ago), not only on one ending before now.
+- Limits dropped when the settings close say so in the field's words, in the pen's number format
+  with large values grouped ("Hi 1,000,000,000.0 must be below HiHi 99.0").
+- Bars of a rate (m³/h, kg/min, ...): the average comes first and the settings say why a sum of a
+  rate is no total; the sum is called "the sum of stored values".
+- A bar's cap label goes below a note flag, or a note period's title, it would cover, and the x-trace's box of a bar beyond
+  the plot goes below the cap's label instead of over it.
+
 ### Chart, bars, x-trace and layout (UX review, round 2)
 
 - No pen stays faded after its settings close (Done, ×, Escape, from the legend or the Pens tab,

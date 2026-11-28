@@ -179,14 +179,19 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 
 Changing the database connection or table prefix of a configuration with saved
 charts points it at other tables, where none of them are: they stay in the old
-tables, and changing back shows them again. The platform's form has no place for
-a confirmation step, so the edit drawer shows a warning as soon as either field
-differs from the stored one ("Saving switches this configuration to other
-tables"), and the first **Save Changes** is refused with what would happen
-("Not saved yet: 12 saved charts would stop showing. ... Save again within 10
-minutes to switch."); pressing it again within ten minutes stores the change.
-The platform shows that refusal as an error toast; a module cannot change its
-kind.
+tables, and changing back shows them again. The edit drawer shows a warning as
+soon as either field differs from the stored one ("Saving switches this
+configuration to other tables"), and such a change is stored only when the same
+Save has **Switch Chart Storage** ticked (Saved Charts, in the edit drawer only).
+Without it, **Save Changes** is refused with what would happen ("Not saved: 12
+saved charts would stop showing. ... To switch, tick Switch Chart Storage and
+save again."). The box confirms that one Save: it is never kept (the gateway
+clears it right after the Save, and the drawer always opens with it clear), and
+nothing is remembered between Saves, so a refused or cancelled edit, or another
+session, never confirms a later one. The platform shows the refusal as an error
+toast; a module cannot change its kind. The platform's form cannot show a field
+only when it applies, so the box is always in the edit drawer, with its use in
+its description.
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -512,7 +517,10 @@ A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setti
   slice when the range holds more points than the chart is wide), or a number and a unit:
   minutes, hours, days, weeks or months.
 - **Each bar is** the sum, the average, the median, the minimum, the maximum or the count of
-  the values stored in its period.
+  the values stored in its period. A period picked starts with the average. For a pen whose unit
+  is a rate (per second, minute, hour, day, ...: `m³/h`, `kg/min`, `units per hour`) the average
+  comes first ("the average (for a rate)"), the sum is called "the sum of stored values", and the
+  settings say why (see below).
 
 Periods follow the chart's time zone: minutes and hours from the full hour (every 15 minutes
 falls on :00, :15, :30, :45), days from midnight to midnight (also the 23 or 25 hours of a day
@@ -529,7 +537,10 @@ pen. On a live chart, and on a range that ends later than now, the bars are read
 
 Only good and uncertain values count. The sum adds the values *as stored*: right for amounts
 logged per event (a count, a batch weight); for a rate such as m³/h, which a historian stores
-more often when it changes faster, pick the average. A sum of a rate (a unit per second, minute,
+more often when it changes faster, pick the average: the sum of a rate grows with how often it was
+stored (an hour with 1,949 stored values against one with 60), not with the amount, so it is no
+total. (A total over time, the rate times the time it held, is not offered: it needs the time each
+value held, gaps and bad quality included, which the historian's aggregates do not give.) A sum of a rate (a unit per second, minute,
 hour, day, ...) is shown without a unit, as "sum of stored values": it is neither m³/h nor m³. A
 count has no unit either.
 
@@ -537,7 +548,8 @@ A plot with bars always shows zero, as a bar's height is its value. The period t
 yet is left out of the automatic range while finished bars are in view, so it never squashes
 them. A bar beyond the plot (that period once it outgrows the finished ones, or any bar on an axis
 scaled by hand) is cut at the plot's edge with a cap there that says its value without hovering
-("▲ 102,138.9 so far"); the pen's line in the Pens tab says it too ("the last one so far:
+("▲ 102,138.9 so far"), below a note flag, or the title of a note period, it would cover; the x-trace's box of that bar goes
+below the cap's label, never over it. The pen's line in the Pens tab says it too ("the last one so far:
 102,138.9, above the plot"). The x-trace gives the value and the pen, and under them what a bar
 is and its period, in one format for every bar ("sum of Fri 27 Nov 08:00 to 09:00", "sum of Fri 27
 Nov 23:00 to now", a whole day as "Fri 27 Nov"). Its tooltip says when the period reaches beyond the
@@ -561,7 +573,10 @@ its limits** (on by default).
   the chart and its link keep the last limits, the field changed last turns red and says what it
   must be against its neighbour (Hi typed at 30 under Lo 42: `must be above Lo 42.0`; Lo and LoLo
   say nothing), and **Restore the last limits** goes back to them. Closing the
-  settings (or moving to another pen) with values out of order drops them and says so. Levels out of
+  settings (or moving to another pen) with values out of order drops them and says so, in the
+  field's words (`Limits of Tank/Level not changed: Hi 1,000,000,000.0 must be below HiHi 99.0, so
+  the chart keeps its last limits.`). Limit values are in the pen's number format, a long whole
+  part grouped in thousands. Levels out of
   order on the tag or in a binding are drawn as they are, with a note in the Limits section.
 - **What a field says** follows what is in the fields now: a field that does not read as a number
   says why (`not a number`, `too large: at most 1e15`, `too close to zero`), the chart keeps its
@@ -585,8 +600,10 @@ its limits** (on by default).
   off, and not drawn as a step lane), the chart reads the tag's alarms and range again every 15
   seconds, so a changed setpoint (in the Designer, a script, or an operator's setpoint tag it is
   bound to) shows within 15 seconds. The limits are the tag's current ones, drawn across the whole
-  range: the tag keeps no history of its setpoints. So on a range that ends before now (more than
-  five minutes ago, not live), the levels read from the tag are called **current**: their labels
+  range: the tag keeps no history of its setpoints. So on a range that reaches back more than an
+  hour before now (live or not: a live week, Yesterday, a day that ended two minutes ago), the
+  levels read from the tag are called **current**; a chart of the last hour or less shows them as
+  they are: their labels
   read `Current Hi 82.0 %`, the x-trace `▲ current Hi` (`above current Hi 82.0 %`), and the Limits
   section says they may not be what applied then. Typed levels and a binding's are as given, and
   never called current: type a level to give the one that applied.

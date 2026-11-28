@@ -14,14 +14,14 @@ import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatShort, f
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
-import { barCut, barCutWords, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, periodWords } from '../chart/bars';
+import { barCut, barCutWords, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
 import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
 import {
-    breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, reachesNow,
+    breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, coversPast,
     ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
@@ -1060,18 +1060,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /**
-     * A numeric pen's limits as drawn, or null when it shows none. On a range that does not reach
-     * now, the levels read from a tag are its setpoints now, marked current.
+     * A numeric pen's limits as drawn, or null when it shows none. On a range reaching back more than
+     * an hour, the levels read from a tag are its setpoints now, marked current.
      */
     private penLimits(p: PenState): ResolvedLimits | null {
         const r = this.limitsApplyTo(p) ? this.penLimitsSet(p) : null;
-        return r && markCurrent(r, p.kind === 'tag', this.rangeInPast());
+        return r && markCurrent(r, p.kind === 'tag', this.rangeCoversPast());
     }
 
-    /** The chart's range ends before now (not live, and not a moment ago). */
-    private rangeInPast(): boolean {
+    /** The chart's range holds samples from more than an hour ago (live or not): see coversPast. */
+    private rangeCoversPast(): boolean {
         const c = this.state.chart;
-        return !reachesNow(c.end, Date.now(), c.live);
+        const now = Date.now();
+        // (A live chart's range ends now: only its span counts.)
+        return coversPast(c.live ? now - (c.end - c.start) : c.start, now);
     }
 
     /**
@@ -3615,7 +3617,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
             if (p.data) {
                 const lines = boxLines({ value: r0.text, name, word: r0.word, extra: r0.limit ? r0.limit.name.length + 2 : 0 });
-                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, y)), height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H,
+                const height = lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H;
+                // (A bar beyond the plot: the box past its cap's label, which says the value too, never over it.)
+                const capped = p.style === 'bar' && s && typeof s.v === 'number' && (s.v > axis.max || s.v < axis.min);
+                const want = capped ? capTraceY(r.top, r.height, s!.v as number > axis.max, height) : y;
+                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, want)), height,
                     lines, name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
             }
             for (const cv of curves) {
@@ -4343,7 +4349,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (i < 0 || !row || this.props.props.readOnly) return null;
             const pen = chart.pens[i];
             return <PenEditor row={row} index={i} count={chart.pens.length} plotCount={plotCount} tz={this.tz} box={box}
-                limitSource={this.penLimitSource(pen)} limits={this.penLimitsSet(pen)} limitsInPast={this.rangeInPast()}
+                limitSource={this.penLimitSource(pen)} limits={this.penLimitsSet(pen)} limitsInPast={this.rangeCoversPast()}
                 limitsNotApplied={this.limitsApplyTo(pen) ? undefined
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}

@@ -139,6 +139,17 @@ describe('the limits editor', () => {
         ed.type('lo', '90');
         ed.componentWillUnmount();
         expect(changes).toEqual([]);
-        expect(discarded).toEqual(['Lo 90.0 was above Hi 82.0, so the chart keeps its last limits']);
+        expect(discarded).toEqual(['Lo 90.0 must be below Hi 82.0, so the chart keeps its last limits']);
+    });
+
+    test('round 3: closed on two typed levels out of order, it says what the field said, in the pen\'s format with large values grouped', () => {
+        const { ed, discarded, html } = live({});
+        ed.type('hihi', '99');
+        ed.type('hi', '1e9');
+        const shown = html();
+        expect(shown).toContain('must be below HiHi 99.0');
+        expect(shown).toContain('Out of order: Hi 1,000,000,000.0 must be below HiHi 99.0.');
+        ed.componentWillUnmount();
+        expect(discarded).toEqual(['Hi 1,000,000,000.0 must be below HiHi 99.0, so the chart keeps its last limits']);
     });
 });

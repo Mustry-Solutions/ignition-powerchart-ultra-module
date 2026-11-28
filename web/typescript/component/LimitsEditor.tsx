@@ -1,7 +1,6 @@
 import * as React from 'react';
-import { formatValue } from '../chart/format';
 import {
-    checkLimitChange, conflictMarks, LIMIT_INK, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
+    checkLimitChange, conflictMarks, conflictWords, formatLimit, LimitConflict, LIMIT_INK, LIMIT_LEVELS, LIMIT_NAMES, LimitDraw, LimitLevel, limitConflicts, LimitSource, PenLimits,
     readLimitInput, ResolvedLimits, resolveLimits, typedConflicts
 } from '../chart/limits';
 import { PenKind, PenState } from '../chart/state';
@@ -81,18 +80,29 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
     }
 
     componentWillUnmount() {
-        const held = this.state.held;
-        if (!held) return;
-        const r = resolveLimits(held, this.props.source, this.props.kind === 'bound');
-        const c = r ? typedConflicts(r.levels)[0] : undefined;
-        if (!c) return;
-        // (Said of the level typed: "Lo 90.0 was above Hi 82.0".)
-        const [one, word, other] = c.below.typed && !c.above.typed ? [c.below, 'above', c.above] : [c.above, 'below', c.below];
-        this.props.onDiscarded?.(`${LIMIT_NAMES[one.level]} ${this.fmt(one.value)} was ${word} ${LIMIT_NAMES[other.level]} ${this.fmt(other.value)}, so the chart keeps its last limits`);
+        if (!this.state.held) return;
+        const { words } = this.conflicts();
+        // (The same sentence as in the editor: "Hi 1,000,000,000.0 must be below HiHi 99.0".)
+        if (words) this.props.onDiscarded?.(`${words}, so the chart keeps its last limits`);
     }
 
     private fmt(v: number): string {
-        return formatValue(v, this.props.format);
+        return formatLimit(v, this.props.format);
+    }
+
+    /**
+     * The levels typed out of order (as typed, a field that does not read as a number left out), the
+     * marks beside their fields, and the first conflict in words; nothing while they are in order.
+     */
+    private conflicts(): { held: LimitConflict[]; notes: Partial<Record<LimitLevel, string>>; words: string | null } {
+        const p = this.props;
+        const problems = this.problems();
+        const resolved = this.state.held ? resolveLimits(this.state.held, p.source, p.kind === 'bound') ?? p.resolved : p.resolved;
+        if (!resolved) return { held: [], notes: {}, words: null };
+        const held = typedConflicts(resolved.levels.filter((l) => !problems[l.level]));
+        const fmt = (v: number) => this.fmt(v);
+        const notes = conflictMarks(held, this.state.edited, fmt);
+        return { held, notes, words: held.length ? conflictWords(held[0], notes, fmt) : null };
     }
 
     /** Takes on the limits as typed, unless a typed level is out of order: then they wait (held). */
@@ -191,7 +201,7 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         const own = this.own();
         const sourceWord = p.kind === 'tag' ? 'the tag' : p.kind === 'bound' ? 'the binding' : '';
         const offered = LIMIT_LEVELS.filter((l) => p.source?.levels[l]);
-        const fmt = (v: number) => formatValue(v, p.format);
+        const fmt = (v: number) => this.fmt(v);
         const unit = p.unit ? ` ${p.unit}` : '';
         if (!on) {
             const hint = p.kind === 'calc' ? 'Type the levels you want to see against this pen.'
@@ -216,16 +226,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
         const resolvedShown = this.state.held ? resolveLimits(this.state.held, p.source, p.kind === 'bound') ?? p.resolved! : p.resolved!;
         const shown = { ...resolvedShown, levels: resolvedShown.levels.filter((l) => !problems[l.level]) };
         // (Typed values out of order: waiting, or come so with the chart from a link or a saved chart.)
-        const held = typedConflicts(shown.levels);
-        const notes = conflictMarks(held, this.state.edited, fmt);
+        const { held, notes, words: firstWords } = this.conflicts();
         const unread = LIMIT_LEVELS.filter((l) => problems[l]);
-        const first = held[0];
-        // (Said of the level marked: "Hi 30.0 must be above Lo 42.0".)
-        const firstWords = first && (notes[first.above.level] !== undefined && notes[first.below.level] === undefined
-            ? `${LIMIT_NAMES[first.above.level]} ${fmt(first.above.value)} must be above ${LIMIT_NAMES[first.below.level]} ${fmt(first.below.value)}`
-            : notes[first.below.level] !== undefined && notes[first.above.level] === undefined
-                ? `${LIMIT_NAMES[first.below.level]} ${fmt(first.below.value)} must be below ${LIMIT_NAMES[first.above.level]} ${fmt(first.above.value)}`
-                : `${LIMIT_NAMES[first.above.level]} must be above ${LIMIT_NAMES[first.below.level]}`);
         // (Out of order on the tag or in the binding itself: drawn as it is, and said.)
         const theirs = held.length ? null : limitConflicts(shown.levels)[0];
         return (
@@ -235,8 +237,8 @@ export class LimitsEditor extends React.Component<LimitsEditorProps, LimitsEdito
                 {this.notes()}
                 {p.kind === 'tag' && p.inPast && p.resolved!.levels.some((l) => !l.typed) && (
                     <p className="pcu-pened__help pcu-limits__current" role="note" data-testid="pcu-limits-current">
-                        Levels from the tag are its setpoints now. This range ends before now, so the chart calls them current
-                        limits: they may not be what applied then. Type a level to give the one that did.</p>
+                        Levels from the tag are its setpoints now. This range reaches back more than an hour, so the chart calls
+                        them current limits: they may not be what applied then. Type a level to give the one that did.</p>
                 )}
                 <div className="pcu-limits__draw" role="radiogroup" aria-label="Drawn as">
                     <span className="pcu-pened__label">Drawn as</span>

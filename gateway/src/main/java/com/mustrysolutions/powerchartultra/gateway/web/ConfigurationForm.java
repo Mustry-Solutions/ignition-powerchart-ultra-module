@@ -21,7 +21,8 @@ import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
  * {@link ChartConfiguration} ({@code SchemaUtil.fromType}). The schema gives each field's label,
  * help, category, input type, default, range and pattern; this adds the choices only the running
  * gateway knows (database connections, alarm journals) and the General card the platform puts
- * on every resource form. Lists are edited as text, one entry per line.
+ * on every resource form. Lists are edited as text, one entry per line. A field marked
+ * {@code editOnly} is left out of the create wizard.
  */
 public final class ConfigurationForm {
 
@@ -67,6 +68,7 @@ public final class ConfigurationForm {
         JsonObject o = new JsonObject();
         o.addProperty("databaseConnection", c.databaseConnection());
         o.addProperty("tablePrefix", c.tablePrefix());
+        o.addProperty("switchChartStorage", false);
         o.addProperty("adminRole", c.adminRole());
         o.addProperty("saveRoles", String.join("\n", c.saveRoles()));
         o.addProperty("shareRoles", String.join("\n", c.shareRoles()));
@@ -135,7 +137,15 @@ public final class ConfigurationForm {
             f.add("settings", settings);
         }
         JsonObject y;
-        if (number) {
+        if ("CHECKBOX".equals(fieldType)) {
+            // (A confirmation, not a setting: only in the edit drawer, where it can confirm a change, and
+            // always clear when it opens; see ConfigurationRules.tableChange.)
+            f.addProperty("inputLabel", "Switch to the tables above in this Save; the saved charts stop showing.");
+            f.addProperty("editOnly", true);
+            y = new JsonObject();
+            y.addProperty("type", "boolean");
+            y.addProperty("default", false);
+        } else if (number) {
             y = yup("string", "");
             long min = p.get("minimum").getAsLong();
             long max = p.get("maximum").getAsLong();

@@ -7,6 +7,7 @@ import { PenData } from '../chart/series';
 import { geometry } from '../chart/layout';
 import { buildOption, RenderPen } from '../chart/options';
 import { showAsPatch } from '../chart/showAs';
+import { LIMIT_FLAG_ROOM } from '../chart/limits';
 
 describe('state colours', () => {
     test('are read from the gateway page, one per line, bad lines left out', () => {
@@ -318,5 +319,70 @@ describe('bars on their axis and in the trace', () => {
         expect(barClipped(11 * H, 12 * H, 8.5 * H, 12 * H, 11.5 * H)).toBe(false);
         // A fixed range that ended before now: the values after its end are there.
         expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H, 20 * H)).toBe(true);
+    });
+});
+
+describe('review round 3: bars of a rate, and caps clear of the trace and note flags', () => {
+    const bars = require('../chart/bars') as typeof import('../chart/bars');
+    const H = 3_600_000;
+
+    test('a period picked: each bar is the average, for a rate too', () => {
+        expect(bars.startBars('hour')).toEqual({ every: 1, unit: 'hour', value: 'avg' });
+        expect(bars.startBars('minute', 15)).toEqual({ every: 15, unit: 'minute', value: 'avg' });
+    });
+
+    test('for a rate the average comes first and the sum is called the sum of stored values; other pens keep the list', () => {
+        const rate = bars.barValueChoices('m³/h');
+        expect(rate[0]).toEqual({ value: 'avg', label: 'the average (for a rate)' });
+        expect(rate.find((c) => c.value === 'sum')!.label).toBe('the sum of stored values');
+        expect(rate.map((c) => c.value).sort()).toEqual(['avg', 'count', 'max', 'median', 'min', 'sum']);
+        expect(bars.barValueChoices('kg').map((c) => c.label)).toEqual(['the sum', 'the average', 'the median', 'the minimum', 'the maximum', 'the count']);
+    });
+
+    test('the editor says why a rate\'s bars are its average, and what its sum is not', () => {
+        const sum = bars.barsHelp({ every: 1, unit: 'hour', value: 'sum' }, 'm³/h', 'Europe/Brussels');
+        expect(sum).toContain('m³/h is a rate');
+        expect(sum).toContain('grows with how often they were stored');
+        expect(sum).toContain('it is no total');
+        expect(bars.barsHelp({ every: 1, unit: 'hour', value: 'avg' }, 'm³/h', 'UTC')).toContain('For a rate such as m³/h each bar is the average');
+        expect(bars.barsHelp({ every: 1, unit: 'hour', value: 'sum' }, 'kg', 'UTC')).toContain('right for amounts logged per event');
+        expect(bars.barsHelp({ every: 1, unit: 'hour', value: 'avg' }, 'kg', 'UTC')).toBe('Bars start on the hour in UTC.');
+        expect(bars.barsHelp(undefined, 'kg', 'UTC')).toContain('Pick a period');
+    });
+
+    const capped = (notes: any[]) => {
+        const data: PenData = { mode: 'raw', t: [0, H, 2 * H], v: [10, 12, 500], ends: [H, 2 * H, 3 * H] };
+        const pens: RenderPen[] = [{ id: 'b', name: 'B', unit: 'kg', color: '#2a78d6', dash: 'solid', line: 'linear', visible: true, discrete: false,
+            data, style: 'bar' }];
+        const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto' as const, visible: true, discrete: false, data: p.data,
+            bars: { now: 2.5 * H } })), 0, 2.6 * H, false, {});
+        const g = geometry(900, 500, layout);
+        const option = buildOption({ pens, layout, geometry: g, start: 0, end: 2.6 * H, until: 2.5 * H, now: 2.5 * H, live: true, tz: 'UTC',
+            markers: 'auto', band: false, notes, alarms: [] });
+        const cap = (option.series as any[]).find((x) => x.id === 'barcap:b');
+        const cs = { x: g.plots[0].left, y: g.plots[0].top, width: g.plots[0].width, height: g.plots[0].height };
+        const api = { value: (i: number) => cap.data[0][i], coord: ([t]: [number]) => [cs.x + (t / (2.6 * H)) * cs.width, 0] };
+        const drawn = cap.renderItem({ coordSys: cs }, api);
+        const label = drawn.children.find((c: any) => c.type === 'text');
+        return { top: label.y - cs.y, cs, x: label.x };
+    };
+
+    test('a cap\'s label sits below a note flag it would cover, and at the top without one', () => {
+        expect(capped([]).top).toBe(bars.CAP_LABEL_GAP);
+        // (A note at 02:10, under the running bar's label.)
+        const flagged = capped([{ id: 'n', t: 2.2 * H, text: 'x' }]);
+        expect(flagged.top).toBeGreaterThanOrEqual(LIMIT_FLAG_ROOM);
+        // (A note far from it changes nothing.)
+        expect(capped([{ id: 'n', t: 0.1 * H, text: 'x' }]).top).toBe(bars.CAP_LABEL_GAP);
+        // (A period from 01:00 on: its title beside the flag runs under the label.)
+        expect(capped([{ id: 'n', t: 1 * H, t2: 2.6 * H, text: 'Batch' }]).top).toBeGreaterThanOrEqual(LIMIT_FLAG_ROOM);
+    });
+
+    test('the trace\'s box of a bar beyond the plot is wanted past its cap\'s label, wherever that sits', () => {
+        const box = 30;
+        const y = bars.capTraceY(100, 400, true, box);
+        expect(y - box / 2).toBeGreaterThanOrEqual(100 + bars.capLabelInset(true) + bars.CAP_LABEL_H);
+        const below = bars.capTraceY(100, 400, false, box);
+        expect(below + box / 2).toBeLessThanOrEqual(500 - bars.CAP_LABEL_GAP - bars.CAP_LABEL_H);
     });
 });
