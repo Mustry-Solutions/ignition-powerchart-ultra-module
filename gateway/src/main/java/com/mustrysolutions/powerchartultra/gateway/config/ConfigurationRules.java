@@ -93,25 +93,16 @@ public final class ConfigurationRules {
         if (n == 0) {
             return Optional.empty();
         }
-        ChartConfiguration b = before.config();
-        // (Not known, the store not running or not answering: it may hold charts, so the switch
-        // needs the same confirmation as when it holds some. Never let an unknown count through.)
-        String charts = n < 0 ? "saved charts (their number could not be read just now)"
-            : n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        // (The platform shows a refused Save as an error toast over the edit drawer, whose warning
+        // says where the charts are and what changing back does: one line, with the count and how to
+        // go on. Not known, the store not running or not answering: it may hold charts, so the switch
+        // needs the same confirmation; the drawer then has no warning, so the line says what happens.)
         if (n < 0) {
-            n = 2;
+            return Optional.of("Not saved: the saved charts of '" + before.name() + "' (their number could not be read just now) "
+                + "would stop showing, as it would use other tables. Tick Switch Chart Storage to switch.");
         }
-        // (The platform shows a refused Save as an error toast: the words start with what happens
-        // and how to go on, so it reads as the confirmation step it is.)
-        String to = !next.savesCharts() ? "with no database connection it saves no charts and shows none"
-            : "with " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
-                : "database " + next.databaseConnection() + " and ") + "table prefix " + next.tablePrefix()
-                + " it uses other tables, where none of them are";
-        return Optional.of("Not saved: " + charts + " would stop showing. Configuration '" + before.name() + "' shows "
-            + (n == 1 ? "it" : "them") + " from the " + b.tablePrefix() + " tables on database " + b.databaseConnection()
-            + "; " + to + " (" + (n == 1 ? "it stays" : "they stay") + " where " + (n == 1 ? "it is" : "they are")
-            + ", and changing back shows " + (n == 1 ? "it" : "them") + " again). To switch, tick Switch Chart Storage "
-            + "and save again.");
+        String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        return Optional.of("Not saved: " + charts + " would stop showing. Tick Switch Chart Storage to switch (see the warning above).");
     }
 
     /**

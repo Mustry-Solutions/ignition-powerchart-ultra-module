@@ -65,7 +65,8 @@ System.register(
          * In the edit drawer, as soon as the database connection or table prefix differs from the
          * stored one on a configuration with saved charts: what Save Changes will do, before it is
          * pressed, and how to confirm it (the gateway refuses a Save without Switch Chart Storage
-         * ticked, with the same words; the platform can only show that refusal as an error toast).
+         * ticked; the platform can only show that refusal as an error toast over this drawer, so it
+         * is one line that points here).
          */
         function StorageWarning(props) {
           var ctx = props.context;
@@ -104,7 +105,7 @@ System.register(
           return h("div", { style: { margin: "0 0 16px" }, "data-testid": "pcu-storage-warning" },
             h(ui.Alert, { id: "pcu-storage-warning", state: ui.AlertStates.WARNING, embedded: false, isDismissible: false,
               title: "Saving switches this configuration to other tables",
-              description: "Its " + charts + " stay in the " + stored.prefix + " tables on database " + stored.db
+              description: "Its " + charts + (n === 1 ? " stays" : " stay") + " in the " + stored.prefix + " tables on database " + stored.db
                 + " and would stop showing (changing back shows " + them + " again). To switch, tick Switch Chart "
                 + "Storage (Saved Charts) and press Save Changes; without it, Save Changes stores nothing." }));
         }

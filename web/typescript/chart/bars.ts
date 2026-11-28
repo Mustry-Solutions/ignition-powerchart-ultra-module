@@ -170,7 +170,9 @@ export function barPeriodWords(start: number, end: number, now: number, tz: stri
     }
     const time = (w: { hour: number; minute: number }) => `${pad(w.hour)}:${pad(w.minute)}`;
     if (running) return `${date(start)} ${time(a)} to now`;
-    const sameDay = b.day === a.day && b.month === a.month && b.year === a.year;
+    // (Ending at the next midnight is the end of the same day: "23:00 to 00:00", no date again.)
+    const last = midnight(b) ? wallTime(end - 1, tz) : b;
+    const sameDay = last.day === a.day && last.month === a.month && last.year === a.year;
     return `${date(start)} ${time(a)} to ${sameDay ? '' : `${date(end)} `}${time(b)}`;
 }
 

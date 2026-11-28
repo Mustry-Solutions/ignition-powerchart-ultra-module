@@ -97,11 +97,11 @@ class ConfigurationRulesTest {
         ChartConfiguration ticked = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\", "
             + "\"switchChartStorage\": true}").config();
 
-        // Without the tick: refused with what happens to the 12 charts and how to go on.
+        // Without the tick: refused in one line (the page shows it as a toast over the edit drawer, whose
+        // warning says the rest), with the count and how to go on.
         Optional<String> first = ConfigurationRules.tableChange("default", other, stored, n -> 12);
-        assertEquals("Not saved: 12 saved charts would stop showing. Configuration 'default' shows them from the pcu_ "
-            + "tables on database db; with table prefix pcx_ it uses other tables, where none of them are (they stay where "
-            + "they are, and changing back shows them again). To switch, tick Switch Chart Storage and save again.", first.orElseThrow());
+        assertEquals("Not saved: 12 saved charts would stop showing. Tick Switch Chart Storage to switch (see the warning above).",
+            first.orElseThrow());
         // Nothing is remembered: the same change without the tick, again and again (a cancelled edit, another
         // session), is refused every time; with it, stored; and without it after that, refused again.
         assertEquals(first, ConfigurationRules.tableChange("default", other, stored, n -> 12));
@@ -124,14 +124,17 @@ class ConfigurationRulesTest {
         assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", ticked, stored, n -> -1));
         assertEquals(Optional.empty(), ConfigurationRules.tableChange("line 2", other, stored, n -> 12));
 
-        // Another database, or none: said so.
+        // One chart, another database or none: the same line, in the singular for one.
         ChartConfiguration lab = resource("default", "{\"databaseConnection\": \"lab\", \"tablePrefix\": \"pcu_\"}").config();
-        assertTrue(ConfigurationRules.warning("default", lab, stored, n -> 1).orElseThrow()
-            .contains("Not saved: 1 saved chart would stop showing. Configuration 'default' shows it from the pcu_ tables on "
-                + "database db; with database lab and table prefix pcu_ it uses other tables, where none of them are (it stays where it is"));
+        assertEquals("Not saved: 1 saved chart would stop showing. Tick Switch Chart Storage to switch (see the warning above).",
+            ConfigurationRules.warning("default", lab, stored, n -> 1).orElseThrow());
         ChartConfiguration none = resource("default", "{\"databaseConnection\": \"\"}").config();
-        assertTrue(ConfigurationRules.warning("default", none, stored, n -> 3).orElseThrow()
-            .contains("; with no database connection it saves no charts and shows none (they stay"));
+        assertEquals("Not saved: 3 saved charts would stop showing. Tick Switch Chart Storage to switch (see the warning above).",
+            ConfigurationRules.warning("default", none, stored, n -> 3).orElseThrow());
+        // A count not known: the edit drawer has no warning to point at, so the line says what happens.
+        assertEquals("Not saved: the saved charts of 'default' (their number could not be read just now) would stop showing, "
+            + "as it would use other tables. Tick Switch Chart Storage to switch.",
+            ConfigurationRules.warning("default", other, stored, n -> -1).orElseThrow());
     }
 
     @Test

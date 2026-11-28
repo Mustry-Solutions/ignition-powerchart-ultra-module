@@ -5,6 +5,30 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Phone comparisons, toasts and smaller fixes (UX review, round 4)
+
+- On a phone a pinned trace's readout has a row under each pen for every earlier period it is
+  compared with, in its dash: the time its value is from ("Fri 27 Nov 13:27") and the value, as
+  the desktop's x-trace box says them.
+- The legend's "+N" for comparisons that do not fit is a button: it lists every comparison with
+  its dash and start (a sheet at the bottom on a phone), and a tap brings one forward, as its key
+  in the legend does.
+- Toasts appear at the top of the plots, clear of the time axis, the trace's time and the legend.
+- A saved chart learned to be gone (deleted or no longer shared) reads the Charts list again, so
+  it no longer lists that chart until Refresh.
+- A bar's period that ends at the next midnight says "Fri 27 Nov 23:00 to 00:00", and its x-trace
+  box is wide enough for the whole aggregation and period.
+- A fixed range in a narrow range button (a phone) goes on two lines, its start and "to" its end,
+  rather than cutting the end off.
+- Quick ranges that are off say why under them ("Maximum range here is 7 days: Last 30 days is
+  off."), as a touch screen has no tooltip for the warning sign.
+- Gateway page: the edit drawer's storage warning says "Its 1 saved chart stays", and a refused
+  storage switch is one line that points at it ("Not saved: 2 saved charts would stop showing.
+  Tick Switch Chart Storage to switch (see the warning above).") instead of the whole warning
+  again over it.
+- Sample project: the demo's analog tags store a value a minute, the rate of their backfilled
+  history, so a running bar's sum of stored values is no longer about ten times the finished ones.
+
 ### Readout, sync, editors, favourites and comparisons (UX review, round 3)
 
 - On a phone a pinned trace's readout gives every value whole (a bar's "6,759.5", not "6,75…");

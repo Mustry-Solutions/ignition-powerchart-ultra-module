@@ -363,6 +363,17 @@ export function rangeLabel(start: number, end: number, live: boolean, tz: string
     return `${date(a, years)} ${time(a)} to ${date(b, years)} ${time(b)}`;
 }
 
+/**
+ * A fixed range's label in two lines, for a range button too narrow for it on one: its start,
+ * then "to" and its end ("27 Nov 21:50", "to 28 Nov 02:10"). Null for a named range ("Last 8
+ * hours", "Since 08:00"), which is short enough.
+ */
+export function splitRangeLabel(label: string): [string, string] | null {
+    if (!/^\d/.test(label)) return null;
+    const at = label.indexOf(' to ');
+    return at < 0 ? null : [label.slice(0, at), label.slice(at + 1)];
+}
+
 /** Days of a month view for the calendar: weeks from Monday, with the days around it. */
 export function monthGrid(year: number, month: number): Array<Array<{ year: number; month: number; day: number; inMonth: boolean }>> {
     const first = new Date(Date.UTC(year, month - 1, 1));

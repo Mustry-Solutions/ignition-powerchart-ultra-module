@@ -491,7 +491,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 }
 .pcu-toast {
     position: absolute;
-    bottom: 14px;
+    top: 8px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 40;
@@ -502,6 +502,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
     max-width: 90%;
     &--action { display: flex; align-items: center; gap: 12px; padding-right: 6px; }
+    &--bottom { top: auto; bottom: 14px; }
 }
 .pcu-toast__action { flex: 0 0 auto; border: 0; border-radius: 5px; background: transparent; color: #9cc3f5; font: inherit; font-weight: 600;
     padding: 4px 8px; min-height: 28px; cursor: pointer;
@@ -569,6 +570,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__shift { width: 28px; justify-content: center; padding: 0; font-size: 16px; }
 .pcu-tp__button { min-width: 150px; max-width: 340px; font-variant-numeric: tabular-nums; }
 .pcu-tp__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-tp__text--split { display: flex; flex-wrap: wrap; column-gap: 0.3em; min-width: 0; line-height: 14px; text-align: left;
+    > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 .pcu-tp__zoom { width: 30px; justify-content: center; padding: 0; }
 .pcu-live { gap: 6px; }
 .pcu-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--pcu-ink-3); }
@@ -619,6 +622,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-tp__sep { flex: 0 0 auto; height: 1px; margin: 8px 6px; background: var(--pcu-line); }
 .pcu-tp__search.pcu-input { flex: 0 0 auto; height: 30px; margin-bottom: 4px; }
 .pcu-tp__none { padding: 6px 8px; color: var(--pcu-ink-2); }
+.pcu-tp__off { grid-column: 1 / -1; padding: 4px 8px; color: var(--pcu-ink-2); font-size: 12px; line-height: 1.35; }
 
 .pcu-tp__main { grid-area: main; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px 10px; }
 .pcu-tp__edges { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
@@ -1009,7 +1013,21 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 2px; } }
 // (Marked without taking room: the head's width is worked out from the labels alone.)
 .pcu-legend__compare--on { background: var(--pcu-surface-2); box-shadow: 0 0 0 3px var(--pcu-surface-2); color: var(--pcu-ink); }
-.pcu-legend__compare--more { cursor: default; }
+.pcu .pcu-legend__compare--more { border: 0; padding: 0 4px; background: var(--pcu-surface-2); font: inherit; font-size: 12px; color: var(--pcu-ink-2);
+    min-height: 18px;
+    &[aria-expanded="true"] { color: var(--pcu-ink); } }
+@media (pointer: coarse) { .pcu .pcu-legend__compare--more { min-height: 28px; padding: 0 10px; } }
+// Every comparison, from "+N": over the plot above the legend (a sheet at the bottom on a phone).
+.pcu-alarmlist.pcu-cmplist { top: auto; bottom: 100%; width: min(340px, 92vw); padding: 4px 4px 6px; }
+.pcu .pcu-cmplist__row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 5px;
+    background: transparent; font: inherit; font-size: 12px; color: var(--pcu-ink); text-align: left; cursor: pointer;
+    &:hover, &:focus-visible { background: var(--pcu-surface-2); outline: none; }
+    &[aria-pressed="true"] { background: #e6effb; } }
+.pcu-cmplist__label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcu-cmplist__state { flex: 0 0 auto; color: #184f95; font-size: 11px; }
+.pcu-cmplist__row--on .pcu-cmplist__label { font-weight: 600; }
+@media (pointer: coarse) { .pcu .pcu-cmplist__row { min-height: 44px; font-size: 13px; } }
+@media (max-width: 640px) { .pcu-alarmlist.pcu-cmplist { bottom: 0; width: auto; max-width: none; padding-bottom: 16px; } }
 .pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
 .pcu-legend__error { color: #9b2424; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend__grid { display: grid; column-gap: 8px; overflow: hidden; }
@@ -1088,6 +1106,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
     .q { font-weight: 400; color: var(--pcu-ink-2); } }
 .pcu-readout__value--none { font-weight: 400; color: var(--pcu-ink-2); }
+// (An earlier period under its pen: indented, lighter, the time its value is from in the label's place.)
+.pcu-readout__row--compare { min-height: 24px; padding-left: 24px; font-size: 12px;
+    .pcu-readout__when { color: var(--pcu-ink-2); }
+    .pcu-readout__value { font-weight: 500; color: var(--pcu-ink-2); } }
 
 // ----- The range a tile shows, fixed at the plot's top right (it changes only with the range) -----
 .pcu-range-tag { position: absolute; top: 4px; right: 10px; z-index: 2; padding: 1px 8px; border-radius: 9px; background: var(--pcu-surface-2);
@@ -1100,6 +1122,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-trace__box:has(.pcu-trace__qual) .pcu-trace__name { min-width: 4em; }
 // (On two lines rather than cut short: the value and the pen, then the bar's period or the name.)
 .pcu-trace__box--two { height: 34px; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; max-width: 320px; }
+// (A bar's: its whole aggregation and period on the second line, "sum of stored values Fri 27 Nov 23:00 to 00:00".)
+.pcu-trace__box--two.pcu-trace__box--period { max-width: 440px; }
 .pcu-trace__row { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 15px; }
 .pcu-trace__row--sub { display: block; padding-left: 14px; overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
 .pcu-trace__row--sub .pcu-trace__name { color: inherit; }

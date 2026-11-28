@@ -7,9 +7,9 @@
  * The whole range moves by that one amount, both to read the earlier data and to draw it,
  * so the earlier range is always in order and maps back exactly. Pure.
  */
-import { formatBoxTime, fromWallTime, MONTHS, wallTime } from './format';
+import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
 import { CompareOffset, MAX_COMPARISONS } from './state';
-import { PenData } from './series';
+import { PenData, Sample } from './series';
 
 export const COMPARE_LABEL: Record<CompareOffset, string> = {
     day: '1 day earlier',
@@ -96,6 +96,24 @@ export function compareTraceTag(c: Pick<CompareCurve, 'label' | 'tag' | 'shift' 
     if (c.source === 'preset' || c.shift === undefined) return c.source === 'preset' ? c.label : c.tag;
     // (In the short form every box says a time in: "Fri 20 Nov 12:00".)
     return formatBoxTime(t - c.shift, tz, ref);
+}
+
+/**
+ * A comparison's value at a trace's time, in the words of its x-trace box and of its row under
+ * its pen in a phone readout: the value in the pen's format and unit, with "(uncertain)" or "(avg
+ * of 1 minute)" after it; "bad quality"; a step lane's state by its text, or "no data". Null: a
+ * line's comparison has no value there (no box, no row).
+ */
+export function compareValueText(c: Sample | null, pen: { format?: string; unit?: string; states?: Record<string, string>; discrete?: boolean },
+    averageOf?: string): string | null {
+    if (pen.discrete) {
+        return c === null ? 'no data' : c.v === null ? 'bad quality'
+            : formatValue(c.v, pen.format, undefined, pen.states) + (c.q === 1 ? ' (uncertain)' : '');
+    }
+    if (c === null || (typeof c.v !== 'number' && c.v !== null)) return null;
+    if (c.v === null) return 'bad quality';
+    const how = [c.q === 1 && 'uncertain', averageOf && `avg of ${averageOf}`].filter(Boolean);
+    return formatValue(c.v, pen.format, pen.unit) + (how.length ? ` (${how.join(', ')})` : '');
 }
 
 /** The time of a comparison's value shown at time t, for a box's tooltip ("20 Nov 18:15:30"). */

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { rowsOutOfView } from '../chart/traceLayout';
+import { COMPARE_DASHES } from '../chart/compare';
 
 /** How a pen is drawn, for its swatch. */
 export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
@@ -506,6 +507,11 @@ export interface ReadoutRow {
     title?: string;
     /** Beyond a limit: ▲ or ▼, the level and its colour, after the value. */
     limit?: { mark: string; name: string; color: string };
+    /**
+     * The earlier periods it is compared with, each on a row under it: the time its value is
+     * from ("Fri 27 Nov 13:27") and the value, in its dash and shade (a step lane's with its state's colour).
+     */
+    compare?: Array<{ id: string; index: number; when: string; value: string; noReading: boolean; title: string; color: string; state?: string }>;
 }
 
 interface ReadoutProps {
@@ -581,7 +587,7 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                         // padding, swatch and gaps).
                         const valueW = this.measureValue(r.value) + (r.state ? 13 : 0) + (r.limit ? 8 + this.measure(r.limit.name) * 0.85 + 10 : 0);
                         const room = Math.max(40, width - 20 - 20 - 16 - valueW);
-                        return (
+                        return [(
                             <div key={r.pen.id} className={`pcu-readout__row${r.detail ? ' pcu-readout__row--two' : ''}`} data-testid="pcu-readout-row"
                                 data-id={r.pen.id} title={r.title}>
                                 <Swatch pen={r.pen} />
@@ -593,7 +599,18 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                                 </span>
                                 {r.detail && <span className="pcu-readout__detail" data-testid="pcu-readout-detail">{r.detail}</span>}
                             </div>
-                        );
+                        ), ...(r.compare ?? []).map((c) => (
+                            <div key={c.id} className="pcu-readout__row pcu-readout__row--compare" data-testid="pcu-readout-compare"
+                                data-id={c.id} title={c.title}>
+                                <Swatch pen={{ color: c.color, dash: 'solid', style: 'line' }}
+                                    compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
+                                <span className="pcu-readout__label pcu-readout__when">{c.when}</span>
+                                <span className={`pcu-readout__value${c.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
+                                    {c.state && <i style={{ background: c.state }} />}
+                                    {c.value}
+                                </span>
+                            </div>
+                        ))];
                     })}
                 </div>
                 {above > 0 && (

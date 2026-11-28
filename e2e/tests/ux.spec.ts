@@ -353,19 +353,27 @@ test.describe('at 640 px wide', () => {
     });
 });
 
-test('a toast sits above the legend, not over a pen\'s name', async ({ page }) => {
+test('a toast sits at the top of the plots: never over the time axis, a trace\'s time or the legend', async ({ page }) => {
     await openChart(page);
-    // (The wheel on a locked span says why it does nothing, as a toast.)
-    await page.getByTestId('pcu-range').click();
-    await page.getByTestId('pcu-spanlock').check();
-    await page.keyboard.press('Escape');
-    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
-    await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
-    await page.mouse.wheel(0, -200);
-    await expect(page.getByTestId('pcu-toast')).toBeVisible();
+    const at = (await page.getByTestId('pcu-plot').boundingBox())!;
+    // A pinned trace, whose time is under the time axis.
+    await page.mouse.click(at.x + at.width * 0.5, at.y + at.height * 0.5);
+    // (A fourth unit gives a plot per unit, and says so with Undo, as a toast.)
+    await toggleTag(page, '[default]PowerChartDemo/Line1/Temperature');
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    await expect(page.getByTestId('pcu-toast')).toContainText('More than three units');
     const toast = (await page.getByTestId('pcu-toast').boundingBox())!;
     const legend = (await page.getByTestId('pcu-legend').boundingBox())!;
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    const time = (await page.locator('.pcu-trace__time').first().boundingBox())!;
+    const overlaps = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
+        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    expect(toast.y).toBeGreaterThanOrEqual(plot.y);
+    expect(toast.y + toast.height).toBeLessThan(plot.y + plot.height / 3);
     expect(toast.y + toast.height).toBeLessThanOrEqual(legend.y + 1);
+    expect(overlaps(toast, time)).toBe(false);
+    // The trace's time is still where it was, under the time axis, and in view.
+    await expect(page.locator('.pcu-trace__time').first()).toBeInViewport();
 });
 
 test.describe('time picker on a phone', () => {
@@ -386,6 +394,36 @@ test.describe('time picker on a phone', () => {
         await expect(page.getByTestId('pcu-calendar')).toBeVisible();
         // The range's days are scrolled into view.
         await expect(panel.locator('.pcu-tp__day--end, .pcu-tp__day--start').last()).toBeInViewport();
+    });
+
+    test('a fixed range across two days is said whole in the range button, on two lines', async ({ page }) => {
+        // (21:50 two days ago to 02:10 yesterday: the end has its own date.)
+        const end = new Date();
+        end.setDate(end.getDate() - 1);
+        end.setHours(2, 10, 0, 0);
+        const start = end.getTime() - (4 * 60 + 20) * 60_000;
+        const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Line1/Flow' }],
+            live: false, start, end: end.getTime() };
+        await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+        const label = page.getByTestId('pcu-range-label');
+        await expect(label).toHaveText(/^\d+ \w{3} 21:50 to \d+ \w{3} 02:10$/);
+        const parts = label.locator('> span');
+        await expect(parts).toHaveCount(2);
+        // Neither line is cut, and the end is under the start.
+        for (const part of await parts.all()) expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const [a, b] = [(await parts.nth(0).boundingBox())!, (await parts.nth(1).boundingBox())!];
+        expect(b.y).toBeGreaterThan(a.y + a.height / 2);
+        const button = (await page.getByTestId('pcu-range').boundingBox())!;
+        expect(b.y + b.height).toBeLessThanOrEqual(button.y + button.height);
+    });
+
+    test('a quick range longer than the configuration allows says why in the sheet', async ({ page }) => {
+        await openChart(page, '/restricted');
+        await page.getByTestId('pcu-range').click();
+        const off = page.getByTestId('pcu-tp-quick-item').filter({ hasText: 'Last 30 days' });
+        await expect(off).toHaveAttribute('aria-disabled', 'true');
+        await expect(page.getByTestId('pcu-tp-quick-off')).toHaveText('Maximum range here is 7 days: Last 30 days is off.');
+        await expect(page.getByTestId('pcu-tp-quick-off')).toBeInViewport();
     });
 });
 

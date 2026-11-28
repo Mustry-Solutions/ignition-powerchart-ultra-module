@@ -82,8 +82,9 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
 /** The widest trace box, px; a box that says what a bar is and its period: WIDE_BOX. */
 export const BOX = 260;
 export const WIDE_BOX = 520;
-/** The widest box on two lines, px. */
+/** The widest box on two lines, px; one whose second line is a bar's aggregation and period: WIDE_TWO_LINE_BOX. */
 export const TWO_LINE_BOX = 320;
+export const WIDE_TWO_LINE_BOX = 440;
 /** A box on two lines: its height, px. */
 export const TRACE_BOX_H2 = 34;
 
@@ -174,7 +175,7 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const rightBound = Math.min(width - 2, ...others.filter((x) => x > tr.x).map((x) => x - 4));
         const room = (left: boolean) => (left ? tr.x - 8 - leftBound : rightBound - tr.x - 8);
         // (A box that says what a bar is and its period may be wider; short of room, it shows the value only.)
-        const cap = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? TWO_LINE_BOX : b.wide ? WIDE_BOX : BOX);
+        const cap = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? (b.wide ? WIDE_TWO_LINE_BOX : TWO_LINE_BOX) : b.wide ? WIDE_BOX : BOX);
         const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), boxWidth(b.chars));
         // (A box on two lines is taller; shown as the value only, it keeps that room.)
         const h = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H);

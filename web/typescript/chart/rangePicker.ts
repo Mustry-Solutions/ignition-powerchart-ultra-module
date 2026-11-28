@@ -250,6 +250,20 @@ export function tooLongText(maxRange: number): string {
     return `At most ${spanWords(maxRange)} in one chart here`;
 }
 
+/**
+ * Why quick ranges are off, for under them (a touch screen has no tooltip): "Maximum range here
+ * is 7 days: Last 30 days is off.", or one that cannot be read with why. Null when none is.
+ */
+export function quickRangesOff(list: Array<{ label: string; disabled?: string }>, maxRange: number): string | null {
+    const off = list.filter((r) => r.disabled);
+    if (!off.length) return null;
+    const and = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0]);
+    const long = off.filter((r) => /^Longer/.test(r.disabled!)).map((r) => r.label);
+    const words = long.length ? [`Maximum range here is ${spanWords(maxRange)}: ${and(long)} ${long.length > 1 ? 'are' : 'is'} off.`] : [];
+    off.filter((r) => !/^Longer/.test(r.disabled!)).forEach((r) => words.push(`${r.label} is off: ${r.disabled!.replace(/\.$/, '')}.`));
+    return words.join(' ');
+}
+
 /** An instant in words for the panel: "Fri 27 Nov 06:04", the year when it is not this year. */
 export function shortWhen(t: number, tz: string, now: number, year = false, seconds = true): string {
     const w = wallTime(t, tz);

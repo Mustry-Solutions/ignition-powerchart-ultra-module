@@ -614,7 +614,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         const cmp = emphasisedCompare(this.props.emphasis);
         const focus = cmp === null ? '' : isCompareBox(b.id, cmp) ? ' pcu-trace__box--forward' : ' pcu-trace__box--faded';
         const cls = `pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`
-            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ' pcu-trace__box--two' : ''}${focus}`;
+            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ` pcu-trace__box--two${b.word ? ' pcu-trace__box--period' : ''}` : ''}${focus}`;
         return (
             <div key={b.id} className={cls}
                 style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }

@@ -74,21 +74,29 @@ def _expr_flow(line):
 		" + 2.5*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.41) + %s)") % (base, line, 0.5 * line, line * 1.7)
 
 
+# The demo's analog tags store a value a minute, the rate of their backfilled history: a sum of
+# stored values over an hour is then the same for the hour running as for the hours before it.
+# (The step tags store each change, as their history does.)
+PER_MINUTE = {"sampleMode": "Periodic", "historySampleRate": 1, "historySampleRateUnits": "MIN"}
+RATE_DONE = "[default]_PowerChartDemoRate"
+
+
 def _tags():
 	common = {"historyEnabled": True, "historyProvider": "Core", "historicalDeadbandStyle": "Discrete",
 		"historicalDeadband": 0.0}
+	analog = dict(common, **PER_MINUTE)
 	tags = []
 	for line in (1, 2):
 		folder = []
-		f = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		f = dict(analog, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 			expression=_expr_flow(line), engUnit=u"m\u00b3/h", formatString="#,##0.0",
 			tooltip="Line %d outlet flow" % line, documentation="Flow meter FT-%d01 on the line outlet" % line)
-		p = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		p = dict(analog, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 			expression="3.2 + 0.0055*{[.]Flow} + 0.15*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/1.3) + %d)" % line,
 			engUnit="bar", formatString="0.00", tooltip="Line %d discharge pressure" % line)
 		folder.extend([f, p])
 		if line == 1:
-			folder.append(dict(common, name="Temperature", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+			folder.append(dict(analog, name="Temperature", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 				expression="62 + 4*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/24) + 2.2)"
 				" + 1.2*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/5.5))",
 				engUnit=u"\u00b0C", formatString="0.0", tooltip="Line 1 product temperature"))
@@ -99,7 +107,7 @@ def _tags():
 			folder.append(dict(common, name="PumpRunning", tagType="AtomicTag", valueSource="expr", dataType="Boolean",
 				expression="{[.]Mode} != 'Cleaning'", tooltip="Line 1 pump P-101 running"))
 		tags.append({"name": "Line%d" % line, "tagType": "Folder", "tags": folder})
-	tank = dict(common, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+	tank = dict(analog, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)"
 		" + 3*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.9))",
 		engUnit="%", formatString="0.0", tooltip="Buffer tank level",
@@ -259,8 +267,8 @@ def _mark(path):
 
 
 def _ts_tags():
-	common = {"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadbandStyle": "Discrete",
-		"historicalDeadband": 0.0}
+	common = dict({"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadbandStyle": "Discrete",
+		"historicalDeadband": 0.0}, **PER_MINUTE)
 	line = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression=_expr_flow(1), engUnit=u"m³/h", formatString="#,##0.0", tooltip="Line 1 outlet flow (Timescale)")
 	pressure = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
@@ -319,6 +327,12 @@ def setupExtras():
 		if not (core.quality.isGood() and core.value == VERSION):
 			return
 		now = system.date.toMillis(system.date.now()) - 60000
+		if not _done(RATE_DONE):
+			# (A gateway set up before the demo stored a value a minute: its tags get the rate too.)
+			_mark(RATE_DONE)
+			for folder, names in (("Line1", ("Flow", "Pressure", "Temperature")), ("Line2", ("Flow", "Pressure")), ("Tank", ("Level",))):
+				system.tag.configure("%s/%s" % (ROOT, folder), [dict(PER_MINUTE, name=n) for n in names], "m")
+			LOG.info("PowerChart demo history rate set")
 		if not _done(LIMITS_DONE):
 			_mark(LIMITS_DONE)
 			for folder, tag in _limit_tags():
