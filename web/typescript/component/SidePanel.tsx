@@ -7,7 +7,11 @@ import { formatLong } from '../chart/format';
 import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './overlays';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
-import { ChartSort, Favourite, favouriteRows, byStars, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
+import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
+import { cutMiddle, textMeasurer } from '../chart/names';
+
+/** A screen used by touch only (no pointer that hovers): it is tapped, not clicked, and nothing is dragged. */
+const touchOnly = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
 
 export interface TagNodeInfo {
     path: string;
@@ -156,6 +160,8 @@ export interface SidePanelProps {
     onRefreshCharts(): void;
     /** Stars a chart or takes the star off (or, when the user may not star, says why). */
     onStar?(id: string, on: boolean): void;
+    /** Takes the stars off these charts (deleted, or no chart has the id). */
+    onClearRemoved?(ids: string[]): void;
     onClose(): void;
     /** Out of sight while an editor takes its place (it keeps its state: open folders, search). */
     hidden?: boolean;
@@ -178,6 +184,8 @@ interface State {
     searchError: string | null;
     chartFilter: string;
     chartSort: ChartSort;
+    /** The panel's inner width as last drawn: a long chart title is cut to two lines of it. */
+    listW: number;
 }
 
 const VIS_SVG = { viewBox: '0 0 16 16', width: 13, height: 13, 'aria-hidden': true } as const;
@@ -191,8 +199,14 @@ const VIS_ICON: Record<string, React.ReactElement> = {
 export class SidePanel extends React.Component<SidePanelProps, State> {
     state: State = {
         folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null,
-        chartFilter: '', chartSort: 'name'
+        chartFilter: '', chartSort: 'name', listW: 0
     };
+    private measureTitle = textMeasurer('13px "Noto Sans", "Segoe UI", system-ui, sans-serif');
+
+    private readWidth() {
+        const w = this.aside.current?.clientWidth ?? 0;
+        if (w && Math.abs(w - this.state.listW) > 2) this.setState({ listW: w });
+    }
     private searchTimer = 0;
     private searchSeq = 0;
     private mounted = false;
@@ -204,6 +218,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.loadRoots();
         // (Its lists scroll their last rows above anything the page floats over the panel's bottom.)
         this.unwatch = watchCover(() => this.aside.current, () => this.aside.current);
+        this.readWidth();
+    }
+
+    componentDidUpdate(): void {
+        this.readWidth();
     }
 
     componentWillUnmount(): void {
@@ -360,7 +379,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <div className="pcu-panel__body">
                 <input type="search" className="pcu-input pcu-search" placeholder="Search tags by name or path" value={s.query}
                     aria-label="Search tags" data-testid="pcu-search" onChange={(e) => this.onQuery(e.target.value)} />
-                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help">Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.</p>}
+                {!s.results && !s.searching && <p className="pcu-muted pcu-small pcu-tree__help" data-testid="pcu-tree-help">{touchOnly()
+                    // (A finger taps, and a tag is not dragged out of a sheet over the chart.)
+                    ? 'Tap a tag to put it on the chart. Untick it to take it off.'
+                    : 'Click a tag to put it on the chart, or drag it onto the chart. Untick it to take it off.'}</p>}
                 {s.results ? (
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
@@ -574,6 +596,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </button>
             );
         };
+        // A long title on two lines of the list, cut in the middle so titles that differ at their end stay apart
+        // (its whole text in the tooltip). The room: the row less its icon, star and padding, on two lines.
+        const nestedPad = 10;
+        const titleRoom = this.state.listW ? Math.max(120, (this.state.listW - 16 - 20 - 6 - 46 - nestedPad) * 2 * 0.88) : 0;
+        const shownTitle = (t: string) => titleRoom ? cutMiddle(t, titleRoom, this.measureTitle) : t;
         const item = (c: ChartSummary, where?: string) => (
             <li key={c.id} className="pcu-chartrow">
                 <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
@@ -583,7 +610,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                     <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
                     {/* (Who and where on a line of its own: a long title then leaves the owner whole.) */}
                     <span className="pcu-chart__text">
-                        <span className="pcu-chart__title">{c.title}</span>
+                        <span className="pcu-chart__title" data-testid="pcu-chart-title">{shownTitle(c.title)}</span>
                         {where && <span className="pcu-chart__owner" data-testid="pcu-chart-owner">{where}</span>}
                     </span>
                 </button>
@@ -597,7 +624,9 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 <li key={fav.id} className="pcu-chartrow">
                     <div className="pcu-chart pcu-chart--gone" data-testid="pcu-fav-gone" data-id={fav.id} data-status={fav.status}>
                         <span className="pcu-chart__vis" aria-hidden="true">{GONE_ICON}</span>
-                        <span className="pcu-chart__title">{u.title}<span className="pcu-chart__why">{u.why}</span></span>
+                        <span className="pcu-chart__title">{u.title}<span className="pcu-chart__why">{u.why}</span>
+                            {/* (When it was deleted and starred: two such rows are told apart, nothing of the chart is.) */}
+                            <span className="pcu-chart__why" data-testid="pcu-fav-gone-when">{goneWhen(fav, p.tz, Date.now())}</span></span>
                     </div>
                     {star(fav.id, u.title, true, null)}
                 </li>
@@ -628,6 +657,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </div>
         );
         const favs = favouriteRows(p.favourites ?? [], sort, matches, !!f);
+        const clear = clearable(p.favourites ?? []);
         return (
             <div className="pcu-panel__body">
                 <input type="search" className="pcu-input pcu-search" placeholder="Filter charts" value={this.state.chartFilter}
@@ -653,6 +683,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                         : favs.length === 0 ? <p className="pcu-muted pcu-small" data-testid="pcu-fav-empty">{f ? 'None match.'
                             : <>Star a chart with <span className="pcu-inline-star">{starIcon(false)}</span> to keep it here.</>}</p>
                             : <ul className="pcu-charts">{favs.map((x) => x.chart ? item(x.chart, x.chart.mine ? undefined : x.chart.owner) : gone(x))}</ul>}
+                    {!f && canStar && clear.length > 0 && p.onClearRemoved && (
+                        <button type="button" className="pcu-btn pcu-fav-clear" data-testid="pcu-fav-clear"
+                            title="Take the stars off the charts that were deleted"
+                            onClick={() => p.onClearRemoved!(clear)}>Clear removed ({clear.length})</button>
+                    )}
                 </div>}
                 {p.charts && section('My charts', mine, false, 'pcu-charts-mine')}
                 {p.charts && section('Shared with me', shared, true, 'pcu-charts-shared')}

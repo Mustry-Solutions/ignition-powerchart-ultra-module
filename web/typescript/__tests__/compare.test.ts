@@ -36,8 +36,8 @@ describe('comparisons from other times', () => {
         const at = START + 4 * HOUR;
         expect(compareTraceTag(list[0], at, BXL, START)).toBe('1 week earlier');
         expect(compareTraceTag(list[1], at, BXL, START)).toBe(compareTraceTag({ ...list[1], shift: list[1].shift }, at, BXL, START));
-        expect(compareTraceTag(list[2], at, BXL, START)).toBe('20 Nov 12:00');
-        expect(comparedAt(list[0], at, BXL, START)).toBe('19 Nov 10:00');
+        expect(compareTraceTag(list[2], at, BXL, START)).toBe('Fri 20 Nov 12:00');
+        expect(comparedAt(list[0], at, BXL, START)).toBe('Thu 19 Nov 10:00');
         // A live chart's comparison moves with it: the same offset, a later "from".
         const later = comparisonsOf({ start: START + HOUR, compare: null, compareShifts: [START - B1] }, BXL);
         expect(later[0].label).toBe('From 20 Nov 09:00');
@@ -167,5 +167,33 @@ describe('drawing two comparisons', () => {
             .filter((id: string) => id.startsWith('lane'));
         expect(ids(2)).toEqual(['lane:m', 'lanecmp:m', 'lanecmp1:m']);
         expect(ids(3)).toEqual(['lane:m']);
+    });
+});
+
+describe('a comparison pointed at in the legend', () => {
+    const { compareEmphasis, emphasisedCompare, isCompareSeries, isCompareBox } = require('../chart/compare') as typeof import('../chart/compare');
+    test('is named apart from any pen id, and read back', () => {
+        expect(emphasisedCompare(compareEmphasis(0))).toBe(0);
+        expect(emphasisedCompare(compareEmphasis(2))).toBe(2);
+        expect(emphasisedCompare('p1')).toBeNull();
+        expect(emphasisedCompare(null)).toBeNull();
+    });
+
+    test('brings forward its curves and lane strips of every pen, and only those', () => {
+        expect(isCompareSeries('cmp:p1', 0)).toBe(true);
+        expect(isCompareSeries('cmp:p2', 0)).toBe(true);
+        expect(isCompareSeries('lanecmp:p3', 0)).toBe(true);
+        expect(isCompareSeries('cmp1:p1', 0)).toBe(false);
+        expect(isCompareSeries('cmp1:p1', 1)).toBe(true);
+        expect(isCompareSeries('lanecmp2:p3', 2)).toBe(true);
+        expect(isCompareSeries('pen:p1', 0)).toBe(false);
+        expect(isCompareSeries('band:p1', 0)).toBe(false);
+    });
+
+    test('and its x-trace boxes', () => {
+        expect(isCompareBox('p1:cmp', 0)).toBe(true);
+        expect(isCompareBox('p1:cmp1', 1)).toBe(true);
+        expect(isCompareBox('p1:cmp1', 0)).toBe(false);
+        expect(isCompareBox('p1', 0)).toBe(false);
     });
 });

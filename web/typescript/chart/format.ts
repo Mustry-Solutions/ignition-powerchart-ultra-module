@@ -279,6 +279,24 @@ export function formatLong(t: number, tz: string, withMs = false): string {
 }
 
 /**
+ * The one short form of a time inside x-trace boxes and the phone readout: "Fri 27 Nov 21:00"
+ * (with the seconds when asked and not 0, the year when it is not the year of `ref`). The trace's
+ * header has the full form (formatLong).
+ */
+export function formatBoxTime(t: number, tz: string, ref = t, seconds = false): string {
+    const w = wallTime(t, tz);
+    const year = wallTime(ref, tz).year !== w.year ? ` ${w.year}` : '';
+    return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]}${year} ${pad(w.hour)}:${pad(w.minute)}${seconds && w.second ? `:${pad(w.second)}` : ''}`;
+}
+
+/** A date in the same form: "Fri 27 Nov" (the year when it is not the year of `ref`). */
+export function formatBoxDate(t: number, tz: string, ref = t): string {
+    const w = wallTime(t, tz);
+    const year = wallTime(ref, tz).year !== w.year ? ` ${w.year}` : '';
+    return `${DAYS[w.weekday]} ${w.day} ${MONTHS[w.month - 1]}${year}`;
+}
+
+/**
  * What the short time of a range needs: nothing more within one calendar day, the date on a
  * range of days, and the year too on a range across years.
  */

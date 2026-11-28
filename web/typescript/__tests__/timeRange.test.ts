@@ -66,6 +66,25 @@ describe('range labels', () => {
         expect(y.ok && rangeLabel(y.start, y.end, false, TZ, NOW)).toBe('Yesterday');
     });
 
+    it('says the range shown and its Live flag, not an expression it no longer is', () => {
+        // A pan moved "Last 8 hours" back by two hours and stopped it: the range, not the quick range.
+        const expr = { from: 'now-8h', to: 'now' };
+        expect(rangeLabel(NOW - 8 * HOUR, NOW, true, TZ, NOW, expr)).toBe('Last 8 hours');
+        expect(rangeLabel(NOW - 10 * HOUR, NOW - 2 * HOUR, false, TZ, NOW, expr)).not.toBe('Last 8 hours');
+        expect(rangeLabel(NOW - 10 * HOUR, NOW - 2 * HOUR, false, TZ, NOW, expr))
+            .toBe(rangeLabel(NOW - 10 * HOUR, NOW - 2 * HOUR, false, TZ, NOW));
+        // Live, but no longer that span (a zoom kept it live): its own span.
+        expect(rangeLabel(NOW - HOUR, NOW, true, TZ, NOW, expr)).toBe('Last 1 hour');
+        // A fixed expression still shown (Yesterday) keeps its name; moved off it, the range is said.
+        const y = resolveRange('now-1d/d', 'now-1d/d', TZ, NOW);
+        const yExpr = { from: 'now-1d/d', to: 'now-1d/d' };
+        expect(y.ok && rangeLabel(y.start, y.end, false, TZ, NOW, yExpr)).toBe('Yesterday');
+        expect(y.ok && rangeLabel(y.start - HOUR, y.end - HOUR, false, TZ, NOW, yExpr)).not.toBe('Yesterday');
+        // A live "today so far" a little after the clock moved on is still that.
+        const d = resolveRange('now/d', 'now', TZ, NOW - 5000);
+        expect(d.ok && rangeLabel(d.start, d.end, true, TZ, NOW, { from: 'now/d', to: 'now' })).toBe('Today so far');
+    });
+
     it('keeps one date for a range within a day', () => {
         const s = parseTime('2026-11-20 08:00', TZ, NOW)!;
         expect(rangeLabel(s, s + 8 * HOUR, false, TZ, NOW)).toBe('20 Nov, 08:00 to 16:00');

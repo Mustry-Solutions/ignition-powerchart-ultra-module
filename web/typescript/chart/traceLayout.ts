@@ -307,3 +307,21 @@ export function rowsBelow(count: number, rowHeight: number, scrollTop: number, v
     const seen = Math.floor((scrollTop + viewHeight + rowHeight / 2) / rowHeight);
     return Math.max(0, count - seen);
 }
+
+/**
+ * Of a list that scrolls, with rows of these heights: how many are above and below what is in
+ * view (a row at least half in view counts as in view). What the cues "2 more readings ↑" and
+ * "3 more readings ↓" say.
+ */
+export function rowsOutOfView(heights: number[], scrollTop: number, viewHeight: number): { above: number; below: number } {
+    let top = 0;
+    let above = 0;
+    let below = 0;
+    for (const h of heights) {
+        const mid = top + h / 2;
+        if (mid < scrollTop) above++;
+        else if (mid > scrollTop + viewHeight) below++;
+        top += h;
+    }
+    return { above, below };
+}

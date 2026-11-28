@@ -2,19 +2,19 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, openFailure, UserInfo } from '../chart/actions';
+import { chartActions, lostChart, LOST_STATUSES, openChartGone, openFailure, UserInfo } from '../chart/actions';
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareTraceTag, Comparison, comparisonsOf, foldComparisons, parseCompareTimes, shiftForward, shiftTo
+    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
-import { barCut, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, barValueWord, periodWords } from '../chart/bars';
+import { barCut, barCutWords, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, periodWords } from '../chart/bars';
 import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
@@ -108,8 +108,11 @@ interface Reading {
     held: boolean;
     /** Before the value: what it is (a bar: "sum of 08:00 to 09:00"). */
     word?: string;
-    /** The same, short, where there is little room (the phone readout): "sum". */
-    shortWord?: string;
+    /**
+     * What a phone's readout says on a line under the value, as touch has no tooltip: a bar's
+     * aggregation, period and whether the period reaches beyond the view.
+     */
+    detail?: string;
     note: string;
     color: string;
     y?: number;
@@ -252,6 +255,8 @@ interface State {
      * chart. Only while pointed at: the pen whose settings are open is emphasised from the editor.
      */
     pointPen: string | null;
+    /** A comparison tapped (or clicked) in the legend's head: forward until tapped again. */
+    cmpPinned: number | null;
     /** On a phone, the pinned trace the readout shows (else the newest). */
     readoutPin?: number;
     /** The component's own size and its plot area's (the legend's width and rows follow them). */
@@ -314,7 +319,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, multiPin: false,
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
     }
@@ -335,6 +340,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // Limits read from a tag follow it: its alarm setpoints and engineering range are read
         // again every 15 seconds while a pen shows them (see refreshLimits).
         this.limitsTicker = window.setInterval(() => this.refreshLimits(), 15_000);
+        // Back in the window: whether the saved chart on screen is still there (one read, at most
+        // every 30 seconds; no polling while the user is elsewhere).
+        window.addEventListener('focus', this.onWindowFocus);
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
@@ -500,6 +508,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     componentWillUnmount(): void {
         this.mounted = false;
+        window.removeEventListener('focus', this.onWindowFocus);
         this.leaveGroup();
         this.releaseUrl();
         window.removeEventListener('hashchange', this.onHashChange);
@@ -2244,7 +2253,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
     private sampleWhen(sample: number, at: number): string {
         const day = (x: number) => formatShort(x, this.tz, 'date').slice(0, -9);
-        return day(sample) === day(at) ? formatShort(sample, this.tz, 'none') : formatShort(sample, this.tz, 'date');
+        // (Another day in the short form every box says a time in: "Thu 26 Nov 21:46:36".)
+        return day(sample) === day(at) ? formatShort(sample, this.tz, 'none') : formatBoxTime(sample, this.tz, this.state.chart.start, true);
     }
 
     /** The ids of the pens a calculated pen reads. */
@@ -2515,10 +2525,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
+    /**
+     * What is brought forward: a pen or comparison pointed at in the legend, else a comparison
+     * tapped there (it stays until tapped again: touch has no pointer to take away), if it is
+     * still on the chart.
+     */
+    private emphasis(comparisons: Comparison[]): string | null {
+        const s = this.state;
+        const e = s.pointPen ?? (s.cmpPinned !== null ? compareEmphasis(s.cmpPinned) : null);
+        const cmp = emphasisedCompare(e);
+        return cmp !== null && cmp >= comparisons.length ? null : e;
+    }
+
+    /** A comparison pointed at in the legend's head (null: the pointer left it). */
+    private pointCompare(index: number | null) {
+        const next = index === null ? null : compareEmphasis(index);
+        if (next !== this.state.pointPen) this.setState({ pointPen: next });
+    }
+
     /** The pointer is at a time on this chart (null: it left): the group's other charts show it too. */
     private onHover = (t: number | null) => {
         if (t !== this.state.hoverT) this.setState({ hoverT: t });
-        // (The pointer on the plot points at no pen in the legend any more.)
+        // (The pointer on the plot points at no pen in the legend any more; a comparison tapped stays.)
         if (t !== null && this.state.pointPen !== null) this.setState({ pointPen: null });
         const g = this.group;
         if (g) syncGroups.shareHover(g.scope, g.name, this.syncMember, t);
@@ -2649,7 +2677,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onPan = (deltaMs: number, done: boolean) => {
         if (!this.panStart) this.panStart = this.state.chart;
         if (deltaMs !== 0) {
-            this.setState({ chart: pan(this.state.chart, deltaMs, this.now()) });
+            const cur = this.state.chart;
+            const next = pan(cur, deltaMs, this.now());
+            // Moved by hand: no longer "Last 8 hours" (as setChart has it), so not shared or written
+            // back to a Time Range as that either.
+            const moved = next.start !== cur.start || next.end !== cur.end || next.live !== cur.live;
+            if (moved) this.setState({ chart: next.expr ? { ...next, expr: undefined } : next });
         }
         if (done) {
             const before = this.panStart;
@@ -2794,9 +2827,59 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
             this.setState({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 chartsError: null, saved: saved && item ? { ...saved, starred: !!item.starred, stars: item.stars ?? null } : saved });
+            // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
+            if (saved && this.state.saved?.id === saved.id) {
+                const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
+                if (gone === 'ask') void this.checkOpenChart();
+                else if (gone) this.chartLost(saved.id, gone);
+            }
         } catch (e) {
             if (this.mounted) this.setState({ charts: null, favourites: null, chartsError: errorText(e) });
         }
+    }
+
+    /**
+     * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
+     * longer shared), it says so. One read of that chart, nothing else.
+     */
+    private checkedAt = 0;
+    private async checkOpenChart(): Promise<void> {
+        const saved = this.state.saved;
+        if (!saved) return;
+        this.checkedAt = Date.now();
+        const gen = this.chartGen;
+        try {
+            const r = await this.request<{ status: string }>('charts.open', { id: saved.id });
+            if (this.mounted && gen === this.chartGen && LOST_STATUSES.has(r.status)) this.chartLost(saved.id, r.status);
+        } catch {
+            // (Not reachable now: the next request says so.)
+        }
+    }
+
+    private onWindowFocus = () => {
+        if (this.state.saved && Date.now() - this.checkedAt >= 30_000) void this.checkOpenChart();
+    };
+
+    /**
+     * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it
+     * would say it, and what is on screen stays, as an unsaved chart (its title, star and link go).
+     */
+    private chartLost(id: string, status: string) {
+        if (this.state.saved?.id !== id) return;
+        // (A dialog about the saved chart closes with it: rename, share, revert, delete. Save as stays.)
+        const d = this.state.dialog;
+        const about = !!d && (d.kind === 'revert' || d.kind === 'delete' || (d.kind === 'save' && (d.mode === 'rename' || d.mode === 'share')));
+        this.setState({ saved: null, notice: { kind: 'error', text: lostChart(status) }, dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy });
+        this.navigate(null, false);
+        this.scheduleUrl();
+    }
+
+    /** A request about the open chart failed because it is gone: true when that was said. */
+    private lostBy(e: unknown, id: string): boolean {
+        if (!(e instanceof GatewayError) || !LOST_STATUSES.has(e.code)) return false;
+        this.chartLost(id, e.code);
+        this.loadCharts();
+        return true;
     }
 
     /** Star changes, one request at a time per chart, the last click winning. */
@@ -3064,6 +3147,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.loadCharts();
         } catch (e) {
             if (!this.mounted) return;
+            if (this.stillShowing(gen, saved.id) && this.lostBy(e, saved.id)) return;
             if (this.stillShowing(gen, saved.id)) this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(e)}` } });
             else this.toast(`A chart was not saved: ${errorText(e)}`);
         }
@@ -3108,6 +3192,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.loadCharts();
         } catch (e) {
             if (!this.mounted) return;
+            // (Renamed or shared after someone else deleted it: said as on a link to it.)
+            if (gen === this.chartGen && saved && d.mode !== 'save' && d.mode !== 'copy' && this.lostBy(e, saved.id)) return;
             // The dialog shows the error only while it still belongs to the chart on screen.
             if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(e) });
             else this.toast(`Not done: ${errorText(e)}`);
@@ -3464,15 +3550,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const penUnit = this.penUnit(chart.pens.find((x) => x.id === p.id) ?? ({} as PenState));
         const lead = spec ? barTraceWord(spec.value, penUnit) : `${what} of`;
         const word = `${lead} ${period}`;
-        const shortWord = spec && spec.value === 'sum' && !p.unit && penUnit ? 'sum of stored values' : spec ? barValueWord(spec.value) : what;
         const names: Record<string, string> = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Minimum', max: 'Maximum', count: 'Count' };
-        const beyond = cut.left && cut.right ? 'starts before the view and ends after it'
-            : cut.left ? 'starts before the view' : cut.right ? 'ends after the view' : '';
+        const beyond = barCutWords(cut);
+        const detail = `${word}${beyond ? `, ${beyond}` : ''}`;
         const note = `${names[what] ?? what} of ${period}${partial ? ', so far: the period has not ended yet' : ''}`
             + `${beyond ? `\nThe period ${beyond}: its value includes values outside it.` : ''}`;
         const value = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, p.unit || undefined) : v === null ? 'bad quality' : String(v);
         const text = value + marks([partial && 'so far']);
-        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, shortWord, note,
+        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, detail, note,
             color: p.color };
     }
 
@@ -3825,9 +3910,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
             const widths = comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14);
             const shown = foldComparisons(widths, room, 44);
+            // Pointing at a comparison (or the keyboard on it) brings its curves and x-trace boxes forward
+            // and fades the rest, so crossing curves of earlier batches can be told apart; a tap keeps it so.
+            const on = emphasisedCompare(this.emphasis(comparisons));
+            const tap = (k: number) => this.setState({ cmpPinned: s.cmpPinned === k ? null : k });
             comparisons.slice(0, shown).forEach((c) => items.push(
-                <span key={c.key} className="pcu-legend__compare" data-testid="pcu-legend-compare" data-key={c.key}
-                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash`}>
+                <span key={c.key} className={`pcu-legend__compare${on === c.index ? ' pcu-legend__compare--on' : ''}`} data-testid="pcu-legend-compare"
+                    data-key={c.key} role="button" tabIndex={0} aria-pressed={s.cmpPinned === c.index}
+                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash. Point at it or tap it to bring it forward.`}
+                    onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
+                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
+                    onFocus={() => this.pointCompare(c.index)}
+                    onBlur={() => this.pointCompare(null)}
+                    onClick={() => tap(c.index)}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return;
+                        e.preventDefault();
+                        tap(c.index);
+                    }}>
                     <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
                         compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
                     {c.label}
@@ -3896,8 +3996,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
             const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
             const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;
-            // (The short word in the narrow value column: the bar's period is in the row's tooltip.)
-            return { pen: lp, value, word: r?.shortWord ?? r?.word, noReading: !r || r.s === null || r.s.v === null,
+            // (The whole value in its column; a bar's aggregation, period and edge on a line under it.)
+            return { pen: lp, value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,
                 state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,
                 ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
         });
@@ -4047,6 +4147,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     tz={this.tz} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
+                    tight={(s.rootSize.w || s.size.w) < 760}
                     onRange={this.onRange} onShift={this.onShift} onZoomOut={this.onZoomOut} onLive={this.onLiveToggle}
                     onSpanLock={(on) => this.setState({ chart: { ...chart, spanLock: on } })}
                     onBack={this.onBack} onReset={this.onReset} onPanMode={(on) => this.setState({ panMode: on })}
@@ -4079,7 +4180,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 )}
                 {s.exporting && !clean && <div className="pcu-notice pcu-notice--info" role="status" data-testid="pcu-exporting">{s.exporting}</div>}
                 {/* (Narrow but no phone: the panel under the chart, which shrinks above it and keeps its time axis and legend in view.) */}
-                <div className={`pcu-main${narrow ? ` pcu-main--narrow${phone ? '' : ' pcu-main--split'}` : ''}`}>
+                {/* (A tablet's editor goes under the chart too, which keeps its width and plots above it.) */}
+                <div className={`pcu-main${narrow ? ` pcu-main--narrow${phone ? '' : ' pcu-main--split'}` : editor && box.placement === 'below' ? ' pcu-main--split' : ''}`}>
                     {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
                         <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
@@ -4091,6 +4193,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.onStar(id, on)}
+                            onClearRemoved={(ids) => ids.forEach((id) => this.onStar(id, false))}
                             browse={(path) => this.request<{ items: TagNode[] }>(path ? 'browse' : 'browse', path ? { path } : {}).then((r) => r.items)}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
@@ -4125,7 +4228,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) this.setState({ dropping: false }); }}
                             onDrop={this.onDropTag}>
                             <ChartCanvas option={model.option} geometry={g} start={chart.start} end={chart.end} panMode={s.panMode}
-                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={s.pointPen ?? editingPen}
+                                traces={traces} hover={hover} locked={clean} live={chart.live} phone={phone} emphasis={this.emphasis(comparisons) ?? editingPen}
                                 penOrder={pens.map((x) => x.id)} flags={this.noteFlags(g, layout)} onFlag={this.openNoteById}
                                 onSize={(w, h) => {
                                     if (w === s.size.w && h === s.size.h) return;
@@ -4184,7 +4287,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         })()}
                     </div>
                 </div>
-                {s.toast && <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}`} role="status" data-testid="pcu-toast">{s.toast}
+                {/* (Above the legend, or the phone's readout in its place: never over a pen's name.) */}
+                {s.toast && <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}`} role="status" data-testid="pcu-toast"
+                    style={this.legendH > 0 ? { bottom: this.legendH + 12 } : undefined}>{s.toast}
                     {s.toastAction && <button type="button" className="pcu-toast__action" data-testid="pcu-toast-action"
                         onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{s.toastAction.label}</button>}
                 </div>}

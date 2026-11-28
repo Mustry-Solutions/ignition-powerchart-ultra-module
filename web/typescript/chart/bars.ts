@@ -1,5 +1,5 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
-import { MONTHS, wallTime } from './format';
+import { formatBoxDate, wallTime } from './format';
 import { BarSpec, BarUnit, BarValue } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
@@ -107,28 +107,37 @@ export function barClipped(barStart: number, barEnd: number, viewStart: number, 
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /**
- * A bar's period in words, the same way for every bar: the date, then the times ("27 Nov 05:00
- * to 06:00", "27 Nov 23:00 to 28 Nov 00:00"), a whole day by its date ("27 Nov", "24 Nov to
- * 30 Nov"), and "to now" for the bar still filling. The year only when it is not the year of `ref`.
+ * A bar's period in words, the same way for every bar and in the short form of every trace box:
+ * the weekday and date, then the times ("Fri 27 Nov 05:00 to 06:00", "Fri 27 Nov 23:00 to Sat
+ * 28 Nov 00:00"), a whole day by its date ("Thu 26 Nov", "Tue 24 Nov to Thu 26 Nov"), and "to
+ * now" for the bar still filling. The year only when it is not the year of `ref`.
  */
 export function barPeriodWords(start: number, end: number, now: number, tz: string, ref = start): string {
     const a = wallTime(start, tz);
-    const refYear = wallTime(ref, tz).year;
-    const date = (w: { day: number; month: number; year: number }) => `${w.day} ${MONTHS[w.month - 1]}${w.year !== refYear ? ` ${w.year}` : ''}`;
+    const date = (t: number) => formatBoxDate(t, tz, ref);
     const running = end > now;
     const midnight = (w: { hour: number; minute: number; second: number }) => w.hour === 0 && w.minute === 0 && w.second === 0;
     const b = wallTime(end, tz);
     if (midnight(a) && midnight(b)) {
         // Whole days: the last day is the one before the end.
-        if (running) return `${date(a)} to now`;
+        if (running) return `${date(start)} to now`;
         const last = wallTime(end - 1, tz);
         const sameDay = last.day === a.day && last.month === a.month && last.year === a.year;
-        return sameDay ? date(a) : `${date(a)} to ${date(last)}`;
+        return sameDay ? date(start) : `${date(start)} to ${date(end - 1)}`;
     }
     const time = (w: { hour: number; minute: number }) => `${pad(w.hour)}:${pad(w.minute)}`;
-    if (running) return `${date(a)} ${time(a)} to now`;
+    if (running) return `${date(start)} ${time(a)} to now`;
     const sameDay = b.day === a.day && b.month === a.month && b.year === a.year;
-    return `${date(a)} ${time(a)} to ${sameDay ? '' : `${date(b)} `}${time(b)}`;
+    return `${date(start)} ${time(a)} to ${sameDay ? '' : `${date(end)} `}${time(b)}`;
+}
+
+/**
+ * Where a bar's period meets the view's edges, in words for a line under its value (a tooltip
+ * on a desktop): "starts before the view", "ends after the view", both, or nothing.
+ */
+export function barCutWords(cut: BarCut): string {
+    return cut.left && cut.right ? 'starts before the view and ends after it'
+        : cut.left ? 'starts before the view' : cut.right ? 'ends after the view' : '';
 }
 
 /**

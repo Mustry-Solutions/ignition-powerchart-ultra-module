@@ -4,6 +4,8 @@
  * a favourite that cannot be opened says; this only words and orders it. Pure.
  */
 
+import { formatBoxTime } from './format';
+
 /** What the list knows of a chart's star. */
 export interface Starred {
     id: string;
@@ -21,6 +23,8 @@ export interface Favourite<T extends Starred> {
     id: string;
     status: FavouriteStatus;
     starredAt: number;
+    /** A removed chart: when it was deleted (the only thing told of it). */
+    removedAt?: number;
     /** Only when the user may open it. */
     chart?: T;
 }
@@ -42,6 +46,27 @@ export function unavailable(status: FavouriteStatus | string): { title: string; 
         default:
             return { title: 'Chart not found', why: 'There is no chart with this id here.' };
     }
+}
+
+/**
+ * When, for a star that cannot be opened: when its chart was deleted (a removed one) and when it
+ * was starred, so two such rows can be told apart ("Deleted Fri 27 Nov 21:30:05. Starred Mon 23
+ * Nov 10:12:40", the seconds when not 0). Nothing of the chart itself.
+ */
+export function goneWhen(f: Pick<Favourite<Starred>, 'status' | 'starredAt' | 'removedAt'> & { id: string }, tz: string, now: number): string {
+    const parts: string[] = [];
+    // (To the second: stars given or charts deleted in one minute are still told apart.)
+    if (f.status === 'removed' && f.removedAt) parts.push(`Deleted ${formatBoxTime(f.removedAt, tz, now, true)}.`);
+    if (f.starredAt > 0) parts.push(`Starred ${formatBoxTime(f.starredAt, tz, now, true)}.`);
+    return parts.join(' ');
+}
+
+/**
+ * The stars "Clear removed" takes off: those of deleted charts and of ids no chart has. A star
+ * without access stays, as its chart may be shared with the user again.
+ */
+export function clearable(favs: Array<Pick<Favourite<Starred>, 'id' | 'status'>>): string[] {
+    return favs.filter((f) => f.status === 'removed' || f.status === 'notFound').map((f) => f.id);
 }
 
 /** "Starred by 3 people"; null when there is no count to tell (a private chart, or none yet). */

@@ -58,6 +58,10 @@ export class PenEditor extends React.Component<PenEditorProps> {
                 <span className="pcu-pened__text">
                     <span className="pcu-pened__name" data-testid="pcu-pen-editor-name">{r.name}{r.unit && <span className="pcu-tree__unit"> {r.unit}</span>}</span>
                     {r.source !== r.name && r.pen.kind !== 'calc' && <span className="pcu-pened__src" title={r.source}><bdi>{r.source}</bdi></span>}
+                    {/* (A calculated pen's expression where a tag pen shows its path: "= Line1/Flow / 60".) */}
+                    {r.pen.kind === 'calc' && r.source !== r.name && (
+                        <span className="pcu-pened__src pcu-pened__src--calc" data-testid="pcu-pen-editor-src" title={r.source}>= {r.source.replace(/^Calculated: /, '')}</span>
+                    )}
                     {r.error
                         ? <span className="pcu-error pcu-pened__stat" data-testid="pcu-pen-editor-stat">{r.error}</span>
                         : <span className="pcu-pened__stat" data-testid="pcu-pen-editor-stat">{penStat(r)}</span>}

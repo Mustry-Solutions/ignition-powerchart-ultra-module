@@ -190,6 +190,31 @@ export function fitLabel(l: PenLabel, maxPx: number, measure: (s: string) => num
 }
 
 /** Measures text with a canvas in a given CSS font, each string once. */
+/**
+ * A title cut in the middle to fit: its start and its end with "…" between, so titles that differ
+ * only at the end ("... Reactor A", "... Reactor B") stay apart. Words are kept whole where they
+ * can be. A title that fits is left whole.
+ */
+export function cutMiddle(text: string, maxPx: number, measure: (s: string) => number): string {
+    if (measure(text) <= maxPx) return text;
+    const words = text.split(' ');
+    // The end: whole words up to about a third of the room (at least the last word, cut if it must be).
+    let tail = words[words.length - 1];
+    for (let i = words.length - 2; i > 0; i--) {
+        const next = `${words[i]} ${tail}`;
+        if (measure(next) > maxPx * 0.36) break;
+        tail = next;
+    }
+    while (tail.length > 1 && measure(`${ELLIPSIS}${tail}`) > maxPx * 0.6) tail = tail.slice(1);
+    // The start: as much as fits before it, to a whole word when that leaves most of the room used.
+    const room = maxPx - measure(` ${ELLIPSIS} ${tail}`);
+    let head = text.slice(0, text.length - tail.length);
+    while (head.length > 1 && measure(head) > room) head = head.slice(0, -1);
+    const space = head.lastIndexOf(' ');
+    if (space > 0 && measure(head.slice(0, space)) > room * 0.7) head = head.slice(0, space);
+    return `${head.trimEnd()} ${ELLIPSIS} ${tail}`;
+}
+
 export function textMeasurer(font: string): (s: string) => number {
     const cache = new Map<string, number>();
     let ctx: CanvasRenderingContext2D | null = null;

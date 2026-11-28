@@ -5,8 +5,9 @@
  * On a desktop the editor is a sheet docked at the left of the chart, in the side panel's place:
  * the chart keeps its width when the panel was open, and makes room when it was closed, so no
  * axis and none of the latest values are covered while the change shows on the chart. Under
- * 900 px it goes over the chart's left, so the chart keeps its layout. Under 600 px (a phone)
- * the editor takes over the whole component, with a back button to the chart.
+ * 900 px (a tablet) it goes under the chart, as the side panel does there: the chart keeps its
+ * width and plot layout above it, with every axis and the time axis in view. Under 600 px (a
+ * phone) the editor takes over the whole component, with a back button to the chart.
  */
 
 /** The width of the component under which it counts as a phone (as the legend and readout do). */
@@ -16,26 +17,23 @@ export const PHONE_WIDTH = 600;
 export const SHEET_MIN = 320;
 export const SHEET_MAX = 420;
 
-/** The plot keeps at least this much width beside a docked sheet; else the sheet goes over it. */
-export const PLOT_BESIDE_SHEET = 420;
-
 /**
- * Narrower than this, the sheet goes over the chart rather than beside it: beside it, the chart
+ * Narrower than this, the sheet goes under the chart rather than beside it: beside it, the chart
  * would be narrow enough to change its plots (one plot becoming a plot per unit) while the
- * editor is open, and change back when it closes.
+ * editor is open, and change back when it closes; over it, it hid the edited pen's axis.
  */
 export const SHEET_DOCKS = 900;
 
 /**
  * - `dock`: in the layout at the left, the chart beside it.
- * - `overlay`: at the left over the chart (too narrow to give the sheet room beside it).
+ * - `below`: in the layout under the chart, across the component's width (a tablet).
  * - `takeover`: the whole component (a phone).
  */
-export type EditorPlacement = 'dock' | 'overlay' | 'takeover';
+export type EditorPlacement = 'dock' | 'below' | 'takeover';
 
 export interface EditorBox {
     placement: EditorPlacement;
-    /** The sheet's width, px (the component's width on a phone). */
+    /** The sheet's width, px (the component's width under the chart or on a phone). */
     width: number;
 }
 
@@ -43,8 +41,9 @@ export interface EditorBox {
 export function editorBox(componentWidth: number, panelWidth: number): EditorBox {
     const w = Math.max(0, componentWidth);
     if (w > 0 && w < PHONE_WIDTH) return { placement: 'takeover', width: w };
-    const width = Math.round(Math.max(SHEET_MIN, Math.min(SHEET_MAX, panelWidth || SHEET_MIN)));
-    return { placement: w === 0 || (w >= SHEET_DOCKS && w - width >= PLOT_BESIDE_SHEET) ? 'dock' : 'overlay', width };
+    if (w > 0 && w < SHEET_DOCKS) return { placement: 'below', width: w };
+    // (At 900 px and more a sheet of at most 420 px leaves the plot at least 480 px beside it.)
+    return { placement: 'dock', width: Math.round(Math.max(SHEET_MIN, Math.min(SHEET_MAX, panelWidth || SHEET_MIN))) };
 }
 
 /** The pen before or after this one in the list, or null at its end (the list does not wrap). */

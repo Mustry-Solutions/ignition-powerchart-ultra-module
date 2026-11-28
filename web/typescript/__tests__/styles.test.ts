@@ -227,16 +227,16 @@ describe('bars per period', () => {
         const t = Date.UTC(2026, 10, 27, 4);
         const tz = 'Europe/Brussels';
         const now = Date.UTC(2026, 10, 27, 22, 20);
-        expect(barPeriodWords(t, t + H, now, tz)).toBe('27 Nov 05:00 to 06:00');
-        expect(barPeriodWords(Date.UTC(2026, 10, 27, 22), Date.UTC(2026, 10, 27, 23), now, tz)).toBe('27 Nov 23:00 to now');
-        expect(barPeriodWords(Date.UTC(2026, 10, 26, 22), Date.UTC(2026, 10, 26, 23), now, tz)).toBe('26 Nov 23:00 to 27 Nov 00:00');
+        expect(barPeriodWords(t, t + H, now, tz)).toBe('Fri 27 Nov 05:00 to 06:00');
+        expect(barPeriodWords(Date.UTC(2026, 10, 27, 22), Date.UTC(2026, 10, 27, 23), now, tz)).toBe('Fri 27 Nov 23:00 to now');
+        expect(barPeriodWords(Date.UTC(2026, 10, 26, 22), Date.UTC(2026, 10, 26, 23), now, tz)).toBe('Thu 26 Nov 23:00 to Fri 27 Nov 00:00');
         // Whole days by their dates.
         const day = Date.UTC(2026, 10, 25, 23);
-        expect(barPeriodWords(day, day + 24 * H, now, tz)).toBe('26 Nov');
-        expect(barPeriodWords(day - 48 * H, day + 24 * H, now, tz)).toBe('24 Nov to 26 Nov');
-        expect(barPeriodWords(day + 24 * H, day + 48 * H, now, tz)).toBe('27 Nov to now');
+        expect(barPeriodWords(day, day + 24 * H, now, tz)).toBe('Thu 26 Nov');
+        expect(barPeriodWords(day - 48 * H, day + 24 * H, now, tz)).toBe('Tue 24 Nov to Thu 26 Nov');
+        expect(barPeriodWords(day + 24 * H, day + 48 * H, now, tz)).toBe('Fri 27 Nov to now');
         // Another year than the chart's says so.
-        expect(barPeriodWords(Date.UTC(2025, 11, 31, 10), Date.UTC(2025, 11, 31, 11), now, tz, now)).toBe('31 Dec 2025 11:00 to 12:00');
+        expect(barPeriodWords(Date.UTC(2025, 11, 31, 10), Date.UTC(2025, 11, 31, 11), now, tz, now)).toBe('Wed 31 Dec 2025 11:00 to 12:00');
     });
 
     test('the pen setting is kept with the chart and in the link, nonsense left out', () => {

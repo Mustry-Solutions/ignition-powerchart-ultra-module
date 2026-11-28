@@ -5,6 +5,36 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Readout, sync, editors, favourites and comparisons (UX review, round 3)
+
+- On a phone a pinned trace's readout gives every value whole (a bar's "6,759.5", not "6,75…");
+  a bar's aggregation, period and whether the period reaches beyond the view are on a second line
+  under it, as a touch screen has no tooltip. A new trace opens its readout at the first reading,
+  and readings scrolled out above have a cue ("3 more readings ↑") as those below do.
+- Synchronised charts: the first pan after a page loads no longer leaves "Last 8 hours" on every
+  range button. A pan kept the range's relative expression (`now-8h`) with Live off, and shared it
+  with the group and its Time Range; it now drops it, as a zoom does, and every range label is
+  built from the range shown and its Live flag.
+- From 600 to 900 px an editor opens under the chart, as the side panel does there: the chart
+  keeps its width, plots and every axis above it (over the chart it hid the edited pen's axis).
+- One short form for a time in every x-trace box and the phone readout ("Fri 27 Nov 21:00"): a
+  bar's period, a comparison's time and "held from"; the trace's header keeps the full form.
+- A calculated pen's settings show its expression ("= Line1/Flow / 60") where a tag pen's show
+  its path.
+- Toasts sit above the legend. The phone's tag sheet says "Tap a tag", without the drag hint.
+  Under 760 px Note and Export show their icons, so the chart's title has room.
+- Charts tab: a long title is cut in its middle, so "... Reactor A" and "... Reactor B" stay apart.
+  A star whose chart was deleted says when it was deleted and when it was starred, and **Clear
+  removed (N)** takes the stars of deleted charts off at once (a star without access stays, as its
+  chart may be shared again).
+- A saved chart that someone else deletes (or stops sharing) while it is open says so as a link
+  to it would, and what is on screen stays as an unsaved chart. Learned from the chart list, a
+  save, rename or share, a star, or one read of the chart when its window gets the focus back (at
+  most every 30 seconds; no polling).
+- Pointing at a comparison in the legend's head (or tapping it, which keeps it until tapped
+  again) brings its curves and x-trace boxes forward and fades the others, so crossing curves of
+  earlier batches can be followed.
+
 ### Chart, bars, x-trace and layout (UX review, round 2)
 
 - No pen stays faded after its settings close (Done, ×, Escape, from the legend or the Pens tab,

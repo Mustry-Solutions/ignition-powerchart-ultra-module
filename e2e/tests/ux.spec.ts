@@ -327,6 +327,47 @@ test.describe('a phone\'s toolbar and readout', () => {
     });
 });
 
+test.describe('a phone\'s tag sheet', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('says to tap a tag, with no drag hint', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-panel-toggle').click();
+        await page.getByTestId('pcu-tab-tags').click();
+        await expect(page.getByTestId('pcu-tree-help')).toHaveText('Tap a tag to put it on the chart. Untick it to take it off.');
+    });
+});
+
+test.describe('at 640 px wide', () => {
+    test.use({ viewport: { width: 640, height: 900 } });
+
+    test('the chart\'s title has room: Note and Export show their icons', async ({ page }) => {
+        await openChart(page);
+        const title = page.getByTestId('pcu-title-text');
+        await expect(title).toHaveText('Unsaved chart');
+        await expect(page.getByTestId('pcu-note')).toHaveAttribute('aria-label', 'Note');
+        await expect(page.getByTestId('pcu-note')).not.toContainText('Note');
+        await expect(page.getByTestId('pcu-export')).not.toContainText('Export');
+        // (Once the toolbar has its width: the title whole, not "Unsaved ch…".)
+        await expect.poll(() => title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    });
+});
+
+test('a toast sits above the legend, not over a pen\'s name', async ({ page }) => {
+    await openChart(page);
+    // (The wheel on a locked span says why it does nothing, as a toast.)
+    await page.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-spanlock').check();
+    await page.keyboard.press('Escape');
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+    await page.mouse.wheel(0, -200);
+    await expect(page.getByTestId('pcu-toast')).toBeVisible();
+    const toast = (await page.getByTestId('pcu-toast').boundingBox())!;
+    const legend = (await page.getByTestId('pcu-legend').boundingBox())!;
+    expect(toast.y + toast.height).toBeLessThanOrEqual(legend.y + 1);
+});
+
 test.describe('time picker on a phone', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
