@@ -276,6 +276,9 @@ test('a chart open in one session and deleted in another says so there, and keep
     const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
     await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
     const pens = await bob.page.getByTestId('pcu-legend-item').count();
+    // (His Charts tab, read while the chart was there.)
+    await openTab(bob.page, 'charts');
+    await expect(bob.page.getByTestId('pcu-chart-item').filter({ hasText: title })).toHaveCount(1);
     await remove(alice.page, id, title);
     // Bob comes back to his window: one read of the chart says it is gone.
     await bob.page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -285,6 +288,9 @@ test('a chart open in one session and deleted in another says so there, and keep
     await expect(bob.page.getByTestId('pcu-star')).toHaveCount(0);
     await expect(bob.page.getByTestId('pcu-legend-item')).toHaveCount(pens);
     await expect(bob.page).not.toHaveURL(new RegExp(id));
+    // The Charts list is read again: the deleted chart is gone from it without Refresh.
+    await expect(bob.page.getByTestId('pcu-chart-item').filter({ hasText: title })).toHaveCount(0);
+    await expect(bob.page.locator('.pcu-panel')).not.toContainText(title);
     await bob.context.close();
     await alice.context.close();
 });

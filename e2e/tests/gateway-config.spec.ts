@@ -188,7 +188,7 @@ function sql(statement: string): string {
 }
 
 test('gateway page: Switch Chart Storage confirms one Save only: a cancelled refusal never confirms a later one, in a new session either', async ({ page, browser }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(300_000);
     const id = Date.now().toString(36).slice(-6);
     const name = `e2e-switch-${id}`;
     const from = `psa${id}_`;
@@ -204,17 +204,30 @@ test('gateway page: Switch Chart Storage confirms one Save only: a cancelled ref
             await page.reload();
             await expect(count).toHaveText('0', { timeout: 2000 });
         }).toPass({ timeout: 60_000 });
-        // (Its tables are made: two saved charts in them.)
+        // (Its tables are made: one saved chart in them, then two.)
         const now = Date.now();
-        for (const n of [1, 2]) {
+        const addChart = async (n: number) => {
             sql(`INSERT INTO ${from}chart (chart_id, owner_source, owner_user, owner_name, title, folder, visibility, share_roles, `
                 + `chart_state, created_at, updated_at, updated_by, revision, deleted_at) VALUES ('e2e${id}${n}', 'default', 'alice', `
                 + `'alice', 'Switch ${n}', '', 'private', '[]', '{}', ${now}, ${now}, 'alice', 1, 0)`);
-        }
-        await expect(async () => {
-            await page.reload();
-            await expect(count).toHaveText('2', { timeout: 2000 });
-        }).toPass({ timeout: 60_000 });
+            await expect(async () => {
+                await page.reload();
+                await expect(count).toHaveText(String(n), { timeout: 2000 });
+            }).toPass({ timeout: 60_000 });
+        };
+        await addChart(1);
+        // One chart: said in the singular.
+        await menu(page, name, 'Edit');
+        await field(page, 'config.tablePrefix').fill(to);
+        await expect(page.getByTestId('pcu-storage-warning'))
+            .toContainText(`Its 1 saved chart stays in the ${from} tables on database powerchart and would stop showing (changing back shows it again).`);
+        await page.getByRole('button', { name: 'Save Changes' }).click();
+        await expect(page.locator('[role=alert]').filter({ hasText: 'Not saved:' }))
+            .toContainText('Not saved: 1 saved chart would stop showing. Tick Switch Chart Storage to switch (see the warning above).');
+        await page.getByRole('button', { name: 'Cancel' }).last().click();
+        const discard1 = page.getByRole('button', { name: 'Discard', exact: true });
+        if (await discard1.isVisible().catch(() => false)) await discard1.click();
+        await addChart(2);
 
         const refuse = async (p: Page) => {
             await menu(p, name, 'Edit');
@@ -224,15 +237,17 @@ test('gateway page: Switch Chart Storage confirms one Save only: a cancelled ref
             await field(p, 'config.tablePrefix').fill(to);
             // Warned about before Save, saying where the charts stay.
             await expect(warning).toContainText('Saving switches this configuration to other tables');
-            await expect(warning).toContainText(`stay in the ${from} tables on database powerchart`);
+            await expect(warning).toContainText(`Its 2 saved charts stay in the ${from} tables on database powerchart`);
             await expect(warning).toContainText('tick Switch Chart Storage');
             // (Back as stored: the warning goes; then the change again.)
             await field(p, 'config.tablePrefix').fill(from);
             await expect(warning).toHaveCount(0);
             await field(p, 'config.tablePrefix').fill(to);
             await p.getByRole('button', { name: 'Save Changes' }).click();
-            await expect(p.locator('[role=alert]').filter({ hasText: 'Not saved:' }))
-                .toContainText('Not saved: 2 saved charts would stop showing.');
+            // One line that points at the warning, not the warning again over it.
+            const refused = p.locator('[role=alert]').filter({ hasText: 'Not saved:' });
+            await expect(refused).toContainText('Not saved: 2 saved charts would stop showing. Tick Switch Chart Storage to switch (see the warning above).');
+            await expect(refused).not.toContainText('changing back');
             await p.getByRole('button', { name: 'Cancel' }).last().click();
             const discard = p.getByRole('button', { name: 'Discard', exact: true });
             if (await discard.isVisible().catch(() => false)) await discard.click();

@@ -183,9 +183,9 @@ tables, and changing back shows them again. The edit drawer shows a warning as
 soon as either field differs from the stored one ("Saving switches this
 configuration to other tables"), and such a change is stored only when the same
 Save has **Switch Chart Storage** ticked (Saved Charts, in the edit drawer only).
-Without it, **Save Changes** is refused with what would happen ("Not saved: 12
-saved charts would stop showing. ... To switch, tick Switch Chart Storage and
-save again."). The box confirms that one Save: it is never kept (the gateway
+Without it, **Save Changes** is refused in one line that points at the warning
+("Not saved: 12 saved charts would stop showing. Tick Switch Chart Storage to
+switch (see the warning above)."). The box confirms that one Save: it is never kept (the gateway
 clears it right after the Save, and the drawer always opens with it clear), and
 nothing is remembered between Saves, so a refused or cancelled edit, or another
 session, never confirms a later one. The platform shows the refusal as an error
@@ -355,9 +355,10 @@ swatch. The arrow keys move through the items, Space or Enter toggles one.
 
 **Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
 08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
-fold into "+N", whose tooltip names them. Pointing at a comparison (or moving to it with
+fold into "+N", whose tooltip names them; a click or tap on it lists every comparison
+with its dash and start (a sheet at the bottom on a phone). Pointing at a comparison (or moving to it with
 Tab) brings its curves and x-trace boxes forward and fades the rest, as pointing at a pen
-does; a click or tap keeps it so until it is clicked again.
+does; a click or tap, on its key or in that list, keeps it so until it is clicked again.
 
 **Dashboard tiles** (`display: "clean"`): the same grid with static items, two
 rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
@@ -373,7 +374,9 @@ the chart to pin a trace: its values replace the legend (the time, ‹ › betwe
 pinned traces, × to remove it), each pen's label with its value in its unit and
 format. Each value is shown whole, the label giving way to it; under a bar's value a
 second line says what the bar is, its period and whether the period reaches beyond the
-view (what a desktop's tooltip says). The readout takes the legend's room (its rows
+view (what a desktop's tooltip says). Each earlier period a pen is compared with has a row
+under the pen's, in its dash: the time its value is from ("Fri 27 Nov 13:27") and the value,
+as the desktop's x-trace box says them. The readout takes the legend's room (its rows
 scroll; "2 more readings ↓" and "3 more readings ↑" say how many are below and above
 until they are scrolled to, and a new trace opens at its first reading), so the plot
 keeps its size. Removing the last trace brings the legend back. The toolbar's Plots and View
@@ -906,7 +909,9 @@ the EULA without the wizard, seeds the dev config (file secret provider,
 PostgreSQL connection, Core historian, alarm journal, configurations `default`,
 `restricted` and `timescale`) and starts the sample project, which creates demo
 users, tags and 30 days of history, and a few notes through
-`system.historian.storeAnnotations`.
+`system.historian.storeAnnotations`. The demo's analog tags store a value a
+minute, the rate of the history it backfills, so a bar's sum of stored values is
+the same kind of number for the hour still running as for the hours before it.
 
 The stack also runs the Mustry TimescaleDB historian (provider `Timescale`, in
 the PostgreSQL container, which has the TimescaleDB extension) when its checkout

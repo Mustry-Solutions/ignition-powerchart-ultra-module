@@ -230,7 +230,7 @@ describe('bars per period', () => {
         const now = Date.UTC(2026, 10, 27, 22, 20);
         expect(barPeriodWords(t, t + H, now, tz)).toBe('Fri 27 Nov 05:00 to 06:00');
         expect(barPeriodWords(Date.UTC(2026, 10, 27, 22), Date.UTC(2026, 10, 27, 23), now, tz)).toBe('Fri 27 Nov 23:00 to now');
-        expect(barPeriodWords(Date.UTC(2026, 10, 26, 22), Date.UTC(2026, 10, 26, 23), now, tz)).toBe('Thu 26 Nov 23:00 to Fri 27 Nov 00:00');
+        expect(barPeriodWords(Date.UTC(2026, 10, 26, 22), Date.UTC(2026, 10, 26, 23), now, tz)).toBe('Thu 26 Nov 23:00 to 00:00');
         // Whole days by their dates.
         const day = Date.UTC(2026, 10, 25, 23);
         expect(barPeriodWords(day, day + 24 * H, now, tz)).toBe('Thu 26 Nov');

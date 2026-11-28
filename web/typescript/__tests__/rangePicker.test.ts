@@ -210,3 +210,20 @@ describe('the calendar by keyboard', () => {
         expect(dayByKey('2026-11-27', 'Enter')).toBeNull();
     });
 });
+
+describe('quick ranges that are off, said in words (a touch screen has no tooltip)', () => {
+    const { quickRangesOff } = require('../chart/rangePicker') as typeof import('../chart/rangePicker');
+    const DAY = 86_400_000;
+    const long = 'Longer than this configuration allows (7 days)';
+    test('those longer than the configuration allows, with its maximum', () => {
+        expect(quickRangesOff([{ label: 'Last 7 days' }, { label: 'Last 30 days', disabled: long }], 7 * DAY))
+            .toBe('Maximum range here is 7 days: Last 30 days is off.');
+        expect(quickRangesOff([{ label: 'Last 30 days', disabled: long }, { label: 'Last 90 days', disabled: long }], 7 * DAY))
+            .toBe('Maximum range here is 7 days: Last 30 days and Last 90 days are off.');
+    });
+
+    test('one that cannot be read, with why; none off, nothing', () => {
+        expect(quickRangesOff([{ label: 'Shift', disabled: 'From: not a time (now-8x)' }], 7 * DAY)).toBe('Shift is off: From: not a time (now-8x).');
+        expect(quickRangesOff([{ label: 'Last 7 days' }], 7 * DAY)).toBeNull();
+    });
+});

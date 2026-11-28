@@ -8,7 +8,7 @@ import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
+    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, compareValueText, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
@@ -248,6 +248,8 @@ interface State {
     dropping: boolean;
     /** The list of alarm periods is open. */
     alarmList: boolean;
+    /** The list of comparisons from the legend's "+N". */
+    cmpList: boolean;
     /** A pen pointed out in the legend for a moment. */
     flashPen: string | null;
     /**
@@ -319,7 +321,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
+            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
     }
@@ -2834,7 +2836,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (saved && this.state.saved?.id === saved.id) {
                 const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
                 if (gone === 'ask') void this.checkOpenChart();
-                else if (gone) this.chartLost(saved.id, gone);
+                else if (gone) this.chartLost(saved.id, gone, false);
             }
         } catch (e) {
             if (this.mounted) this.setState({ charts: null, favourites: null, chartsError: errorText(e) });
@@ -2867,7 +2869,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it
      * would say it, and what is on screen stays, as an unsaved chart (its title, star and link go).
      */
-    private chartLost(id: string, status: string) {
+    private chartLost(id: string, status: string, reload = true) {
         if (this.state.saved?.id !== id) return;
         // (A dialog about the saved chart closes with it: rename, share, revert, delete. Save as stays.)
         const d = this.state.dialog;
@@ -2875,13 +2877,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ saved: null, notice: { kind: 'error', text: lostChart(status) }, dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy });
         this.navigate(null, false);
         this.scheduleUrl();
+        // The Charts list as it is now (unless it was what said so): it still had this chart, and
+        // maybe more of the owner's, deleted with it.
+        if (reload) this.loadCharts();
     }
 
     /** A request about the open chart failed because it is gone: true when that was said. */
     private lostBy(e: unknown, id: string): boolean {
         if (!(e instanceof GatewayError) || !LOST_STATUSES.has(e.code)) return false;
         this.chartLost(id, e.code);
-        this.loadCharts();
         return true;
     }
 
@@ -3473,6 +3477,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return c.index === 0 ? `${penId}:cmp` : `${penId}:cmp${c.index}`;
     }
 
+    /** A comparison's value at a time (see compareValueText), or null where it has none. */
+    private compareValue(p: RenderPen, cv: CompareCurve, c: Sample | null): string | null {
+        return compareValueText(c, { format: p.format, unit: p.unit, states: p.states, discrete: p.discrete },
+            cv.data.mode === 'agg' ? spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000) : undefined);
+    }
+
     /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
     private reading(p: RenderPen, t: number): Reading {
         const r = this.readingOf(p, t);
@@ -3601,8 +3611,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 // (or, with many comparisons on a low lane, not drawn at all).
                 if (r) curves.forEach((cv) => {
                     const c = sampleAt(cv.data, t, false);
-                    const was = c === null ? 'no data' : c.v === null ? 'bad quality'
-                        : formatValue(c.v, p.format, undefined, p.states) + (c.q === 1 ? ' (uncertain)' : '');
+                    const was = compareValueText(c, { format: p.format, states: p.states, discrete: true })!;
                     const tag = compareTraceTag(cv, t, this.tz, chart.start);
                     add(1000 + lane, { id: this.compareBoxId(p.id, cv), y: r.top + r.height / 2 + 1 + cv.index, height: 20,
                         // (In the state's colour, as its lane and the current box are.)
@@ -3627,13 +3636,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             }
             for (const cv of curves) {
                 const c = sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
-                // (A bad earlier reading says so, as the current one does.)
-                if (c && (typeof c.v === 'number' || c.v === null)) {
+                // (A bad earlier reading says so, as the current one does; an average says so too.)
+                const value = this.compareValue(p, cv, c);
+                if (c && value !== null) {
                     const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
-                    // (An average says so here too, as the current value does.)
-                    const value = typeof c.v === 'number' ? formatValue(c.v, p.format, p.unit) + marks([c.q === 1 && 'uncertain',
-                        cv.data.mode === 'agg' && `avg of ${spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000)}`])
-                        : 'bad quality';
                     const tag = compareTraceTag(cv, t, this.tz, chart.start);
                     const lines = boxLines({ value, name: `${tag} · ${name}` });
                     add(axis.plot, { id: this.compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
@@ -3794,6 +3800,37 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         );
     }
 
+    /**
+     * Every comparison, from the legend's "+N" (those that do not fit in its head): each with its
+     * dash and start, and a tap brings it forward on the chart (again: lets go), as its key does.
+     */
+    private renderCompareList(comparisons: Comparison[], what: (c: Comparison) => string, on: number | null, tap: (k: number) => void) {
+        const s = this.state;
+        return (
+            <div className="pcu-alarmlist pcu-cmplist" role="dialog" aria-label="Comparisons" data-testid="pcu-compare-list" tabIndex={-1}
+                ref={this.focusOnOpen}>
+                <div className="pcu-alarmlist__head">
+                    <span>{plural(comparisons.length, 'comparison')}: tap one to bring it forward</span>
+                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-compare-list-close"
+                        onClick={() => this.setState({ cmpList: false })}>×</button>
+                </div>
+                {comparisons.map((c) => (
+                    <button key={c.key} type="button" className={`pcu-cmplist__row${on === c.index ? ' pcu-cmplist__row--on' : ''}`}
+                        data-testid="pcu-compare-list-row" data-key={c.key} aria-pressed={s.cmpPinned === c.index}
+                        title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash.`}
+                        onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
+                        onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
+                        onClick={() => tap(c.index)}>
+                        <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
+                            compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
+                        <span className="pcu-cmplist__label">{c.label}</span>
+                        <span className="pcu-cmplist__state">{s.cmpPinned === c.index ? 'In front' : ''}</span>
+                    </button>
+                ))}
+            </div>
+        );
+    }
+
     /** Zooms to a period with some room on both sides; one still going stays live to now. */
     private showPeriod(a: number, b: number, active = false) {
         const pad = Math.max(60_000, (b - a) * 0.5);
@@ -3943,10 +3980,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ));
             if (shown < comparisons.length) {
                 const rest = comparisons.slice(shown);
+                // (A button: a touch screen has no tooltip. It lists every comparison, each with its
+                // dash, to bring forward with a tap as the keys in the head do.)
                 items.push(
-                    <span key="compare-more" className="pcu-legend__compare pcu-legend__compare--more" data-testid="pcu-legend-compare-more"
-                        tabIndex={0} title={rest.map((c) => `${c.label}: ${what(c).toLowerCase()}`).join('\n')}>
-                        {shown === 0 ? `${comparisons.length} comparisons` : `+${rest.length}`}
+                    <span key="compare-more" className="pcu-alarms-wrap">
+                        <button type="button" className="pcu-legend__compare pcu-legend__compare--more" data-testid="pcu-legend-compare-more"
+                            aria-haspopup="dialog" aria-expanded={s.cmpList}
+                            title={rest.map((c) => `${c.label}: ${what(c).toLowerCase()}`).join('\n')}
+                            onClick={() => this.setState({ cmpList: !s.cmpList })}>
+                            {shown === 0 ? `${comparisons.length} comparisons` : `+${rest.length}`}
+                        </button>
+                        {s.cmpList && this.renderCompareList(comparisons, what, on, tap)}
                     </span>
                 );
             }
@@ -4005,8 +4049,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
             const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;
             // (The whole value in its column; a bar's aggregation, period and edge on a line under it.)
+            // Each earlier period's value on a row under the pen, as the desktop's box says it: the
+            // value, and the time it is from ("Fri 27 Nov 13:27").
+            const compare = (pen.compare ?? []).flatMap((cv) => {
+                const c = sampleAt(cv.data, t, pen.line === 'linear' && !pen.discrete);
+                const was = this.compareValue(pen, cv, c);
+                if (was === null) return [];
+                const tag = compareTraceTag(cv, t, this.tz, chart.start);
+                const how = /\s*\(([^()]*)\)$/.exec(was);
+                return [{ id: this.compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
+                    noReading: !c || c.v === null, title: `${this.compareTitle(cv, t)} · ${lp.label.full}: ${was}`,
+                    color: compareColor(pen.color, cv.index),
+                    ...(pen.discrete && c && c.v !== null ? { state: stateColor(c.v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) } : {}) }];
+            });
             return { pen: lp, value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,
                 state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,
+                ...(compare.length ? { compare } : {}),
                 ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
         });
         const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
@@ -4124,6 +4182,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
         // (Shown cut to the configuration's maximum range: the label says the range shown, and why.)
         const limited = this.limited();
+        const takeover = !!editor && box.placement === 'takeover';
+        const toast = s.toast && (
+            <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}${takeover ? ' pcu-toast--bottom' : ''}`} role="status"
+                data-testid="pcu-toast" style={takeover ? undefined : { top: (g?.plots[0]?.top ?? 0) + 8 }}>{s.toast}
+                {s.toastAction && <button type="button" className="pcu-toast__action" data-testid="pcu-toast-action"
+                    onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{s.toastAction.label}</button>}
+            </div>
+        );
         return (
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
@@ -4139,6 +4205,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     if (e.key !== 'Escape') return;
                     if (s.noteMode) this.setState({ noteMode: false });
                     if (s.alarmList) this.setState({ alarmList: false });
+                    if (s.cmpList) this.setState({ cmpList: false });
+                }}
+                // (The list of comparisons closes on a tap anywhere else, the chart included.)
+                onPointerDownCapture={(e) => {
+                    if (s.cmpList && !(e.target as Element).closest?.('.pcu-cmplist, .pcu-legend__compare--more')) this.setState({ cmpList: false });
                 }}>
                 {/* (While an editor is open the toolbar waits: the editor is modal for the keyboard.) */}
                 {!clean && <div className="pcu-toolbar-slot" {...(editor && box.placement !== 'takeover' ? { inert: '' } : {})}><Toolbar title={title} saved={!!s.saved} changed={changed && !!s.saved} owner={s.saved && !s.saved.mine ? s.saved.owner : null}
@@ -4274,6 +4345,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
                             )}
                             {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
+                            {/* (At the top of the plots: never over the time axis, the trace's time or the legend.) */}
+                            {!takeover && toast}
                         </div>
                         {(() => {
                             // On a phone a pinned trace's values take the legend's place.
@@ -4301,12 +4374,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         })()}
                     </div>
                 </div>
-                {/* (Above the legend, or the phone's readout in its place: never over a pen's name.) */}
-                {s.toast && <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}`} role="status" data-testid="pcu-toast"
-                    style={this.legendH > 0 ? { bottom: this.legendH + 12 } : undefined}>{s.toast}
-                    {s.toastAction && <button type="button" className="pcu-toast__action" data-testid="pcu-toast-action"
-                        onClick={() => { const a = s.toastAction; this.setState({ toast: null, toastAction: null }); a?.run(); }}>{s.toastAction.label}</button>}
-                </div>}
+                {/* (Over an editor that takes the whole component, at its bottom.) */}
+                {takeover && toast}
                 {this.renderDialog()}
             </div>
         );

@@ -53,3 +53,18 @@ describe('configurable quick ranges', () => {
             [{ label: 'Last shift', from: 'now-8h', to: 'now' }])).toBe('Last shift');
     });
 });
+
+describe('a fixed range on two lines where one is too narrow', () => {
+    const { splitRangeLabel } = require('../chart/timeRange') as typeof import('../chart/timeRange');
+    test('its start, then "to" and its end', () => {
+        expect(splitRangeLabel('27 Nov 21:50 to 28 Nov 02:10')).toEqual(['27 Nov 21:50', 'to 28 Nov 02:10']);
+        expect(splitRangeLabel('28 Nov, 01:00 to 02:10')).toEqual(['28 Nov, 01:00', 'to 02:10']);
+        expect(splitRangeLabel('31 Dec 2025 22:00 to 1 Jan 2026 02:00')).toEqual(['31 Dec 2025 22:00', 'to 1 Jan 2026 02:00']);
+    });
+
+    test('a named range stays one line', () => {
+        expect(splitRangeLabel('Last 8 hours')).toBeNull();
+        expect(splitRangeLabel('Since 08:00')).toBeNull();
+        expect(splitRangeLabel('Today so far')).toBeNull();
+    });
+});

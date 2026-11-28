@@ -176,3 +176,61 @@ test('pointing at or tapping an earlier batch in the legend brings it forward on
     await page.mouse.move(box.x + 4, box.y + box.height - 4);
     await expect(plot).not.toHaveAttribute('data-emphasis');
 });
+
+test.describe('earlier batches on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('the readout has a row under each pen for every earlier batch: its time and its value', async ({ page }) => {
+        await openChart(page, '/batches');
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + 100);
+        await expect(page.getByTestId('pcu-readout')).toBeVisible();
+        const flow = page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Flow' });
+        await expect(flow.getByTestId('pcu-readout-value')).toHaveText(/[\d,.]+ m³\/h/);
+        // Under Line1/Flow: a row per earlier batch, in its dash, with the desktop box's words.
+        const pen = (await flow.getAttribute('data-id'))!;
+        const earlier = page.locator(`[data-testid=pcu-readout-compare][data-id^="${pen}:"]`);
+        await expect.poll(() => earlier.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+        await expect(earlier.first()).toHaveText(/^\w{3} \d+ \w{3} \d\d:\d\d[\d,.]+ m³\/h$/);
+        await expect(earlier.first().locator('svg line')).toHaveAttribute('stroke-dasharray', /\d/);
+        // Each right under its pen: the rows in order, the pen's first.
+        const ids = await page.locator('.pcu-readout__rows > *').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')));
+        const at = ids.indexOf(pen);
+        expect(ids[at + 1]).toBe(`${pen}:cmp`);
+        for (const r of await page.locator('.pcu-readout__rows > *').all()) {
+            const b = (await r.boundingBox())!;
+            expect(b.x + b.width).toBeLessThanOrEqual(390.5);
+        }
+    });
+
+    test('"+N" in the legend opens every batch, and a tap there brings one forward', async ({ page }) => {
+        await openChart(page, '/batches');
+        const more = page.getByTestId('pcu-legend-compare-more');
+        await expect(more).toBeVisible();
+        await more.tap();
+        const list = page.getByTestId('pcu-compare-list');
+        await expect(list).toBeVisible();
+        const rows = list.getByTestId('pcu-compare-list-row');
+        await expect(rows).toHaveCount(3);
+        await expect(rows.first()).toHaveText(/^From \d+ \w{3} \d\d:\d\d/);
+        // Each with its dash.
+        await expect(rows.nth(2).locator('svg line')).toHaveAttribute('stroke-dasharray', /\d/);
+        // A tap brings that batch forward on the plot; another lets go.
+        const plot = page.getByTestId('pcu-plot');
+        await rows.nth(2).tap();
+        await expect(plot).toHaveAttribute('data-emphasis', '@cmp2');
+        await expect(rows.nth(2)).toHaveAttribute('aria-pressed', 'true');
+        await rows.nth(2).tap();
+        await expect(plot).not.toHaveAttribute('data-emphasis');
+        // Closed with ×, or with a tap on the chart.
+        await rows.nth(1).tap();
+        await list.getByTestId('pcu-compare-list-close').tap();
+        await expect(list).toHaveCount(0);
+        await expect(plot).toHaveAttribute('data-emphasis', '@cmp1');
+        await more.tap();
+        await expect(list).toBeVisible();
+        const box = (await plot.boundingBox())!;
+        await page.touchscreen.tap(box.x + box.width * 0.5, box.y + 60);
+        await expect(list).toHaveCount(0);
+    });
+});

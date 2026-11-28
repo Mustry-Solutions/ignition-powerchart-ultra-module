@@ -3,11 +3,11 @@ import * as ReactDOM from 'react-dom';
 import { formatLong, MONTHS, offsetAt, wallTime } from '../chart/format';
 import {
     addMonths, CalendarMarks, DayKey, dayByKey, dayMarks, dayOf, describeRange, EdgeText, edgeInput, edgeText, expressionMeaning, monthCells,
-    opensAsExpression, pickDay, PickerLayout, pickerLayout, rangeDays, resolveEdges, tooLongText, viewMonth
+    opensAsExpression, pickDay, PickerLayout, pickerLayout, quickRangesOff, rangeDays, resolveEdges, tooLongText, viewMonth
 } from '../chart/rangePicker';
 import {
     isRelative, KNOWN_RANGES, monthGrid, parseTime, QUICK_RANGES, QuickRange, quickRanges, RangeExpr, rangeLabel, rangeText, resolveRange,
-    ResolvedQuickRange, shortSpan
+    ResolvedQuickRange, shortSpan, splitRangeLabel
 } from '../chart/timeRange';
 
 export interface TimePickerProps {
@@ -584,6 +584,8 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
         const checked = chips.findIndex((r) => (cur.expr ? !r.disabled && r.from === cur.expr.from && r.to === cur.expr.to
             : this.isRange(r, { ...cur, expr: undefined })));
         const more = chips.length < all.length && !q;
+        // (Why an entry is off, in words: its sign says only that it is.)
+        const off = quickRangesOff(chips, p.maxRange);
         const count = chips.length + (more ? 1 : 0) + recent.length;
         const tabStop = s.quickFocus !== null && s.quickFocus < count ? s.quickFocus : Math.max(0, checked);
         return (
@@ -593,6 +595,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                     aria-label="Search quick ranges" data-testid="pcu-tp-search" onChange={(e) => this.setState({ search: e.target.value })} />}
                 {this.renderQuick(chips, sheet, cur, tabStop)}
                 {q && shown.length === 0 && <div className="pcu-tp__none">No quick range matches.</div>}
+                {off && <div className="pcu-tp__off" data-testid="pcu-tp-quick-off">{off}</div>}
                 {more && (
                     <button type="button" className="pcu-tp__range pcu-tp__more" data-testid="pcu-tp-more" aria-expanded={false}
                         data-qi={chips.length} tabIndex={tabStop === chips.length ? 0 : -1}
@@ -815,6 +818,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
     render() {
         const p = this.props;
         const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges);
+        const parts = splitRangeLabel(label);
         const sheet = this.state.layout === 'sheet';
         return (
             <div className={`pcu-tp${p.compact ? ' pcu-tp--compact' : ''}`} ref={this.root}>
@@ -827,7 +831,11 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
                             + `${p.limited ? `\nLimited by this chart's configuration to ${shortSpan(p.maxRange)}: the charts it is synchronised with show more.` : ''}`}
                         onClick={() => (this.state.open ? this.close() : this.open())}>
                         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 4.2V8l2.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-                        <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>
+                        {/* (A fixed range in a narrow button: its start, and "to" its end on a second line when it does not fit on one.) */}
+                        {p.compact && parts
+                            ? <span className="pcu-tp__text pcu-tp__text--split" data-testid="pcu-range-label" aria-label={label}>
+                                <span>{parts[0]}</span> <span>{parts[1]}</span></span>
+                            : <span className="pcu-tp__text" data-testid="pcu-range-label">{label}</span>}
                         {/^(\d|now)/.test(label) && <span className="pcu-tp__dur" data-testid="pcu-range-span">{shortSpan(p.end - p.start)}</span>}
                         {p.limited && <span className="pcu-tp__dur pcu-tp__limited" data-testid="pcu-range-limited">
                             {p.compact ? 'limited' : 'limited by configuration'}</span>}
