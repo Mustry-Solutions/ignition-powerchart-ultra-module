@@ -161,7 +161,8 @@ test('pointing at or tapping an earlier batch in the legend brings it forward on
     await expect(pinned.and(page.locator('.pcu-trace__box--forward')).first()).toHaveAttribute('data-id', /:cmp1$/);
     await expect(page.locator('.pcu-trace--pinned .pcu-trace__box--faded').first()).toBeVisible();
     // Away from the key: all at full strength again.
-    await page.mouse.move(box.x + 5, box.y + box.height + 120);
+    // (Off the keys, on the time axis's left end, inside the page.)
+    await page.mouse.move(box.x + 4, box.y + box.height - 4);
     await expect(plot).not.toHaveAttribute('data-emphasis');
     await expect(page.locator('.pcu-trace__box--faded')).toHaveCount(0);
     // A click (a tap) keeps it forward, also with the pointer on the plot; a second click lets go.
@@ -171,6 +172,7 @@ test('pointing at or tapping an earlier batch in the legend brings it forward on
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.4);
     await expect(plot).toHaveAttribute('data-emphasis', '@cmp2');
     await keys.nth(2).click();
-    await page.mouse.move(box.x + 5, box.y + box.height + 120);
+    // (Off the keys, on the time axis's left end, inside the page.)
+    await page.mouse.move(box.x + 4, box.y + box.height - 4);
     await expect(plot).not.toHaveAttribute('data-emphasis');
 });

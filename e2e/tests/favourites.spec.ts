@@ -227,11 +227,18 @@ test('removed stars say when, and Clear removed takes them off, not one without 
     await alice.page.getByTestId('pcu-dialog-ok').click();
     await expect(alice.page.getByTestId('pcu-title')).toContainText('Private');
     await remove(alice.page, aId, a);
+    // (A second apart, and the first one's message gone, so the next one is the second's.)
+    await expect(alice.page.getByTestId('pcu-toast')).toHaveCount(0, { timeout: 15_000 });
     await alice.page.waitForTimeout(1100);
     await remove(alice.page, bId, b);
 
-    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
     const gone = (id: string) => bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
+    // (Once the gateway has both deletions.)
+    await expect.poll(async () => {
+        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]')
+            .evaluateAll((els, ids) => els.filter((e) => ids.includes(e.getAttribute('data-id') ?? '')).length, [aId, bId]);
+    }).toBe(2);
     await expect(gone(aId)).toHaveAttribute('data-status', 'removed');
     // Two removed rows are told apart by when they were deleted and starred; nothing of the chart.
     const whenA = await gone(aId).getByTestId('pcu-fav-gone-when').innerText();

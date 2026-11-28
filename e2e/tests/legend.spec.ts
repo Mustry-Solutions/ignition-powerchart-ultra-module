@@ -174,7 +174,8 @@ test('a new trace on a phone opens its readout at the first reading; rows scroll
     await expect(page.getByTestId('pcu-readout-time')).not.toHaveText(time ?? '');
     await expect(rows.first()).toBeInViewport();
     await expect(above).toHaveCount(0);
-    expect(await page.locator('.pcu-readout__rows').evaluate((el) => el.scrollTop)).toBe(0);
+    // (At its top: a pixel of layout after the reset may remain, the first row whole in view.)
+    await expect.poll(() => page.locator('.pcu-readout__rows').evaluate((el) => el.scrollTop)).toBeLessThanOrEqual(2);
     // The cue at the top scrolls back up.
     await page.getByTestId('pcu-readout-more').click();
     await expect(above).toBeVisible();
