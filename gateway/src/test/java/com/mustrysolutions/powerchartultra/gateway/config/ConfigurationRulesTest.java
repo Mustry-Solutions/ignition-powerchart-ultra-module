@@ -117,7 +117,11 @@ class ConfigurationRulesTest {
             + "\"maxPens\": 4}").config();
         assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", same, stored, n -> 12));
         assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", other, stored, n -> 0));
-        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", other, stored, n -> -1));
+        // A count that cannot be read (the store not running just now) is no reason to let it through:
+        // the switch needs the same confirmation, and a tick still confirms it.
+        assertTrue(ConfigurationRules.tableChange("default", other, stored, n -> -1).orElseThrow()
+            .contains("their number could not be read just now"));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", ticked, stored, n -> -1));
         assertEquals(Optional.empty(), ConfigurationRules.tableChange("line 2", other, stored, n -> 12));
 
         // Another database, or none: said so.

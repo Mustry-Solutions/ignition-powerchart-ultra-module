@@ -178,36 +178,6 @@ test('gateway page: a configuration whose database is missing is faulted, with t
     await expect(row(page, name)).toHaveCount(0);
 });
 
-test('gateway page: moving a configuration with saved charts to other tables is warned about before Save, and refused without Switch Chart Storage', async ({ page }) => {
-    await gatewayLogin(page);
-    await page.goto(LIST);
-    await expect(async () => {
-        await page.reload();
-        await expect(row(page, 'default').locator('[data-column-id=saved-charts]')).toHaveText(/^[1-9]\d*$/, { timeout: 2000 });
-    }).toPass({ timeout: 60_000 });
-    await menu(page, 'default', 'Edit');
-    const warning = page.getByTestId('pcu-storage-warning');
-    await expect(field(page, 'config.tablePrefix')).toHaveValue('pcu_');
-    await expect(warning).toHaveCount(0);
-    // (Switch Chart Storage is never ticked here: this test never switches.)
-    await field(page, 'config.tablePrefix').fill(`pcw${Date.now().toString(36).slice(-6)}_`);
-    await expect(warning).toContainText('Saving switches this configuration to other tables');
-    await expect(warning).toContainText('stay in the pcu_ tables on database powerchart');
-    await expect(warning).toContainText('tick Switch Chart Storage');
-    await page.getByRole('button', { name: 'Save Changes' }).click();
-    // (The warning in the drawer is an alert too: the toast is the one that says "Not saved".)
-    const refused = page.locator('[role=alert]').filter({ hasText: 'Not saved:' });
-    await expect(refused).toContainText(/Not saved: \d+ saved charts? would stop showing\./);
-    await expect(refused).toContainText('To switch, tick Switch Chart Storage and save again.');
-    // (Back as stored: the warning goes.)
-    await field(page, 'config.tablePrefix').fill('pcu_');
-    await expect(warning).toHaveCount(0);
-    await page.getByRole('button', { name: 'Cancel' }).last().click();
-    const discard = page.getByRole('button', { name: 'Discard', exact: true });
-    if (await discard.isVisible().catch(() => false)) await discard.click();
-    expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/default`)).json.config.tablePrefix).toBe('pcu_');
-});
-
 /** The edit drawer's Switch Chart Storage box. */
 const switchBox = (page: Page): Locator => page.getByRole('checkbox', { name: /^Switch Chart Storage/ });
 
@@ -249,8 +219,17 @@ test('gateway page: Switch Chart Storage confirms one Save only: a cancelled ref
         const refuse = async (p: Page) => {
             await menu(p, name, 'Edit');
             await expect(switchBox(p)).not.toBeChecked();
+            const warning = p.getByTestId('pcu-storage-warning');
+            await expect(warning).toHaveCount(0);
             await field(p, 'config.tablePrefix').fill(to);
-            await expect(p.getByTestId('pcu-storage-warning')).toContainText('tick Switch Chart Storage');
+            // Warned about before Save, saying where the charts stay.
+            await expect(warning).toContainText('Saving switches this configuration to other tables');
+            await expect(warning).toContainText(`stay in the ${from} tables on database powerchart`);
+            await expect(warning).toContainText('tick Switch Chart Storage');
+            // (Back as stored: the warning goes; then the change again.)
+            await field(p, 'config.tablePrefix').fill(from);
+            await expect(warning).toHaveCount(0);
+            await field(p, 'config.tablePrefix').fill(to);
             await p.getByRole('button', { name: 'Save Changes' }).click();
             await expect(p.locator('[role=alert]').filter({ hasText: 'Not saved:' }))
                 .toContainText('Not saved: 2 saved charts would stop showing.');

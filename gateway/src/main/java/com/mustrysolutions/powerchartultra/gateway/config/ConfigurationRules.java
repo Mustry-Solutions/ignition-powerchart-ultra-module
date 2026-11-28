@@ -90,11 +90,17 @@ public final class ConfigurationRules {
             return Optional.empty();
         }
         int n = savedCharts.applyAsInt(before.name());
-        if (n <= 0) {
+        if (n == 0) {
             return Optional.empty();
         }
         ChartConfiguration b = before.config();
-        String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        // (Not known, the store not running or not answering: it may hold charts, so the switch
+        // needs the same confirmation as when it holds some. Never let an unknown count through.)
+        String charts = n < 0 ? "saved charts (their number could not be read just now)"
+            : n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        if (n < 0) {
+            n = 2;
+        }
         // (The platform shows a refused Save as an error toast: the words start with what happens
         // and how to go on, so it reads as the confirmation step it is.)
         String to = !next.savesCharts() ? "with no database connection it saves no charts and shows none"
