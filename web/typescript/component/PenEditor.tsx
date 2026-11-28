@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { barValueChoice, periodWords, unitChoice } from '../chart/bars';
+import { barsHelp, barValueChoices, startBars, unitChoice } from '../chart/bars';
 import { EditorBox } from '../chart/editor';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
-import { AxisSide, BAR_UNITS, BAR_VALUES, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
 import { LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
 import { PenRow, penStat, stateStripes, toHex } from './SidePanel';
@@ -198,7 +198,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
         const r = p.row;
         const spec = r.pen.bars;
         const set = (next: Partial<BarSpec> | null) => p.onChange({
-            bars: next === null ? undefined : { every: spec?.every ?? 1, unit: spec?.unit ?? 'hour', value: spec?.value ?? 'avg', ...next }
+            bars: next === null ? undefined : { ...(spec ?? startBars(next.unit ?? 'hour', next.every ?? 1)), ...next }
         });
         // (Bars per period are read from a tag's history; a bound or calculated pen has bars per point.)
         if (r.pen.kind !== 'tag') return null;
@@ -223,17 +223,10 @@ export class PenEditor extends React.Component<PenEditorProps> {
                 {spec ? (
                     <select className="pcu-input" value={spec.value} aria-label="Each bar is" data-testid="pcu-bars-value"
                         onChange={(e) => set({ value: e.target.value as BarValue })}>
-                        {BAR_VALUES.map((v) => <option key={v} value={v}>{barValueChoice(v)}</option>)}
+                        {barValueChoices(r.unit).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
                     </select>
                 ) : <span className="pcu-bars__auto">the average of its slice</span>}
-                <p className="pcu-bars__help">
-                    {spec
-                        ? `Bars start on the ${spec.unit === 'week' ? 'Monday' : spec.unit === 'month' ? 'first of the month' : spec.unit === 'day' ? 'day at 00:00' : spec.unit}`
-                            + ` in ${p.tz}. ${spec.value === 'sum' ? `Sum adds the values stored in each ${periodWords(spec)}: right for amounts logged per event (a count, a batch weight). For a rate such as m³/h, pick the average.`
-                                : spec.value === 'median' ? 'The median reads every stored value, so a long range takes longer.'
-                                    : spec.value === 'count' ? 'Count is how many values were stored in each period.' : ''}`
-                        : 'As the chart reads the pen: a bar per stored value, or per slice of the chart\'s width when there are more. Pick a period for a sum, median or count.'}
-                </p>
+                <p className="pcu-bars__help" data-testid="pcu-bars-help">{barsHelp(spec, r.unit, p.tz)}</p>
             </fieldset>
         );
     }

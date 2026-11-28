@@ -10,9 +10,9 @@ import { formatValue } from './format';
 import { Geometry } from './layout';
 import {
     EXCURSION_STITCH, LIMIT_DASH, LIMIT_EXCURSION_FILL, LIMIT_EXCURSION_HALO, LIMIT_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, LIMIT_LABEL_HEIGHT, LIMIT_NAMES, limitBands, limitBreach, Limit,
-    LimitExcursion, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits
+    formatLimit, LimitExcursion, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits
 } from './limits';
-import { barOverflows } from './bars';
+import { barOverflows, capLabelInset, FLAG_HALF } from './bars';
 import { barRects, spacedMarks } from './marks';
 import { badPeriods, PenData, windowOf } from './series';
 import { MarkerMode, Note } from './state';
@@ -138,10 +138,12 @@ export function capText(v: number, dir: number, running: boolean, format?: strin
  * Bars beyond the plot (a period still filling that has outgrown the finished ones, or an axis
  * scaled by hand): at the edge where the bar is cut, a line across it and its value in a label
  * ("▲ 102,138.9 so far"), without hovering. Over the lines, so the value is never hidden. A
- * finished bar too narrow for its label keeps only the mark.
+ * finished bar too narrow for its label keeps only the mark. `flags`: the note flags on its plot, each
+ * from its flag to the end of its period (pixels from the plot's left); a label at the top goes below
+ * a flag, or a period's title, it would cover.
  */
 function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<[number, number, number, number, number]>,
-    unit: string | undefined): Record<string, unknown> {
+    unit: string | undefined, flags: Array<[number, number]>): Record<string, unknown> {
     return {
         id: `barcap:${pen.id}`,
         type: 'custom',
@@ -171,15 +173,28 @@ function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<[number
             ];
             if (running || x1 - x0 >= tw) {
                 const cx = Math.max(cs.x + 2 + tw / 2, Math.min(cs.x + cs.width - 2 - tw / 2, (x0 + x1) / 2));
-                children.push({ type: 'text', x: cx, y: up ? edge + 5 : edge - 5,
+                // (Below the note flags at the top of the plot where one, or the title of a period beside
+                // its flag, would sit under the label.)
+                const flagged = up && flags.some(([a, b]) => cs.x + a - FLAG_HALF < cx + tw / 2 && cs.x + b + FLAG_HALF > cx - tw / 2);
+                const inset = capLabelInset(flagged);
+                children.push({ type: 'text', x: cx, y: up ? edge + inset : edge - inset,
                     style: { text, align: 'center', verticalAlign: up ? 'top' : 'bottom', fill: INK.primary,
                         font: '600 11px sans-serif', backgroundColor: 'rgba(255,255,255,0.94)', borderColor: pen.color,
                         borderWidth: 1, borderRadius: 3, padding: [2, 5] },
                     blur: { style: { opacity: 0.18 } } });
             }
-            return { type: 'group', children };
+            return group(children);
         }
     };
+}
+
+/**
+ * What a custom series draws for an item: these children and nothing else. (ECharts keeps a group's
+ * old children when the new list is empty, so shading of limits since changed would stay drawn on a
+ * chart that gets no further option, such as one on a range in the past.)
+ */
+function group(children: unknown[]): Record<string, unknown> {
+    return { type: 'group', $mergeChildren: false, children };
 }
 
 const BLUR = { lineStyle: { opacity: 0.18 }, itemStyle: { opacity: 0.18 }, areaStyle: { opacity: 0.05 } };
@@ -342,7 +357,7 @@ function limitDrawing(pen: RenderPen, lim: ResolvedLimits, axis: { min: number; 
     const h = LIMIT_LABEL_HEIGHT;
     const yOf = (v: number) => plotHeight - ((v - min) / Math.max(1e-300, max - min)) * plotHeight;
     const unit = pen.unit ? ` ${pen.unit}` : '';
-    const value = (l: Limit, arrow: string) => `${formatValue(l.value, pen.format)}${unit}${arrow}`;
+    const value = (l: Limit, arrow: string) => `${formatLimit(l.value, pen.format)}${unit}${arrow}`;
     // (The pen's name only where it fits: a fifth of the plot's width at most, with the label.)
     const named = shared && nameRoom > 0 && (pen.name.length + 16) * 6 <= nameRoom;
     // (A tag's setpoint now on a range in the past: "Current Hi 82.0 %", said once per label.)
@@ -426,7 +441,7 @@ function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: 
                 // (Its pen pointed at: the limit keeps its colour, it does not light up.)
                 children.push({ type: 'line', shape: { x1: cs.x, y1: at, x2: cs.x + cs.width, y2: at }, style, emphasis: { style }, blur: fade });
             }
-            return { type: 'group', children };
+            return group(children);
         }
     };
     const labels = {
@@ -437,9 +452,8 @@ function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: 
         pcuLimits: { labels: d.labels.filter((l) => l.top !== undefined).map((l) => ({ text: l.texts.join(' · '), top: l.top, height: LIMIT_LABEL_HEIGHT })) },
         renderItem: (params: any) => {
             const cs = params.coordSys as { x: number; y: number; width: number; height: number };
-            return {
-                type: 'group',
-                children: d.labels.filter((l) => l.top !== undefined).map((l) => ({
+            return group(
+                d.labels.filter((l) => l.top !== undefined).map((l) => ({
                     type: 'text', x: cs.x + 3, y: cs.y + l.top!,
                     // (A light chip, so a label reads over the lines, bands and the trend under it.)
                     style: { text: l.texts.join(' · '), rich, fill: INK.secondary, fontSize: 10, verticalAlign: 'top',
@@ -447,7 +461,7 @@ function limitSeries(pen: RenderPen, d: LimitDrawing, axis: { min: number; max: 
                         padding: [1, 4, 1, 4], borderRadius: 3 },
                     blur: fade
                 }))
-            };
+            );
         }
     };
     return [shapes, labels];
@@ -467,13 +481,10 @@ function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: { plot:
         id: `excursionstitch:${pen.id}`, name: `${pen.name} beyond its limits, stitched`, type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi,
         data: [[start, axis.min]], encode: { x: 0, y: 1 }, silent: true, animation: false, emphasis: EMPHASIS, clip: true, z: 3,
         tooltip: { show: false },
-        renderItem: (_params: any, api: any) => ({
-            type: 'group',
-            children: shapes.map((x) => {
-                const style = { fill: null, stroke: 'rgba(255,255,255,0.95)', lineWidth: 1.2, lineDash: EXCURSION_STITCH, lineCap: 'butt' };
-                return { type: 'polyline', shape: { points: x.points.slice(1, -1).map((pt) => api.coord(pt)) }, style, emphasis: { style }, blur, z2: 10 };
-            })
-        })
+        renderItem: (_params: any, api: any) => group(shapes.map((x) => {
+            const style = { fill: null, stroke: 'rgba(255,255,255,0.95)', lineWidth: 1.2, lineDash: EXCURSION_STITCH, lineCap: 'butt' };
+            return { type: 'polyline', shape: { points: x.points.slice(1, -1).map((pt) => api.coord(pt)) }, style, emphasis: { style }, blur, z2: 10 };
+        }))
     };
     return [{
         id: `excursion:${pen.id}`, name: `${pen.name} beyond its limits`, type: 'custom', xAxisIndex: axis.plot, yAxisIndex: yi,
@@ -481,19 +492,16 @@ function excursionSeries(pen: RenderPen, shapes: LimitExcursion[], axis: { plot:
         data: [[start, axis.min]], encode: { x: 0, y: 1 }, silent: true, animation: false, emphasis: EMPHASIS, clip: true, z: 2,
         tooltip: { show: false },
         pcuExcursions: shapes.length,
-        renderItem: (_params: any, api: any) => ({
-            type: 'group',
-            children: shapes.flatMap((x) => {
-                const at = x.points.map((pt) => api.coord(pt));
-                const fill = { fill: LIMIT_EXCURSION_FILL[x.level], stroke: null };
-                // (And a halo along the line itself, so it reads thicker there: a small excursion has little shade.)
-                const halo = { fill: null, stroke: LIMIT_EXCURSION_HALO[x.level], lineWidth: 5, lineJoin: 'round', lineCap: 'round' };
-                return [
-                    { type: 'polygon', shape: { points: at }, style: fill, emphasis: { style: fill }, blur },
-                    { type: 'polyline', shape: { points: at.slice(1, -1) }, style: halo, emphasis: { style: halo }, blur }
-                ];
-            })
-        })
+        renderItem: (_params: any, api: any) => group(shapes.flatMap((x) => {
+            const at = x.points.map((pt) => api.coord(pt));
+            const fill = { fill: LIMIT_EXCURSION_FILL[x.level], stroke: null };
+            // (And a halo along the line itself, so it reads thicker there: a small excursion has little shade.)
+            const halo = { fill: null, stroke: LIMIT_EXCURSION_HALO[x.level], lineWidth: 5, lineJoin: 'round', lineCap: 'round' };
+            return [
+                { type: 'polygon', shape: { points: at }, style: fill, emphasis: { style: fill }, blur },
+                { type: 'polyline', shape: { points: at.slice(1, -1) }, style: halo, emphasis: { style: halo }, blur }
+            ];
+        }))
     }, stitch];
 }
 
@@ -615,20 +623,23 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const onPlot = input.pens.filter((p) => p.visible && !p.discrete && layout.axes.some((a) => a.plot === axis.plot && a.penIds.includes(p.id)));
         limitDraw.set(pen.id, limitDrawing(pen, pen.limits!, axis, g.plots[axis.plot]?.height ?? 200, onPlot.length > 1, g.plotWidth * 0.3));
     }
+    // (Note flags as the chart puts them: a note on a pen on that pen's plot, any other on the first;
+    // per plot, pixels from its left.)
+    const pxPerMs = g.plotWidth / Math.max(1, end - start);
+    // (Each as where its flag is and where its period ends, the title of a period beside the flag.)
+    const flagsOn = (i: number): Array<[number, number]> => input.notes.filter((n) => {
+        if ((n.t2 ?? n.t) < start || n.t > end) return false;
+        const lane = n.penId !== undefined ? layout.lanes.indexOf(n.penId) : -1;
+        const onPlot = n.penId === undefined || lane >= 0 ? (n.penId === undefined ? 0 : -1)
+            : layout.axes.find((a) => a.penIds.includes(n.penId!))?.plot ?? 0;
+        return onPlot === i;
+    }).map((n): [number, number] => [(Math.max(n.t, start) - start) * pxPerMs, (Math.min(n.t2 ?? n.t, end) - start) * pxPerMs]);
     g.plots.forEach((plot, i) => {
         const here = input.pens.filter((p) => limitDraw.has(p.id) && layout.axes.find((a) => a.penIds.includes(p.id))?.plot === i);
         const labels = here.flatMap((p) => limitDraw.get(p.id)!.labels);
         if (!labels.length) return;
-        // (Flags as the chart puts them: a note on a pen on that pen's plot, any other on the first.)
-        const pxPerMs = g.plotWidth / Math.max(1, end - start);
         const reach = Math.max(...labels.map((l) => l.width)) + 3 + 20;
-        const flagged = input.notes.some((n) => {
-            if ((n.t2 ?? n.t) < start || n.t > end) return false;
-            const lane = n.penId !== undefined ? layout.lanes.indexOf(n.penId) : -1;
-            const onPlot = n.penId === undefined || lane >= 0 ? (n.penId === undefined ? 0 : -1)
-                : layout.axes.find((a) => a.penIds.includes(n.penId!))?.plot ?? 0;
-            return onPlot === i && (Math.max(n.t, start) - start) * pxPerMs < reach;
-        });
+        const flagged = flagsOn(i).some(([x]) => x < reach);
         const byId = new Map(labels.map((l) => [l.id, l]));
         for (const spot of layoutLimitLabels(labels, plot.height, flagged ? LIMIT_FLAG_ROOM : 0)) {
             const first = byId.get(spot.ids[0])!;
@@ -699,7 +710,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
                                     fill: fill === '#c8c7c1' || bad || opacity < 1 ? INK.primary : '#ffffff', fontSize: 11 }
                             });
                         }
-                        return { type: 'group', children };
+                        return group(children);
                     }
                 };
             };
@@ -751,7 +762,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         if (rects) {
             series.push(barSeries(pen, axis.plot, yi, rects, bad, start, end, lim?.outside ? lim.levels : []));
             const caps = barOverflows(rects, axis.min, axis.max);
-            if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit));
+            if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot)));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
             continue;
         }

@@ -131,7 +131,7 @@ test('closing the settings with limits out of order drops them, and says so', as
     await limits.locator('[data-testid=pcu-limit-row][data-level=hihi]').getByTestId('pcu-limit-value').fill('70');
     await expect(limits.getByTestId('pcu-limits-problem')).toBeVisible();
     await page.getByTestId('pcu-pen-editor-done').click();
-    await expect(page.getByText('Limits of Tank/Level not changed: HiHi 70.0 was below Hi 82.0')).toBeVisible();
+    await expect(page.getByText('Limits of Tank/Level not changed: HiHi 70.0 must be above Hi 82.0, so the chart keeps its last limits.')).toBeVisible();
     await expect.poll(() => drawn(page)).toMatch(/^p1:lines=88\/82\/42\/36;/);
     expect(await limitsInLink(page)).toEqual({ draw: 'both' });
     // Opened again: the chart's limits, nothing waiting.
@@ -312,4 +312,82 @@ test('a wrong limit marks only its own field, and every message follows what is 
     await expect(limits).not.toContainText('must be');
     await field('hi').getByTestId('pcu-limit-value').fill('1e20');
     await expect(field('hi').getByTestId('pcu-limit-from')).toHaveText('too large: at most 1e15');
+});
+
+/** Canvas pixels in a limit's ink (its line, the halo and shade beyond it), at any opacity. */
+async function inkPixels(page: Page): Promise<number> {
+    return page.evaluate(() => {
+        let n = 0;
+        document.querySelectorAll<HTMLCanvasElement>('[data-testid=pcu-root] canvas').forEach((c) => {
+            const ctx = c.getContext('2d');
+            if (!ctx || !c.width) return;
+            const d = ctx.getImageData(0, 0, c.width, c.height).data;
+            for (let i = 0; i < d.length; i += 4) {
+                if (d[i + 3] < 40) continue;
+                const near = (r: number, g: number, b: number) => Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 40;
+                if (near(166, 111, 0) || near(194, 90, 43)) n++;
+            }
+        });
+        return n;
+    });
+}
+
+test('round 3: limits changed on a range in the past so the line is no longer beyond them: the old shading goes at once', async ({ page }) => {
+    // (A fixed day, three to two days ago: no live update draws the chart again after Done.)
+    const hour = 3_600_000;
+    const end = Math.floor(Date.now() / hour) * hour - 2 * 24 * hour;
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, limits: { draw: 'both' } }], start: end - 24 * hour, end };
+    const url = `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+    await openChart(page, url);
+    // The tag's Lo 42 and LoLo 36: the level dips below both every few hours.
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/82\/42\/36;/);
+    const limits = await openLevelSettings(page);
+    const field = (level: string) => limits.locator(`[data-testid=pcu-limit-row][data-level=${level}]`).getByTestId('pcu-limit-value');
+    await field('hi').fill('95');
+    await field('hihi').fill('99');
+    // (Lo 30 under the tag's LoLo 36 waits; LoLo 20 puts them in order.)
+    await field('lo').fill('30');
+    await field('lolo').fill('20');
+    await page.getByTestId('pcu-pen-editor-done').click();
+    await expect.poll(() => drawn(page)).toMatch(/^p1:lines=99\/95\/30\/20;/);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(1500);
+    const after = await inkPixels(page);
+    // The same chart opened afresh from its link draws what it should: the same ink, no shading of old limits.
+    const link = page.url();
+    const fresh = await page.context().newPage();
+    await openChart(fresh, link.slice(link.indexOf('/trends')));
+    await expect.poll(() => drawn(fresh), { timeout: 30_000 }).toMatch(/^p1:lines=99\/95\/30\/20;/);
+    await fresh.mouse.move(0, 0);
+    await fresh.waitForTimeout(1500);
+    const expected = await inkPixels(fresh);
+    expect(Math.abs(after - expected)).toBeLessThan(Math.max(200, expected * 0.1));
+});
+
+test('round 3: limits from the tag are current on a live week, not on a live quarter of an hour', async ({ page }) => {
+    const live = (span: number) => {
+        const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: LEVEL, limits: { draw: 'line' } }], live: true, span };
+        return `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`;
+    };
+    await openChart(page, live(7 * 86_400_000));
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=88\/82\/42\/36/);
+    let limits = await openLevelSettings(page);
+    await expect(limits.getByTestId('pcu-limits-current')).toContainText('reaches back more than an hour');
+    await page.getByTestId('pcu-pen-editor-done').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    let words = '';
+    for (let x = 0.01; x < 1 && !/current/.test(words); x += 0.01) {
+        await page.mouse.move(plot.x + plot.width * x, plot.y + plot.height * 0.5);
+        const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Tank/Level' }).first();
+        words = (await box.count()) ? ((await box.getAttribute('title', { timeout: 1000 }).catch(() => '')) ?? '') : '';
+    }
+    expect(words).toMatch(/, (above|below) current (HiHi|Hi|Lo|LoLo) \d+\.\d %/);
+
+    // (A quarter of an hour holds a short stretch of the level: the limits far from it are not in view.)
+    await openChart(page, live(15 * 60_000));
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toMatch(/^p1:lines=/);
+    limits = await openLevelSettings(page);
+    await expect(limits.locator('[data-testid=pcu-limit-row][data-level=hi]').getByTestId('pcu-limit-value')).toHaveAttribute('placeholder', '82.0');
+    await expect(limits.getByTestId('pcu-limits-on')).toBeChecked();
+    await expect(limits.getByTestId('pcu-limits-current')).toHaveCount(0);
 });

@@ -5,8 +5,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.regex.Pattern;
@@ -33,9 +31,6 @@ public final class ConfigurationRules {
     /** Saved charts a running configuration shows now, by its name; -1 when not known. */
     private static volatile ToIntFunction<String> savedCharts = name -> -1;
 
-    /** Table changes warned about once; the same change saved again soon after is stored. */
-    private static final TableChanges TABLE_CHANGES = new TableChanges(System::currentTimeMillis);
-
     private ConfigurationRules() {
     }
 
@@ -49,7 +44,7 @@ public final class ConfigurationRules {
 
     /**
      * {@link #check(Collection, String, Collection)} against the stored configurations, then, for
-     * a configuration whose charts would no longer show, the warning of {@link TableChanges}.
+     * a configuration whose charts would no longer show, {@link #tableChange}.
      */
     static Optional<ResourceAction.ValidationFailure> check(Collection<DecodedResource<ChartConfiguration>> toStore,
                                                            String copiedFrom) {
@@ -57,7 +52,7 @@ public final class ConfigurationRules {
         Optional<String> problem = check(toStore, copiedFrom, stored);
         if (problem.isEmpty() && copiedFrom == null) {
             for (DecodedResource<ChartConfiguration> r : toStore) {
-                problem = TABLE_CHANGES.confirm(r.name(), r.config(), stored, savedCharts);
+                problem = tableChange(r.name(), r.config(), stored, savedCharts);
                 if (problem.isPresent()) {
                     break;
                 }
@@ -68,65 +63,49 @@ public final class ConfigurationRules {
 
     /**
      * A change of database connection or table prefix on a configuration with saved charts points it
-     * at other tables, where none of them are. The form has no place for a warning, so the first
-     * Save is refused with what would happen (the page shows it as its error message); the same
-     * change saved again within {@link #CONFIRM_MILLIS} is stored.
+     * at other tables, where none of them are. It is stored only when the same submission ticks Switch
+     * Chart Storage; else it is refused with what would happen (the page shows that as its error
+     * message). Nothing is remembered between submissions and nothing expires: a refused Save, a
+     * cancelled edit or another session never confirms a later one. A tick that was stored (Switch
+     * Chart Storage is cleared at once after every Save, see {@link Configurations}) is not a
+     * confirmation either: only one this submission sets.
      */
-    static final class TableChanges {
-
-        static final long CONFIRM_MILLIS = 10 * 60_000;
-
-        private final LongSupplier clock;
-        private final Map<String, Long> warned = new ConcurrentHashMap<>();
-
-        TableChanges(LongSupplier clock) {
-            this.clock = clock;
-        }
-
-        Optional<String> confirm(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
-                                 ToIntFunction<String> savedCharts) {
-            Optional<String> warning = warning(name, next, stored, savedCharts);
-            if (warning.isEmpty()) {
-                return warning;
-            }
-            long now = clock.getAsLong();
-            warned.values().removeIf(t -> now - t > CONFIRM_MILLIS);
-            String key = name.toLowerCase(java.util.Locale.ROOT) + "|" + Configurations.storageKey(next);
-            if (warned.remove(key) != null) {
-                return Optional.empty();
-            }
-            warned.put(key, now);
+    static Optional<String> tableChange(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
+                                        ToIntFunction<String> savedCharts) {
+        Optional<String> warning = warning(name, next, stored, savedCharts);
+        if (warning.isEmpty() || !next.switchChartStorage()) {
             return warning;
         }
+        boolean storedTick = stored.stream().anyMatch(s -> s.name().equalsIgnoreCase(name) && s.config().switchChartStorage());
+        return storedTick ? warning : Optional.empty();
+    }
 
-        /** What changing to {@code next}'s tables does to the charts the stored configuration shows, or empty. */
-        static Optional<String> warning(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
-                                        ToIntFunction<String> savedCharts) {
-            DecodedResource<ChartConfiguration> before = stored.stream().filter(s -> s.name().equalsIgnoreCase(name))
-                .findFirst().orElse(null);
-            if (before == null || !before.config().savesCharts()
-                || Configurations.storageKey(before.config()).equals(Configurations.storageKey(next))) {
-                return Optional.empty();
-            }
-            int n = savedCharts.applyAsInt(before.name());
-            if (n <= 0) {
-                return Optional.empty();
-            }
-            ChartConfiguration b = before.config();
-            String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
-            // (The platform shows a refused Save as an error toast: the words start with what happens
-            // and how to go on, so it reads as the confirmation step it is.)
-            String to = !next.savesCharts() ? "with no database connection it saves no charts and shows none"
-                : "with " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
-                    : "database " + next.databaseConnection() + " and ") + "table prefix " + next.tablePrefix()
-                    + " it uses other tables, where none of them are";
-            long minutes = CONFIRM_MILLIS / 60_000;
-            return Optional.of("Not saved yet: " + charts + " would stop showing. Configuration '" + before.name() + "' shows "
-                + (n == 1 ? "it" : "them") + " from the " + b.tablePrefix() + " tables on database " + b.databaseConnection()
-                + "; " + to + " (" + (n == 1 ? "it stays" : "they stay") + " where " + (n == 1 ? "it is" : "they are")
-                + ", and changing back shows " + (n == 1 ? "it" : "them") + " again). Save again within " + minutes
-                + " minutes to switch.");
+    /** What changing to {@code next}'s tables does to the charts the stored configuration shows, or empty. */
+    static Optional<String> warning(String name, ChartConfiguration next, Collection<DecodedResource<ChartConfiguration>> stored,
+                                    ToIntFunction<String> savedCharts) {
+        DecodedResource<ChartConfiguration> before = stored.stream().filter(s -> s.name().equalsIgnoreCase(name))
+            .findFirst().orElse(null);
+        if (before == null || !before.config().savesCharts()
+            || Configurations.storageKey(before.config()).equals(Configurations.storageKey(next))) {
+            return Optional.empty();
         }
+        int n = savedCharts.applyAsInt(before.name());
+        if (n <= 0) {
+            return Optional.empty();
+        }
+        ChartConfiguration b = before.config();
+        String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        // (The platform shows a refused Save as an error toast: the words start with what happens
+        // and how to go on, so it reads as the confirmation step it is.)
+        String to = !next.savesCharts() ? "with no database connection it saves no charts and shows none"
+            : "with " + (b.databaseConnection().equalsIgnoreCase(next.databaseConnection()) ? ""
+                : "database " + next.databaseConnection() + " and ") + "table prefix " + next.tablePrefix()
+                + " it uses other tables, where none of them are";
+        return Optional.of("Not saved: " + charts + " would stop showing. Configuration '" + before.name() + "' shows "
+            + (n == 1 ? "it" : "them") + " from the " + b.tablePrefix() + " tables on database " + b.databaseConnection()
+            + "; " + to + " (" + (n == 1 ? "it stays" : "they stay") + " where " + (n == 1 ? "it is" : "they are")
+            + ", and changing back shows " + (n == 1 ? "it" : "them") + " again). To switch, tick Switch Chart Storage "
+            + "and save again.");
     }
 
     /**

@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { Locator, Page } from '@playwright/test';
 import { expect, gatewayLogin, test } from './helpers';
 
@@ -177,7 +178,7 @@ test('gateway page: a configuration whose database is missing is faulted, with t
     await expect(row(page, name)).toHaveCount(0);
 });
 
-test('gateway page: moving a configuration with saved charts to other tables is warned about before Save, and confirmed by a second Save', async ({ page }) => {
+test('gateway page: moving a configuration with saved charts to other tables is warned about before Save, and refused without Switch Chart Storage', async ({ page }) => {
     await gatewayLogin(page);
     await page.goto(LIST);
     await expect(async () => {
@@ -188,15 +189,16 @@ test('gateway page: moving a configuration with saved charts to other tables is 
     const warning = page.getByTestId('pcu-storage-warning');
     await expect(field(page, 'config.tablePrefix')).toHaveValue('pcu_');
     await expect(warning).toHaveCount(0);
-    // (A prefix of its own each run: this test never presses Save a second time, so it never switches.)
+    // (Switch Chart Storage is never ticked here: this test never switches.)
     await field(page, 'config.tablePrefix').fill(`pcw${Date.now().toString(36).slice(-6)}_`);
     await expect(warning).toContainText('Saving switches this configuration to other tables');
     await expect(warning).toContainText('stay in the pcu_ tables on database powerchart');
+    await expect(warning).toContainText('tick Switch Chart Storage');
     await page.getByRole('button', { name: 'Save Changes' }).click();
-    // (The warning in the drawer is an alert too: the toast is the one that says "Not saved yet".)
-    const refused = page.locator('[role=alert]').filter({ hasText: 'Not saved yet' });
-    await expect(refused).toContainText(/Not saved yet: \d+ saved charts? would stop showing\./);
-    await expect(refused).toContainText('Save again within 10 minutes to switch.');
+    // (The warning in the drawer is an alert too: the toast is the one that says "Not saved".)
+    const refused = page.locator('[role=alert]').filter({ hasText: 'Not saved:' });
+    await expect(refused).toContainText(/Not saved: \d+ saved charts? would stop showing\./);
+    await expect(refused).toContainText('To switch, tick Switch Chart Storage and save again.');
     // (Back as stored: the warning goes.)
     await field(page, 'config.tablePrefix').fill('pcu_');
     await expect(warning).toHaveCount(0);
@@ -204,4 +206,102 @@ test('gateway page: moving a configuration with saved charts to other tables is 
     const discard = page.getByRole('button', { name: 'Discard', exact: true });
     if (await discard.isVisible().catch(() => false)) await discard.click();
     expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/default`)).json.config.tablePrefix).toBe('pcu_');
+});
+
+/** The edit drawer's Switch Chart Storage box. */
+const switchBox = (page: Page): Locator => page.getByRole('checkbox', { name: /^Switch Chart Storage/ });
+
+/** SQL in the stack's own database (PCU_STACK names a second stack, from its .env.local). */
+function sql(statement: string): string {
+    return execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart', '-d', 'powerchart', '-tA',
+        '-c', statement], { encoding: 'utf8' }).trim();
+}
+
+test('gateway page: Switch Chart Storage confirms one Save only: a cancelled refusal never confirms a later one, in a new session either', async ({ page, browser }) => {
+    test.setTimeout(240_000);
+    const id = Date.now().toString(36).slice(-6);
+    const name = `e2e-switch-${id}`;
+    const from = `psa${id}_`;
+    const to = `psb${id}_`;
+    await gatewayLogin(page);
+    // A configuration of its own, so no other test sees its charts go.
+    expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name, enabled: true,
+        config: { databaseConnection: 'powerchart', tablePrefix: from } }])).status).toBe(200);
+    try {
+        await page.goto(LIST);
+        const count = row(page, name).locator('[data-column-id=saved-charts]');
+        await expect(async () => {
+            await page.reload();
+            await expect(count).toHaveText('0', { timeout: 2000 });
+        }).toPass({ timeout: 60_000 });
+        // (Its tables are made: two saved charts in them.)
+        const now = Date.now();
+        for (const n of [1, 2]) {
+            sql(`INSERT INTO ${from}chart (chart_id, owner_source, owner_user, owner_name, title, folder, visibility, share_roles, `
+                + `chart_state, created_at, updated_at, updated_by, revision, deleted_at) VALUES ('e2e${id}${n}', 'default', 'alice', `
+                + `'alice', 'Switch ${n}', '', 'private', '[]', '{}', ${now}, ${now}, 'alice', 1, 0)`);
+        }
+        await expect(async () => {
+            await page.reload();
+            await expect(count).toHaveText('2', { timeout: 2000 });
+        }).toPass({ timeout: 60_000 });
+
+        const refuse = async (p: Page) => {
+            await menu(p, name, 'Edit');
+            await expect(switchBox(p)).not.toBeChecked();
+            await field(p, 'config.tablePrefix').fill(to);
+            await expect(p.getByTestId('pcu-storage-warning')).toContainText('tick Switch Chart Storage');
+            await p.getByRole('button', { name: 'Save Changes' }).click();
+            await expect(p.locator('[role=alert]').filter({ hasText: 'Not saved:' }))
+                .toContainText('Not saved: 2 saved charts would stop showing.');
+            await p.getByRole('button', { name: 'Cancel' }).last().click();
+            const discard = p.getByRole('button', { name: 'Discard', exact: true });
+            if (await discard.isVisible().catch(() => false)) await discard.click();
+            expect((await api(p, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`)).json.config.tablePrefix).toBe(from);
+        };
+        // Refused, then cancelled.
+        await refuse(page);
+        // A new session of the same admin: the first Save of the same change is refused again.
+        const context = await browser.newContext();
+        const other = await context.newPage();
+        try {
+            await gatewayLogin(other);
+            await other.goto(LIST);
+            await refuse(other);
+
+            // Ticked in the Save itself: it switches.
+            await menu(other, name, 'Edit');
+            await field(other, 'config.tablePrefix').fill(to);
+            await switchBox(other).check();
+            await other.getByRole('button', { name: 'Save Changes' }).click();
+            await expect(row(other, name)).toContainText(to);
+            // Never kept: clear again as stored, and in the next edit.
+            await expect.poll(async () => (await api(other, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`)).json.config,
+                { timeout: 30_000 }).toMatchObject({ tablePrefix: to, switchChartStorage: false });
+            await expect(async () => {
+                await other.reload();
+                await expect(row(other, name).locator('[data-column-id=saved-charts]')).toHaveText('0', { timeout: 2000 });
+            }).toPass({ timeout: 60_000 });
+            await menu(other, name, 'Edit');
+            await expect(switchBox(other)).not.toBeChecked();
+            // Back: the new tables hold no charts, so there is nothing to confirm, and the two show again.
+            await field(other, 'config.tablePrefix').fill(from);
+            await other.getByRole('button', { name: 'Save Changes' }).click();
+            await expect(row(other, name)).toContainText(from);
+            await expect(async () => {
+                await other.reload();
+                await expect(row(other, name).locator('[data-column-id=saved-charts]')).toHaveText('2', { timeout: 2000 });
+            }).toPass({ timeout: 60_000 });
+        } finally {
+            await context.close();
+        }
+    } finally {
+        await page.goto(LIST);
+        await menu(page, name, 'Delete');
+        await page.getByRole('button', { name: /^delete$/i }).last().click();
+        await expect(row(page, name)).toHaveCount(0);
+        for (const p of [from, to]) {
+            sql(`DROP TABLE IF EXISTS ${p}chart, ${p}owner, ${p}favourite`);
+        }
+    }
 });

@@ -91,40 +91,56 @@ class ConfigurationRulesTest {
     }
 
     @Test
-    void aTableChangeThatHidesSavedChartsIsConfirmedBySavingAgain() throws Exception {
+    void aTableChangeThatHidesSavedChartsIsStoredOnlyWithSwitchChartStorageTickedInThatSubmission() throws Exception {
         List<DecodedResource<ChartConfiguration>> stored = List.of(resource("default", DEFAULT));
-        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
-        ConfigurationRules.TableChanges changes = new ConfigurationRules.TableChanges(now::get);
         ChartConfiguration other = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\"}").config();
+        ChartConfiguration ticked = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\", "
+            + "\"switchChartStorage\": true}").config();
 
-        // The first Save says what happens to the 12 charts; the same change saved again is stored.
-        Optional<String> first = changes.confirm("default", other, stored, n -> 12);
-        // (Worded as the confirmation step it is: what happens, then how to go on.)
-        assertEquals("Not saved yet: 12 saved charts would stop showing. Configuration 'default' shows them from the pcu_ "
+        // Without the tick: refused with what happens to the 12 charts and how to go on.
+        Optional<String> first = ConfigurationRules.tableChange("default", other, stored, n -> 12);
+        assertEquals("Not saved: 12 saved charts would stop showing. Configuration 'default' shows them from the pcu_ "
             + "tables on database db; with table prefix pcx_ it uses other tables, where none of them are (they stay where "
-            + "they are, and changing back shows them again). Save again within 10 minutes to switch.", first.orElseThrow());
-        now.addAndGet(30_000);
-        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> 12));
-        // Confirmed once only: the next change asks again, and one confirmed too late too.
-        assertTrue(changes.confirm("default", other, stored, n -> 12).isPresent());
-        now.addAndGet(ConfigurationRules.TableChanges.CONFIRM_MILLIS + 1);
-        assertTrue(changes.confirm("default", other, stored, n -> 12).isPresent());
+            + "they are, and changing back shows them again). To switch, tick Switch Chart Storage and save again.", first.orElseThrow());
+        // Nothing is remembered: the same change without the tick, again and again (a cancelled edit, another
+        // session), is refused every time; with it, stored; and without it after that, refused again.
+        assertEquals(first, ConfigurationRules.tableChange("default", other, stored, n -> 12));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", ticked, stored, n -> 12));
+        assertEquals(first, ConfigurationRules.tableChange("default", other, stored, n -> 12));
+        // A tick that was stored (before the gateway cleared it) is no confirmation: only one in this submission.
+        List<DecodedResource<ChartConfiguration>> storedTicked = List.of(resource("default",
+            "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\", \"switchChartStorage\": true}"));
+        assertTrue(ConfigurationRules.tableChange("default", ticked, storedTicked, n -> 12).isPresent());
 
         // Other settings, no saved charts, a count not known, or a new configuration: nothing to confirm.
         ChartConfiguration same = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\", "
             + "\"maxPens\": 4}").config();
-        assertEquals(Optional.empty(), changes.confirm("default", same, stored, n -> 12));
-        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> 0));
-        assertEquals(Optional.empty(), changes.confirm("default", other, stored, n -> -1));
-        assertEquals(Optional.empty(), changes.confirm("line 2", other, stored, n -> 12));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", same, stored, n -> 12));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", other, stored, n -> 0));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("default", other, stored, n -> -1));
+        assertEquals(Optional.empty(), ConfigurationRules.tableChange("line 2", other, stored, n -> 12));
 
         // Another database, or none: said so.
         ChartConfiguration lab = resource("default", "{\"databaseConnection\": \"lab\", \"tablePrefix\": \"pcu_\"}").config();
-        assertTrue(ConfigurationRules.TableChanges.warning("default", lab, stored, n -> 1).orElseThrow()
-            .contains("Not saved yet: 1 saved chart would stop showing. Configuration 'default' shows it from the pcu_ tables on "
+        assertTrue(ConfigurationRules.warning("default", lab, stored, n -> 1).orElseThrow()
+            .contains("Not saved: 1 saved chart would stop showing. Configuration 'default' shows it from the pcu_ tables on "
                 + "database db; with database lab and table prefix pcu_ it uses other tables, where none of them are (it stays where it is"));
         ChartConfiguration none = resource("default", "{\"databaseConnection\": \"\"}").config();
-        assertTrue(ConfigurationRules.TableChanges.warning("default", none, stored, n -> 3).orElseThrow()
+        assertTrue(ConfigurationRules.warning("default", none, stored, n -> 3).orElseThrow()
             .contains("; with no database connection it saves no charts and shows none (they stay"));
+    }
+
+    @Test
+    void switchChartStorageIsNoSettingItIsClearAsStoredAndLeftOutOfComparisons() throws Exception {
+        ChartConfiguration plain = resource("default", DEFAULT).config();
+        assertFalse(plain.switchChartStorage());
+        ChartConfiguration ticked = resource("default", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\", "
+            + "\"switchChartStorage\": true}").config();
+        assertTrue(ticked.switchChartStorage());
+        assertEquals(plain, ticked.settled());
+        assertEquals(plain, plain.settled());
+        // (The codec writes it, so the check sees it; the gateway clears it right after the Save.)
+        String json = ((JsonResourceCodec<ChartConfiguration>) ChartConfiguration.META.getCodec()).encodeToJson(ticked.settled()).toString();
+        assertTrue(json.contains("\"switchChartStorage\":false"), json);
     }
 }

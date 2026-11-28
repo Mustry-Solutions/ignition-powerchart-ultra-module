@@ -56,6 +56,7 @@ public final class Configurations {
         ConfigurationStatus.source(this::status);
         started = true;
         executor().execute(this::moveLegacyDescriptions);
+        executor().execute(this::clearSwitchTicks);
     }
 
     /** Who rewrote a configuration on upgrade, in its last-modification record. */
@@ -92,6 +93,30 @@ public final class Configurations {
                 log.infof("Configuration '%s': its description now shows on the gateway page.", r.name());
             } catch (Exception e) {
                 log.warnf("Configuration '%s': its description could not be moved: %s", r.name(), e.getMessage());
+            }
+        }
+    }
+
+    /** Who cleared Switch Chart Storage when the one who saved is not known. */
+    static final String MODULE_ACTOR = "PowerChart Ultra";
+
+    /**
+     * Clears Switch Chart Storage on every configuration stored with it ticked, right after the Save
+     * that ticked it (see {@link ConfigurationRules#tableChange}): a tick confirms that one Save only,
+     * and never shows ticked in the next edit. The last modification keeps the one who saved.
+     */
+    private void clearSwitchTicks() {
+        for (DecodedResource<ChartConfiguration> r : resources()) {
+            if (!r.config().switchChartStorage()) {
+                continue;
+            }
+            String actor = com.inductiveautomation.ignition.common.resourcecollection.LastModification.of(r.resource())
+                .map(com.inductiveautomation.ignition.common.resourcecollection.LastModification::actor)
+                .filter(a -> !a.isBlank()).orElse(MODULE_ACTOR);
+            try {
+                handler.modify(r.name(), r.config().settled(), actor, b -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception e) {
+                log.warnf("Configuration '%s': Switch Chart Storage could not be cleared: %s", r.name(), e.getMessage());
             }
         }
     }
@@ -172,7 +197,8 @@ public final class Configurations {
                 continue;
             }
             String name = r.name();
-            ChartConfiguration c = r.config();
+            // (Switch Chart Storage is no setting: see clearSwitchTicks.)
+            ChartConfiguration c = r.config().settled();
             Active previous = active.get(name.toLowerCase(Locale.ROOT));
             // Reused only when it works as configured (a configuration kept from saving, by a
             // shared table say, is built again so it recovers once the cause is gone).
@@ -210,8 +236,12 @@ public final class Configurations {
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
         // (A resource copied in or restored from an older backup can still carry its description
         // as an attribute.)
-        if (started && resources().stream().anyMatch(r -> legacyDescription(r.resource()).isPresent())) {
+        List<DecodedResource<ChartConfiguration>> all = resources();
+        if (started && all.stream().anyMatch(r -> legacyDescription(r.resource()).isPresent())) {
             executor().execute(this::moveLegacyDescriptions);
+        }
+        if (started && all.stream().anyMatch(r -> r.config().switchChartStorage())) {
+            executor().execute(this::clearSwitchTicks);
         }
     }
 
