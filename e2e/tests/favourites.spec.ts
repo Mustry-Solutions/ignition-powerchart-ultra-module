@@ -213,18 +213,15 @@ test('a star is pending until the gateway answers, and one not answered before a
     await openTab(bob.page, 'charts');
     const star = () => row(bob.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star');
     await expect(star()).toHaveAttribute('aria-pressed', 'false');
-    // (Star frames held back in the page for 2 s, then sent: pending meanwhile.)
-    await bob.page.evaluate(() => {
-        const send = WebSocket.prototype.send;
-        WebSocket.prototype.send = function (this: WebSocket, data: any) {
-            if (String(data).includes('charts.star')) { setTimeout(() => send.call(this, data), 2000); return undefined; }
-            return send.call(this, data);
-        };
+    // (Pending from the click on: read as soon as React has rendered the click, long before the
+    // gateway's answer can come back over the network.)
+    const atClick = await star().evaluate(async (el) => {
+        (el as HTMLElement).click();
+        await new Promise((r) => setTimeout(r, 0));
+        return [el.getAttribute('data-status'), el.getAttribute('aria-busy'), el.getAttribute('aria-pressed'), el.getAttribute('title')];
     });
-    await star().click();
-    await expect(star()).toHaveAttribute('data-status', 'pending');
-    await expect(star()).toHaveAttribute('aria-busy', 'true');
-    await expect(star()).toHaveAttribute('title', /Adding to your favourites/);
+    expect(atClick.slice(0, 3)).toEqual(['pending', 'true', 'true']);
+    expect(atClick[3]).toMatch(/Adding to your favourites/);
     await expect(star()).not.toHaveAttribute('data-status', /./, { timeout: 15_000 });
     await expect(star()).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => bob.page.evaluate(() => sessionStorage.getItem('pcu-star-wishes'))).toBeNull();
@@ -233,6 +230,8 @@ test('a star is pending until the gateway answers, and one not answered before a
     await bob.page.evaluate((chart) => sessionStorage.setItem('pcu-star-wishes',
         JSON.stringify([{ user: 'bob', config: 'default', id: chart, on: false, at: Date.now() }])), id);
     await bob.page.reload();
+    await expect(bob.page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+    await expect(bob.page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
     await openTab(bob.page, 'charts');
     await expect(star()).toHaveAttribute('aria-pressed', 'false', { timeout: 30_000 });
     await expect.poll(() => bob.page.evaluate(() => sessionStorage.getItem('pcu-star-wishes'))).toBeNull();
@@ -243,6 +242,8 @@ test('a star is pending until the gateway answers, and one not answered before a
     // And a click followed at once by a reload is kept, whether or not it left the page in time.
     await row(again.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star').click();
     await again.page.reload();
+    await expect(again.page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+    await expect(again.page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
     await openTab(again.page, 'charts');
     await expect(row(again.page, 'pcu-charts-shared', id).getByTestId('pcu-chart-star')).toHaveAttribute('aria-pressed', 'true', { timeout: 30_000 });
     const third = await sessionAs(browser, 'bob');
