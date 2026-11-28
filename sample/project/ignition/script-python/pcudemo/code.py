@@ -164,7 +164,7 @@ def _backfill(end):
 		values, qualities, stamps = [], [], []
 		t = start
 		held = False
-		while t < end:
+		while t <= end:
 			faulty = path.startswith("Line2") and fault[0] <= t < fault[1]
 			value = fn(t) + rnd.gauss(0, noise)
 			if faulty and path == "Line2/Pressure":
@@ -205,8 +205,10 @@ def setup():
 		system.tag.configure("[default]", [{"name": "PowerChartDemo", "tagType": "Folder", "tags": _tags()},
 			{"name": "_PowerChartDemoSetup", "tagType": "AtomicTag", "valueSource": "memory", "dataType": "Int4",
 			"value": 0}], "o")
+		# Up to now: the tags store their first value a minute after they are made, so the
+		# history has no hole where the backfill meets what they store.
 		now = system.date.toMillis(system.date.now())
-		_backfill(now - 60000)
+		_backfill(now)
 		system.tag.writeBlocking([DONE], [VERSION])
 		LOG.info("PowerChart demo ready")
 	except Exception, e:
@@ -290,7 +292,7 @@ def _ts_backfill(end):
 			("Line1/Pressure", lambda t: pressure(t, 1), 0.01), ("Tank/Level", level, 0.2)):
 		values, qualities, stamps = [], [], []
 		t = start
-		while t < end:
+		while t <= end:
 			values.append(fn(t) + rnd.gauss(0, noise))
 			qualities.append(good)
 			stamps.append(system.date.fromMillis(t))
@@ -347,7 +349,7 @@ def setupExtras():
 				return
 			_mark(TS_DONE)
 			system.tag.configure("[default]", [{"name": "PowerChartTimescale", "tagType": "Folder", "tags": _ts_tags()}], "o")
-			_ts_backfill(now)
+			_ts_backfill(system.date.toMillis(system.date.now()))
 			_notes(TS_ROOT, now)
 			LOG.info("PowerChart Timescale demo ready")
 	except Exception, e:
