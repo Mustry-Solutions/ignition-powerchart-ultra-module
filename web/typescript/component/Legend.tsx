@@ -536,7 +536,8 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
 
     componentDidUpdate(prev: ReadoutProps): void {
         // A new trace (or another pinned one) opens at its first reading, not where the last was scrolled to.
-        if (prev.time !== this.props.time && this.list) this.list.scrollTop = 0;
+        // (At once, stopping a smooth scroll still on its way from a cue tapped just before.)
+        if (prev.time !== this.props.time && this.list) this.list.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         this.check();
     }
 

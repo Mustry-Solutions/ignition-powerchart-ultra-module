@@ -2542,7 +2542,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A comparison pointed at in the legend's head (null: the pointer left it). */
     private pointCompare(index: number | null) {
         const next = index === null ? null : compareEmphasis(index);
-        if (next !== this.state.pointPen) this.setState({ pointPen: next });
+        // (Against the state with every update still pending: a pointer-enter's can come later than a click's.)
+        this.setState((st) => (st.pointPen === next ? null : { pointPen: next }));
     }
 
     /** The pointer is at a time on this chart (null: it left): the group's other charts show it too. */
@@ -3919,14 +3920,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // Pointing at a comparison (or the keyboard on it) brings its curves and x-trace boxes forward
             // and fades the rest, so crossing curves of earlier batches can be told apart; a tap keeps it so.
             const on = emphasisedCompare(this.emphasis(comparisons));
-            const tap = (k: number) => this.setState({ cmpPinned: s.cmpPinned === k ? null : k });
+            const tap = (k: number) => this.setState((st) => ({ cmpPinned: st.cmpPinned === k ? null : k }));
             comparisons.slice(0, shown).forEach((c) => items.push(
                 <span key={c.key} className={`pcu-legend__compare${on === c.index ? ' pcu-legend__compare--on' : ''}`} data-testid="pcu-legend-compare"
                     data-key={c.key} role="button" tabIndex={0} aria-pressed={s.cmpPinned === c.index}
                     title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash. Point at it or tap it to bring it forward.`}
                     onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
                     onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
-                    onFocus={() => this.pointCompare(c.index)}
+                    // (Moved to with the keyboard only: a click focuses it too, and is a tap.)
+                    onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) this.pointCompare(c.index); }}
                     onBlur={() => this.pointCompare(null)}
                     onClick={() => tap(c.index)}
                     onKeyDown={(e) => {
@@ -4127,6 +4129,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
                 data-span={chart.end - chart.start} data-sync-group={p.syncGroup || undefined}
                 data-url={this.urlOn() ? 'own' : this.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
+                // (A comparison pointed at goes when the mouse is anywhere else, also when its key's
+                // pointer-leave was missed; one tapped stays.)
+                onPointerMove={(e) => {
+                    if (e.pointerType !== 'mouse' || (e.target as Element).closest?.('.pcu-legend__compare')) return;
+                    this.setState((st) => (emphasisedCompare(st.pointPen) === null ? null : { pointPen: null }));
+                }}
                 onKeyDown={(e) => {
                     if (e.key !== 'Escape') return;
                     if (s.noteMode) this.setState({ noteMode: false });
