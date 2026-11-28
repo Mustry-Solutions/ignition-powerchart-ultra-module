@@ -34,6 +34,9 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  *
  * @param databaseConnection Ignition database connection for saved charts; blank: charts cannot be saved
  * @param tablePrefix put in front of every table name (letters, digits, underscores)
+ * @param switchChartStorage set in the one submission that confirms a change of database connection or table
+ *     prefix on a configuration with saved charts (see {@link ConfigurationRules}); never kept (see
+ *     {@link Configurations}), so it never confirms a later change
  * @param adminRole users with this role manage every chart
  * @param saveRoles roles that may save charts; empty: every signed-in user
  * @param shareRoles roles that may share charts; empty: everyone who may save
@@ -54,7 +57,7 @@ public record ChartConfiguration(
     @Description("Saved charts are stored in this Ignition database connection; tables are created and "
         + "extended automatically. None: charts can be explored and shared as links, not saved. Changing it on "
         + "a configuration with saved charts hides them all: they stay in the old tables (changing back shows "
-        + "them again), and Save asks you to confirm.")
+        + "them again), and Save asks you to confirm it with Switch Chart Storage.")
     String databaseConnection,
 
     @FormCategory(SAVED_CHARTS)
@@ -65,8 +68,16 @@ public record ChartConfiguration(
     @Description("Put in front of every table name, such as pcu_ for pcu_chart: a letter, then letters, digits "
         + "and underscores, at most 20. Two configurations on one database need different prefixes. Changing it "
         + "on a configuration with saved charts hides them all, as a database change does, and Save asks you "
-        + "to confirm.")
+        + "to confirm it with Switch Chart Storage.")
     String tablePrefix,
+
+    @FormCategory(SAVED_CHARTS)
+    @Label("Switch Chart Storage")
+    @FormField(FormFieldType.CHECKBOX)
+    @Description("Only for a change of Database Connection or Table Prefix on a configuration with saved charts: "
+        + "tick it to switch in this Save. The charts then stop showing; they stay in the old tables, and changing "
+        + "back shows them again. Never kept: it is clear again after every Save, so each switch is confirmed on its own.")
+    boolean switchChartStorage,
 
     @FormCategory(PERMISSIONS)
     @Label("Admin Role")
@@ -169,6 +180,22 @@ public record ChartConfiguration(
                               List<String> noteRoles) {
         this(databaseConnection, tablePrefix, adminRole, saveRoles, shareRoles, historianProviders, browseRoots,
             maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, List.of());
+    }
+
+    /** As stored: no switch of chart storage confirmed. */
+    public ChartConfiguration(String databaseConnection, String tablePrefix, String adminRole, List<String> saveRoles,
+                              List<String> shareRoles, List<String> historianProviders, List<String> browseRoots,
+                              Integer maxPens, Integer maxRangeDays, String alarmJournal, Integer maxExportPoints,
+                              List<String> noteRoles, List<String> stateColors) {
+        this(databaseConnection, tablePrefix, false, adminRole, saveRoles, shareRoles, historianProviders, browseRoots,
+            maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles, stateColors);
+    }
+
+    /** These settings with Switch Chart Storage clear, as they are kept. */
+    public ChartConfiguration settled() {
+        return !switchChartStorage ? this : new ChartConfiguration(databaseConnection, tablePrefix, adminRole, saveRoles,
+            shareRoles, historianProviders, browseRoots, maxPens, maxRangeDays, alarmJournal, maxExportPoints, noteRoles,
+            stateColors);
     }
 
     public static final ResourceType RESOURCE_TYPE =

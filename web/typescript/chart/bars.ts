@@ -1,6 +1,7 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
 import { MONTHS, wallTime } from './format';
-import { BarSpec, BarUnit, BarValue } from './state';
+import { LIMIT_FLAG_ROOM } from './limits';
+import { BAR_VALUES, BarSpec, BarUnit, BarValue } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
     // singular, plural, short
@@ -57,6 +58,48 @@ export function isRate(unit: string | undefined): boolean {
     const u = (unit ?? '').trim();
     return /\/\s*(s|sec|second|min|minute|h|hr|hour|d|day|wk|week|mo|month|y|yr|year)\.?$/i.test(u)
         || /\bper\s+(second|minute|hour|day|week|month|year)$/i.test(u);
+}
+
+/**
+ * The bars a pen gets when a period is picked: one per that period, each the average of the values
+ * stored in it, whatever the pen (for a rate the only one of them that is a rate per period).
+ */
+export function startBars(unit: BarUnit, every = 1): BarSpec {
+    return { every, unit, value: 'avg' };
+}
+
+/**
+ * The "Each bar is" choices for a pen of this unit, in order. For a rate the average comes first and
+ * says it is the one for a rate; the sum stays, called what it is: the stored values added up.
+ */
+export function barValueChoices(unit: string | undefined): Array<{ value: BarValue; label: string }> {
+    if (!isRate(unit)) return BAR_VALUES.map((value) => ({ value, label: barValueChoice(value) }));
+    const order: BarValue[] = ['avg', ...BAR_VALUES.filter((v) => v !== 'avg')];
+    return order.map((value) => ({ value, label: value === 'avg' ? 'the average (for a rate)'
+        : value === 'sum' ? 'the sum of stored values' : barValueChoice(value) }));
+}
+
+/** What the bars settings say under them: where bars start, and what the value picked is, and is not, good for. */
+export function barsHelp(spec: BarSpec | undefined, unit: string | undefined, tz: string): string {
+    if (!spec) {
+        return 'As the chart reads the pen: a bar per stored value, or per slice of the chart\'s width when there are more. '
+            + 'Pick a period for a sum, median or count.';
+    }
+    const start = spec.unit === 'week' ? 'Monday' : spec.unit === 'month' ? 'first of the month' : spec.unit === 'day' ? 'day at 00:00' : spec.unit;
+    const period = periodWords(spec);
+    const u = (unit ?? '').trim();
+    const rate = isRate(u);
+    const what = spec.value === 'sum' && rate
+        ? `${u} is a rate. The sum adds the values the historian stored in each ${period}, so it grows with how often they `
+            + `were stored (a busy ${period} stores more), not with the amount: it is no total. Pick the average for the ${u} `
+            + `of each ${period}.`
+        : spec.value === 'sum' ? `Sum adds the values stored in each ${period}: right for amounts logged per event (a count, a batch `
+            + 'weight). For a rate such as m³/h, pick the average.'
+            : spec.value === 'avg' && rate ? `For a rate such as ${u} each bar is the average: a sum would add the stored values, `
+                + 'which grows with how often they were stored.'
+                : spec.value === 'median' ? 'The median reads every stored value, so a long range takes longer.'
+                    : spec.value === 'count' ? 'Count is how many values were stored in each period.' : '';
+    return `Bars start on the ${start} in ${tz}.${what ? ` ${what}` : ''}`;
 }
 
 /**
@@ -143,4 +186,24 @@ export function barOverflows(rects: Array<[number, number, number, number, ...nu
         else if (r[2] < min) out.push([r[0], r[1], r[2], r[3], -1]);
     }
     return out;
+}
+
+/** A bar cap's label: its height (11 px text in a chip), and its gap from the plot's edge. */
+export const CAP_LABEL_H = 17;
+export const CAP_LABEL_GAP = 5;
+/** Half a note flag's width (a flag with a count is 24 px wide), and a little room. */
+export const FLAG_HALF = 14;
+
+/** How far in from the plot's edge a cap's label starts: below the note flags where one would sit under it. */
+export function capLabelInset(flagged: boolean): number {
+    return flagged ? LIMIT_FLAG_ROOM + 3 : CAP_LABEL_GAP;
+}
+
+/**
+ * Where the x-trace's box for a bar beyond the plot is wanted (its centre, pixels): past its cap's
+ * label (wherever that sits, below a note flag too), so the box never covers the value the cap says.
+ */
+export function capTraceY(plotTop: number, plotHeight: number, above: boolean, boxHeight: number): number {
+    return above ? plotTop + capLabelInset(true) + CAP_LABEL_H + 3 + boxHeight / 2
+        : plotTop + plotHeight - CAP_LABEL_GAP - CAP_LABEL_H - 3 - boxHeight / 2;
 }

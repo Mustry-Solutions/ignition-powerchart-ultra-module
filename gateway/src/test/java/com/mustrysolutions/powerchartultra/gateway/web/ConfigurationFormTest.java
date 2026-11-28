@@ -95,4 +95,20 @@ class ConfigurationFormTest {
         assertEquals("A\nB", v.get("saveRoles").getAsString());
         assertEquals("", FORM.getAsJsonObject("defaults").getAsJsonObject("config").get("browseRoots").getAsString());
     }
+
+    @Test
+    void switchChartStorageIsACheckboxInTheEditDrawerOnlyAlwaysClear() {
+        JsonObject f = field("config.switchChartStorage");
+        assertEquals("checkbox", f.get("inputType").getAsString());
+        assertEquals("SAVED CHARTS", f.get("category").getAsString());
+        assertTrue(f.get("editOnly").getAsBoolean());
+        assertEquals("boolean", f.getAsJsonObject("yup").get("type").getAsString());
+        assertEquals(false, f.getAsJsonObject("yup").get("default").getAsBoolean());
+        assertTrue(f.get("description").getAsString().contains("Never kept"));
+        assertEquals(false, ConfigurationForm.formValues(ChartConfiguration.DEFAULT).get("switchChartStorage").getAsBoolean());
+        // (Right after the table prefix it confirms.)
+        List<String> names = new ArrayList<>();
+        FORM.getAsJsonArray("fields").forEach(e -> names.add(e.getAsJsonObject().get("fieldName").getAsString()));
+        assertEquals(names.indexOf("config.tablePrefix") + 1, names.indexOf("config.switchChartStorage"));
+    }
 }

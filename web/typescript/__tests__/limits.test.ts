@@ -4,7 +4,7 @@ import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
     boundLimitsOf, breachWords, checkLimitChange, conflictMarks, conflictNotes, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
-    reachesNow, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
+    conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
     limitConflicts, limitExcursions, limitOrderProblem, limitPieces, limitsApply, limitsInView, limitsOf, limitValue, parseLimitInput,
     resolveLimits, typedConflicts
 } from '../chart/limits';
@@ -597,11 +597,18 @@ describe('limits on the chart: who they belong to, and the line beyond them', ()
 });
 
 describe('review round 2: limits from the tag on a range in the past, and what a field says', () => {
-    test('a range reaches now when live or ending at most five minutes before now', () => {
-        const now = 1_000_000_000;
-        expect(reachesNow(now - 86_400_000, now, true)).toBe(true);
-        expect(reachesNow(now - 60_000, now, false)).toBe(true);
-        expect(reachesNow(now - 10 * 60_000, now, false)).toBe(false);
+    test('round 3: a range covers the past once it reaches back more than an hour, live or not, ending now or not', () => {
+        const now = 1_000_000_000_000;
+        const h = 3_600_000;
+        // (A live week, a day that ended two minutes ago, Yesterday: current.)
+        expect(coversPast(now - 7 * 24 * h, now)).toBe(true);
+        expect(coversPast(now - 2 * 60_000 - 24 * h, now)).toBe(true);
+        expect(coversPast(now - 48 * h, now)).toBe(true);
+        expect(coversPast(now - 2 * h, now)).toBe(true);
+        // (A live quarter of an hour, or the last hour as it moves on: the limits as they are.)
+        expect(coversPast(now - 15 * 60_000, now)).toBe(false);
+        expect(coversPast(now - h, now)).toBe(false);
+        expect(coversPast(now - h - 60_000, now)).toBe(false);
     });
 
     test('only levels read from the tag are current, and only for a tag pen on a range in the past', () => {
@@ -638,5 +645,62 @@ describe('review round 2: limits from the tag on a range in the past, and what a
         expect(conflictMarks(typedConflicts(lv({ hi: 50, lo: 60 })), ['lo', 'hi'], fmt)).toEqual({ hi: 'must be above Lo 60.0' });
         // (Both typed, neither edited: both.)
         expect(conflictMarks(typedConflicts(lv({ hi: 50, lo: 60 })), [], fmt)).toEqual({ hi: 'must be above Lo 60.0', lo: 'must be below Hi 50.0' });
+    });
+});
+
+describe('review round 3: the shading beyond the limits follows the limits applied', () => {
+    const data = { mode: 'raw', t: [0, 2, 4, 6, 8, 10], v: [50, 34, 50, 33, 50, 36] } as never;
+    const build = (own: Record<string, unknown>) => {
+        const pens: RenderPen[] = [{ id: 'a', name: 'Tank/Level', unit: '%', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+            line: 'linear', data, format: '0.0', limits: resolveLimits(limitsOf(own), undefined)! }];
+        const layout = layoutAxes(pens.map((p) => ({ id: p.id, unit: p.unit, side: 'auto', visible: true, discrete: false, data: p.data,
+            limits: p.limits?.levels.map((l) => l.value) })), 0, 10, false, {});
+        return buildOption({ pens, layout, geometry: geometry(1000, 400, layout), start: 0, end: 10, until: 10, tz: 'UTC',
+            markers: 'off', band: true, notes: [], alarms: [] }) as any;
+    };
+    const shaded = (svg: string) => {
+        const m = /rgba\((\d+),(\d+),(\d+),([\d.]+)\)/.exec(LIMIT_EXCURSION_FILL.lo)!;
+        const fill = `fill="rgb(${m[1]},${m[2]},${m[3]})"`;
+        return [...svg.matchAll(/<polygon[^>]*>/g)].filter((p) => p[0].includes(fill)).length;
+    };
+    const stitched = (svg: string) => [...svg.matchAll(/<polyline[^>]*>/g)]
+        .filter((p) => p[0].includes('stroke="rgb(255,255,255)"') && p[0].includes(`stroke-dasharray="${EXCURSION_STITCH.join(',')}"`)).length;
+
+    test('limits changed so the line is no longer beyond them: the shading of the old ones goes (the chart is not rebuilt)', () => {
+        const chart = echarts.init(null as never, undefined, { renderer: 'svg', ssr: true, width: 1000, height: 400 });
+        try {
+            chart.setOption(build({ lo: 40, draw: 'both' }), { notMerge: true });
+            const before = chart.renderToSVGString();
+            expect(shaded(before)).toBe(3);
+            expect(stitched(before)).toBe(3);
+            // (As Done applies Lo 30 and LoLo 20 on a range in the past: one more option, nothing after it.)
+            chart.setOption(build({ lo: 30, lolo: 20, draw: 'both' }), { notMerge: true });
+            const after = chart.renderToSVGString();
+            expect(shaded(after)).toBe(0);
+            expect(stitched(after)).toBe(0);
+        } finally {
+            chart.dispose();
+        }
+    });
+});
+
+describe('review round 3: a limit\'s value and a conflict in words', () => {
+    test('a limit in the pen\'s format, a long whole part grouped in thousands', () => {
+        expect(formatLimit(1e9, '0.0')).toBe('1,000,000,000.0');
+        expect(formatLimit(-123456.25, '0.00')).toBe('-123,456.25');
+        expect(formatLimit(82, '0.0')).toBe('82.0');
+        expect(formatLimit(1000, '0.0')).toBe('1000.0');
+        expect(formatLimit(0.123456, '0.000000')).toBe('0.123456');
+        expect(formatLimit(1e9, '#,##0')).toBe('1,000,000,000');
+        expect(formatLimit(1e9, '0.00E0')).toBe('1.00E9');
+    });
+
+    test('said of the level marked, else of both', () => {
+        const levels = resolveLimits({ hihi: 99, hi: 1e9 }, undefined)!.levels;
+        const c = limitConflicts(levels)[0];
+        const fmt = (v: number) => formatLimit(v, '0.0');
+        expect(conflictWords(c, { hi: 'x' }, fmt)).toBe('Hi 1,000,000,000.0 must be below HiHi 99.0');
+        expect(conflictWords(c, { hihi: 'x' }, fmt)).toBe('HiHi 99.0 must be above Hi 1,000,000,000.0');
+        expect(conflictWords(c, { hihi: 'x', hi: 'y' }, fmt)).toBe('HiHi must be above Hi');
     });
 });
