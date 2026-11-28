@@ -326,6 +326,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     .pcu-chart__title { color: var(--pcu-ink-2); white-space: normal; }
 }
 .pcu-chart__why { display: block; font-size: 11px; color: var(--pcu-ink-3); }
+.pcu-fav-clear { margin: 6px 0 0 26px; }
 .pcu-star {
     display: inline-flex;
     align-items: center;
@@ -455,6 +456,10 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-trace__name { flex: 0 100 auto; min-width: 0; }
 .pcu-trace__name { overflow: hidden; text-overflow: ellipsis; color: var(--pcu-ink-2); }
 .pcu-trace__box--muted .pcu-trace__value { font-weight: 400; color: var(--pcu-ink-2); }
+// (A comparison pointed at in the legend: its boxes stand out, the others step back.)
+.pcu-trace__box--forward { z-index: 3; border-color: var(--pcu-ink-2); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.22);
+    .pcu-trace__value { font-weight: 600; color: var(--pcu-ink); } }
+.pcu-trace__box--faded { opacity: 0.4; }
 
 .pcu-empty {
     position: absolute;
@@ -999,7 +1004,12 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 // (The prefix is cut from its start when the head is short: the folders nearest the tags stay.)
 .pcu-legend__prefix { overflow: hidden; text-overflow: ellipsis; min-width: 0; direction: rtl; text-align: left; flex: 0 1 auto;
     bdi { direction: ltr; unicode-bidi: isolate; } }
-.pcu-legend__compare { display: inline-flex; align-items: center; gap: 6px; color: var(--pcu-ink-2); font-size: 12px; flex: 0 0 auto; }
+.pcu-legend__compare { display: inline-flex; align-items: center; gap: 6px; color: var(--pcu-ink-2); font-size: 12px; flex: 0 0 auto;
+    border-radius: 3px; cursor: pointer;
+    &:focus-visible { outline: 2px solid var(--pcu-accent); outline-offset: 2px; } }
+// (Marked without taking room: the head's width is worked out from the labels alone.)
+.pcu-legend__compare--on { background: var(--pcu-surface-2); box-shadow: 0 0 0 3px var(--pcu-surface-2); color: var(--pcu-ink); }
+.pcu-legend__compare--more { cursor: default; }
 .pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
 .pcu-legend__error { color: #9b2424; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pcu-legend__grid { display: grid; column-gap: 8px; overflow: hidden; }
@@ -1067,10 +1077,14 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     button { width: 40px; height: 36px; padding: 0; border: 0; background: transparent; font-size: 16px; color: var(--pcu-ink-2); cursor: pointer; } }
 .pcu-readout__count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pcu-readout__rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.pcu-readout__row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 42%; align-items: center; gap: 8px; height: 28px; padding: 0 10px;
+// (The value is never cut: its column is as wide as it is, and the label takes what is left.)
+.pcu-readout__row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 28px; padding: 0 10px;
     border-bottom: 1px solid var(--pcu-surface-2); }
+// (A second line under the label and value: a bar's aggregation, period and edge, as touch has no tooltip.)
+.pcu-readout__row--two { padding-top: 4px; padding-bottom: 5px; row-gap: 1px; }
+.pcu-readout__detail { grid-column: 2 / 4; color: var(--pcu-ink-2); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 .pcu-readout__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; .cut { color: var(--pcu-ink-3); } }
-.pcu-readout__value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.pcu-readout__value { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap;
     i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
     .q { font-weight: 400; color: var(--pcu-ink-2); } }
 .pcu-readout__value--none { font-weight: 400; color: var(--pcu-ink-2); }
@@ -1100,7 +1114,11 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
     &:focus { outline: none; }
     .pcu-input { color: var(--pcu-ink); }
     select.pcu-input { padding-right: 4px; } }
-.pcu-sheet--overlay { position: absolute; z-index: 25; top: 0; bottom: 0; left: 0; box-shadow: 8px 0 24px rgba(0, 0, 0, 0.14); }
+// (A tablet: under the chart, across its width, as the side panel is there; the chart above keeps
+// its width, plots and every axis.)
+.pcu-sheet--below { order: 2; flex: 0 0 50%; border-right: 0; border-top: 1px solid var(--pcu-line); box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.08); }
+// (Its fields at a readable line length, not stretched across a tablet.)
+.pcu-sheet--below .pcu-sheet__section, .pcu-sheet--below .pcu-pened__who { max-width: 560px; }
 .pcu-sheet--takeover { position: absolute; z-index: 60; inset: 0; border-right: 0; }
 .pcu-sheet__top { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 6px 6px 14px;
     border-bottom: 1px solid var(--pcu-line); }
@@ -1151,6 +1169,8 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-pened__name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
 .pcu-pened__src { font-size: 11px; color: var(--pcu-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
     bdi { direction: ltr; unicode-bidi: isolate; } }
+// (An expression is read from its start: cut at its end.)
+.pcu-pened__src--calc { direction: ltr; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; }
 .pcu .pcu-pened__stat { padding: 0; font-size: 11.5px; color: var(--pcu-ink-2); }
 .pcu .pcu-pened__stat.pcu-error { color: #9b2424; }
 .pcu-pened__field { display: grid; gap: 3px; min-width: 0; margin-bottom: 10px; font-size: 12px; color: var(--pcu-ink-2); }
@@ -1279,3 +1299,6 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 .pcu-readout__more { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; border: 0; padding: 8px 10px 0; cursor: pointer;
     background: linear-gradient(to bottom, rgba(252, 252, 251, 0), var(--pcu-surface) 45%); color: var(--pcu-accent); font-size: 12px;
     font-weight: 600; text-align: center; }
+// (Rows scrolled out above: the same cue at the top, pointing up.)
+.pcu-readout__more--above { top: 37px; bottom: auto; padding: 0 10px 8px;
+    background: linear-gradient(to top, rgba(252, 252, 251, 0), var(--pcu-surface) 55%); }

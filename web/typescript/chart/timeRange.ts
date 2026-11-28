@@ -301,11 +301,24 @@ export function shortSpan(ms: number): string {
 }
 
 /**
+ * Whether a range kept as expressions is still the range shown: the same Live flag, and the
+ * same start and end (a live one's at its own end, as the clock moves it on), within a second.
+ */
+export function exprFits(expr: RangeExpr, start: number, end: number, live: boolean, tz: string, now: number): boolean {
+    const r = resolveRange(expr.from, expr.to, tz, live ? end : now);
+    if (!r.ok || r.live !== live) return false;
+    return Math.abs(r.start - start) <= 1000 && Math.abs(r.end - end) <= 1000;
+}
+
+/**
  * What the picker button says: "Last 8 hours" while live, the quick range's name when a
  * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
  */
-export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, expr?: RangeExpr,
+export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, given?: RangeExpr,
     list: QuickRange[] = QUICK_RANGES): string {
+    // (Built from the range shown and its Live flag: an expression it no longer is, such as
+    // "now-8h" kept by a range panned off it, says nothing.)
+    const expr = given && exprFits(given, start, end, live, tz, now) ? given : undefined;
     if (expr) {
         // (A quick range's own label, from the component's list, else the built-in one.)
         const q = list.find((x) => x.label && x.from === expr.from && x.to === expr.to)

@@ -168,7 +168,7 @@ export class EditorSheet extends React.Component<SheetProps> {
         );
         return (
             <div className={`pcu-sheet pcu-sheet--${box.placement}`} role="dialog" aria-modal="true" aria-label={title}
-                data-testid={testId} data-placement={box.placement} style={phone ? undefined : { width: box.width }}
+                data-testid={testId} data-placement={box.placement} style={phone || box.placement === 'below' ? undefined : { width: box.width }}
                 ref={(el) => { this.box = el; }} tabIndex={-1} onKeyDown={this.onKey}>
                 <div className="pcu-sheet__top">
                     {phone && (

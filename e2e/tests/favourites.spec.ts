@@ -205,6 +205,83 @@ test('a star to a chart made private says "no access", one to a deleted chart "r
     await alice.context.close();
 });
 
+test('removed stars say when, and Clear removed takes them off, not one without access', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const a = unique('E2E fav gone a');
+    const b = unique('E2E fav gone b');
+    const kept = unique('E2E fav kept');
+    const aId = await saveNew(alice.page, a, 'everyone');
+    const bId = await saveNew(alice.page, b, 'everyone');
+    const keptId = await saveNew(alice.page, kept, 'everyone');
+    const bob = await sessionAs(browser, 'bob');
+    await openTab(bob.page, 'charts');
+    for (const x of [aId, bId, keptId]) {
+        await row(bob.page, 'pcu-charts-shared', x).getByTestId('pcu-chart-star').click();
+        await expect(row(bob.page, 'pcu-favourites', x)).toBeVisible();
+        // (A second apart, so even their stars' times differ.)
+        await bob.page.waitForTimeout(1100);
+    }
+    // Alice makes one private and deletes the other two, a second apart.
+    await alice.page.getByTestId('pcu-share').click();
+    await alice.page.getByTestId('pcu-vis-private').check();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page.getByTestId('pcu-title')).toContainText('Private');
+    await remove(alice.page, aId, a);
+    await alice.page.waitForTimeout(1100);
+    await remove(alice.page, bId, b);
+
+    await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+    const gone = (id: string) => bob.page.locator(`[data-testid=pcu-fav-gone][data-id="${id}"]`);
+    await expect(gone(aId)).toHaveAttribute('data-status', 'removed');
+    // Two removed rows are told apart by when they were deleted and starred; nothing of the chart.
+    const whenA = await gone(aId).getByTestId('pcu-fav-gone-when').innerText();
+    const whenB = await gone(bId).getByTestId('pcu-fav-gone-when').innerText();
+    expect(whenA).toMatch(/^Deleted \w{3} \d+ \w{3} \d\d:\d\d(:\d\d)?\. Starred \w{3} \d+ \w{3} \d\d:\d\d(:\d\d)?\.$/);
+    expect(whenB).not.toBe(whenA);
+    await expect(gone(keptId)).toHaveAttribute('data-status', 'noAccess');
+    await expect(gone(keptId).getByTestId('pcu-fav-gone-when')).toHaveText(/^Starred /);
+    await expect(bob.page.locator('body')).not.toContainText(a);
+    await expect(bob.page.locator('body')).not.toContainText(kept);
+    // One action clears every removed star; the one without access stays (it may be shared again).
+    const clear = bob.page.getByTestId('pcu-fav-clear');
+    await expect(clear).toHaveText(/^Clear removed \((\d+)\)$/);
+    await clear.click();
+    await expect(gone(aId)).toHaveCount(0);
+    await expect(gone(bId)).toHaveCount(0);
+    await expect(gone(keptId)).toBeVisible();
+    await expect.poll(async () => {
+        await bob.page.getByRole('button', { name: 'Refresh the list' }).click();
+        return bob.page.locator('[data-testid=pcu-fav-gone][data-status=removed]').count();
+    }).toBe(0);
+    await expect(clear).toHaveCount(0);
+    await row(bob.page, 'pcu-favourites', keptId).getByTestId('pcu-chart-star').click();
+    await expect(gone(keptId)).toHaveCount(0);
+
+    await remove(alice.page, keptId, kept);
+    await bob.context.close();
+    await alice.context.close();
+});
+
+test('a chart open in one session and deleted in another says so there, and keeps the view as an unsaved chart', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const title = unique('E2E open then deleted');
+    const id = await saveNew(alice.page, title, 'everyone');
+    const bob = await sessionAs(browser, 'bob', `/trends/${id}`);
+    await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
+    const pens = await bob.page.getByTestId('pcu-legend-item').count();
+    await remove(alice.page, id, title);
+    // Bob comes back to his window: one read of the chart says it is gone.
+    await bob.page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(bob.page.getByTestId('pcu-notice')).toHaveText(/^This chart was deleted\. What is on screen stays as an unsaved chart/);
+    await expect(bob.page.getByTestId('pcu-title')).not.toContainText(title);
+    await expect(bob.page.getByTestId('pcu-title')).toContainText('Unsaved chart');
+    await expect(bob.page.getByTestId('pcu-star')).toHaveCount(0);
+    await expect(bob.page.getByTestId('pcu-legend-item')).toHaveCount(pens);
+    await expect(bob.page).not.toHaveURL(new RegExp(id));
+    await bob.context.close();
+    await alice.context.close();
+});
+
 test('a star is pending until the gateway answers, and one not answered before a reload is sent again after it', async ({ browser }) => {
     const alice = await sessionAs(browser, 'alice');
     const title = unique('E2E fav reload');

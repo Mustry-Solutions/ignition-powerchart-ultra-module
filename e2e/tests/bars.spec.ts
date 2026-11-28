@@ -27,10 +27,10 @@ test('a pen as bars per hour: the period and what a bar is, kept in the link', a
     // in one format for every bar, on a second line under the value and the pen's whole name.
     await expect(box).toHaveAttribute('data-lines', '2');
     await expect(box).toContainText(/^[\d,.]+( \(so far\))?Line1\/Flow/);
-    await expect(box.getByTestId('pcu-trace-sub')).toHaveText(/^sum of stored values \d+ \w{3} \d\d:\d\d to (\d+ \w{3} )?(\d\d:\d\d|now)$/);
+    await expect(box.getByTestId('pcu-trace-sub')).toHaveText(/^sum of stored values \w{3} \d+ \w{3} \d\d:\d\d to (\w{3} \d+ \w{3} )?(\d\d:\d\d|now)$/);
     await expect(box).not.toContainText('m³/h');
     await expect(box).not.toContainText('outside the view');
-    await expect(box).toHaveAttribute('title', /\nSum of \d+ \w{3} \d\d:\d\d to (\d+ \w{3} )?(\d\d:\d\d|now, so far: the period has not ended yet)$/);
+    await expect(box).toHaveAttribute('title', /\nSum of \w{3} \d+ \w{3} \d\d:\d\d to (\w{3} \d+ \w{3} )?(\d\d:\d\d|now, so far: the period has not ended yet)$/);
     await page.mouse.move(1, 1);
     // Every 15 minutes, the median.
     await bars.getByTestId('pcu-bars-every').fill('15');

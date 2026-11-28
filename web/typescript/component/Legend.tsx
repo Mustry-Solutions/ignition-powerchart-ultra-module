@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
-import { rowsBelow } from '../chart/traceLayout';
+import { rowsOutOfView } from '../chart/traceLayout';
 
 /** How a pen is drawn, for its swatch. */
 export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
@@ -494,8 +494,11 @@ export interface ReadoutRow {
     pen: LegendPen;
     /** Its reading at the trace's time, in its unit and format. */
     value: string;
-    /** Bars per period: what the bar is ("sum"), said before the value. */
-    word?: string;
+    /**
+     * A second line under the value, for what a touch screen cannot show in a tooltip: a bar's
+     * aggregation and period, and whether the period reaches beyond the view.
+     */
+    detail?: string;
     /** No reading there ("no data", bad quality): said lighter. */
     noReading: boolean;
     /** A step lane's state colour. */
@@ -523,21 +526,27 @@ interface ReadoutProps {
  * On a phone, a pinned trace's values where the legend was: the same labels, a value column of a
  * fixed width. It opens on a tap, never on hover or live data, and keeps its height while open.
  */
-export class Readout extends React.Component<ReadoutProps, { below: number }> {
+export class Readout extends React.Component<ReadoutProps, { above: number; below: number }> {
     private measure = textMeasurer(FONT);
+    private measureValue = textMeasurer(`600 ${FONT}`);
     private list: HTMLDivElement | null = null;
-    state = { below: 0 };
+    state = { above: 0, below: 0 };
 
     componentDidMount(): void { this.check(); }
 
-    componentDidUpdate(): void { this.check(); }
+    componentDidUpdate(prev: ReadoutProps): void {
+        // A new trace (or another pinned one) opens at its first reading, not where the last was scrolled to.
+        if (prev.time !== this.props.time && this.list) this.list.scrollTop = 0;
+        this.check();
+    }
 
-    /** The rows out of view below: the cue at the bottom says how many, until the list is scrolled to them. */
+    /** The rows out of view above and below: the cues at the top and the bottom say how many, until scrolled to them. */
     private check = () => {
         const el = this.list;
         if (!el) return;
-        const below = rowsBelow(this.props.rows.length, READOUT_ROW_H, el.scrollTop, el.clientHeight);
-        if (below !== this.state.below) this.setState({ below });
+        const heights = Array.from(el.children).map((c) => (c as HTMLElement).offsetHeight);
+        const { above, below } = rowsOutOfView(heights, el.scrollTop, el.clientHeight);
+        if (above !== this.state.above || below !== this.state.below) this.setState({ above, below });
     };
 
     private more = () => {
@@ -545,11 +554,15 @@ export class Readout extends React.Component<ReadoutProps, { below: number }> {
         if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
     };
 
+    private first = () => {
+        const el = this.list;
+        if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
     render() {
         const { time, index, count, rows, width, height } = this.props;
-        const below = this.state.below;
-        // The label's room: the row less its padding, swatch, gaps and the 42% value column.
-        const room = Math.max(40, (width - 20) * 0.58 - 20 - 16);
+        const { above, below } = this.state;
+        const word = (n: number) => `${n} more ${n === 1 ? 'reading' : 'readings'}`;
         return (
             <div className="pcu-readout" data-testid="pcu-readout" style={{ height }}>
                 <div className="pcu-readout__head">
@@ -562,27 +575,35 @@ export class Readout extends React.Component<ReadoutProps, { below: number }> {
                     </span>
                 </div>
                 <div className="pcu-readout__rows" ref={(el) => { this.list = el; }} onScroll={this.check}>
-                    {rows.map((r) => (
-                        <div key={r.pen.id} className="pcu-readout__row" data-testid="pcu-readout-row" data-id={r.pen.id} title={r.title}>
-                            <Swatch pen={r.pen} />
-                            <span className="pcu-readout__label"><LabelText fit={fitLabel(r.pen.label, room, this.measure)} /></span>
-                            <span className={`pcu-readout__value${r.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
-                                {r.state && <i style={{ background: r.state }} />}
-                                {r.word && <span className="q">{r.word} </span>}
-                                {r.value}
-                                {r.limit && <span className="pcu-trace__limit" data-testid="pcu-readout-limit"><i style={{ color: r.limit.color }}>{r.limit.mark}</i>{r.limit.name}</span>}
-                            </span>
-                        </div>
-                    ))}
+                    {rows.map((r) => {
+                        // The whole value comes first: the label gets the room it leaves (less the row's
+                        // padding, swatch and gaps).
+                        const valueW = this.measureValue(r.value) + (r.state ? 13 : 0) + (r.limit ? 8 + this.measure(r.limit.name) * 0.85 + 10 : 0);
+                        const room = Math.max(40, width - 20 - 20 - 16 - valueW);
+                        return (
+                            <div key={r.pen.id} className={`pcu-readout__row${r.detail ? ' pcu-readout__row--two' : ''}`} data-testid="pcu-readout-row"
+                                data-id={r.pen.id} title={r.title}>
+                                <Swatch pen={r.pen} />
+                                <span className="pcu-readout__label"><LabelText fit={fitLabel(r.pen.label, room, this.measure)} /></span>
+                                <span className={`pcu-readout__value${r.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
+                                    {r.state && <i style={{ background: r.state }} />}
+                                    {r.value}
+                                    {r.limit && <span className="pcu-trace__limit" data-testid="pcu-readout-limit"><i style={{ color: r.limit.color }}>{r.limit.mark}</i>{r.limit.name}</span>}
+                                </span>
+                                {r.detail && <span className="pcu-readout__detail" data-testid="pcu-readout-detail">{r.detail}</span>}
+                            </div>
+                        );
+                    })}
                 </div>
+                {above > 0 && (
+                    <button type="button" className="pcu-readout__more pcu-readout__more--above" data-testid="pcu-readout-above" onClick={this.first}>
+                        {word(above)} ↑</button>
+                )}
                 {below > 0 && (
                     <button type="button" className="pcu-readout__more" data-testid="pcu-readout-more" onClick={this.more}>
-                        {below} more {below === 1 ? 'reading' : 'readings'} ↓</button>
+                        {word(below)} ↓</button>
                 )}
             </div>
         );
     }
 }
-
-/** A readout row's height, px (as the stylesheet has it). */
-const READOUT_ROW_H = 28;

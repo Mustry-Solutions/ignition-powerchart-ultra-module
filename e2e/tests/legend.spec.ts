@@ -128,6 +128,62 @@ test('on a phone a pinned trace\'s values take the legend\'s place', async ({ br
     await context.close();
 });
 
+test('a phone readout: a bar\'s whole value, with what it is, its period and its edge on a line under it', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    const state = {
+        pens: [
+            { id: 'p1', kind: 'tag', color: '#2a78d6', path: ROOT + 'Line1/Flow', style: 'bar', bars: { every: 1, unit: 'hour', value: 'sum' } },
+            { id: 'p2', kind: 'tag', color: '#e8590c', path: ROOT + 'Line1/Pressure' }
+        ],
+        live: true, span: 5 * 3_600_000 + 20 * 60_000
+    };
+    await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.touchscreen.tap(plot.x + plot.width * 0.55, plot.y + 100);
+    const flow = page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Flow' });
+    // The whole value, never cut: a sum of an hour of flow has thousands.
+    const value = flow.getByTestId('pcu-readout-value');
+    await expect(value).toHaveText(/^\d{1,3}(,\d{3})+\.\d$/, { timeout: 30_000 });
+    expect(await value.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    // What the bar is and its period under it (a touch screen has no tooltip).
+    await expect(flow.getByTestId('pcu-readout-detail')).toHaveText(/^sum of stored values \w{3} \d+ \w{3} \d\d:\d\d to (\d\d:\d\d|now)/);
+    // The line pen has no second line.
+    await expect(page.getByTestId('pcu-readout-row').filter({ hasText: 'Line1/Pressure' }).getByTestId('pcu-readout-detail')).toHaveCount(0);
+    for (const r of await page.getByTestId('pcu-readout-row').all()) expect((await r.boundingBox())!.x + (await r.boundingBox())!.width).toBeLessThanOrEqual(390.5);
+    await context.close();
+});
+
+test('a new trace on a phone opens its readout at the first reading; rows scrolled above have a cue', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await context.newPage();
+    await openChart(page, `/trends#pcu=${stateOf([...TAGS, ROOT + 'Line1/Mode'])}`);
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.touchscreen.tap(plot.x + plot.width * 0.6, plot.y + 100);
+    const rows = page.getByTestId('pcu-readout-row');
+    await expect(rows).toHaveCount(7);
+    await expect(page.getByTestId('pcu-readout-above')).toHaveCount(0);
+    // Down to the last reading: the first ones are above now, and a cue at the top says how many.
+    await page.getByTestId('pcu-readout-more').click();
+    await expect(rows.last()).toBeInViewport();
+    const above = page.getByTestId('pcu-readout-above');
+    await expect(above).toHaveText(/^\d+ more readings? ↑$/);
+    // Another time: its readout starts at the top again.
+    const time = await page.getByTestId('pcu-readout-time').textContent();
+    await page.touchscreen.tap(plot.x + plot.width * 0.3, plot.y + 100);
+    await expect(page.getByTestId('pcu-readout-time')).not.toHaveText(time ?? '');
+    await expect(rows.first()).toBeInViewport();
+    await expect(above).toHaveCount(0);
+    expect(await page.locator('.pcu-readout__rows').evaluate((el) => el.scrollTop)).toBe(0);
+    // The cue at the top scrolls back up.
+    await page.getByTestId('pcu-readout-more').click();
+    await expect(above).toBeVisible();
+    await above.click();
+    await expect(above).toHaveCount(0);
+    await expect(rows.first()).toBeInViewport();
+    await context.close();
+});
+
 test('dashboard tiles: path labels, step lanes named on the plot, a range chip only on a tile with its own range', async ({ page }) => {
     await page.setViewportSize({ width: 452, height: 1660 });
     await page.goto('/data/perspective/client/powerchart/dashboard');

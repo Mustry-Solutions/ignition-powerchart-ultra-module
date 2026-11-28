@@ -7,7 +7,7 @@
  * The whole range moves by that one amount, both to read the earlier data and to draw it,
  * so the earlier range is always in order and maps back exactly. Pure.
  */
-import { fromWallTime, MONTHS, wallTime } from './format';
+import { formatBoxTime, fromWallTime, MONTHS, wallTime } from './format';
 import { CompareOffset, MAX_COMPARISONS } from './state';
 import { PenData } from './series';
 
@@ -94,12 +94,13 @@ export interface CompareCurve {
  */
 export function compareTraceTag(c: Pick<CompareCurve, 'label' | 'tag' | 'shift' | 'source'>, t: number, tz: string, ref: number): string {
     if (c.source === 'preset' || c.shift === undefined) return c.source === 'preset' ? c.label : c.tag;
-    return compareTime(t - c.shift, tz, ref);
+    // (In the short form every box says a time in: "Fri 20 Nov 12:00".)
+    return formatBoxTime(t - c.shift, tz, ref);
 }
 
 /** The time of a comparison's value shown at time t, for a box's tooltip ("20 Nov 18:15:30"). */
 export function comparedAt(c: Pick<CompareCurve, 'shift'>, t: number, tz: string, ref: number): string | null {
-    return c.shift === undefined ? null : compareTime(t - c.shift, tz, ref, true);
+    return c.shift === undefined ? null : formatBoxTime(t - c.shift, tz, ref, true);
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -210,4 +211,30 @@ export function foldComparisons(widths: number[], room: number, more: number): n
         n++;
     }
     return n;
+}
+
+/**
+ * A comparison pointed at (or tapped) in the legend's head: its curves come forward on every
+ * pen and the rest fade, as a pen pointed at in the legend does. Named so no pen id can be it.
+ */
+export function compareEmphasis(index: number): string {
+    return `@cmp${index}`;
+}
+
+/** The comparison an emphasis names, or null (a pen, or nothing). */
+export function emphasisedCompare(emphasis: string | null | undefined): number | null {
+    const m = /^@cmp(\d+)$/.exec(emphasis ?? '');
+    return m ? Number(m[1]) : null;
+}
+
+/** A chart series that draws this comparison (a curve or a lane's strip, of any pen). */
+export function isCompareSeries(id: string, index: number): boolean {
+    const m = /^(?:lane)?cmp(\d*):/.exec(id);
+    return !!m && (m[1] ? Number(m[1]) : 0) === index;
+}
+
+/** An x-trace box of this comparison (its ids: "p1:cmp", "p1:cmp1"). */
+export function isCompareBox(id: string, index: number): boolean {
+    const m = /:cmp(\d*)$/.exec(id);
+    return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }

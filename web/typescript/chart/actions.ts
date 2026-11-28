@@ -71,3 +71,35 @@ export function openFailure(status: string, signedIn = true, instead?: 'new' | '
             return `This chart could not be opened.${then}`;
     }
 }
+
+/** Statuses (and error codes) that mean a saved chart is gone for this user: deleted, unshared, or unknown. */
+export const LOST_STATUSES: ReadonlySet<string> = new Set(['removed', 'noAccess', 'notFound']);
+
+/**
+ * What the chart says when a request learns that the saved chart on screen was deleted (or
+ * unshared) by someone else: the reason as a link to it would say it, nothing more of the chart,
+ * and that what is on screen stays, as an unsaved chart.
+ */
+export function lostChart(status: string): string {
+    const then = ' What is on screen stays as an unsaved chart: Save keeps it as a new one.';
+    switch (status) {
+        case 'noAccess':
+            return `This chart is no longer shared with you.${then}`;
+        case 'removed':
+            return `This chart was deleted.${then}`;
+        default:
+            return `This chart no longer exists.${then}`;
+    }
+}
+
+/**
+ * Whether a list of the user's charts says the open chart is gone: its status from the
+ * favourites when it is starred, 'ask' when it is missing from the list without one (the chart
+ * itself must be asked), null when it is there.
+ */
+export function openChartGone(id: string, items: Array<{ id: string }>, favourites: Array<{ id: string; status: string }>): string | 'ask' | null {
+    if (items.some((c) => c.id === id)) return null;
+    const fav = favourites.find((f) => f.id === id);
+    if (fav) return LOST_STATUSES.has(fav.status) ? fav.status : null;
+    return 'ask';
+}

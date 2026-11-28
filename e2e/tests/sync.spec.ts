@@ -121,6 +121,32 @@ test.describe('synchronised charts', () => {
         await expect(alone).toHaveAttribute('data-span', String(8 * 3600_000));
     });
 
+    test('a first pan on a fresh load: every range button says the range shown, Live off', async ({ page }) => {
+        const { line1, tank } = await charts(page);
+        const picker = page.getByTestId('pcu-timerange');
+        await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
+        // The pan tool, then the first drag of the page: the range moves 20% back.
+        await tank.getByTestId('pcu-panmode').click();
+        const plot = (await tank.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.5);
+        await page.mouse.down();
+        await page.mouse.move(plot.x + plot.width * 0.6, plot.y + plot.height * 0.5, { steps: 5 });
+        await page.mouse.up();
+        await expect(tank).toHaveAttribute('data-live', 'false');
+        await expect.poll(() => range(line1)).toEqual(await range(tank));
+        const shown = tank.getByTestId('pcu-range-label');
+        await expect(shown).not.toHaveText('Last 8 hours');
+        await expect(shown).toHaveText(/ to /);
+        for (const label of [line1.getByTestId('pcu-range-label'), picker.getByTestId('pcu-range-label')]) {
+            await expect(label).toHaveText(await shown.innerText());
+        }
+        await expect(picker.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+        await expect(line1.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+        // (It stays so: no late echo of the Time Range's first value puts "Last 8 hours" back.)
+        await page.waitForTimeout(3000);
+        for (const r of [line1, tank, picker]) await expect(r.getByTestId('pcu-range-label')).toHaveText(await shown.innerText());
+    });
+
     test('a pinned x-trace shows on every chart of the group', async ({ page }) => {
         const { line1, tank, plantTile, other } = await charts(page);
         const plot = (await line1.getByTestId('pcu-plot').boundingBox())!;

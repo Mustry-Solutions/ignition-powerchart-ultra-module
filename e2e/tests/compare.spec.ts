@@ -58,7 +58,7 @@ test('comparisons with times of your own: legend, x-trace, a link, and clearing 
             const boxes = page.locator(`.pcu-trace--pinned [data-testid=pcu-trace-box][title^="From ${c.tag}, "]`);
             await expect(boxes).toHaveCount(2);
             const title = (await boxes.first().getAttribute('title'))!;
-            const at = /^From [^,]+, (\d+ \w{3}(?: \d{4})? \d\d:\d\d)/.exec(title)![1];
+            const at = /^From [^,]+, (\w{3} \d+ \w{3}(?: \d{4})? \d\d:\d\d)/.exec(title)![1];
             await expect(boxes.first()).toContainText(at);
             expect(at).not.toBe(c.tag);
         }
@@ -139,4 +139,38 @@ test('comparisons from the view: compareTo bound to earlier batches', async ({ p
     const head = (await page.locator('.pcu-legend__head').boundingBox())!;
     const box = (await more.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(head.x + head.width + 1);
+});
+
+test('pointing at or tapping an earlier batch in the legend brings it forward on the plot and in the trace', async ({ page }) => {
+    await openChart(page, '/batches');
+    const keys = page.getByTestId('pcu-legend-compare');
+    await expect(keys).toHaveCount(3);
+    const plot = page.getByTestId('pcu-plot');
+    const drawn = () => page.evaluate(() => {
+        const el = document.querySelector('[data-testid=pcu-plot]') as unknown as { pcuEmphasis?: () => { faded: string[]; forward: string[] } } | null;
+        return el?.pcuEmphasis ? el.pcuEmphasis() : null;
+    });
+    // A pinned trace, then the mouse on the second batch's key: its curves forward, the others faded.
+    const box = (await plot.boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.3);
+    await keys.nth(1).hover();
+    await expect(plot).toHaveAttribute('data-emphasis', '@cmp1');
+    await expect.poll(async () => (await drawn())?.forward.every((id) => /^(lane)?cmp1:/.test(id)) && (await drawn())!.forward.length > 0).toBe(true);
+    await expect.poll(async () => (await drawn())?.faded.some((id) => id.startsWith('pen:'))).toBe(true);
+    const pinned = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
+    await expect(pinned.and(page.locator('.pcu-trace__box--forward')).first()).toHaveAttribute('data-id', /:cmp1$/);
+    await expect(page.locator('.pcu-trace--pinned .pcu-trace__box--faded').first()).toBeVisible();
+    // Away from the key: all at full strength again.
+    await page.mouse.move(box.x + 5, box.y + box.height + 120);
+    await expect(plot).not.toHaveAttribute('data-emphasis');
+    await expect(page.locator('.pcu-trace__box--faded')).toHaveCount(0);
+    // A click (a tap) keeps it forward, also with the pointer on the plot; a second click lets go.
+    await keys.nth(2).click();
+    await expect(plot).toHaveAttribute('data-emphasis', '@cmp2');
+    await expect(keys.nth(2)).toHaveAttribute('aria-pressed', 'true');
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.4);
+    await expect(plot).toHaveAttribute('data-emphasis', '@cmp2');
+    await keys.nth(2).click();
+    await page.mouse.move(box.x + 5, box.y + box.height + 120);
+    await expect(plot).not.toHaveAttribute('data-emphasis');
 });

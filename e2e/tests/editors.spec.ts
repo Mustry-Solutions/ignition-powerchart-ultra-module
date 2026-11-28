@@ -111,6 +111,8 @@ test.describe('a pen\'s settings', () => {
         const editor = page.getByTestId('pcu-pen-editor');
         // (Its pens by their legend labels, never the tag's tooltip; the stored expression has their ids.)
         await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('derivative(Line1/Flow)');
+        // Its header says its expression where a tag pen's says its path.
+        await expect(editor.getByTestId('pcu-pen-editor-src')).toHaveText('= derivative(Line1/Flow)');
         await editor.getByTestId('pcu-pen-editor-expression').click();
         const calc = page.getByTestId('pcu-calc-dialog');
         await expect(calc).toContainText('Calculated pen');
@@ -119,6 +121,7 @@ test.describe('a pen\'s settings', () => {
         await calc.getByTestId('pcu-dialog-ok').click();
         await expect(calc).toHaveCount(0);
         await expect(editor.getByTestId('pcu-pen-editor-expr')).toHaveText('scale(Line1/Flow, 2)');
+        await expect(editor.getByTestId('pcu-pen-editor-src')).toHaveText('= scale(Line1/Flow, 2)');
         await page.keyboard.press('Escape');
         await expect(row(page, 'Derivative').getByTestId('pcu-pen-edit')).toBeFocused();
     });
@@ -241,7 +244,7 @@ test.describe('at 760 px wide', () => {
         await expect(page.getByTestId('pcu-view')).toContainText('View');
     });
 
-    test('an editor goes over the chart, which keeps its plots while it is open', async ({ page }) => {
+    test('an editor goes under the chart, which keeps its width, plots and axes while it is open', async ({ page }) => {
         await openChart(page);
         await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
         await expect(page.getByTestId('pcu-legend-item')).toHaveCount(3);
@@ -249,11 +252,21 @@ test.describe('at 760 px wide', () => {
         const plots = page.getByTestId('pcu-plots');
         // Three units on one plot, side by side.
         await expect(plots).toHaveText(/^Plots/);
+        const before = (await page.getByTestId('pcu-plot').boundingBox())!;
         await openTab(page, 'pens');
         await row(page, 'Line1/Flow').getByTestId('pcu-pen-edit').click();
-        await expect(page.getByTestId('pcu-pen-editor')).toHaveAttribute('data-placement', 'overlay');
-        // (Beside the editor the chart was narrow enough to become three plots.)
+        const editor = page.getByTestId('pcu-pen-editor');
+        await expect(editor).toHaveAttribute('data-placement', 'below');
+        // The chart keeps its width and plots above the editor: the edited pen's axis at the left,
+        // the start of the time axis and the legend all in view, nothing of it covered.
         await expect(plots).toHaveText(/^Plots/);
+        const area = (await page.locator('.pcu-plot-area').boundingBox())!;
+        const sheet = (await editor.boundingBox())!;
+        expect(area.y + area.height).toBeLessThanOrEqual(sheet.y + 1);
+        expect(Math.abs(area.x - before.x)).toBeLessThan(2);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        expect(Math.abs(plot.width - before.width)).toBeLessThan(2);
+        await expect(page.getByTestId('pcu-legend')).toBeInViewport();
         await page.getByTestId('pcu-pen-editor-done').click();
         await expect(plots).toHaveText(/^Plots/);
     });

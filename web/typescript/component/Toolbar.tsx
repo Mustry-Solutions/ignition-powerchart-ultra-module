@@ -73,6 +73,11 @@ export interface ToolbarProps {
      * two rows whatever the range's label says (a fixed range's label is longer than "Last 8 hours").
      */
     medium?: boolean;
+    /**
+     * Just wider than a phone (under about 760 px): Note and Export show their icon only, so the
+     * chart's title beside them keeps room to be read.
+     */
+    tight?: boolean;
     onRange(start: number, end: number, live: boolean, expr?: RangeExpr): void;
     onShift(direction: -1 | 1): void;
     onZoomOut(): void;
@@ -390,9 +395,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const p = this.props;
         return (
             <div className="pcu-menu">
-                {this.button(p.narrow ? ICON.export : <>Export<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('export'),
-                    { disabled: p.exporting, testId: 'pcu-export', title: 'Download every stored point in the range', haspopup: true,
-                        expanded: this.state.menu === 'export', icon: p.narrow, ariaLabel: 'Export' })}
+                {this.button(p.narrow || p.tight ? ICON.export : <>Export<span aria-hidden="true" className="pcu-caret">▾</span></>, () => this.toggle('export'),
+                    { disabled: p.exporting, testId: 'pcu-export', title: p.tight ? 'Export: download every stored point in the range'
+                        : 'Download every stored point in the range', haspopup: true,
+                        expanded: this.state.menu === 'export', icon: p.narrow || p.tight, ariaLabel: 'Export' })}
                 {this.state.menu === 'export' && (
                     <div className="pcu-menu__list" role="menu">
                         {this.sheetHead()}
@@ -409,10 +415,10 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
         const tools = (
             <div className="pcu-group" role="group" aria-label="What the chart shows">
                 {this.renderPlots()}
-                {!p.readOnly && !p.narrow && this.button(<>{ICON.note}<span className="pcu-btn__text">Note</span></>, () => p.onNoteMode(!p.noteMode), {
-                    active: p.noteMode, testId: 'pcu-note', icon: p.narrow, ariaLabel: 'Note',
+                {!p.readOnly && !p.narrow && this.button(p.tight ? ICON.note : <>{ICON.note}<span className="pcu-btn__text">Note</span></>, () => p.onNoteMode(!p.noteMode), {
+                    active: p.noteMode, testId: 'pcu-note', icon: p.tight, ariaLabel: 'Note',
                     title: p.noteMode ? 'Click the chart where the note goes (Esc cancels)'
-                        : p.canNote ? 'Add a note on a pen, stored in its historian' : `Add a note to this chart (${p.noteHint.toLowerCase()} in the historian)` })}
+                        : `${p.tight ? 'Note: a' : 'A'}${p.canNote ? 'dd a note on a pen, stored in its historian' : `dd a note to this chart (${p.noteHint.toLowerCase()} in the historian)`}` })}
                 {this.renderView()}
                 {!p.narrow && this.renderExport()}
             </div>

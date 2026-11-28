@@ -45,9 +45,11 @@ public final class ChartService {
 
     /**
      * A chart in the user's favourites: {@code chart} only when the user may open it, else
-     * the status says why not (removed, no access, not found) and nothing else of it is told.
+     * the status says why not (removed, no access, not found) and nothing else of it is told,
+     * but for a removed chart when it was deleted ({@code removedAt}, else 0), so the user can
+     * tell two removed stars apart.
      */
-    public record Favourite(String chartId, ReadStatus status, ChartRecord chart, long starredAt) {}
+    public record Favourite(String chartId, ReadStatus status, ChartRecord chart, long starredAt, long removedAt) {}
 
     /** Changes to a chart; null leaves a field as it is. */
     public record Patch(String title, String folder, Visibility visibility, List<String> shareRoles, String state) {}
@@ -315,9 +317,10 @@ public final class ChartService {
                 ChartRecord r = charts.get(star.chartId());
                 ReadStatus status = permissions.readStatus(user, r);
                 if (status == ReadStatus.OK) {
-                    open.add(new Favourite(star.chartId(), status, r, star.createdAt()));
+                    open.add(new Favourite(star.chartId(), status, r, star.createdAt(), 0));
                 } else {
-                    closed.add(new Favourite(star.chartId(), status, null, star.createdAt()));
+                    closed.add(new Favourite(star.chartId(), status, null, star.createdAt(),
+                        status == ReadStatus.REMOVED && r != null ? r.deletedAt() : 0));
                 }
             }
             open.sort(Comparator.comparing((Favourite f) -> f.chart().title(), String.CASE_INSENSITIVE_ORDER)

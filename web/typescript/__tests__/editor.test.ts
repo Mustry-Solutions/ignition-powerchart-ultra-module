@@ -16,14 +16,11 @@ describe('where an editor opens', () => {
         expect(editorBox(1440, 900).width).toBe(SHEET_MAX);
     });
 
-    test('too narrow for the sheet and a plot side by side: over the chart', () => {
-        expect(editorBox(PHONE_WIDTH, 320)).toEqual({ placement: 'overlay', width: 320 });
-        expect(editorBox(739, 320).placement).toBe('overlay');
-    });
-
-    test('under 900 px over the chart too, so the chart keeps its plots while the editor is open', () => {
-        expect(editorBox(760, 320).placement).toBe('overlay');
-        expect(editorBox(SHEET_DOCKS - 1, 320).placement).toBe('overlay');
+    test('a tablet (600 to 900 px): under the chart, as the side panel is, so the chart keeps its width and plots', () => {
+        expect(editorBox(PHONE_WIDTH, 320)).toEqual({ placement: 'below', width: PHONE_WIDTH });
+        expect(editorBox(640, 320).placement).toBe('below');
+        expect(editorBox(760, 320)).toEqual({ placement: 'below', width: 760 });
+        expect(editorBox(SHEET_DOCKS - 1, 320).placement).toBe('below');
         expect(editorBox(SHEET_DOCKS, 320).placement).toBe('dock');
         // (A wide sheet still leaves the plot its room.)
         expect(editorBox(SHEET_DOCKS, 420).placement).toBe('dock');

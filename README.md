@@ -40,8 +40,9 @@ activation, no fee per gateway.
 - **Editors beside the chart** (see [Editors](#editors)): a pen's settings, chart
   settings, a calculated pen and comparisons open in the side panel's place, so
   the chart stays in view and shows every change at once. Step to the previous or
-  next pen without closing. On a phone an editor takes the whole component, with
-  a back button to the chart.
+  next pen without closing. On a tablet (600 to 900 px) an editor opens under the
+  chart, which keeps its width and axes; on a phone it takes the whole component,
+  with a back button to the chart.
 - **One time model, one time picker**: the range button says what is shown
   ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens a range
   picker: the quick ranges (your own list, see `quickRanges`) beside From and To
@@ -77,7 +78,10 @@ activation, no fee per gateway.
   double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
   pen shows its value in its own unit and number format; boxes never overlap
-  and stay at their timestamp while you pan. Hover shows the same readout.
+  and stay at their timestamp while you pan. Hover shows the same readout. The
+  trace's time is written in full in its badge on the time axis ("Fri 27 Nov 2026 21:32:18");
+  a time inside a box (a bar's period, a comparison's time) in one short form
+  ("Fri 27 Nov 21:00").
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
@@ -118,7 +122,9 @@ activation, no fee per gateway.
   its start, lined up with the chart's start, drawn in its own dash and a lighter
   shade of the pen's colour, with its own entry in the legend's head and x-trace values.
   An x-trace box says a preset in the legend's words ("1 week earlier") and any
-  other by the time of the value it shows ("22 Nov 18:15"); its tooltip has both.
+  other by the time of the value it shows ("Sun 22 Nov 18:15"); its tooltip has both.
+  Point at a comparison in the legend's head (or tap it, until tapped again) to bring
+  its curves and x-trace boxes forward while the others fade.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
   and notes. A note is put on a pen at a time (or over a period) and stored in
   that pen's historian as an 8.3 annotation, the same record
@@ -273,7 +279,10 @@ text without case.
   private chart shows no count.
 - A star stays when its chart is deleted, made private or no longer shared with
   your roles. It then says why ("Removed chart", "No access") without the
-  chart's title, until you take the star off. Deleting a chart keeps its row as
+  chart's title, with when it was starred (and, for a removed chart, when it was
+  deleted), until you take the star off. **Clear removed (N)** under them takes the
+  stars of deleted charts off at once; a star without access stays, as its chart
+  may be shared with you again. Deleting a chart keeps its row as
   a tombstone, so its stars can say "removed" rather than vanish without a word;
   a chart shared again is back in your favourites as it was. The one who deletes
   a chart knows it is gone: their own star goes with it.
@@ -282,8 +291,14 @@ text without case.
   message). Perspective sends a click a few milliseconds later, so a reload right after it could
   drop the request: a star change not yet answered is kept in the tab (session storage, for two
   minutes) and sent again by the chart that starts next, for the same user and configuration.
-- Long titles take two lines in the Charts tab. The open chart's title, cut short, shows whole on
-  a click or tap, and in its tooltip.
+- Long titles take two lines in the Charts tab; a longer one is cut in its middle, so titles that
+  differ only at their end ("... Reactor A", "... Reactor B") stay apart (the whole title is in its
+  tooltip). The open chart's title, cut short, shows whole on a click or tap, and in its tooltip.
+- A saved chart that someone else deletes, or stops sharing with you, while you have it open says
+  so as a link to it would ("This chart was deleted."), and what is on screen stays as an unsaved
+  chart that Save keeps as a new one. The chart learns it from the chart list (opening or refreshing
+  the Charts tab), a save, rename, share or star, and from one read of that chart when its window
+  gets the focus back (at most every 30 seconds). It does not poll.
 - At most 500 favourites per user and configuration.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
@@ -335,7 +350,9 @@ swatch. The arrow keys move through the items, Space or Enter toggles one.
 
 **Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
 08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
-fold into "+N", whose tooltip names them.
+fold into "+N", whose tooltip names them. Pointing at a comparison (or moving to it with
+Tab) brings its curves and x-trace boxes forward and fades the rest, as pointing at a pen
+does; a click or tap keeps it so until it is clicked again.
 
 **Dashboard tiles** (`display: "clean"`): the same grid with static items, two
 rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
@@ -349,9 +366,12 @@ more" opens a Pens sheet with every pen, its whole path, a checkbox and a pencil
 for its settings. Tap
 the chart to pin a trace: its values replace the legend (the time, ‹ › between
 pinned traces, × to remove it), each pen's label with its value in its unit and
-format. The readout takes the legend's room (its rows scroll, and "2 more readings ↓"
-says how many are below until they are scrolled to), so the plot keeps its
-size. Removing the last trace brings the legend back. The toolbar's Plots and View
+format. Each value is shown whole, the label giving way to it; under a bar's value a
+second line says what the bar is, its period and whether the period reaches beyond the
+view (what a desktop's tooltip says). The readout takes the legend's room (its rows
+scroll; "2 more readings ↓" and "3 more readings ↑" say how many are below and above
+until they are scrolled to, and a new trace opens at its first reading), so the plot
+keeps its size. Removing the last trace brings the legend back. The toolbar's Plots and View
 buttons say their word beside the icon.
 
 ## Editors
@@ -366,16 +386,18 @@ times… or from Chart settings.
 - **Where**: on a desktop, a sheet at the left of the chart in the side panel's
   place. With the panel open the chart keeps its size; with it closed the chart
   makes room. Either way no axis and none of the latest values are covered. A
-  component under 900 px wide gets the sheet over the chart's left instead, so
-  the chart keeps its plots (beside the sheet it could be narrow enough to
-  become a plot per unit, and change back on close). Under 600 px wide (a phone) the editor takes the whole component,
-  with **‹ Chart** to go back.
+  component from 600 to 900 px wide gets the sheet under the chart, across its
+  width, as the side panel is there: the chart keeps its width and plots above it
+  (beside the sheet it could be narrow enough to become a plot per unit, and over
+  it the sheet hid the edited pen's axis). Under 600 px wide (a phone) the editor
+  takes the whole component, with **‹ Chart** to go back.
 - **Live**: every change applies at once, as the foot of Chart settings and a
   pen's settings says (calculated pens apply with Add or Apply, as a half-typed
   expression is not a pen). The pen being edited is brought forward on the chart
   and marked in the legend while its settings are open; nothing stays brought
   forward once they close.
-- **A pen's settings**: colour and whether it is shown; Show as, with the
+- **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
+  expression ("= Line1/Flow / 60"); colour and whether it is shown; Show as, with the
   **Bars** settings or the **State colours** of a step lane; name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
   and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
@@ -517,9 +539,9 @@ them. A bar beyond the plot (that period once it outgrows the finished ones, or 
 scaled by hand) is cut at the plot's edge with a cap there that says its value without hovering
 ("▲ 102,138.9 so far"); the pen's line in the Pens tab says it too ("the last one so far:
 102,138.9, above the plot"). The x-trace gives the value and the pen, and under them what a bar
-is and its period, in one format for every bar ("sum of 27 Nov 08:00 to 09:00", "sum of 27 Nov
-23:00 to now", a whole day as "27 Nov"). Its tooltip says when the period reaches beyond the
-view, so the value includes values outside it.
+is and its period, in one format for every bar ("sum of Fri 27 Nov 08:00 to 09:00", "sum of Fri 27
+Nov 23:00 to now", a whole day as "Fri 27 Nov"). Its tooltip says when the period reaches beyond the
+view, so the value includes values outside it; a phone's readout says it on a line under the value.
 
 In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
 `"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;

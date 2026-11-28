@@ -179,3 +179,51 @@ describe('review round 2: a star until the gateway answers', () => {
         expect(q.pending('c1')).toBe(false);
     });
 });
+
+describe('stars that cannot be opened, told apart', () => {
+    const { goneWhen, clearable } = require('../chart/favourites') as typeof import('../chart/favourites');
+    const tz = 'Europe/Brussels';
+    const now = Date.UTC(2026, 10, 28, 12);
+    test('a removed chart says when it was deleted and when it was starred, never its title', () => {
+        const a = goneWhen({ id: 'a', status: 'removed', starredAt: Date.UTC(2026, 10, 23, 9, 12), removedAt: Date.UTC(2026, 10, 27, 20, 30) }, tz, now);
+        const b = goneWhen({ id: 'b', status: 'removed', starredAt: Date.UTC(2026, 10, 24, 9, 12), removedAt: Date.UTC(2026, 10, 27, 20, 31) }, tz, now);
+        expect(a).toBe('Deleted Fri 27 Nov 21:30. Starred Mon 23 Nov 10:12.');
+        // Deleted in the same minute: the seconds tell them apart.
+        const c = goneWhen({ id: 'c', status: 'removed', starredAt: 0, removedAt: Date.UTC(2026, 10, 27, 20, 30, 7) }, tz, now);
+        expect(c).toBe('Deleted Fri 27 Nov 21:30:07.');
+        expect(b).not.toBe(a);
+        // Without access: only when it was starred (nothing of the chart).
+        expect(goneWhen({ id: 'c', status: 'noAccess', starredAt: Date.UTC(2026, 10, 23, 9, 12) }, tz, now)).toBe('Starred Mon 23 Nov 10:12.');
+    });
+
+    test('Clear removed takes the stars of deleted and unknown charts, not of charts that may be shared again', () => {
+        const favs = [
+            { id: 'ok', status: 'ok' as const, starredAt: 1, chart: { id: 'ok', title: 'A' } },
+            { id: 'r1', status: 'removed' as const, starredAt: 2 },
+            { id: 'r2', status: 'removed' as const, starredAt: 3 },
+            { id: 'na', status: 'noAccess' as const, starredAt: 4 },
+            { id: 'nf', status: 'notFound' as const, starredAt: 5 }
+        ];
+        expect(clearable(favs)).toEqual(['r1', 'r2', 'nf']);
+    });
+});
+
+describe('a long chart title in a narrow list', () => {
+    const { cutMiddle } = require('../chart/names') as typeof import('../chart/names');
+    const measure = (s: string) => s.length * 7;
+    test('keeps its start and its end, so similar titles stay apart', () => {
+        const a = 'mwznpwsy6779 Packing Hall / Line 4 / Quality Assurance / Temperature and Pressure of Reactor A';
+        const b = 'mwznpwsy6779 Packing Hall / Line 4 / Quality Assurance / Temperature and Pressure of Reactor B';
+        const ca = cutMiddle(a, 400, measure);
+        const cb = cutMiddle(b, 400, measure);
+        expect(ca).not.toBe(cb);
+        expect(ca.endsWith('Reactor A')).toBe(true);
+        expect(ca.startsWith('mwznpwsy6779 Packing')).toBe(true);
+        expect(ca).toContain('…');
+        expect(measure(ca)).toBeLessThanOrEqual(400);
+    });
+
+    test('a title that fits is left whole', () => {
+        expect(cutMiddle('Line 1 flows', 400, measure)).toBe('Line 1 flows');
+    });
+});

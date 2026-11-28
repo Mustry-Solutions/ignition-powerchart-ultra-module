@@ -3,6 +3,7 @@ import * as echarts from 'echarts/core';
 import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { AxisPointerComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent, VisualMapPiecewiseComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
+import { emphasisedCompare, isCompareBox, isCompareSeries } from '../chart/compare';
 import { clusterFlags, FLAG_GAP, flagX, NoteFlag } from '../chart/flags';
 import { Geometry, hit, timeAt } from '../chart/layout';
 
@@ -255,6 +256,9 @@ export class ChartCanvas extends React.Component<Props, State> {
     /** The series of a pen (its line, lane, comparisons), by their ids. */
     private seriesOf(penId: string): string[] {
         const series = (this.props.option?.series ?? []) as Array<{ id?: string }>;
+        // (A comparison pointed at in the legend: its curves of every pen.)
+        const cmp = emphasisedCompare(penId);
+        if (cmp !== null) return series.map((x) => x.id ?? '').filter((id) => isCompareSeries(id, cmp));
         return series.map((x) => x.id ?? '').filter((id) => id.endsWith(`:${penId}`) && !id.startsWith('band'));
     }
 
@@ -606,8 +610,11 @@ export class ChartCanvas extends React.Component<Props, State> {
             </>
         );
         const name = <span className={`pcu-trace__name${place.compact ? ' pcu-trace__name--short' : ''}`}>{place.compact ? b.short : b.name}</span>;
+        // (A comparison pointed at in the legend: its boxes stand out, the others fade, as on the plot.)
+        const cmp = emphasisedCompare(this.props.emphasis);
+        const focus = cmp === null ? '' : isCompareBox(b.id, cmp) ? ' pcu-trace__box--forward' : ' pcu-trace__box--faded';
         const cls = `pcu-trace__box${b.muted ? ' pcu-trace__box--muted' : ''}${right ? ' pcu-trace__box--left' : ''}`
-            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ' pcu-trace__box--two' : ''}`;
+            + `${place.compact ? ' pcu-trace__box--compact' : ''}${two ? ' pcu-trace__box--two' : ''}${focus}`;
         return (
             <div key={b.id} className={cls}
                 style={place.below ? { top: place.dy + (k + 1) * READOUT_ROW, left: 8, maxWidth }

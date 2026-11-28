@@ -1033,6 +1033,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             o.addProperty("id", f.chartId());
             o.addProperty("status", f.status().key());
             o.addProperty("starredAt", f.starredAt());
+            if (f.removedAt() > 0) {
+                o.addProperty("removedAt", f.removedAt());
+            }
             if (f.chart() != null) {
                 o.add("chart", stars(summary(f.chart(), charts.access(user, f.chart())), f.chart(), true,
                     counts.getOrDefault(f.chartId(), 0)));
