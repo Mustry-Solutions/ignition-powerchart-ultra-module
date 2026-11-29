@@ -140,27 +140,45 @@ public final class Periods {
         return every * (unit == Unit.MINUTE ? 60_000L : 3_600_000L);
     }
 
-    /** Whether all periods are equally long (then the historian can make one slice per bar). */
-    public static boolean uniform(long[] edges) {
-        for (int k = 2; k < edges.length; k++) {
-            if (edges[k] - edges[k - 1] != edges[1] - edges[0]) {
-                return false;
+    /**
+     * The widest slice that fits every period exactly, so each slice lies inside one bar: the
+     * greatest common divisor of the periods' lengths (50-minute bars over a day, whose last bar
+     * is 40 minutes, give 10-minute slices; days on the days the clocks change, an hour), cut down
+     * to at most {@code maxSlice}. 0 when no such slice keeps the whole read to {@code maxSlices}
+     * slices (then the bars are made from the stored values).
+     */
+    public static long commonSlice(long[] edges, long maxSlice, long maxSlices) {
+        long g = 0;
+        for (int k = 1; k < edges.length; k++) {
+            g = gcd(g, edges[k] - edges[0]);
+        }
+        if (g <= 0) {
+            return 0;
+        }
+        long slice = g;
+        if (slice > maxSlice) {
+            // (The largest divisor of g no wider than maxSlice; g is whole minutes, so one is
+            // found quickly.)
+            slice = 0;
+            for (long k = (g + maxSlice - 1) / maxSlice; k <= g && k < 10_000_000; k++) {
+                if (g % k == 0) {
+                    slice = g / k;
+                    break;
+                }
             }
         }
-        return true;
+        if (slice <= 0 || (edges[edges.length - 1] - edges[0]) / slice > maxSlices) {
+            return 0;
+        }
+        return slice;
     }
 
-    /**
-     * The width of slices that fit every period exactly, for periods that are not equally long:
-     * an hour where the zone's offsets are whole hours, else a quarter of an hour.
-     */
-    public static long commonSlice(long[] edges, ZoneId zone) {
-        for (long e : edges) {
-            int offset = zone.getRules().getOffset(Instant.ofEpochMilli(e)).getTotalSeconds();
-            if (offset % 3600 != 0) {
-                return 15 * 60_000L;
-            }
+    static long gcd(long a, long b) {
+        while (b != 0) {
+            long t = a % b;
+            a = b;
+            b = t;
         }
-        return 3_600_000L;
+        return Math.abs(a);
     }
 }
