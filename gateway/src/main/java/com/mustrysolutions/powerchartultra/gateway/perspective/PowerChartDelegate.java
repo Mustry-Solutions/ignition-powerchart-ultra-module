@@ -8,7 +8,6 @@ import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.objec
 import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.str;
 import static com.mustrysolutions.powerchartultra.gateway.perspective.Json.strings;
 
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -20,7 +19,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.inductiveautomation.ignition.common.auth.web.WebAuthUser;
@@ -50,13 +48,13 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.Visibility;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.ExportPager;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
-import com.mustrysolutions.powerchartultra.gateway.history.PeriodBars;
-import com.mustrysolutions.powerchartultra.gateway.history.Periods;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
-import com.mustrysolutions.powerchartultra.gateway.history.Series;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagBrowser;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfo;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
@@ -66,6 +64,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
  * events ({@code {rid, op, ...}}); each runs on the module's threads and is answered with a
  * {@code response} event ({@code {rid, ok, data}} or {@code {rid, ok: false, error}}).
  * History goes out per pen as {@code series} events, live values as {@code live} events.
+ * History, bars and export pages are read on the session's {@link ReadQueue} and answered when
+ * read ({@link HistoryRequests}, {@link ExportPager}): no request thread waits for a historian,
+ * so the chart's other requests (and every other chart's) never queue behind history.
  *
  * <p>Nothing in a request is trusted: the user comes from the session, the configuration
  * from the component's own props on the gateway, and every tag path, range and chart
@@ -73,23 +74,11 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
  */
 public final class PowerChartDelegate extends ComponentModelDelegate {
 
-    /** Most points a pen sends raw, whatever the browser asks. */
-    static final int MAX_RAW_LIMIT = 30_000;
-    /** Most slices of an aggregated pen. */
-    static final int MAX_BUCKETS = 5_000;
-
     private final Services services;
-    /** Newest history request per stream (the chart, each of its comparisons): older ones are dropped. */
-    private final Map<String, AtomicLong> latestHistory = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private AtomicLong latest(JsonObject req) {
-        return latestHistory.computeIfAbsent(historyStream(str(req, "stream", "")), k -> new AtomicLong());
-    }
-
-    /** The stream a history request belongs to: "compare0" to "compare3" (or "compare"), else the chart's own. */
-    static String historyStream(String requested) {
-        return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
-    }
+    private final ExportPager exports = new ExportPager();
+    private volatile HistoryRequests history;
+    private volatile ReadQueue reads;
+    private volatile String sessionId;
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;
 
@@ -113,6 +102,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         infos = new TagInfoReader(tags);
         live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg), this::liveAllowed,
             this::liveMaxPens);
+        sessionId = String.valueOf(session().getSessionId());
+        reads = services.reads().acquire(sessionId);
+        history = new HistoryRequests((cancelled, deadline) -> new HistoryService(session().getTagHistoryManager(),
+            () -> stopped || cancelled.getAsBoolean(), deadline), reads, services.scheduler(), () -> stopped,
+            this::sendSeries);
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             configName = nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null));
@@ -136,6 +130,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             sub.unsubscribe();
         }
         exports.clear();
+        if (sessionId != null) {
+            services.reads().release(sessionId);
+        }
     }
 
     /** A configuration name from a prop value; anything but text names nothing usable. */
@@ -201,8 +198,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         JsonObject req = message.getEvent();
         String id = str(req, "rid", "");
         String op = str(req, "op", "");
-        if ("history".equals(op)) {
-            latest(req).accumulateAndGet(lng(req, "seq", 0), Math::max);
+        HistoryRequests h = history;
+        if ("history".equals(op) && h != null) {
+            h.arrived(str(req, "stream", ""), lng(req, "seq", 0));
         }
         // The configuration name is read on the session's queue at startup; a request that
         // arrives before that waits for it on the same queue.
@@ -225,23 +223,47 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private void run(String id, String op, JsonObject req, String configurationName) {
         requestConfiguration.set(configurationName);
         try {
-            JsonObject data = dispatch(op, req);
-            JsonObject msg = new JsonObject();
-            msg.addProperty("rid", id);
-            msg.addProperty("ok", true);
-            msg.add("data", data);
-            fireEvent("response", msg);
-        } catch (ChartException e) {
-            replyError(id, e.key(), e.getMessage());
-        } catch (SecurityException e) {
-            replyError(id, "forbidden", e.getMessage());
-        } catch (IllegalArgumentException e) {
-            replyError(id, "invalid", e.getMessage());
+            // (History, bars and export pages answer once read; the rest at once.)
+            CompletableFuture<JsonObject> later = dispatchLater(op, req, configurationName);
+            if (later != null) {
+                later.whenComplete((data, error) -> {
+                    if (error != null) {
+                        replyFailure(id, op, error);
+                    } else {
+                        replyOk(id, data);
+                    }
+                });
+                return;
+            }
+            replyOk(id, dispatch(op, req));
         } catch (Exception e) {
-            log.debugf("Request %s failed: %s", op, e.toString());
-            replyError(id, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            replyFailure(id, op, e);
         } finally {
             requestConfiguration.remove();
+        }
+    }
+
+    private void replyOk(String id, JsonObject data) {
+        JsonObject msg = new JsonObject();
+        msg.addProperty("rid", id);
+        msg.addProperty("ok", true);
+        msg.add("data", data);
+        fireEvent("response", msg);
+    }
+
+    private void replyFailure(String id, String op, Throwable t) {
+        Throwable e = t instanceof java.util.concurrent.CompletionException && t.getCause() != null ? t.getCause() : t;
+        if (e instanceof ChartException c) {
+            replyError(id, c.key(), c.getMessage());
+        } else if (e instanceof SecurityException) {
+            replyError(id, "forbidden", e.getMessage());
+        } else if (e instanceof IllegalArgumentException) {
+            replyError(id, "invalid", e.getMessage());
+        } else if (e instanceof RejectedExecutionException) {
+            replyError(id, "busy", "The gateway is busy. Try again in a moment.");
+        } else {
+            log.debugf("Request %s failed: %s", op, e.toString());
+            replyError(id, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
     }
 
@@ -271,10 +293,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "browse" -> browse(req);
             case "search" -> search(req);
             case "tagInfo" -> tagInfo(req);
-            case "history" -> history(req);
-            case "bars" -> bars(req);
             case "export.start" -> exportStart(req);
-            case "export.page" -> exportPage(req);
             case "live" -> live(req);
             case "alarms" -> alarms(req);
             case "notes" -> notes(req);
@@ -287,6 +306,17 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "charts.delete" -> deleteChart(req);
             case "charts.star" -> starChart(req);
             default -> throw new IllegalArgumentException("Unknown request: " + op);
+        };
+    }
+
+    /** The requests answered once read, started here; null for every other request. */
+    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, String configurationName)
+            throws Exception {
+        return switch (op) {
+            case "history" -> history(req, configurationName);
+            case "bars" -> bars(req, configurationName);
+            case "export.page" -> exportPage(req, configurationName);
+            default -> null;
         };
     }
 
@@ -503,44 +533,44 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
     }
 
-    /**
-     * After a read: the tag's historian must still be an allowed one, or the read may have
-     * gone to a historian the tag moved to while it ran. Its data is then not sent.
-     */
-    private void recheckHistorian(ChartConfiguration cfg, TagRef tag) throws Exception {
-        PathRules rules = cfg.pathRules();
-        if (rules.historians().isEmpty()) {
-            return;
-        }
-        if (!rules.allowsHistorian(infos.historyProvider(tag))) {
-            throw new SecurityException("This tag's historian is not allowed here: " + tag.full());
-        }
-    }
-
-    /** A pen path the configuration allows, with its info, or an exception saying why not. */
-    private TagRef checkedTag(ChartConfiguration cfg, String path) throws Exception {
-        PathRules rules = cfg.pathRules();
-        TagRef tag = rules.allowedTag(path)
-            .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
-        if (!rules.historians().isEmpty()) {
-            // Read from the tag now, not the cache: the history read that follows resolves
-            // the tag's historian afresh, so the check must see what it will use.
-            if (!rules.allowsHistorian(infos.historyProvider(tag))) {
-                throw new SecurityException("This tag's historian is not allowed here: " + path);
-            }
-        }
-        return tag;
-    }
-
     private void checkRange(ChartConfiguration cfg, long start, long end) {
-        if (start <= 0 || end <= start) {
-            throw new IllegalArgumentException("The time range is not valid.");
-        }
-        // (Subtracted, not added: with no limit the maximum is Long.MAX_VALUE, which would wrap.)
-        if (end - start - 60_000 > cfg.maxRangeMillis()) {
-            throw new IllegalArgumentException("The time range is longer than the " + cfg.maxRangeDays()
-                + " days this chart allows.");
-        }
+        HistoryRequests.checkRange(cfg.readRules(), start, end);
+    }
+
+    /** A pen path the configuration allows, its historian included, or a {@link SecurityException} saying why not. */
+    private TagRef checkedTag(ChartConfiguration cfg, String path) throws Exception {
+        return HistoryRequests.checkedTag(access(currentConfiguration()), cfg.readRules(), path);
+    }
+
+    /**
+     * What a history read of this chart may do, asked again before its data goes out: the
+     * configuration of the request's name as it is at that moment.
+     */
+    private HistoryRequests.Access access(String configurationName) {
+        return new HistoryRequests.Access() {
+            @Override
+            public HistoryRequests.Rules rules() {
+                return services.configurations().find(configurationName).map(a -> {
+                    noticeActive(a);
+                    return a.config().readRules();
+                }).orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
+            }
+
+            @Override
+            public String historian(TagRef tag) throws Exception {
+                return infos.historyProvider(tag);
+            }
+
+            @Override
+            public boolean discrete(TagRef tag) {
+                return discreteType(tag);
+            }
+
+            @Override
+            public long gapAfter(TagRef tag) {
+                return PowerChartDelegate.this.gapAfter(tag);
+            }
+        };
     }
 
     // ----- history -----
@@ -568,153 +598,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return r == null ? 0 : r.gapAfter(tag);
     }
 
-    private JsonObject history(JsonObject req) throws Exception {
-        ChartConfiguration cfg = configuration().config();
-        long seq = lng(req, "seq", 0);
-        List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.penLimit()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
+    private CompletableFuture<JsonObject> history(JsonObject req, String configurationName) throws Exception {
+        configuration();
+        List<HistoryRequests.Pen> pens = new ArrayList<>();
+        for (JsonObject pen : objects(req, "pens")) {
+            pens.add(new HistoryRequests.Pen(str(pen, "key", ""), str(pen, "path", ""), bool(pen, "discrete", false)));
         }
-        long start = lng(req, "start", 0);
-        // Never past the gateway's own now: a browser clock that runs ahead would otherwise
-        // read empty slices beyond the last stored value.
-        long end = Math.min(lng(req, "end", 0), Math.max(start + 1, System.currentTimeMillis()));
-        checkRange(cfg, start, end);
-        int rawLimit = Math.max(100, Math.min(MAX_RAW_LIMIT, integer(req, "rawLimit", 5000)));
-        int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
-        AtomicLong newest = latest(req);
-        // Given up once a newer read of this stream comes, or the chart shuts down: a read not
-        // started is skipped, one under way drains and drops its rows (never stopped: that makes
-        // the platform log an error).
-        HistoryService history = new HistoryService(session().getTagHistoryManager(),
-            () -> stopped || (seq > 0 && seq < newest.get()));
-        String cfgName = currentConfiguration();
-
-        // Each pen goes to the browser as its own "series" event as soon as it is read, so
-        // pens appear as they load and no single message carries the whole chart. A pen the
-        // historian does not answer for in time gets an error series, never silence.
-        Map<String, CompletableFuture<Void>> futures = new LinkedHashMap<>();
-        for (JsonObject pen : pens) {
-            String key = str(pen, "key", "");
-            String path = str(pen, "path", "");
-            boolean discrete = bool(pen, "discrete", false);
-            futures.put(key, CompletableFuture.supplyAsync(() -> {
-                if (seq > 0 && seq < newest.get()) {
-                    return error("stale", "A newer request replaced this one.");
-                }
-                try {
-                    // Checked against the configuration as it is when the read starts (it may
-                    // have changed while the read waited), and the historian again after it.
-                    ChartConfiguration now = services.configurations().find(cfgName).map(Configurations.Active::config)
-                        .orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
-                    checkRange(now, start, end);
-                    TagRef tag = checkedTag(now, path);
-                    JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag),
-                        gapAfter(tag)).toJson();
-                    recheckHistorian(now, tag);
-                    return series;
-                } catch (HistoryService.Superseded e) {
-                    return error("stale", e.getMessage());
-                } catch (SecurityException e) {
-                    return error("forbidden", e.getMessage());
-                } catch (Exception e) {
-                    return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-                }
-            }, services.queries()).thenAccept(series -> {
-                if (!stopped) {
-                    sendSeries(seq, key, series);
-                }
-            }));
-        }
-        long deadline = System.currentTimeMillis() + HISTORY_TIMEOUT_MS;
-        int timedOut = 0;
-        for (Map.Entry<String, CompletableFuture<Void>> e : futures.entrySet()) {
-            try {
-                e.getValue().get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
-            } catch (Exception ex) {
-                timedOut++;
-                e.getValue().cancel(true);
-                sendSeries(seq, e.getKey(), error("timeout", "The historian did not answer in time."));
-            }
-        }
-        JsonObject out = new JsonObject();
-        out.addProperty("seq", seq);
-        out.addProperty("pens", pens.size());
-        out.addProperty("timedOut", timedOut);
-        return out;
+        return history.history(access(configurationName), lng(req, "seq", 0), str(req, "stream", ""),
+            lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens);
     }
 
-    /** Most bars of one pen in one read. */
-    static final int MAX_BARS = 5000;
-
-    /**
-     * Pens shown as one bar per period (an hour, a day, ...), each bar the sum, mean, median,
-     * minimum, maximum or count of the values stored in it, on the chart's time zone. Checked as
-     * a history read is; answered at once, the bars being few.
-     */
-    private JsonObject bars(JsonObject req) throws Exception {
-        ChartConfiguration cfg = configuration().config();
-        List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.penLimit()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
+    private CompletableFuture<JsonObject> bars(JsonObject req, String configurationName) throws Exception {
+        configuration();
+        List<HistoryRequests.BarPen> pens = new ArrayList<>();
+        for (JsonObject pen : objects(req, "pens")) {
+            pens.add(new HistoryRequests.BarPen(str(pen, "key", ""), str(pen, "path", ""), integer(pen, "every", 1),
+                str(pen, "unit", "hour"), str(pen, "value", "sum")));
         }
-        long start = lng(req, "start", 0);
-        long end = Math.min(lng(req, "end", 0), Math.max(start + 1, System.currentTimeMillis()));
-        checkRange(cfg, start, end);
-        ZoneId zone;
-        try {
-            zone = ZoneId.of(str(req, "tz", "UTC"));
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Unknown time zone: " + str(req, "tz", ""));
-        }
-        HistoryService history = new HistoryService(session().getTagHistoryManager(), () -> stopped);
-        String cfgName = currentConfiguration();
-        Map<String, CompletableFuture<JsonObject>> futures = new LinkedHashMap<>();
-        for (JsonObject pen : pens) {
-            String key = str(pen, "key", "");
-            String path = str(pen, "path", "");
-            int every = integer(pen, "every", 1);
-            String unit = str(pen, "unit", "hour");
-            String value = str(pen, "value", "sum");
-            futures.put(key, CompletableFuture.supplyAsync(() -> {
-                try {
-                    ChartConfiguration now = services.configurations().find(cfgName).map(Configurations.Active::config)
-                        .orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
-                    TagRef tag = checkedTag(now, path);
-                    long[] edges = Periods.edges(start, end, zone, every, Periods.Unit.parse(unit), MAX_BARS);
-                    checkRange(now, start, end);
-                    // (The periods at both ends are read whole, a little outside the range: a bar is
-                    // never a part of its period.)
-                    JsonObject series = history.bars(tag, edges, zone, PeriodBars.Value.parse(value));
-                    recheckHistorian(now, tag);
-                    return series;
-                } catch (HistoryService.Superseded e) {
-                    return error("stale", e.getMessage());
-                } catch (SecurityException e) {
-                    return error("forbidden", e.getMessage());
-                } catch (IllegalArgumentException e) {
-                    return error("bars", e.getMessage());
-                } catch (Exception e) {
-                    return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-                }
-            }, services.queries()));
-        }
-        long deadline = System.currentTimeMillis() + HISTORY_TIMEOUT_MS;
-        JsonObject out = new JsonObject();
-        JsonObject series = new JsonObject();
-        for (Map.Entry<String, CompletableFuture<JsonObject>> e : futures.entrySet()) {
-            try {
-                series.add(e.getKey(), e.getValue().get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS));
-            } catch (Exception ex) {
-                e.getValue().cancel(true);
-                series.add(e.getKey(), error("timeout", "The historian did not answer in time."));
-            }
-        }
-        out.add("pens", series);
-        return out;
+        return history.bars(access(configurationName), lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"),
+            pens);
     }
-
-    static final long HISTORY_TIMEOUT_MS = 120_000;
 
     private void sendSeries(long seq, String key, JsonObject series) {
         JsonObject msg = new JsonObject();
@@ -726,200 +629,30 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- export -----
 
-    /**
-     * An export in progress: the pens and range are checked once when it starts, the
-     * gateway keeps each pen's cursor, and every page counts against the configuration's
-     * export budget. The browser only asks for the next page.
-     */
-    private static final class ExportSession {
-        final long start;
-        final long end;
-        final List<TagRef> tags;
-        final long budget;
-        final long createdAt = System.currentTimeMillis();
-        long used;
-        final long[] cursor;
-        final int[] skip;
-        final boolean[] done;
-        final boolean[] started;
-        /** Per pen, the time a page spans when the historian cannot count (see HistoryService.page). */
-        final long[] window;
-
-        ExportSession(long start, long end, List<TagRef> tags, long budget) {
-            this.start = start;
-            this.end = end;
-            this.tags = tags;
-            this.budget = budget;
-            this.cursor = new long[tags.size()];
-            this.skip = new int[tags.size()];
-            this.done = new boolean[tags.size()];
-            this.started = new boolean[tags.size()];
-            this.window = new long[tags.size()];
-            java.util.Arrays.fill(cursor, start);
-            java.util.Arrays.fill(window, Math.max(60_000, (end - start) / 16));
-        }
+    private JsonObject exportStart(JsonObject req) throws Exception {
+        configuration();
+        return exports.start(access(currentConfiguration()), strings(req, "paths"), lng(req, "start", 0),
+            lng(req, "end", 0));
     }
 
-    static final long EXPORT_TTL_MS = 30 * 60_000L;
-    private final Map<String, ExportSession> exports = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private JsonObject exportStart(JsonObject req) throws Exception {
-        ChartConfiguration cfg = configuration().config();
-        List<String> paths = strings(req, "paths");
-        if (paths.isEmpty()) {
-            throw new IllegalArgumentException("Nothing to export.");
-        }
-        if (paths.size() > cfg.penLimit()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
-        }
-        long start = lng(req, "start", 0);
-        long end = lng(req, "end", 0);
-        checkRange(cfg, start, end);
-        List<TagRef> tags = new ArrayList<>();
-        for (String p : paths) {
-            tags.add(checkedTag(cfg, p));
-        }
-        exports.values().removeIf(x -> System.currentTimeMillis() - x.createdAt > EXPORT_TTL_MS);
-        // At most two at once; an abandoned one (a closed tab, a failed download) gives way
-        // to the new export instead of blocking it.
-        while (exports.size() >= 2) {
-            exports.entrySet().stream().min(java.util.Comparator.comparingLong(e -> e.getValue().createdAt))
-                .ifPresent(e -> exports.remove(e.getKey()));
-        }
-        String token = ChartService.newId();
-        exports.put(token, new ExportSession(start, end, List.copyOf(tags), cfg.exportLimit()));
-        JsonObject out = new JsonObject();
-        out.addProperty("token", token);
-        out.addProperty("pens", tags.size());
-        out.addProperty("maxPoints", cfg.maxExportPoints());
+    /** The next page of one pen of an export, read on the session's read queue. */
+    private CompletableFuture<JsonObject> exportPage(JsonObject req, String configurationName) throws Exception {
+        configuration();
+        String token = str(req, "token", "");
+        int pen = integer(req, "pen", -1);
+        HistoryRequests.Access a = access(configurationName);
+        long deadline = System.currentTimeMillis() + HistoryRequests.REQUEST_TIMEOUT_MS;
+        CompletableFuture<JsonObject> out = new CompletableFuture<>();
+        reads.submit(() -> {
+            try {
+                out.complete(exports.page(token, pen, a, cancelled -> new HistoryService(session().getTagHistoryManager(),
+                    () -> stopped || cancelled.getAsBoolean(), deadline)));
+            } catch (Exception e) {
+                out.completeExceptionally(e);
+            }
+        }, () -> out.completeExceptionally(new RejectedExecutionException("busy")));
         return out;
     }
-
-    /**
-     * The next page of raw points of one pen of an export, in time order without bounding
-     * values. The first page of a pen also carries the last value before the range, for
-     * calculated pens.
-     */
-    private JsonObject exportPage(JsonObject req) throws Exception {
-        String token = str(req, "token", "");
-        ExportSession x = exports.get(token);
-        if (x == null) {
-            throw new IllegalArgumentException("This export is no longer running. Start it again.");
-        }
-        if (System.currentTimeMillis() - x.createdAt > EXPORT_TTL_MS) {
-            exports.remove(token);
-            throw new IllegalArgumentException("This export is no longer running. Start it again.");
-        }
-        int pen = integer(req, "pen", -1);
-        if (pen < 0 || pen >= x.tags.size()) {
-            throw new IllegalArgumentException("No such pen in this export.");
-        }
-        // The configuration may have changed since the export started: every page is
-        // checked against the one in force now (tags, range and point budget).
-        ChartConfiguration cfg;
-        try {
-            cfg = configuration().config();
-            checkRange(cfg, x.start, x.end);
-            if (x.tags.size() > cfg.penLimit()) {
-                throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
-            }
-            checkedTag(cfg, x.tags.get(pen).full());
-        } catch (Exception e) {
-            exports.remove(token);
-            throw e;
-        }
-        // (An export dropped, or the chart shut down, gives its read up.)
-        HistoryService history = new HistoryService(session().getTagHistoryManager(),
-            () -> stopped || exports.get(token) != x);
-        TagRef tag = x.tags.get(pen);
-        JsonObject o;
-        synchronized (x) {
-            if (x.done[pen]) {
-                o = new Series(Series.Mode.RAW).toJson();
-                o.addProperty("done", true);
-                return o;
-            }
-            int skip = x.skip[pen];
-            Series page = new Series(Series.Mode.RAW);
-            HistoryService.Page next = history.page(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip, x.window[pen]);
-            long to = next.end();
-            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
-            if (!next.counted()) {
-                x.window[pen] = HistoryService.nextWindow(x.window[pen], x.cursor[pen],
-                    page.size() > 0 ? page.time(page.size() - 1) : to, whole, page.size(), EXPORT_PAGE);
-            }
-            boolean complete = whole && to >= x.end;
-            Series out = new Series(Series.Mode.RAW);
-            int skipped = 0;
-            for (int i = 0; i < page.size(); i++) {
-                long t = page.time(i);
-                if (skipped < skip && t == x.cursor[pen]) {
-                    skipped++;
-                    continue;
-                }
-                if (t < x.start || t > x.end) {
-                    continue;
-                }
-                out.add(t, page.value(i), page.quality(i));
-            }
-            x.used += out.size();
-            long budget = Math.min(x.budget, cfg.exportLimit());
-            if (x.used > budget) {
-                exports.remove(token);
-                throw new IllegalArgumentException("More than " + budget
-                    + " points: choose a shorter range or fewer pens.");
-            }
-            o = out.toJson();
-            if (!x.started[pen]) {
-                x.started[pen] = true;
-                HistoryService.Point prior = history.lastBefore(tag, x.start);
-                if (prior != null) {
-                    Series p = new Series(Series.Mode.RAW);
-                    p.add(prior.t(), prior.v(), prior.q());
-                    o.add("prior", p.toJson());
-                }
-            }
-            // After every read of this page (the earlier value too): the tag's historian
-            // must still be an allowed one.
-            try {
-                recheckHistorian(cfg, tag);
-            } catch (Exception e) {
-                exports.remove(token);
-                throw e;
-            }
-            if (complete) {
-                x.done[pen] = true;
-            } else if (whole && out.size() == 0) {
-                // Nothing new up to the page end (the points lie later): carry on from there.
-                x.cursor[pen] = to;
-                x.skip[pen] = 0;
-            } else if (out.size() == 0) {
-                // A page of only skipped points cannot advance: a timestamp holds more points
-                // than an export page.
-                exports.remove(token);
-                throw new IllegalStateException("Too many points stored at one timestamp to export.");
-            } else {
-                long last = out.time(out.size() - 1);
-                int same = 0;
-                for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
-                    same++;
-                }
-                x.skip[pen] = last == x.cursor[pen] ? skip + same : same;
-                x.cursor[pen] = last;
-            }
-            o.addProperty("done", x.done[pen]);
-            boolean all = true;
-            for (boolean d : x.done) {
-                all &= d;
-            }
-            if (all) {
-                exports.remove(token);
-            }
-        }
-        return o;
-    }
-
-    static final int EXPORT_PAGE = 20_000;
 
     private JsonObject live(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();

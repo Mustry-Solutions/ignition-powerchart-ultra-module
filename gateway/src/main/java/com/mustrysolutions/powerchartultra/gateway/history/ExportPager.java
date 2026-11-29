@@ -1,0 +1,237 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+
+/**
+ * The exports of one chart: raw points of every pen over the whole range, page by page. The
+ * pens and range are checked when an export starts; the pager keeps each pen's cursor, and every
+ * page is checked again against the configuration in force (tags, historian, range, pens and
+ * point budget) before it goes out. The browser only asks for the next page.
+ *
+ * <p>Points with one timestamp are never split across pages without being counted: a page
+ * that ends on a timestamp remembers how many of its points it gave, and the next skips those.
+ */
+public final class ExportPager {
+
+    /** An export not finished within this time is dropped. */
+    public static final long TTL_MS = 30 * 60_000L;
+    /** Points read per page of one pen. */
+    public static final int PAGE = 20_000;
+    /** Exports kept at once; an older abandoned one gives way to a new one. */
+    static final int MAX_EXPORTS = 2;
+
+    /** One export: its pens' cursors, and the points sent so far. */
+    private static final class Export {
+        final long start;
+        final long end;
+        final List<TagRef> tags;
+        final long budget;
+        final long createdAt;
+        long used;
+        final long[] cursor;
+        final int[] skip;
+        final boolean[] done;
+        final boolean[] started;
+        /** Per pen, the time the last page spanned: the next starts from it. */
+        final long[] span;
+
+        Export(long start, long end, List<TagRef> tags, long budget, long now) {
+            this.start = start;
+            this.end = end;
+            this.tags = tags;
+            this.budget = budget;
+            this.createdAt = now;
+            this.cursor = new long[tags.size()];
+            this.skip = new int[tags.size()];
+            this.done = new boolean[tags.size()];
+            this.started = new boolean[tags.size()];
+            this.span = new long[tags.size()];
+            Arrays.fill(cursor, start);
+            Arrays.fill(span, Math.max(60_000, (end - start) / 16));
+        }
+    }
+
+    private final Map<String, Export> exports = new ConcurrentHashMap<>();
+    private final java.util.function.LongSupplier clock;
+
+    public ExportPager() {
+        this(System::currentTimeMillis);
+    }
+
+    ExportPager(java.util.function.LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    /** Starts an export of the paths over [start, end]: checked now, answered with its token. */
+    public JsonObject start(Access access, List<String> paths, long start, long end) throws Exception {
+        Rules rules = access.rules();
+        if (paths.isEmpty()) {
+            throw new IllegalArgumentException("Nothing to export.");
+        }
+        HistoryRequests.checkPens(rules, paths.size());
+        HistoryRequests.checkRange(rules, start, end);
+        List<TagRef> tags = new ArrayList<>();
+        for (String p : paths) {
+            tags.add(HistoryRequests.checkedTag(access, rules, p));
+        }
+        long now = clock.getAsLong();
+        exports.values().removeIf(x -> now - x.createdAt > TTL_MS);
+        // At most two at once; an abandoned one (a closed tab, a failed download) gives way
+        // to the new export instead of blocking it.
+        synchronized (exports) {
+            while (exports.size() >= MAX_EXPORTS) {
+                exports.entrySet().stream().min(Comparator.comparingLong(e -> e.getValue().createdAt))
+                    .ifPresent(e -> exports.remove(e.getKey()));
+            }
+            String token = java.util.UUID.randomUUID().toString();
+            exports.put(token, new Export(start, end, List.copyOf(tags), rules.exportLimit(), now));
+            JsonObject out = new JsonObject();
+            out.addProperty("token", token);
+            out.addProperty("pens", tags.size());
+            out.addProperty("maxPoints", rules.exportLimit() == Long.MAX_VALUE ? null : rules.exportLimit());
+            return out;
+        }
+    }
+
+    /** Drops every export (the chart shut down). */
+    public void clear() {
+        exports.clear();
+    }
+
+    /**
+     * The next page of raw points of one pen of an export, in time order without bounding
+     * values. The first page of a pen also carries the last value before the range, for
+     * calculated pens. {@code histories} gives a reader that is given up when its argument says
+     * so (the export dropped).
+     */
+    public JsonObject page(String token, int pen, Access access, Function<BooleanSupplier, HistoryService> histories)
+            throws Exception {
+        Export x = exports.get(token);
+        if (x == null || clock.getAsLong() - x.createdAt > TTL_MS) {
+            exports.remove(token);
+            throw new IllegalArgumentException("This export is no longer running. Start it again.");
+        }
+        if (pen < 0 || pen >= x.tags.size()) {
+            throw new IllegalArgumentException("No such pen in this export.");
+        }
+        TagRef tag = x.tags.get(pen);
+        // The configuration may have changed since the export started: every page is checked
+        // against the one in force now (tags, range and point budget), before and after its read.
+        Rules rules;
+        try {
+            rules = check(access, x, tag);
+        } catch (Exception e) {
+            exports.remove(token);
+            throw e;
+        }
+        HistoryService history = histories.apply(() -> exports.get(token) != x);
+        synchronized (x) {
+            JsonObject o;
+            if (x.done[pen]) {
+                o = new Series(Series.Mode.RAW).toJson();
+                o.addProperty("done", true);
+                return o;
+            }
+            int skip = x.skip[pen];
+            Series page = new Series(Series.Mode.RAW);
+            long from = x.cursor[pen];
+            HistoryService.Page next = history.page(tag, from, x.end, PAGE + skip, x.span[pen]);
+            long to = next.end();
+            boolean whole = history.readExport(tag, from, to, PAGE + skip, page);
+            x.span[pen] = next.counted() ? Math.max(1_000, to - from)
+                : HistoryService.nextWindow(x.span[pen], from, page.size() > 0 ? page.time(page.size() - 1) : to,
+                    whole, page.size(), PAGE);
+            boolean complete = whole && to >= x.end;
+            Series out = new Series(Series.Mode.RAW);
+            int skipped = 0;
+            for (int i = 0; i < page.size(); i++) {
+                long t = page.time(i);
+                if (skipped < skip && t == from) {
+                    skipped++;
+                    continue;
+                }
+                if (t < x.start || t > x.end) {
+                    continue;
+                }
+                out.add(t, page.value(i), page.quality(i));
+            }
+            x.used += out.size();
+            long budget = Math.min(x.budget, rules.exportLimit());
+            if (x.used > budget) {
+                exports.remove(token);
+                throw new IllegalArgumentException("More than " + budget + " points: choose a shorter range or fewer pens.");
+            }
+            o = out.toJson();
+            if (!x.started[pen]) {
+                x.started[pen] = true;
+                HistoryService.Point prior = history.lastBefore(tag, x.start);
+                if (prior != null) {
+                    Series p = new Series(Series.Mode.RAW);
+                    p.add(prior.t(), prior.v(), prior.q());
+                    o.add("prior", p.toJson());
+                }
+            }
+            // After every read of this page (the earlier value too): still allowed now.
+            try {
+                check(access, x, tag);
+            } catch (Exception e) {
+                exports.remove(token);
+                throw e;
+            }
+            if (complete) {
+                x.done[pen] = true;
+            } else if (whole && out.size() == 0) {
+                // Nothing new up to the page end (the points lie later): carry on from there.
+                x.cursor[pen] = to;
+                x.skip[pen] = 0;
+            } else if (out.size() == 0) {
+                // A page of only skipped points cannot advance: a timestamp holds more points
+                // than an export page.
+                exports.remove(token);
+                throw new IllegalStateException("Too many points stored at one timestamp to export.");
+            } else {
+                long last = out.time(out.size() - 1);
+                int same = 0;
+                for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
+                    same++;
+                }
+                x.skip[pen] = last == from ? skip + same : same;
+                x.cursor[pen] = last;
+            }
+            o.addProperty("done", x.done[pen]);
+            boolean all = true;
+            for (boolean d : x.done) {
+                all &= d;
+            }
+            if (all) {
+                exports.remove(token);
+            }
+            return o;
+        }
+    }
+
+    private static Rules check(Access access, Export x, TagRef tag) throws Exception {
+        Rules rules = access.rules();
+        HistoryRequests.checkRange(rules, x.start, x.end);
+        HistoryRequests.checkPens(rules, x.tags.size());
+        HistoryRequests.checkedTag(access, rules, tag.full());
+        return rules;
+    }
+
+    int size() {
+        return exports.size();
+    }
+}

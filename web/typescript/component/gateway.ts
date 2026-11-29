@@ -16,6 +16,13 @@ type Pending = { resolve: (data: any) => void; reject: (e: GatewayError) => void
 export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[]) => void;
 export type SeriesListener = (seq: number, key: string, series: unknown) => void;
 
+/**
+ * How long a request may take before the browser gives it up: longer than the gateway's own
+ * deadline for a history request (120 s), itself longer than one historian read (90 s), so a pen
+ * the historian does not answer for comes back as that pen's error before the request fails.
+ */
+export const REQUEST_TIMEOUT_MS = 150_000;
+
 export class PowerChartDelegate extends ComponentStoreDelegate {
     private seq = 0;
     private pending = new Map<string, Pending>();
@@ -26,7 +33,7 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
         super(component);
     }
 
-    request<T = any>(op: string, payload: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
+    request<T = any>(op: string, payload: Record<string, unknown> = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
         const id = `r${++this.seq}`;
         return new Promise<T>((resolve, reject) => {
             const timer = window.setTimeout(() => {
