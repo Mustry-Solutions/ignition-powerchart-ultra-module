@@ -8,7 +8,7 @@
  */
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison, shiftForward } from '../chart/compare';
-import { appendLive, emptyData, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
 
 /** A tag pen whose history is read. */
 export interface LoaderPen {
@@ -659,6 +659,8 @@ export class HistoryLoader {
         const discrete = new Set(pens.filter((p) => p.discrete).map((p) => p.id));
         this.host.update((s) => {
             const data = { ...s.data };
+            // (The newest time a pen dropped points from at its retention bound, see appendLive.)
+            let bounded = -Infinity;
             for (const [key, d] of Object.entries(incoming)) {
                 const cur = data[key]?.data;
                 if (!cur) {
@@ -683,7 +685,9 @@ export class HistoryLoader {
                     this.liveRetries = 0;
                 }
                 if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
-                data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
+                const next = appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold);
+                if (next.t.length >= LIVE_MAX_POINTS && next.t[0] > keepFrom) bounded = Math.max(bounded, next.t[0]);
+                data[key] = { ...data[key], data: next };
             }
             for (const key of refused) {
                 data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
@@ -694,7 +698,9 @@ export class HistoryLoader {
             if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
             // Points before keepFrom are dropped: what is loaded starts there now, so panning
             // back into them reads history again.
-            if (loaded && keepFrom > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: keepFrom };
+            // (Also the points a pen dropped at its retention bound: that time is read again.)
+            const dropped = Math.max(keepFrom, bounded);
+            if (loaded && dropped > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: dropped };
             return { data, loaded };
         });
     }

@@ -1,6 +1,6 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, badPeriods, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -99,6 +99,39 @@ describe('aggregation sizing', () => {
         const r = withLiveTail({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] }, d, 1000);
         expect(r.t).toEqual([0, 2400]);
         expect([r.min![1], r.max![1]]).toEqual([10, 90]);
+    });
+
+    test('an open slice keeps running statistics and a bounded window, not every sample', () => {
+        const fold = { sliceMs: 10_000_000, rawBudget: 0 };
+        let d: PenData = { mode: 'agg', t: [0], v: [5], min: [5], max: [5] };
+        // 2,400 samples into one slice, a batch at a time.
+        for (let i = 1; i <= 2400; i++) d = appendLive(d, { mode: 'raw', t: [i * 10], v: [i % 2 ? 1 : 3] }, 0, fold);
+        expect(d.t).toEqual([0, 24_000]);
+        expect(d.open!.n).toBe(2400);
+        expect(d.open!.ts.length).toBe(OPEN_WINDOW);
+        expect(d.v[1]).toBe(2);
+        expect([d.min![1], d.max![1]]).toEqual([1, 3]);
+        // A sample sent again is not counted twice, also one older than the window.
+        d = appendLive(d, { mode: 'raw', t: [24_000, 100], v: [3, 3] }, 0, fold);
+        expect(d.open!.n).toBe(2400);
+        // A refresh that holds none of the slice keeps it whole; one that holds part of the
+        // window rebuilds it from the samples after what it holds.
+        expect(openSince(d.open!, 5, 5)!.n).toBe(2400);
+        const part = openSince(d.open!, 23_900, 23_900)!;
+        expect(part.n).toBe(10);
+        expect(part.first).toBe(23_910);
+        expect(openSince(d.open!, 24_000, 24_000)).toBeNull();
+        // (Before the window: some dropped samples may be after the cut, so the whole slice.)
+        expect(openSince(d.open!, 1000, 1000)!.n).toBe(2400);
+    });
+
+    test('a live pen keeps at most its retention bound, also discrete and bad values', () => {
+        let d: PenData = { mode: 'raw', t: [], v: [] };
+        for (let t = 1; t <= 500; t++) d = appendLive(d, { mode: 'raw', t: [t], v: ['on'], q: [t % 3 ? 0 : BAD] }, 0, undefined, 100);
+        expect(d.t.length).toBe(100);
+        expect(d.t[0]).toBe(401);
+        expect(d.q!.length).toBe(100);
+        expect(LIVE_MAX_POINTS).toBeGreaterThan(planFor(4000, 1).rawLimit);
     });
 
     test('a raw refresh never counts a folded sample twice and keeps the series aggregated', () => {
