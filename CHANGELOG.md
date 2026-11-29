@@ -5,6 +5,45 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no
+  limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens.
+
+### Gateway: history that never holds up the rest, bars from good values, safe configuration writes
+
+- History, bars and export pages no longer hold a request thread while a historian reads: init,
+  browse, open, save, star and live subscribe never wait behind a slow historian, in any session.
+  A session runs at most 3 history reads at once on the shared query threads, so one dashboard of
+  many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
+  back as timed out, each on its own, and no read starts after it. One historian read waits at most
+  90 s and the browser 150 s, so the chart says which pen did not answer.
+- What a read sends is checked against the configuration in force when it ends, export pages
+  included: a browse root removed, a historian no longer allowed or the configuration disabled
+  while it ran keeps the data from going out.
+- Bars: a bar's sum, average, count, minimum and maximum are made from good and uncertain values
+  only. The historians' own aggregates count bad samples too (the Core historian sums and counts
+  them, the TimescaleDB historian sums them), so slices with bad samples are read raw.
+- Bars: where the periods fall is one fixed rule, so a pan never changes what a finished bar holds.
+  Minutes and hours start again at every midnight (a day the clocks change has 23 or 25 hourly
+  bars, and a period that does not divide the day ends short at midnight); days, weeks and months
+  are counted on the calendar from 1970 (every 3 months falls on January, April, July and October).
+  A bar of minutes or hours is at most a day; the pen editor and the gateway say so.
+- Bars: a period whose whole edge periods would read more than the configuration's longest range
+  (a bar of a month on a seven-day configuration) is refused with why, and a long bar (a month) is
+  read from hourly slices instead of every stored value.
+- Discrete pens read through the bucket fallback no longer show a long gap where a state was
+  stored every second but did not change: gaps are found from every stored value first.
+- A saved chart is never reported as not saved because its star could not be read afterwards.
+- The tag tree says "First 2,000 shown: search to find the others." under a folder with more
+  children, which shows its first ones by name.
+- An export of a long range counts pages near its cursor instead of the whole rest of the range for
+  every page.
+- Moving a configuration's old description and clearing Switch Chart Storage write onto the latest
+  revision only: an edit saved at that moment is never overwritten with older settings.
+- A configuration's tables are checked in the background, so an unreachable database never holds
+  up the gateway's configuration changes.
+
 ### Gaps, a steady dashboard start, whole legend names and quiet history reads
 
 - Gaps: a time with nothing stored (the gateway was down for two days, say) is a break in the
