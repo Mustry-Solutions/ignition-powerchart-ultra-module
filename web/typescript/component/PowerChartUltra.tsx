@@ -3,10 +3,10 @@ import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
 import { chartActions, lostChart, LOST_STATUSES, openChartGone, openFailure, UserInfo } from '../chart/actions';
-import { compareTooCoarse, Loaded, needsQuery, noDataShown, planFor } from '../chart/aggregation';
+import { Loaded, noDataShown } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
-import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { calculate, CalcError, evaluationOrder, parse, penDependencies, references } from '../chart/calc';
 import {
     COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, compareValueText, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
@@ -25,7 +25,8 @@ import {
     ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
-import { appendLive, BAD, emptyData, GAP, hasDataIn, indexAtOrBefore, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
+import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, PenStyle, sameChart
@@ -160,19 +161,6 @@ export interface HistorianNote {
     text: string;
 }
 
-/** One comparison's read of the earlier history. */
-interface CompareRead {
-    /** The comparison's key. */
-    key: string;
-    /** What it was read for (see compareKeyOf). */
-    readKey: string;
-    seq: number;
-    shift: number;
-    cover: { start: number; end: number; aggregated: boolean; width: number };
-    buffer: Record<string, PenData>;
-    errors: string[];
-}
-
 /** A tag's limits as read for the chart: the levels its alarms give, its engineering range, whether it has more alarms than were read. */
 interface TagLimitsRead {
     levels: TagNodeInfo['limits'];
@@ -292,15 +280,11 @@ function projectBase(): string | null {
 export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, State> {
     private delegate: PowerChartDelegate | null = null;
     private unsubscribe: Array<() => void> = [];
-    private querySeq = 0;
-    private queryTimer = 0;
     private urlTimer = 0;
     private urlPending = false;
     private urlAt = 0;
     private outputTimer = 0;
     private ticker = 0;
-    private liveKey = '';
-    private queryKey = '';
     private mounted = false;
     private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
     /** The layout the chart last picked by itself, and when a pen was last added (see announceAutoStack). */
@@ -334,7 +318,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.futureTicker = window.setInterval(() => {
             const c = this.state.chart;
             // Bars per period: the newest period grows, read again every 30 seconds while it does.
-            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.barsAt >= 30_000) this.scheduleBars(true);
+            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.loader.barsAt >= 30_000) this.scheduleBars(true);
             if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
             if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
         }, 5_000);
@@ -347,7 +331,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
-            this.unsubscribe.push(d.onLive((s, g, r, f) => this.onLive(s, g, r, f)), d.onSeries((seq, key, s) => this.onSeries(seq, key, s)));
+            this.unsubscribe.push(d.onLive((s, g, r, f) => this.loader.onLive(s, g, r, f)),
+                d.onSeries((seq, key, s) => this.loader.onSeries(seq, key, s)));
         }
         window.addEventListener('hashchange', this.onHashChange);
         window.addEventListener('popstate', this.onPopState);
@@ -516,7 +501,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.removeEventListener('popstate', this.onPopState);
         window.removeEventListener('pagehide', this.flushUrl);
         this.unsubscribe.forEach((u) => u());
-        window.clearTimeout(this.queryTimer);
         window.clearTimeout(this.urlTimer);
         window.clearTimeout(this.outputTimer);
         window.clearInterval(this.ticker);
@@ -524,12 +508,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.notesTicker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
-        window.clearTimeout(this.barsTimer);
         this.areaObserver?.disconnect();
-        if (this.liveRetry) clearTimeout(this.liveRetry);
-        if (this.liveKey) {
-            this.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
-        }
+        this.loader.dispose();
     }
 
     /**
@@ -598,19 +578,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.syncNotesTicker();
         }
         if (prevState.chart.live && !chart.live) {
-            // Live values stop: what is on screen stays as it is (it reached the frozen end
-            // through live values, which a history read could not yet have), and going live
-            // again reads the gap.
-            this.liveBreaks++;
-            const l = this.state.loaded;
-            this.frozenEnd = Math.min(chart.end, Date.now());
-            if (l) {
-                const frozen = { ...l, live: false, coveredUntil: Math.max(l.coveredUntil ?? l.end, this.frozenEnd) };
-                // Seen by the query check below at once, before the state update lands.
-                this.loadedNow = frozen;
-                this.setState({ loaded: frozen });
-            }
-            if (this.inFlight) this.inFlight = { ...this.inFlight, live: false, coveredUntil: this.frozenEnd };
+            // Live values stop: what is on screen stays as it is, and going live again reads the gap.
+            this.loader.paused(chart.end);
         }
         if (prevState.chart !== chart || prevState.size.w !== this.state.size.w) {
             this.scheduleQuery(false);
@@ -1183,23 +1152,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Tag pens whose data is needed: visible ones, and inputs of visible calculated pens. */
     private neededTagPens(chart: ChartState): PenState[] {
-        const needed = new Set<string>();
-        const visit = (p: PenState, depth: number) => {
-            if (depth > 20 || needed.has(p.id)) return;
-            needed.add(p.id);
-            if (p.kind === 'calc' && p.expr) {
-                try {
-                    for (const ref of references(parse(p.expr))) {
-                        const t = this.resolvePen(chart.pens, ref);
-                        if (t) visit(t, depth + 1);
-                    }
-                } catch {
-                    // An invalid expression needs nothing.
-                }
-            }
-        };
-        chart.pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
+        const needed = this.neededPens(chart);
         return chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id));
+    }
+
+    /** Every pen whose data is needed (penDependencies: the one rule for reads and exports). */
+    private neededPens(chart: ChartState): Set<string> {
+        return penDependencies(chart.pens, (ref) => this.resolvePen(chart.pens, ref));
     }
 
     /** A tag pen shown as one bar per period: what its bars are read for (else null). */
@@ -1208,498 +1167,74 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return JSON.stringify([p.path, p.bars, this.tz]);
     }
 
-    private barsTimer = 0;
-    private barsSeq = 0;
-    /** When bars were last read, and the range they cover. */
-    private barsAt = 0;
-    private barsCover: { start: number; end: number; key: string } | null = null;
-
-    /**
-     * Bars per period are read on their own (the gateway sums, averages ... per period), when
-     * a pen's setting changes, when the range leaves what was read, and every 30 seconds while
-     * the newest period still grows (live, or a range ending later than now).
-     */
-    private scheduleBars(force: boolean) {
-        const chart = this.state.chart;
-        const pens = chart.pens.filter((p) => this.barsKeyOf(p) !== null);
-        const key = JSON.stringify(pens.map((p) => [p.id, this.barsKeyOf(p)]));
-        if (!pens.length) {
-            this.barsCover = null;
-            if (Object.keys(this.state.barData).length) this.setState({ barData: {} });
-            return;
-        }
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        const c = this.barsCover;
-        // (A live chart's end moves all the time: within 30 seconds of what was read counts as read.)
-        if (!force && c && c.key === key && chart.start >= c.start && end <= c.end + (chart.live ? 30_000 : 1)) return;
-        window.clearTimeout(this.barsTimer);
-        this.barsTimer = window.setTimeout(() => this.queryBars(), force ? 0 : 200);
-    }
-
-    private async queryBars(): Promise<void> {
-        const chart = this.state.chart;
-        const pens = chart.pens.filter((p) => this.barsKeyOf(p) !== null);
-        if (!pens.length) return;
-        const seq = ++this.barsSeq;
-        const start = chart.start;
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        const key = JSON.stringify(pens.map((p) => [p.id, this.barsKeyOf(p)]));
-        const specs = Object.fromEntries(pens.map((p) => [p.id, this.barsKeyOf(p)!]));
-        this.barsAt = Date.now();
-        this.barsCover = { start, end, key };
-        try {
-            const res = await this.request('bars', {
-                start, end, tz: this.tz,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value }))
-            }) as { pens?: Record<string, unknown> };
-            if (!this.mounted || seq !== this.barsSeq) return;
-            const barData: Record<string, PenResult & { spec: string }> = {};
-            for (const p of pens) barData[p.id] = { ...readSeries(res?.pens?.[p.id]), spec: specs[p.id] };
-            this.setState({ barData });
-        } catch (e) {
-            if (!this.mounted || seq !== this.barsSeq) return;
-            this.barsCover = null;
-            const barData: Record<string, PenResult & { spec: string }> = {};
-            for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: specs[p.id] };
-            this.setState({ barData });
-        }
-    }
-
-    private scheduleQuery(force: boolean) {
-        const chart = this.state.chart;
-        const pens = this.neededTagPens(chart);
-        const key = JSON.stringify(pens.map((p) => [p.id, p.path, this.penDiscrete(p)]));
-        const keyChanged = key !== this.queryKey;
-        const width = this.optionCache.geometry?.plotWidth ?? this.state.size.w;
-        // A read on its way that covers the range counts as loaded (as aggregated, not knowing yet).
-        const loadedNow = this.loadedNow ?? this.state.loaded;
-        this.loadedNow = null;
-        // A range ending in the future is read up to now, and counts as read until now has
-        // moved on by a fiftieth of its span (half a minute to five minutes), not on every change.
-        const now = Date.now();
-        let end = chart.live ? now : Math.min(chart.end, now);
-        // (Also while its first read is on its way.)
-        const readTo = Math.max(loadedNow?.end ?? -Infinity, this.inFlight?.end ?? -Infinity);
-        if (!chart.live && chart.end > now && readTo < now
-            && now - readTo < Math.max(30_000, Math.min((chart.end - chart.start) / 50, 300_000))) {
-            end = readTo;
-        }
-        const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
-            || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
-        if (!force && !keyChanged && covered) {
-            // History is there (or on its way); the comparison may still need its own read.
-            // It is read again when the visible range leaves what it was read for (Back,
-            // Reset, a pan), and as a live chart moves past its look-ahead.
-            // (Past its cover by at most a minute: a comparison read without look-ahead, at
-            // the configured range limit, is not left behind for long.)
-            const slack = chart.live ? Math.min((chart.end - chart.start) / 50, 60_000) : 1;
-            // (And when a zoom into an aggregated comparison wants finer data, as the chart's
-            // own history does.) Each comparison by the same rules.
-            const list = this.comparisons(chart);
-            list.forEach((cmp, slot) => {
-                const r = this.compareReads[slot];
-                const cover = r?.cover ?? null;
-                if (!r || this.compareKeyOf(key, cmp) !== r.readKey || !cover || chart.start < cover.start - 1
-                    || end > cover.end + slack || compareTooCoarse(cover, chart.start, end, width)) this.queryCompareOne(cmp, slot);
-            });
-            this.dropCompareReads(list.length);
+    /** History, comparisons, bars and live values: read and kept by the loader, written into this state. */
+    private loader = new HistoryLoader({
+        request: (op, payload) => this.request(op, payload),
+        view: () => this.loaderView(),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof LoaderState> | null),
+        generation: () => this.chartGen,
+        mounted: () => this.mounted,
+        penName: (id) => {
+            const p = this.state.chart.pens.find((x) => x.id === id);
+            return p ? this.penName(p) : id;
+        },
+        toast: (text) => this.toast(text),
+        failed: (text) => this.setState({ notice: { kind: 'error', text } }),
+        afterRead: () => {
+            this.refreshAlarms();
+            this.refreshNotes();
+        },
+        covered: (end) => {
             // Alarms likewise: read again when the range leaves what they were read for.
             // (A live chart's moving end is left to the 30-second alarm timer; a range ending
             // in the future counts as reaching now.)
             // Judged against the range last tried, whatever its outcome: a failed or cut-off
             // answer is not asked again for the same range (a live chart retries on its timer).
+            const chart = this.state.chart;
             if (this.notesWanted(chart, end)) this.refreshNotes();
-            const wanted = chart.alarms && this.alarmsWanted(chart, end);
-            if (wanted) {
+            if (chart.alarms && this.alarmsWanted(chart, end)) {
                 // One read at a time: a range change during a read is read when it settles.
                 if (this.alarmsInFlight) this.alarmsAgain = true;
                 else this.refreshAlarms();
             }
-            return;
         }
-        window.clearTimeout(this.queryTimer);
-        this.queryTimer = window.setTimeout(() => this.query(key), force || keyChanged ? 0 : 200);
+    });
+
+    /** The plot's width in pixels (before the first layout, the component's less the axes). */
+    private plotWidth(): number {
+        return this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
     }
 
-    /** History of the visible range, then the comparison and alarms for it. */
-    private async query(key: string): Promise<void> {
+    /** What the loader reads for: the range, the tag pens it needs and how wide the plot is. */
+    private loaderView(): LoaderView {
         const chart = this.state.chart;
-        const gen = this.chartGen;
-        this.queryKey = key;
-        const pens = this.neededTagPens(chart);
-        const now = Date.now();
-        const start = chart.start;
-        const end = chart.live ? now : Math.min(chart.end, now);
-        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
-        const seq = this.nextSeq();
-        // Data on screen stays only for the same pen on the same tag (a removed pen's id can be
-        // given to a new pen for another tag).
-        const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
-        for (const id of Object.keys(this.liveSince)) if (!keep.has(id)) delete this.liveSince[id];
-        for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
-        const data: Record<string, PenResult> = {};
-        Object.entries(this.state.data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
-        this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path!]));
-        this.pendingAgg = false;
-        this.received = new Set();
-        if (!pens.length) {
-            this.inFlight = null;
-            this.refreshAlarms(); // no pens: clears the overlay and drops replies on their way
-            this.refreshNotes();
-            this.setState({ data, loaded: { start, end, asOf: now, aggregated: false, width }, alarms: [] });
-            this.queryCompare();
-            return;
-        }
-        const plan = planFor(width, pens.length);
-        const liveBreaks = this.liveBreaks;
-        // Live values arrive after a read's end: the previous read's end separates them.
-        // (the historian's own read boundary, not the range shown, which a pause extends).
-        this.prevQueryEnd = this.lastReadEnd;
-        this.queryLive = chart.live;
-        this.queryEnd = end;
-        this.inFlight = { start, end, aggregated: true, width, live: chart.live };
-        this.setState((s) => ({ data, loading: s.loading + 1 }));
-        try {
-            await this.request('history', {
-                seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
-            });
-            if (!this.mounted || seq !== this.querySeq || gen !== this.chartGen) return;
-            this.lastReadEnd = end;
-            // A pen the gateway sent nothing for is an error, not an empty curve.
-            const missing = pens.filter((p) => !this.received.has(p.id));
-            this.setState((s) => {
-                const next = { ...s.data };
-                missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
-                // Live switched off while it ran: what is shown reaches the frozen end.
-                const paused = liveBreaks !== this.liveBreaks;
-                return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
-                    live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined } };
-            });
-            this.queryCompare();
-            this.refreshAlarms();
-            this.refreshNotes();
-        } catch (e) {
-            if (this.mounted && seq === this.querySeq) {
-                this.setState({ notice: { kind: 'error', text: `Could not load the data: ${errorText(e)}` } });
-            }
-        } finally {
-            if (seq === this.querySeq) this.inFlight = null;
-            if (this.mounted) this.setState((s) => ({ loading: Math.max(0, s.loading - 1) }));
-        }
+        return {
+            chart: { start: chart.start, end: chart.end, live: chart.live },
+            pens: this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path!, discrete: this.penDiscrete(p) })),
+            bars: chart.pens.filter((p) => this.barsKeyOf(p) !== null).map((p) => ({ id: p.id, path: p.path!, spec: this.barsKeyOf(p)!,
+                every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value })),
+            width: this.plotWidth(),
+            comparisons: this.comparisons(chart),
+            maxRange: this.maxRange,
+            tz: this.tz
+        };
     }
 
-    /** What a comparison was read for: the pens, the comparison, its shift and the zone. */
-    private compareKeyOf(key: string, cmp: Comparison): string {
-        return JSON.stringify([key, cmp.key, cmp.shift, this.tz]);
+    private scheduleQuery(force: boolean) {
+        this.loader.schedule(force);
     }
 
-    /** Every comparison's earlier history, each its own read (and stream on the gateway). */
-    private queryCompare(): void {
-        const list = this.comparisons();
-        list.forEach((cmp, slot) => this.queryCompareOne(cmp, slot));
-        this.dropCompareReads(list.length);
-    }
-
-    /** Forgets reads of comparison slots no longer used: their replies on the way are dropped. */
-    private dropCompareReads(used: number) {
-        for (const slot of Object.keys(this.compareReads).map(Number)) {
-            if (slot >= used) delete this.compareReads[slot];
-        }
-        if (!used && Object.keys(this.state.compare).length) this.setState({ compare: {} });
-    }
-
-    /** Tag pens' history one comparison earlier. Its own read, so a live chart can extend it. */
-    private async queryCompareOne(cmp: Comparison, slot: number): Promise<void> {
-        const chart = this.state.chart;
-        const gen = this.chartGen;
-        const pens = this.neededTagPens(chart);
-        const now = Date.now();
-        const shift = cmp.shift;
-        // (A range that ends later than now, such as Today: the earlier period is read to its own
-        // end, which has happened already, so the rest of yesterday's shift is there to compare.)
-        const end = chart.live ? now : Math.min(chart.end, now + shift - 1000);
-        // A live chart reads a little ahead, so the comparison need not be read every tick;
-        // never past the longest range the configuration allows, and never past now in
-        // the earlier period (history that does not exist yet would count as read).
-        const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
-            this.maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
-        const [a, b] = [chart.start - shift, end + ahead - shift];
-        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
-        const read: CompareRead = { key: cmp.key, readKey: this.compareKeyOf(this.queryKey, cmp), seq: -1, shift,
-            cover: { start: chart.start, end: end + ahead, aggregated: false, width }, buffer: {}, errors: [] };
-        this.compareReads[slot] = read;
-        if (!pens.length) {
-            if (this.state.compare[cmp.key]) this.setState((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
-            return;
-        }
-        // (Each comparison reads the pens at the resolution one read of them would have.)
-        const plan = planFor(width, pens.length);
-        const seq = this.nextCompareSeq();
-        read.seq = seq;
-        const mine = () => this.mounted && this.compareReads[slot] === read && gen === this.chartGen;
-        try {
-            await this.request('history', {
-                stream: `compare${slot}`, seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: this.penDiscrete(p) }))
-            });
-            if (!mine()) return;
-            // Aggregated (or cut short): a zoom in reads it again at the finer resolution.
-            const cover = read.cover;
-            cover.aggregated = Object.values(read.buffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
-            // Drawn and read only as far as it was read: no last value held past it.
-            // (The rows stay as read, for readings and calculations; the line is cut there.)
-            for (const [k, d] of Object.entries(read.buffer)) {
-                read.buffer[k] = { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
-            }
-            const buffer = read.buffer;
-            const missing = pens.filter((p) => read.errors.includes(p.id) || !(p.id in buffer));
-            this.setState((st) => ({ compare: { ...st.compare, [cmp.key]: buffer } }));
-            if (missing.length) {
-                this.toast(`No comparison (${cmp.label.toLowerCase()}) for ${missing.map((p) => this.penName(p)).join(', ')}: its earlier data could not be read.`);
-            }
-            // A zoom while it was read, now that it turned out aggregated, wants finer data.
-            const now2 = this.state.chart;
-            const width2 = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
-            const again = this.comparisons(now2)[slot];
-            if (again && compareTooCoarse(cover, now2.start, now2.live ? Date.now() : Math.min(now2.end, Date.now()), width2)) {
-                this.queryCompareOne(again, slot);
-            }
-        } catch (e) {
-            // The chart itself still shows; the comparison says why it is missing.
-            if (mine()) {
-                this.setState((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
-                this.toast(`The comparison (${cmp.label.toLowerCase()}) could not be loaded: ${errorText(e)}`);
-            }
-        }
-    }
-
-    /**
-     * History request numbers, increasing across page loads: Perspective keeps a page (and
-     * the component's gateway delegate, which drops requests older than the newest it saw)
-     * when the tab reloads, so a count from 1 would be taken as stale.
-     */
-    private nextSeq(): number {
-        this.querySeq = Math.max(this.querySeq + 1, this.compareSeq + 1, Date.now() * 1000);
-        return this.querySeq;
-    }
-
-    private nextCompareSeq(): number {
-        this.compareSeq = Math.max(this.querySeq + 1, this.compareSeq + 1, Date.now() * 1000);
-        // The main query's own number stays the newest the gateway has seen for it.
-        return this.compareSeq;
-    }
-
-    private pendingAgg = false;
-    /** The tag each pen's data on screen belongs to. */
-    private dataPath: Record<string, string> = {};
-    /** Per pen, the time of the first value that came in live (for this chart and tag). */
-    private liveSince: Record<string, number> = {};
-    /** Per pen, live values the historian did not hold at the last read (at most 20,000). */
-    private liveArchive: Record<string, PenData | undefined> = {};
-    /** The end of the range the current history read covers. */
-    private queryEnd = 0;
-    private prevQueryEnd = -Infinity;
-    /** The end of the last history read that completed, for this chart. */
-    private lastReadEnd = -Infinity;
-    /** Whether the current history read was made while live. */
-    private queryLive = false;
-    private inFlight: Loaded | null = null;
-    /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
-    private liveBreaks = 0;
-    private received = new Set<string>();
-    /** The newest comparison request number given out. */
-    private compareSeq = -1;
-    /** The comparison read per slot (the comparison's place on the chart). */
-    private compareReads: Record<number, CompareRead> = {};
-    /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
-    private chartGen = 0;
-    /** Live values that arrived before a pen's history, applied when it comes. */
-    private liveBuffer: Record<string, PenData[]> = {};
-    private liveGen = 0;
-    private liveBufferKey = '';
-
-    private onSeries(seq: number, key: string, raw: unknown) {
-        if (!this.mounted) return;
-        const cmp = Object.values(this.compareReads).find((x) => x.seq === seq);
-        if (cmp) {
-            const r = readSeries(raw);
-            if (r.data) cmp.buffer[key] = shiftForward(r.data, cmp.shift);
-            else if (r.error && r.error.code !== 'stale') cmp.errors.push(key);
-            return;
-        }
-        if (seq !== this.querySeq) return;
-        const r = readSeries(raw);
-        if (r.error?.code === 'stale') return;
-        this.received.add(key);
-        // A reduced discrete lane is re-read when zoomed in, like aggregated data.
-        if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
-        const buffered = this.liveBuffer[key];
-        delete this.liveBuffer[key];
-        const readEnd = this.queryEnd;
-        const liveFrom = this.prevQueryEnd;
-        this.setState((s) => {
-            let result = r;
-            const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
-            // A read made while live keeps the live tail even if live was switched off since;
-            // and any read that says what the historian holds keeps the live values beyond it
-            // (a paused chart zoomed in before the historian caught up).
-            if (r.data && (s.chart.live || this.queryLive || r.data.storedUntil !== undefined)) {
-                // Live values already on screen beyond what this read covered stay: only values
-                // that came in live, and (on a fixed range) only up to its end.
-                const since = this.liveSince[key];
-                const liveRead = s.chart.live || this.queryLive;
-                // Live values the historian has not stored yet are also kept aside, so a read of
-                // another range (a zoom while paused) does not lose the only copy of them.
-                const cur = s.data[key]?.data;
-                const kept = this.liveArchive[key];
-                const source = kept ? (cur ? mergePoints(cur, kept) : kept) : cur;
-                let d = since === undefined ? r.data
-                    : withLiveTail(r.data, source, readEnd, liveFrom, { from: since, to: liveRead ? Infinity : readEnd });
-                if (since !== undefined && source) {
-                    const unstored = sliceData(source, Math.max(since, (r.data.storedUntil ?? -Infinity) + 1), Infinity, false);
-                    const n = unstored.t.length;
-                    this.liveArchive[key] = n ? (n > 20_000 ? sliceData(unstored, unstored.t[n - 20_000], Infinity, false) : unstored)
-                        : undefined;
-                }
-                // Values that came in while the read ran follow the same rule: after an
-                // aggregated read, those before its end are inside its slices already.
-                // The same rule as values already on screen (a bad one and what follows it
-                // stay; good ones inside an aggregated read's slices do not).
-                if (buffered?.length) {
-                    let buf = emptyData();
-                    for (const b of buffered) buf = appendLive(buf, b, -Infinity);
-                    // (All of them came in live, for this read: no earlier read is a cutoff.)
-                    d = appendLive(withLiveTail(d, buf, readEnd, -Infinity), emptyData(), keepFrom);
-                }
-                result = { data: d };
-            } else if (!r.data && buffered && (s.chart.live || this.queryLive)) {
-                // History refused, live values allowed: show those with the error.
-                let d = emptyData();
-                for (const b of buffered) d = appendLive(d, b, keepFrom);
-                result = { ...r, data: d };
-            }
-            return { data: { ...s.data, [key]: result } };
-        });
-    }
-
-    private onLive(series: Record<string, unknown>, gen: number, refused: string[], failed: string[] = []) {
-        if (!this.mounted || !this.state.chart.live || gen !== this.liveGen) return;
-        // Tags whose subscription failed (a tag provider down, say): say so, and subscribe
-        // again a little later.
-        if (failed.length) this.liveFailed(failed);
-        const keepFrom = this.state.chart.start - (this.state.chart.end - this.state.chart.start) * 0.05;
-        const incoming: Record<string, PenData> = {};
-        for (const [key, raw] of Object.entries(series)) {
-            const r = readSeries(raw);
-            if (r.data) incoming[key] = r.data;
-        }
-        // A long live window folds new values into slices of about a pixel once a pen holds
-        // more than it can draw raw, so the points on screen stay bounded.
-        const chart = this.state.chart;
-        const width = this.optionCache.geometry?.plotWidth ?? Math.max(200, this.state.size.w - 120);
-        const pens = this.neededTagPens(chart);
-        const fold = { sliceMs: Math.max(1, (chart.end - chart.start) / Math.max(1, width)),
-            rawBudget: planFor(width, Math.max(1, pens.length)).rawLimit };
-        const discrete = new Set(pens.filter((p) => this.penDiscrete(p)).map((p) => p.id));
-        this.setState((s) => {
-            const data = { ...s.data };
-            for (const [key, d] of Object.entries(incoming)) {
-                const cur = data[key]?.data;
-                if (!cur) {
-                    if (data[key]?.error && this.received.has(key)) {
-                        // History was refused (its historian is not allowed here, say) but
-                        // the tag's live values are: draw those, the error stays shown.
-                        data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
-                        continue;
-                    }
-                    // History not here yet: keep the values for when it comes (the last few
-                    // hundred batches: a pen whose history never comes does not grow forever).
-                    if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
-                    const held = (this.liveBuffer[key] ||= []);
-                    held.push(d);
-                    if (held.length > 500) held.splice(0, held.length - 500);
-                    continue;
-                }
-                // A history error (refused, say) stays shown while live values draw; a failed
-                // subscription's notice goes once values come again.
-                if (data[key]?.error?.code === 'liveFailed') {
-                    data[key] = { ...data[key], error: undefined };
-                    this.liveRetries = 0;
-                }
-                if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
-                data[key] = { ...data[key], data: appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold) };
-            }
-            for (const key of refused) {
-                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values stopped: this tag is no longer allowed here.' } };
-            }
-            // A pen that started folding live values is no longer raw: zooming in reads again.
-            const folded = Object.keys(incoming).some((k) => data[k]?.data?.mode === 'agg' && s.data[k]?.data?.mode !== 'agg');
-            let loaded = s.loaded;
-            if (loaded && folded && !loaded.aggregated) loaded = { ...loaded, aggregated: true };
-            // Points before keepFrom are dropped: what is loaded starts there now, so panning
-            // back into them reads history again.
-            if (loaded && keepFrom > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: keepFrom };
-            return { data, loaded };
-        });
+    private scheduleBars(force: boolean) {
+        this.loader.scheduleBars(force);
     }
 
     private syncLive() {
-        const chart = this.state.chart;
-        const pens = chart.live ? this.neededTagPens(chart) : [];
-        const interval = Math.round(Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, this.state.size.w))));
-        const key = JSON.stringify([this.chartGen, pens.map((p) => [p.id, p.path]), interval]);
-        if (key === this.liveKey) return;
-        this.liveKey = key;
-        // Values held for a pending read stay when only live is switched off (that read still
-        // uses them); a different chart or pen set drops them.
-        const bufferKey = JSON.stringify([this.chartGen, this.neededTagPens(chart).map((p) => [p.id, p.path])]);
-        if (bufferKey !== this.liveBufferKey) {
-            this.liveBuffer = {};
-            this.liveBufferKey = bufferKey;
-        }
-        this.liveGen = this.nextLiveGen();
-        const gen = this.liveGen;
-        this.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
-            .catch((e) => {
-                if (gen !== this.liveGen) return;
-                // A refusal (too many pens, no configuration) says why and is not retried;
-                // a lost connection or a gateway error is.
-                const code = e instanceof GatewayError ? e.code : 'error';
-                if (['error', 'offline', 'timeout', 'busy'].includes(code)) this.liveFailed(pens.map((p) => p.id));
-                else this.toast(`Live values are off: ${errorText(e)}`);
-            });
+        this.loader.syncLive();
     }
 
-    private liveRetries = 0;
-    private liveRetry: ReturnType<typeof setTimeout> | null = null;
-
-    /** Live values for these pens could not be subscribed: shown on the pens, tried again (10 s, then up to a minute). */
-    private liveFailed(keys: string[]) {
-        if (!this.mounted) return;
-        this.setState((s) => {
-            const data = { ...s.data };
-            for (const key of keys) {
-                if (!data[key]?.error) {
-                    data[key] = { ...data[key], error: { code: 'liveFailed', message: 'Live values could not be subscribed: trying again.' } };
-                }
-            }
-            return { data };
-        });
-        if (this.liveRetry) return;
-        const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.liveRetries, 3));
-        this.liveRetries++;
-        this.liveRetry = setTimeout(() => {
-            this.liveRetry = null;
-            if (!this.mounted) return;
-            this.liveKey = '';
-            this.syncLive();
-        }, wait);
-    }
-
-    private nextLiveGen(): number {
-        return Math.max(this.liveGen + 1, Date.now() * 1000);
-    }
+    /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
+    private chartGen = 0;
 
     private alarmSeq = 0;
     private alarmsInFlight = false;
@@ -1971,10 +1506,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private tickerEvery = 0;
     private alarmTicker = 0;
-    /** A loaded range set in this update, before the state update lands. */
-    private loadedNow: Loaded | null = null;
-    /** Where the chart stood when live was last switched off. */
-    private frozenEnd = -Infinity;
 
     // ----- URL and outputs -----
 
@@ -2256,7 +1787,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A reading from aggregated history (between two averages too), not from the live values after it. */
     private fromAverages(d: PenData | undefined, s: Sample): boolean {
-        return !!d && d.mode === 'agg' && (s.between ? s.between[1] : s.t) <= this.lastReadEnd;
+        return !!d && d.mode === 'agg' && (s.between ? s.between[1] : s.t) <= this.loader.lastReadEnd;
     }
 
     /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
@@ -3051,16 +2582,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private afterChartChange(chart: ChartState, url = true) {
-        this.lastReadEnd = -Infinity;
-        this.liveSince = {};
-        this.liveArchive = {};
         // Series still streaming for the chart that was on screen are dropped from here on.
-        this.nextSeq();
-        this.nextCompareSeq();
-        this.inFlight = null;
-        this.queryKey = '';
-        this.compareReads = {};
-        this.liveBuffer = {};
+        this.loader.reset();
         this.applyCompareTo(chart);
         this.refreshTagInfo(chart);
         this.scheduleQuery(true);
@@ -3269,27 +2792,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
-    /** Pens an export needs: the visible ones and everything visible calculated pens use. */
-    private exportedPens(chart: ChartState): Set<string> {
-        const out = new Set<string>();
-        const visit = (p: PenState, depth: number) => {
-            if (depth > 20 || out.has(p.id)) return;
-            out.add(p.id);
-            if (p.kind === 'calc' && p.expr) {
-                try {
-                    for (const ref of references(parse(p.expr))) {
-                        const t = this.resolvePen(chart.pens, ref);
-                        if (t) visit(t, depth + 1);
-                    }
-                } catch {
-                    // An invalid expression needs nothing.
-                }
-            }
-        };
-        chart.pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
-        return out;
-    }
-
     private onExport = async (kind: 'csv' | 'xlsx') => {
         const chart = this.state.chart;
         const title = this.state.saved?.title ?? '';
@@ -3313,7 +2815,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try {
             // A bound pen that follows the range may not have its rows for this range yet:
             // wait a little for the binding, then refuse rather than export old rows.
-            const used = this.exportedPens(chart);
+            const used = this.neededPens(chart);
             const behind = () => chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id))
                 .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
                 .filter((x) => x.def && !boundCovers(x.def, start, end));
@@ -3866,7 +3368,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const agg = p.data.mode === 'agg';
         // (An aggregated point is the average of a span, said with the span's length.)
         const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
-        const what = (x: number, many: boolean) => x > this.lastReadEnd && this.state.chart.live
+        const what = (x: number, many: boolean) => x > this.loader.lastReadEnd && this.state.chart.live
             ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
             : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
         if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {

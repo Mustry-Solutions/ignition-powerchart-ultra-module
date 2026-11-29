@@ -1,4 +1,4 @@
-import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, penDependencies, references } from '../chart/calc';
 import { PenData } from '../chart/series';
 
 const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
@@ -90,5 +90,33 @@ describe('the ready-made calculations', () => {
         expect(ex('Scale')).toContain('Change the 1 in the expression to your factor.');
         // Every preset has one, and none uses a dash for punctuation.
         CALC_PRESETS.forEach((p) => expect(p.example('A', 'B', 'bar')).not.toMatch(/[\u2013\u2014]/));
+    });
+});
+
+describe('the pens a chart needs', () => {
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: false },
+        { id: 'p2', kind: 'tag', visible: false },
+        { id: 'p3', kind: 'calc', visible: false, expr: '{p1} * 2' },
+        { id: 'p4', kind: 'calc', visible: true, expr: '{p3} + {Flow}' },
+        { id: 'p5', kind: 'tag', visible: true },
+        { id: 'p6', kind: 'calc', visible: true, expr: '{p6} +' },
+        { id: 'p7', kind: 'tag', visible: false }
+    ];
+    const byName: Record<string, string> = { Flow: 'p2' };
+    const resolve = (ref: string) => pens.find((p) => p.id === (byName[ref] ?? ref.replace(/^#/, '')));
+
+    test('visible pens and every input of a visible calculation, at any depth, by id or by name', () => {
+        expect([...penDependencies(pens, resolve)].sort()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+    });
+
+    test('a hidden calculation needs nothing, nor does an expression that does not parse', () => {
+        const hidden = pens.map((p) => ({ ...p, visible: p.id === 'p6' }));
+        expect([...penDependencies(hidden, resolve)]).toEqual(['p6']);
+    });
+
+    test('a calculation that refers to itself ends', () => {
+        const loop = [{ id: 'a', kind: 'calc', visible: true, expr: '{b}' }, { id: 'b', kind: 'calc', visible: false, expr: '{a}' }];
+        expect([...penDependencies(loop, (r) => loop.find((p) => p.id === r))].sort()).toEqual(['a', 'b']);
     });
 });
