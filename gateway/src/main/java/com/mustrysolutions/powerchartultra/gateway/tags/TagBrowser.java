@@ -75,8 +75,16 @@ public final class TagBrowser {
         return out;
     }
 
-    /** Children of a folder the rules allow browsing. */
-    public List<Node> children(String path) throws Exception {
+    /** A folder's children as shown: at most a number of them, and whether there were more. */
+    public record Listing(List<Node> items, boolean truncated) {}
+
+    /** Children of a folder the rules allow browsing: the first {@link #MAX_CHILDREN} by name, folders first. */
+    public Listing children(String path) throws Exception {
+        return children(path, MAX_CHILDREN);
+    }
+
+    /** Children of a folder the rules allow browsing, at most {@code max} (folders first, each by name). */
+    Listing children(String path, int max) throws Exception {
         TagRef folder = PathRules.parse(path).orElseThrow(() -> new IllegalArgumentException("Not a tag path: " + path));
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
             throw new SecurityException("This folder is outside the tags this chart may use.");
@@ -89,9 +97,6 @@ public final class TagBrowser {
         List<Node> folders = new ArrayList<>();
         List<NodeDescription> leaves = new ArrayList<>();
         for (NodeDescription d : res.getResults()) {
-            if (folders.size() + leaves.size() >= MAX_CHILDREN) {
-                break;
-            }
             TagObjectType type = d.getObjectType();
             if (type == TagObjectType.Property || type == TagObjectType.UdtType) {
                 continue;
@@ -110,10 +115,13 @@ public final class TagBrowser {
                 leaves.add(d);
             }
         }
+        // (Sorted before the cut, so the first ones by name are shown, never an arbitrary part.)
         folders.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
-        List<Node> out = new ArrayList<>(folders);
-        out.addAll(describe(folder, leaves));
-        return out;
+        leaves.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        boolean truncated = folders.size() + leaves.size() > max;
+        List<Node> out = new ArrayList<>(folders.subList(0, Math.min(folders.size(), max)));
+        out.addAll(describe(folder, leaves.subList(0, Math.min(leaves.size(), Math.max(0, max - out.size())))));
+        return new Listing(out, truncated);
     }
 
     private List<Node> describe(TagRef folder, List<NodeDescription> leaves) throws Exception {
@@ -155,7 +163,8 @@ public final class TagBrowser {
             String folder = todo.poll();
             List<Node> kids;
             try {
-                kids = children(folder);
+                // (A folder is searched as far as the search goes, not only the part a folder shows.)
+                kids = children(folder, Math.max(1, SEARCH_MAX_NODES - visited)).items();
             } catch (Exception e) {
                 continue;
             }

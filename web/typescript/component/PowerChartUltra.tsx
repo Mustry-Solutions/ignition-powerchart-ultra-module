@@ -47,7 +47,7 @@ import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NoteP
 import { ExportTooLarge, runExport } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
-import { BoundRow, ChartSummary, NoteRow, PenRow, plural, SidePanel, Tab, TagNode, TagNodeInfo } from './SidePanel';
+import { BoundRow, ChartSummary, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode, TagNodeInfo } from './SidePanel';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
@@ -4299,7 +4299,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.onStar(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.onStar(id, false))}
-                            browse={(path) => this.request<{ items: TagNode[] }>(path ? 'browse' : 'browse', path ? { path } : {}).then((r) => r.items)}
+                            browse={(path) => this.request<TagListing>('browse', path ? { path } : {})}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
                             onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
