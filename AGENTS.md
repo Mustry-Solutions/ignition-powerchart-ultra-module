@@ -257,8 +257,21 @@ configuration's roots and historians.
   name (`ignition/store-and-forward-engine/<name>`).
 - The Core historian returns no bounding value before a raw range; the gateway
   looks up the last earlier value itself (`HistoryService.withPrior`).
-- Stopping a raw history read from the writer makes the platform log an error;
-  ask the Count aggregate first.
+- Stopping a history read from the writer (any exception from `write`) makes the
+  platform log "Error executing historical tag read": a writer never throws, it
+  drains (`HistoryService.Writer`). The Core historian's `queryHistory` writes every
+  row on the caller's thread and returns when done, so interrupting that thread
+  interrupts the read.
+- The Core historian gives a String tag's Count as text (`"4"`) and an empty
+  slice's Count as no value with `Bad_NotFound`.
+- What a tag stores (8.3.6, checked): sample mode Periodic with a historical
+  deadband of 0 stores every sample, also an unchanged value; with a deadband (the
+  default 0.01, also for Boolean and String tags) an unchanged value is stored once.
+  `historyMaxAge` (Max Time Between Samples) stores at least that often. Nothing a
+  historian returns tells a time nothing was stored (gateway down) from a value that
+  held: the Core historian gives Count 0 and a share of good of about 1 for both.
+- While the trial has expired the Core historian stores nothing ("Failed to store")
+  and reads return `Bad_TrialExpired`: the demo's history then has a gap.
 - Perspective's login action needs an identity provider on the project
   (`ignition/global-props`); the Perspective `idp` property `"default"` did not
   match, `null` (use the project's) did.
