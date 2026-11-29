@@ -1,4 +1,4 @@
-import { lostChart, LOST_STATUSES, openChartGone } from '../chart/actions';
+import { lostChart, LOST_STATUSES, openChartGone, openRefused } from '../chart/actions';
 
 describe('an open chart that someone else deleted', () => {
     test('says so as a deleted link does, and that the view stays as an unsaved chart', () => {
@@ -24,5 +24,16 @@ describe('an open chart that someone else deleted', () => {
         expect(openChartGone('c', items, [])).toBe('ask');
         // A starred one still open (shown in favourites, not the list, cannot happen, but is no loss).
         expect(openChartGone('c', items, [{ id: 'c', status: 'ok' }])).toBeNull();
+    });
+});
+
+describe('a saved chart that could not be opened', () => {
+    test('only an answer that says why takes the link\'s state from the address', () => {
+        const no = openRefused({ status: 'noAccess' }, true, 'new');
+        expect(no).toEqual({ text: 'You do not have access to this chart. Ask its owner to share it with you. Showing a new chart instead.', clearLink: true });
+        expect(openRefused({ status: 'removed' }, true, 'empty').clearLink).toBe(true);
+        // Busy, timed out or not connected: the link stays, to open again.
+        const busy = openRefused({ error: Object.assign(new Error('The gateway did not answer in time'), { code: 'timeout' }) }, true, 'new');
+        expect(busy).toEqual({ text: 'This chart could not be opened: The gateway did not answer in time. Reload the page to try again.', clearLink: false });
     });
 });

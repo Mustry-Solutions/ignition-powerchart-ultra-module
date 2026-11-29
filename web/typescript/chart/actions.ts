@@ -72,6 +72,19 @@ export function openFailure(status: string, signedIn = true, instead?: 'new' | '
     }
 }
 
+/**
+ * What a chart says when a saved chart could not be opened, and whether the link's chart state
+ * goes from the address: only when the gateway said why (no access, removed, not found). An
+ * answer that did not come (busy, timed out, not connected) leaves the link as it is, so a reload
+ * opens it again.
+ */
+export function openRefused(r: { status: string } | { error: unknown }, signedIn: boolean, instead: 'new' | 'empty'):
+    { text: string; clearLink: boolean } {
+    if ('status' in r) return { text: openFailure(r.status, signedIn, instead), clearLink: true };
+    const why = r.error instanceof Error ? r.error.message : String(r.error);
+    return { text: `This chart could not be opened: ${why.replace(/[.!?]?$/, '.')} Reload the page to try again.`, clearLink: false };
+}
+
 /** Statuses (and error codes) that mean a saved chart is gone for this user: deleted, unshared, or unknown. */
 export const LOST_STATUSES: ReadonlySet<string> = new Set(['removed', 'noAccess', 'notFound']);
 
