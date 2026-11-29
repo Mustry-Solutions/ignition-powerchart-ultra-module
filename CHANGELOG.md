@@ -21,6 +21,11 @@ All notable changes to PowerChart Ultra. The format follows
   a moment before its data: it says so only once the read for the range on screen has answered
   with nothing, not in the frames between the chart starting, or its range changing, and that
   read.
+- Legend in a narrow chart (about 140 px beside a sidebar on a phone): a label is shortened by
+  whole folders only (each run a `…`), also the tag's folder when it must, and the tag name is
+  never cut ("…erature" is gone). A name that still does not fit takes more lines, its unit after
+  it, broken after a `/` ("Line1/" over "Temperature °C"); the legend's rows grow to show every
+  line. Also in the phone readout and a tile's pen list.
 
 ### Phone comparisons, toasts and smaller fixes (UX review, round 4)
 

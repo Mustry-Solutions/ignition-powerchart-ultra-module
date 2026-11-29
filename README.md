@@ -338,11 +338,16 @@ moves it.
 often called `PV`, `SP` or `OUT`. The folders every pen shares are said once, at
 the left of the legend's head (`[default]Plant/Area2/`); each pen shows the rest
 (`Line1/Mixer/TIC101/PV`). The prefix always leaves a pen its tag name and folder.
-Where a label does not fit, folders are left out from the start of the path, one
-at a time, each run written `…` (`Line1/…/TIC101/PV`), but never the tag name, its
-folder, or the folder that tells two pens apart (`Line1` and `Line2` above). The
-tag name is the last thing ever cut. Pens from more than one tag provider have the
-provider as their first folder.
+Where a label does not fit, whole folders are left out from the start of the path,
+one at a time, each run written `…` (`Line1/…/TIC101/PV`): first those that need not
+stay, then, in a very narrow legend, the tag's folder and the folder that tells two
+pens apart (`Line1` and `Line2` above) too. The tag name is never cut: when even
+`…/Temperature` does not fit (a chart about 140 px wide beside a sidebar), the label
+takes more lines, its unit after it, broken after a `/` (`Line1/` over `Temperature °C`)
+and inside the name only when the name alone is wider than the legend; the row grows
+to show every line. A name set on the chart takes more lines the same way. (The x-trace
+boxes keep their fixed width and cut as before.) Pens from more than one tag provider
+have the provider as their first folder.
 
 The same label is used in the x-trace boxes, the step lanes' headers, the Pens
 tab (with the whole path under it), the phone readout, the alarm list, notes and

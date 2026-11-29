@@ -42,7 +42,15 @@ export interface PenLabel {
 export interface FittedLabel {
     text: string;
     parts: Array<{ text: string; cut: boolean }>;
+    /**
+     * Lines it takes (fitted with `wholeName`): more than one when even its tag name alone is wider
+     * than the room. It is then shown whole over that many lines, broken after a "/" where it can.
+     */
+    lines?: number;
 }
+
+/** Most lines a label whose name is wider than its room takes. */
+export const MAX_LABEL_LINES = 4;
 
 export const ELLIPSIS = '…';
 
@@ -164,8 +172,14 @@ export function shortestLabel(l: PenLabel): string {
  * Fits a label in maxPx: folders not in the keep set are left out from the start of the path, one
  * at a time (each run is one "…"); still too wide, characters are cut from the start ("…ixer/PV").
  * Other labels are cut at their end.
+ *
+ * With `wholeName` (the legend and the phone readout, where a row can grow) nothing is ever cut
+ * inside a name: a path label loses whole folders only, the kept ones too, never its tag name, and
+ * one still too wide takes more lines (see {@link wrapLabel}). Other labels likewise take more
+ * lines rather than being cut.
  */
-export function fitLabel(l: PenLabel, maxPx: number, measure: (s: string) => number): FittedLabel {
+export function fitLabel(l: PenLabel, maxPx: number, measure: (s: string) => number, wholeName = false): FittedLabel {
+    if (wholeName) return fitWhole(l, maxPx, measure);
     if (l.kind !== 'path') {
         if (measure(l.text) <= maxPx) return { text: l.text, parts: [{ text: l.text, cut: false }] };
         let s = l.text;
@@ -187,6 +201,88 @@ export function fitLabel(l: PenLabel, maxPx: number, measure: (s: string) => num
     const lead = s.startsWith('/') ? `${ELLIPSIS}/` : ELLIPSIS;
     const rest = s.startsWith('/') ? s.slice(1) : s;
     return { text: `${lead}${rest}`, parts: [{ text: lead, cut: true }, { text: rest, cut: false }] };
+}
+
+/** fitLabel with `wholeName`: whole folders only, on one line if it can; else over more lines. */
+function fitWhole(l: PenLabel, maxPx: number, measure: (s: string) => number): FittedLabel {
+    if (l.kind !== 'path') {
+        if (measure(l.text) <= maxPx) return { text: l.text, parts: [{ text: l.text, cut: false }], lines: 1 };
+        return wrapLabel(l, maxPx, measure);
+    }
+    for (const shown of dropOrder(l)) {
+        const fit = render(l.rel, shown);
+        if (measure(fit.text) <= maxPx) return { ...fit, lines: 1 };
+    }
+    return wrapLabel(l, maxPx, measure);
+}
+
+/**
+ * The folders shown as a path label gets shorter by whole folders: all of them, then without those
+ * that need not stay (from the start), then without the kept ones too (from the start); the tag
+ * name always.
+ */
+function dropOrder(l: PenLabel): boolean[][] {
+    const n = l.rel.length;
+    const shown = l.rel.map(() => true);
+    const out = [shown.slice()];
+    for (const keep of [false, true]) {
+        for (let i = 0; i < n - 1; i++) {
+            if (shown[i] && l.keep.has(i) === keep) {
+                shown[i] = false;
+                out.push(shown.slice());
+            }
+        }
+    }
+    return out;
+}
+
+/**
+ * Lines text takes in lines maxPx wide, broken as the legend breaks it: after a "/" or a space
+ * where it can, inside a word only when the word alone is wider than a line. `tail` (a unit) flows after it.
+ */
+export function linesOf(text: string, maxPx: number, measure: (s: string) => number, tail = ''): number {
+    const room = Math.max(1, maxPx * 0.96);
+    const tokens = text.split(/(?<=[/ ])/);
+    if (tail) tokens.push(` ${tail}`);
+    let lines = 1;
+    let used = 0;
+    for (const tok of tokens) {
+        const w = measure(used === 0 ? tok.trimStart() : tok);
+        if (used + w <= room) {
+            used += w;
+            continue;
+        }
+        // On a new line (a "/" or a space is where it breaks)...
+        if (used > 0) lines++;
+        const own = measure(tok.trimStart());
+        if (own <= room) {
+            used = own;
+            continue;
+        }
+        // ...and a word wider than a line runs on over the next.
+        const more = Math.ceil(own / room) - 1;
+        lines += more;
+        used = own - more * room;
+    }
+    return lines;
+}
+
+/**
+ * A label over more lines, maxPx wide, with `tail` (its unit) flowing after it: never cut inside a
+ * name. A path label shows the whole folders that take the fewest lines (of those, the most
+ * folders): "Line1/" over "Temperature °C" rather than "Temperatu" over "re".
+ */
+export function wrapLabel(l: PenLabel, maxPx: number, measure: (s: string) => number, tail = ''): FittedLabel {
+    if (l.kind !== 'path') {
+        return { text: l.text, parts: [{ text: l.text, cut: false }], lines: Math.min(MAX_LABEL_LINES, linesOf(l.text, maxPx, measure, tail)) };
+    }
+    let best: FittedLabel | null = null;
+    for (const shown of dropOrder(l)) {
+        const fit = render(l.rel, shown);
+        const lines = linesOf(fit.text, maxPx, measure, tail);
+        if (!best || lines < best.lines!) best = { ...fit, lines };
+    }
+    return { ...best!, lines: Math.min(MAX_LABEL_LINES, best!.lines!) };
 }
 
 /** Measures text with a canvas in a given CSS font, each string once. */

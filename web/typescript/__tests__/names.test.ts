@@ -1,4 +1,4 @@
-import { exprLabel, fitLabel, fullLabel, LabelPen, labelModel, shortestLabel } from '../chart/names';
+import { exprLabel, fitLabel, fullLabel, LabelPen, labelModel, linesOf, shortestLabel, wrapLabel } from '../chart/names';
 
 // About the UI font at 12 px: 6.6 px a character, as the measurer without a canvas.
 const measure = (s: string) => s.length * 6.6;
@@ -119,6 +119,65 @@ describe('fitting a label to a width', () => {
         const f = fitLabel(n.labels.get('a')!, 80, measure);
         expect(f.text.endsWith('…')).toBe(true);
         expect(f.text.length * 6.6).toBeLessThanOrEqual(80);
+    });
+});
+
+describe('a legend label keeps its tag name whole', () => {
+    const demo = labelModel([tag('t', '[default]PowerChartDemo/Line1/Temperature'), tag('f', '[default]PowerChartDemo/Line1/Flow'),
+        tag('long', '[default]PowerChartDemo/Line1/ProductTemperatureAfterHeatExchanger')]);
+    const whole = (id: string, px: number) => fitLabel(demo.labels.get(id)!, px, measure, true);
+    const wholeDemo = (id: string, px: number) => fitLabel(labelModel(DEMO).labels.get(id)!, px, measure, true);
+
+    it('is cut by whole folders only, the kept ones too, never inside the name', () => {
+        expect(whole('t', 200)).toMatchObject({ text: 'Line1/Temperature', lines: 1 });
+        expect(whole('t', 90)).toMatchObject({ text: '…/Temperature', lines: 1 });
+        expect(wholeDemo('p1', 80)).toMatchObject({ text: '…/TIC101/PV', lines: 1 });
+        expect(wholeDemo('p1', 50)).toMatchObject({ text: '…/PV', lines: 1 });
+        expect(wholeDemo('p1', 120)).toMatchObject({ text: 'Line1/…/TIC101/PV', lines: 1 });
+    });
+
+    it('puts the name on a line of its own when even "…/name" does not fit (a 140 px chart)', () => {
+        // (Never "…erature".)
+        const f = whole('t', 80);
+        expect(f.text).toBe('Line1/Temperature');
+        expect(f.lines).toBe(2);
+        // (Narrower than the name: it runs on, whole.)
+        expect(whole('t', 40).lines).toBeGreaterThanOrEqual(2);
+        expect(whole('t', 40).text).toBe('…/Temperature');
+    });
+
+    it('runs a name wider than a line on over the next, whole', () => {
+        const f = whole('long', 100);
+        // (Its folder on the first line costs no more lines: the name breaks over three either way.)
+        expect(f.text).toBe('Line1/ProductTemperatureAfterHeatExchanger');
+        expect(f.lines).toBe(4);
+        expect(f.parts.map((x) => x.text).join('')).toContain('ProductTemperatureAfterHeatExchanger');
+    });
+
+    it('takes more lines for other labels too, rather than cutting them', () => {
+        const n = labelModel([tag('a', '[default]X/Y', 'A rather long name set on the chart')]);
+        const f = fitLabel(n.labels.get('a')!, 120, measure, true);
+        expect(f.text).toBe('A rather long name set on the chart');
+        expect(f.lines).toBeGreaterThanOrEqual(2);
+    });
+});
+
+describe('a label over more lines', () => {
+    const demo = labelModel([tag('t', '[default]PowerChartDemo/Line1/Temperature'), tag('f', '[default]PowerChartDemo/Line1/Flow')]);
+    it('breaks after a "/" or a space, inside a word only when it is wider than a line', () => {
+        expect(linesOf('Line1/Temperature', 200, measure)).toBe(1);
+        expect(linesOf('Line1/Temperature', 90, measure)).toBe(2);
+        expect(linesOf('Line1/Temperature', 90, measure, '°C')).toBe(3);
+        expect(linesOf('Temperature', 40, measure)).toBe(2);
+        expect(linesOf('A rather long name', 70, measure)).toBe(2);
+    });
+
+    it('with its unit after it, shows the folders that take the fewest lines (a 140 px chart)', () => {
+        // ("Line1/" over "Temperature °C" rather than "…/" over "Temperatu" over "re".)
+        const f = wrapLabel(demo.labels.get('t')!, 100, measure, '°C');
+        expect(f.text).toBe('Line1/Temperature');
+        expect(f.lines).toBe(2);
+        expect(wrapLabel(demo.labels.get('t')!, 60, measure, '°C').text.endsWith('Temperature')).toBe(true);
     });
 });
 
