@@ -192,7 +192,7 @@ describe('bars per period', () => {
 
     test('a bar beyond the plot gets a cap with its value, "so far" while it fills', () => {
         const { barOverflows } = require('../chart/bars') as typeof import('../chart/bars');
-        const { capText } = require('../chart/options') as typeof import('../chart/options');
+        const { capText } = require('../chart/barSeries') as typeof import('../chart/barSeries');
         const H = 3_600_000;
         const rects: Array<[number, number, number, number, number]> = [[0, H, 7000, 0, 0], [H, 2 * H, 102138.9, 1, 0], [2 * H, 3 * H, -5, 0, 0]];
         expect(barOverflows(rects, 0, 8000)).toEqual([[H, 2 * H, 102138.9, 1, 1], [2 * H, 3 * H, -5, 0, -1]]);
