@@ -1,0 +1,94 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+import com.inductiveautomation.ignition.common.gson.JsonElement;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.gson.JsonParser;
+
+/**
+ * The roles a user may pick from when sharing a chart: the roles of the user source behind the
+ * session's identity provider. A chart's owner is kept by the identity provider's name
+ * ({@link ChartUser#source()}); the roles live in a user source, which is often named as the
+ * identity provider but need not be. The user source is found by the identity provider's name
+ * first, else from the identity provider's own settings (an internal identity provider names its
+ * user source). When neither gives one (an OpenID Connect or SAML provider has none) the answer
+ * says so, and the roles are typed by hand. Pure: the lookups are handed in.
+ */
+public final class ShareRoles {
+
+    /** Most roles offered. */
+    static final int MAX = 200;
+
+    /** The roles to offer, or why there are none. */
+    public record Result(List<String> roles, String problem) {}
+
+    /** The roles of a user source, empty when there is no user source of that name. */
+    public interface Sources {
+        Optional<Collection<String>> roles(String userSource) throws Exception;
+    }
+
+    /** An identity provider's settings ({@code config.json}), empty when there is no such identity provider. */
+    public interface Providers {
+        Optional<String> config(String identityProvider) throws Exception;
+    }
+
+    private ShareRoles() {
+    }
+
+    public static Result of(ChartUser user, Sources sources, Providers providers) {
+        if (!user.authenticated() || user.source() == null || user.source().isBlank()) {
+            return new Result(List.of(), null);
+        }
+        String idp = user.source();
+        try {
+            Optional<Collection<String>> same = sources.roles(idp);
+            if (same.isPresent()) {
+                return new Result(sorted(same.get()), null);
+            }
+            Optional<String> source = providers.config(idp).flatMap(ShareRoles::userSourceOf);
+            if (source.isPresent()) {
+                Optional<Collection<String>> roles = sources.roles(source.get());
+                if (roles.isPresent()) {
+                    return new Result(sorted(roles.get()), null);
+                }
+                return new Result(List.of(), "The user source '" + source.get() + "' of identity provider '" + idp
+                    + "' was not found, so its roles cannot be listed: type the roles to share with.");
+            }
+            return new Result(List.of(), "Identity provider '" + idp + "' has no user source on this gateway to list "
+                + "roles from: type the roles to share with.");
+        } catch (Exception e) {
+            return new Result(List.of(), "The roles to share with could not be listed ("
+                + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + "): type them.");
+        }
+    }
+
+    /** The user source an identity provider's settings name ({@code config.userSource}), if any. */
+    static Optional<String> userSourceOf(String configJson) {
+        try {
+            JsonElement root = JsonParser.parseString(configJson);
+            if (!root.isJsonObject()) {
+                return Optional.empty();
+            }
+            JsonObject o = root.getAsJsonObject();
+            for (JsonObject at : new JsonObject[] {o.has("config") && o.get("config").isJsonObject()
+                    ? o.getAsJsonObject("config") : null, o}) {
+                if (at != null && at.has("userSource") && at.get("userSource").isJsonPrimitive()) {
+                    String s = at.get("userSource").getAsString().trim();
+                    if (!s.isEmpty()) {
+                        return Optional.of(s);
+                    }
+                }
+            }
+            return Optional.empty();
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static List<String> sorted(Collection<String> roles) {
+        return roles.stream().filter(n -> n != null && !n.isBlank()).distinct().sorted().limit(MAX).toList();
+    }
+}

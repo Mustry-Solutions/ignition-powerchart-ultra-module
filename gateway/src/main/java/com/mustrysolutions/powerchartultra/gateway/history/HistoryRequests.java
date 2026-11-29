@@ -11,7 +11,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
@@ -27,8 +27,16 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  *
  * <p>What the chart may read is asked of {@link Access} twice for every pen: before its read,
  * and again before its data goes out, so a configuration that changed while the read ran (a
- * browse root removed, the configuration disabled, the tag moved to another historian) keeps
- * what it no longer allows from being sent.
+ * browse root removed, the configuration disabled, the tag moved to another historian, the
+ * component switched to another configuration) keeps what it no longer allows from being sent.
+ *
+ * <p>History requests are numbered by the browser: {@code seq} counts within one load of the
+ * component ({@code loadId}, a random text per load), so no clock decides which is newest. A
+ * request of another load starts a new count. A request replaced by a newer one of its stream,
+ * or past its deadline, leaves the read queue without reading.
+ *
+ * <p>Export pages, notes and alarms are read on the same queue ({@link #queued}), each answered
+ * when read or as timed out at its deadline.
  */
 public final class HistoryRequests {
 
@@ -64,7 +72,7 @@ public final class HistoryRequests {
 
     /** Where the pens' answers go: a history pen as its own event, as soon as it is read. */
     public interface Sink {
-        void series(long seq, String key, JsonObject series);
+        void series(String loadId, long seq, String key, JsonObject series);
     }
 
     /** Reads of one pen through the platform, given up when {@code cancelled} says so, ending at {@code deadline}. */
@@ -82,8 +90,13 @@ public final class HistoryRequests {
     private final ScheduledExecutorService timer;
     private final BooleanSupplier stopped;
     private final Sink sink;
+    /** The newest history request of a stream: its load and number. */
+    private record Mark(String loadId, long seq) {}
+
     /** Newest history request per stream (the chart, each of its comparisons): older ones are given up. */
-    private final Map<String, AtomicLong> latest = new ConcurrentHashMap<>();
+    private final Map<String, AtomicReference<Mark>> latest = new ConcurrentHashMap<>();
+    /** The load of the component the newest request came from. */
+    private volatile String loadId = "";
 
     public HistoryRequests(Historians historians, ReadQueue reads, ScheduledExecutorService timer,
             BooleanSupplier stopped, Sink sink) {
@@ -105,13 +118,34 @@ public final class HistoryRequests {
         return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
     }
 
-    /** A history request arrived (before it waits for anything): older ones of its stream are given up. */
-    public void arrived(String stream, long seq) {
-        newest(stream).accumulateAndGet(seq, Math::max);
+    /**
+     * A history request arrived (before it waits for anything): older ones of its stream are
+     * given up, and their reads still waiting leave the queue. A request of another load of the
+     * component ({@code loadId}) starts a new count, and every request of the load before is
+     * given up.
+     */
+    public void arrived(String loadId, String stream, long seq) {
+        String load = loadId == null ? "" : loadId;
+        synchronized (latest) {
+            if (!load.equals(this.loadId)) {
+                this.loadId = load;
+                latest.values().forEach(m -> m.set(new Mark(load, 0)));
+            }
+            newest(stream).accumulateAndGet(new Mark(load, seq),
+                (a, b) -> !a.loadId().equals(b.loadId()) || b.seq() > a.seq() ? b : a);
+        }
+        reads.purge();
     }
 
-    private AtomicLong newest(String stream) {
-        return latest.computeIfAbsent(stream(stream), k -> new AtomicLong());
+    private AtomicReference<Mark> newest(String stream) {
+        return latest.computeIfAbsent(stream(stream), k -> new AtomicReference<>(new Mark(loadId, 0)));
+    }
+
+    /** Whether a request of this load and number was replaced by a newer one of its stream. */
+    private static boolean replaced(AtomicReference<Mark> newest, String loadId, long seq) {
+        Mark m = newest.get();
+        String load = loadId == null ? "" : loadId;
+        return !m.loadId().equals(load) || (seq > 0 && seq < m.seq());
     }
 
     // ----- checks -----
@@ -177,8 +211,8 @@ public final class HistoryRequests {
      * History of the pens over [start, end]: each pen goes to the sink as soon as it is read (an
      * error series when it cannot be, never silence); the answer says how many pens timed out.
      */
-    public CompletableFuture<JsonObject> history(Access access, long seq, String stream, long start, long end, int rawLimit,
-            int buckets, List<Pen> pens) {
+    public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
+            long end, int rawLimit, int buckets, List<Pen> pens) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         // Never past the gateway's own now: a browser clock that runs ahead would otherwise
@@ -187,25 +221,29 @@ public final class HistoryRequests {
         checkRange(rules, start, until);
         int raw = Math.max(100, Math.min(MAX_RAW_LIMIT, rawLimit));
         int slices = Math.max(10, Math.min(MAX_BUCKETS, buckets));
-        AtomicLong newest = newest(stream);
+        AtomicReference<Mark> newest = newest(stream);
         // Given up once a newer read of this stream comes, or the chart shuts down: a read not
-        // started is skipped, one under way drains and drops its rows.
-        BooleanSupplier superseded = () -> stopped.getAsBoolean() || (seq > 0 && seq < newest.get());
+        // started leaves the queue, one under way drains and drops its rows.
+        BooleanSupplier superseded = () -> stopped.getAsBoolean() || replaced(newest, loadId, seq);
         long deadline = System.currentTimeMillis() + timeoutMs;
+        BooleanSupplier gone = () -> superseded.getAsBoolean() || System.currentTimeMillis() >= deadline;
         AtomicInteger timedOut = new AtomicInteger();
         List<Answer> answers = new ArrayList<>();
         for (Pen pen : pens) {
             Answer a = new Answer(json -> {
                 if (!stopped.getAsBoolean()) {
-                    sink.series(seq, pen.key(), json);
+                    sink.series(loadId, seq, pen.key(), json);
                 }
             });
             answers.add(a);
             reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline)),
-                () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")));
+                () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
+                () -> a.give(superseded.getAsBoolean() ? error("stale", "A newer request replaced this one.")
+                    : error("timeout", "The historian did not answer in time.")));
         }
         return whenAnswered(answers, deadline, timedOut).thenApply(v -> {
             JsonObject out = new JsonObject();
+            out.addProperty("loadId", loadId == null ? "" : loadId);
             out.addProperty("seq", seq);
             out.addProperty("pens", pens.size());
             out.addProperty("timedOut", timedOut.get());
@@ -265,7 +303,9 @@ public final class HistoryRequests {
             });
             answers.add(a);
             reads.submit(() -> a.give(readBars(access, pen, start, until, zone, deadline)),
-                () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")));
+                () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")),
+                () -> stopped.getAsBoolean() || System.currentTimeMillis() >= deadline,
+                () -> a.give(error("timeout", "The historian did not answer in time.")));
         }
         return whenAnswered(answers, deadline, new AtomicInteger()).thenApply(v -> {
             JsonObject out = new JsonObject();
@@ -306,6 +346,49 @@ public final class HistoryRequests {
         } catch (Exception e) {
             return errorOf(e);
         }
+    }
+
+    // ----- export pages, notes, alarms -----
+
+    /** One read on the queue: given up when {@code cancelled} says so, ending at {@code deadline}. */
+    public interface Read {
+        JsonObject read(BooleanSupplier cancelled, long deadline) throws Exception;
+    }
+
+    /**
+     * A read on the session's queue, answered when read or at its deadline
+     * ({@link #REQUEST_TIMEOUT_MS}) as timed out, whichever comes first: never later. One still
+     * waiting at the deadline leaves the queue unread. What it read goes out only while the
+     * configuration still allows the chart to read ({@link Access#rules}, asked again at the end).
+     */
+    public CompletableFuture<JsonObject> queued(Access access, Read read) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        CompletableFuture<JsonObject> out = new CompletableFuture<>();
+        BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
+        reads.submit(() -> {
+            if (cancelled.getAsBoolean()) {
+                return;
+            }
+            try {
+                if (System.currentTimeMillis() >= deadline) {
+                    throw new HistoryService.TimedOut();
+                }
+                JsonObject o = read.read(cancelled, deadline);
+                access.rules();
+                out.complete(o);
+            } catch (Exception e) {
+                out.completeExceptionally(e);
+            }
+        }, () -> out.completeExceptionally(new java.util.concurrent.RejectedExecutionException("busy")),
+            () -> cancelled.getAsBoolean() || System.currentTimeMillis() >= deadline,
+            () -> out.completeExceptionally(stopped.getAsBoolean() ? new HistoryService.Superseded()
+                : new HistoryService.TimedOut()));
+        ScheduledFuture<?> at = timer.schedule(() -> {
+            out.completeExceptionally(new HistoryService.TimedOut());
+            reads.purge();
+        }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+        out.whenComplete((v, e) -> at.cancel(false));
+        return out;
     }
 
     // ----- answers -----
@@ -349,6 +432,8 @@ public final class HistoryRequests {
             for (Answer a : answers) {
                 a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
             }
+            // (Its reads still waiting leave the queue.)
+            reads.purge();
         }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         all.whenComplete((v, e) -> at.cancel(false));
         return all;
