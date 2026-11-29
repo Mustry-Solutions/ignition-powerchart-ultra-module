@@ -19,7 +19,7 @@ import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
-import { AlarmEvent, alarmColor, buildOption, RenderPen } from '../chart/options';
+import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import {
     breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, coversPast,
     ResolvedLimits, resolveLimits
@@ -303,12 +303,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private queryKey = '';
     private mounted = false;
     private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
-    private calcCache: { key: unknown[]; result: Record<string, PenResult> } = { key: [], result: {} };
     /** The layout the chart last picked by itself, and when a pen was last added (see announceAutoStack). */
     private lastAutoStacked: 'narrow' | 'many' | undefined;
     private penAddedAt = 0;
-    private optionCache: { key: unknown[]; option: Record<string, unknown> | null; layout: AxisLayout | null;
-        geometry: Geometry | null; autoStacked?: 'narrow' | 'many' } = { key: [], option: null, layout: null, geometry: null };
+    private optionCache: { key: unknown[]; pens: RenderPen[]; option: Record<string, unknown> | null; layout: AxisLayout | null;
+        geometry: Geometry | null; autoStacked?: 'narrow' | 'many' } = { key: [], pens: [], option: null, layout: null, geometry: null };
     private dragAxisStart: Record<string, { min: number; max: number }> = {};
     private panStart: ChartState | null = null;
 
@@ -780,8 +779,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private penDataCache: { key: unknown[]; value: Record<string, PenResult> } = { key: [], value: {} };
-    /** Which range-bound pens are behind the range (part of the calculation cache key). */
-    private boundBehind = '';
 
     /** Data per pen id: tag pens from the gateway, bound pens from props, calculated here. */
     private penData(): Record<string, PenResult> {
@@ -790,8 +787,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const wanted = this.coverWanted(chart) - 1000;
         const behind = this.boundPens().map((b) => (!b.covers ? 0 : b.covers.start > chart.start + 1000 || b.covers.end < chart.start ? 1
             : b.covers.end < wanted ? 2 : 0)).join('');
-        this.boundBehind = behind;
-        const key = [chart.pens, this.state.data, this.boundPens(), behind, this.state.barData];
+        // (Every input of computePenData: tag info and the zone decide which pens are bars and how
+        // calculations find their pens by name.)
+        const key = [chart.pens, this.state.data, this.boundPens(), behind, this.state.barData, this.state.tagInfo, this.tz];
         if (key.every((k, i) => k === this.penDataCache.key[i])) {
             return this.penDataCache.value;
         }
@@ -820,15 +818,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     : behind ? {} : { data: b.covers ? this.withinCover(b.data, b.covers.end, chart) : b.data };
             }
         }
-        const calcs = chart.pens.filter((p) => p.kind === 'calc');
-        if (!calcs.length) return out;
-        const key = [chart.pens, this.state.data, bound, this.boundBehind];
-        if (key.every((k, i) => k === this.calcCache.key[i])) {
-            return { ...out, ...this.calcCache.result };
-        }
-        const result = this.evaluateCalcs(chart.pens, out);
-        this.calcCache = { key, result };
-        return { ...out, ...result };
+        // (Calculated each time the pens' data changes, penData's key: that key has every input,
+        // bars per period too, so a calculation over bars follows them as they load.)
+        if (!chart.pens.some((p) => p.kind === 'calc')) return out;
+        return { ...out, ...this.evaluateCalcs(chart.pens, out) };
     }
 
     private comparisonCache: { key: unknown[]; value: Comparison[] } = { key: [], value: [] };
@@ -3426,10 +3419,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private chartModel(pens: RenderPen[], data: Record<string, PenResult>) {
         const chart = this.state.chart;
         const notes = [...chart.notes, ...this.boundNotes(), ...this.historianNotes()];
+        // (The pens as drawn are part of the key, by content: their limits, read again from a tag, and
+        // their data, bars per period too, change without any other input changing.)
         const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, this.state.hnotes,
             this.state.showNotes,
-            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz, this.state.loaded];
-        if (key.every((k, i) => k === this.optionCache.key[i])) {
+            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz, this.state.loaded,
+            this.props.props.display];
+        if (key.every((k, i) => k === this.optionCache.key[i]) && sameRenderPens(pens, this.optionCache.pens)) {
             return this.optionCache;
         }
         const end = chart.end;
@@ -3456,7 +3452,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             now: Date.now(), live: chart.live,
             markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms
         });
-        this.optionCache = { key, option, layout, geometry: g, autoStacked };
+        this.optionCache = { key, pens, option, layout, geometry: g, autoStacked };
         return this.optionCache;
     }
 
