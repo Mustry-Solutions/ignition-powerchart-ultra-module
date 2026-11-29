@@ -2,20 +2,23 @@ package com.mustrysolutions.powerchartultra.gateway.history;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-class DownsamplerTest {
+/** Raw points streamed into slices: the fallback for historians that cannot aggregate. */
+class BucketsTest {
 
-    @Test
-    void fewPointsStayRaw() {
-        Series raw = new Series(Series.Mode.RAW);
-        raw.add(1, 1.0, Series.GOOD);
-        raw.add(2, 2.0, Series.GOOD);
-        assertSame(raw, Downsampler.downsample(raw, 0, 100, 10));
+    /** Every point of a series through the slices, as the fallback reads them. */
+    private static Series bucket(Series raw, long start, long end, int buckets, boolean discrete) {
+        Buckets b = new Buckets(start, end, buckets, discrete);
+        for (int i = 0; i < raw.size(); i++) {
+            b.add(raw.time(i), raw.value(i), raw.quality(i));
+        }
+        return b.result();
     }
+
+
 
     @Test
     void bucketsKeepTrueMinimumAndMaximum() {
@@ -23,7 +26,7 @@ class DownsamplerTest {
         for (int i = 0; i < 1000; i++) {
             raw.add(i, i == 500 ? 99.0 : (double) (i % 10), Series.GOOD);
         }
-        Series out = Downsampler.downsample(raw, 0, 1000, 10);
+        Series out = bucket(raw, 0, 1000, 10, false);
         assertEquals(Series.Mode.AGGREGATED, out.mode());
         assertEquals(10, out.size());
         double max = 0;
@@ -42,7 +45,7 @@ class DownsamplerTest {
         for (int i = 0; i < 100; i++) {
             raw.add(i, (double) i, i < 50 ? Series.GOOD : Series.BAD);
         }
-        Series out = Downsampler.downsample(raw, 0, 100, 2);
+        Series out = bucket(raw, 0, 100, 2, false);
         assertEquals(2, out.size());
         assertEquals(Series.GOOD, out.quality(0));
         assertNull(out.value(1));
@@ -57,7 +60,7 @@ class DownsamplerTest {
             raw.add(i, 1.0, Series.GOOD);
         }
         raw.add(200, 8.0, Series.GOOD);
-        Series out = Downsampler.downsample(raw, 0, 100, 4);
+        Series out = bucket(raw, 0, 100, 4, false);
         assertEquals(-5, out.time(0));
         assertEquals(200, out.time(out.size() - 1));
         assertEquals(6, out.size());
@@ -70,7 +73,7 @@ class DownsamplerTest {
         for (int i = 0; i < 400; i++) {
             raw.add(i, states[(i / 100) % 2], Series.GOOD);
         }
-        Series out = Downsampler.downsample(raw, 0, 400, 40);
+        Series out = bucket(raw, 0, 400, 40, false);
         assertEquals(Series.Mode.RAW, out.mode());
         assertEquals(4, out.size());
         assertEquals("Stopped", out.value(0));
@@ -85,7 +88,7 @@ class DownsamplerTest {
         for (int i = 0; i < 1000; i++) {
             raw.add(i, (i / 3) % 2 == 0 ? 0 : 1, Series.GOOD);
         }
-        Series out = Downsampler.downsample(raw, 0, 1000, 10, true);
+        Series out = bucket(raw, 0, 1000, 10, true);
         assertEquals(Series.Mode.RAW, out.mode());
         for (int i = 0; i < out.size(); i++) {
             Object v = out.value(i);
@@ -123,6 +126,50 @@ class DownsamplerTest {
         for (int i = 1; i < out.size(); i++) {
             assertTrue(out.time(i) > out.time(i - 1));
         }
+    }
+
+    /** A Boolean stored every second for half an hour, changing once at the end, with a hole of {@code hole} ms. */
+    private static Series everySecond(long hole) {
+        Series raw = new Series(Series.Mode.RAW);
+        for (long t = 0; t <= 1_800_000; t += 1000) {
+            if (t > 600_000 && t < 600_000 + hole) {
+                continue;
+            }
+            raw.add(t, t >= 1_800_000, Series.GOOD);
+        }
+        return raw;
+    }
+
+    @Test
+    void aStateStoredEverySecondIsNoGapOnceOnlyItsChangesAreKept() {
+        // (Gaps after 12 s: the tag stores every second. Only two changes are kept.)
+        Buckets b = new Buckets(0, 1_800_000, 100, true, 12_000);
+        Series raw = everySecond(0);
+        for (int i = 0; i < raw.size(); i++) {
+            b.add(raw.time(i), raw.value(i), raw.quality(i));
+        }
+        Series out = Gaps.mark(b.result(), 12_000, 0, 1_800_000, 1_800_000L, false);
+        assertEquals(2, out.size());
+        for (int i = 0; i < out.size(); i++) {
+            assertTrue(out.quality(i) != Series.GAP, "no gap at " + out.time(i));
+        }
+    }
+
+    @Test
+    void aHoleInAStateStoredEverySecondIsAGapKeptThroughTheReduction() {
+        Buckets b = new Buckets(0, 1_800_000, 100, true, 12_000);
+        Series raw = everySecond(300_000);
+        for (int i = 0; i < raw.size(); i++) {
+            b.add(raw.time(i), raw.value(i), raw.quality(i));
+        }
+        Series out = b.result();
+        // false, the gap 12 s after the last value before the hole, false again after it, then true.
+        assertEquals(4, out.size());
+        assertEquals(Series.GAP, out.quality(1));
+        assertEquals(600_000 + 12_000, out.time(1));
+        assertEquals(false, out.value(2));
+        assertEquals(900_000, out.time(2));
+        assertEquals(true, out.value(3));
     }
 
     @Test
@@ -190,7 +237,7 @@ class DownsamplerTest {
         for (int i = 0; i < 100; i++) {
             raw.add(i, -10.0 + (i % 6), Series.GOOD);
         }
-        Series out = Downsampler.downsample(raw, 0, 100, 5);
+        Series out = bucket(raw, 0, 100, 5, false);
         assertEquals(-10.0, out.min(0));
         assertEquals(-5.0, out.max(0));
     }
