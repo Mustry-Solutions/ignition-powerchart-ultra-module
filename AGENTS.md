@@ -181,7 +181,8 @@ Perspective session.
   note, unit tested); `ChartStateRules` what a stored chart state may hold;
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` path rules
-  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`), the bucket
+  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`, with its quiet writers), bar reads
+  over it (`BarReader`), the bucket
   fallback (`Buckets`), gaps (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), notes and alarms reads

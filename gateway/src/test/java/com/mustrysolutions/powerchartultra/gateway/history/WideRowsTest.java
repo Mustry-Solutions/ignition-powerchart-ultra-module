@@ -55,7 +55,7 @@ class WideRowsTest {
         // sums the bad ones, and gives the share as a percentage.)
         long h = 3_600_000;
         PeriodBars bars = new PeriodBars(new long[] {0, 4 * h}, PeriodBars.Value.AVERAGE);
-        HistoryService.SliceWriter w = new HistoryService.SliceWriter(bars, h);
+        BarReader.SliceWriter w = new BarReader.SliceWriter(bars, h);
         w.write(slice(0, 12, 2, 5, 7, 0.999999722), ALL_GOOD);
         w.write(slice(h, 113, 3, 3, 60, 0.333), ALL_GOOD);
         w.write(slice(2 * h, 103, 2, 1, 100, 66.67), ALL_GOOD);
@@ -71,7 +71,7 @@ class WideRowsTest {
     @Test
     void aSliceWithNoShareOfGoodIsReadRawToo() {
         PeriodBars bars = new PeriodBars(new long[] {0, 20}, PeriodBars.Value.SUM);
-        HistoryService.SliceWriter w = new HistoryService.SliceWriter(bars, 10);
+        BarReader.SliceWriter w = new BarReader.SliceWriter(bars, 10);
         w.write(new Object[] {0L, 5.0, 2L, 2.0, 3.0, null}, ALL_GOOD);
         w.write(slice(10, 5, 2, 2, 3, 1.0), new QualityCode[] {G, G, G, G, G, QualityCode.Bad_Stale});
         assertEquals(1, w.mixed().size());
@@ -85,8 +85,8 @@ class WideRowsTest {
         // samples by, so slices of 15 days.)
         java.time.ZoneId z = java.time.ZoneId.of("Europe/Brussels");
         long[] month = Periods.edges(1_762_000_000_000L, 1_762_000_000_000L + 86_400_000L, z, 1, Periods.Unit.MONTH, 10);
-        assertEquals(15 * 86_400_000L, HistoryService.sliceOf(month));
+        assertEquals(15 * 86_400_000L, BarReader.sliceOf(month));
         long[] hours = Periods.edges(1_762_000_000_000L, 1_762_000_000_000L + 86_400_000L, z, 1, Periods.Unit.HOUR, 100);
-        assertEquals(3_600_000L, HistoryService.sliceOf(hours));
+        assertEquals(3_600_000L, BarReader.sliceOf(hours));
     }
 }

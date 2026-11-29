@@ -342,7 +342,7 @@ public final class HistoryRequests {
             TagRef tag = checkedTag(access, now, pen.path());
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
-            JsonObject series = historians.reader(stopped, deadline).bars(tag, edges, value);
+            JsonObject series = new BarReader(historians.reader(stopped, deadline)).bars(tag, edges, value);
             recheck(access, start, end, pen.path());
             checkBarRead(access.rules(), edges);
             return series;
