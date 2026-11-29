@@ -1,4 +1,4 @@
-import { buildTable, columnName, excelDate, fileName, safeText, toCsv, toXlsx } from '../chart/exportData';
+import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, MAX_EXPORT_CELLS, safeText, toCsv, toXlsx } from '../chart/exportData';
 import { crc32, unzipStored, zip } from '../chart/zip';
 
 const T0 = Date.UTC(2026, 10, 25, 9);
@@ -105,3 +105,37 @@ describe('export table', () => {
         expect(fileName('', T0, 'UTC', 'csv')).toBe('trend 2026-11-25 0900.csv');
     });
 });
+
+describe('the size of an export, before its table is built', () => {
+    const pen = (t: number[], q?: number[]) => ({ name: 'p', unit: '', source: '', data: { mode: 'raw' as const, t, v: t.map(() => 1), ...(q ? { q } : {}) } });
+
+    test('counts what buildTable makes: points in the range, rows on the union of times, cells', () => {
+        const pens = [pen([0, 10, 20, 20, 30]), pen([5, 20, 40], [0, 2, 0])];
+        const size = exportSize(pens, 10, 30);
+        const table = buildTable(pens, 10, 30);
+        expect(size.rows).toBe(table.times.length);
+        // 10, 20, 20, 30 of the first; 20 of the second.
+        expect(size.points).toBe(5);
+        // Two value columns and the second pen's quality column.
+        expect(size.cells).toBe(table.times.length * 3);
+    });
+
+    test('every pen in the file counts towards the limit, a bound or calculated one too', () => {
+        // (A bound pen of 10,000 rows on a configuration of 1,000 points: refused, as a tag pen is.)
+        const bound = pen(Array.from({ length: 10_000 }, (_, i) => i));
+        const size = exportSize([bound], 0, 10_000);
+        expect(exportRefusal(size, 1000)).toBe('More than 1000 points: choose a shorter range or fewer pens.');
+        expect(exportRefusal(size, 10_000)).toBeNull();
+        expect(exportRefusal(size, null)).toBeNull();
+    });
+
+    test('a table too large for the browser is refused before it is built', () => {
+        // Points at different times multiply: rows times columns.
+        const rows = Math.ceil(MAX_EXPORT_CELLS / 4) + 1;
+        const many = [0, 1, 2, 3].map((k) => pen(Array.from({ length: rows / 4 + 1 }, (_, i) => i * 4 + k)));
+        const size = exportSize(many, 0, Infinity);
+        expect(size.cells).toBeGreaterThan(MAX_EXPORT_CELLS);
+        expect(exportRefusal(size, null)).toMatch(/^The table would have [\d,]+ rows, more than a browser can write/);
+    });
+});
+

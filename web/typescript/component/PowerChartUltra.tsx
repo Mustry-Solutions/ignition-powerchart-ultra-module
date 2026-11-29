@@ -2881,6 +2881,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 },
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
+                maxPoints: this.state.config?.maxExportPoints ?? null,
                 request: (op, payload) => this.request(op, payload),
                 progress: (text) => this.mounted && this.setState({ exporting: text })
             });

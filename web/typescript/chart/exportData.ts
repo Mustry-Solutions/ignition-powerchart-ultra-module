@@ -38,6 +38,69 @@ export function columnName(p: ExportPen): string {
 }
 
 /**
+ * Most cells (rows times value columns) an export table is built with: the table is dense, so pens
+ * whose points fall at different times multiply (100 pens of 100,000 points each would be ten
+ * million rows of 100 columns), and a browser runs out of memory long before such a file is written.
+ */
+export const MAX_EXPORT_CELLS = 20_000_000;
+
+export interface ExportSize {
+    /** Points of all pens in the range: what the export point limit counts. */
+    points: number;
+    /** Rows of the table (see buildTable). */
+    rows: number;
+    /** Rows times value columns (a quality column counts too). */
+    cells: number;
+}
+
+/** What buildTable would make of these pens, counted without building it. */
+export function exportSize(pens: ExportPen[], start: number, end: number): ExportSize {
+    const idx = pens.map((p) => {
+        let i = 0;
+        while (i < p.data.t.length && p.data.t[i] < start) i++;
+        return i;
+    });
+    let points = 0;
+    let rows = 0;
+    for (;;) {
+        let next = Infinity;
+        pens.forEach((p, k) => {
+            if (idx[k] < p.data.t.length && p.data.t[idx[k]] < next) next = p.data.t[idx[k]];
+        });
+        if (next === Infinity || next > end) break;
+        let most = 0;
+        pens.forEach((p, k) => {
+            let n = 0;
+            while (idx[k] < p.data.t.length && p.data.t[idx[k]] === next) {
+                idx[k]++;
+                n++;
+            }
+            points += n;
+            most = Math.max(most, n);
+        });
+        rows += most;
+    }
+    const columns = pens.reduce((n, p) => n + 1 + (p.data.q && p.data.q.some((q) => q !== 0) ? 1 : 0), 0);
+    return { points, rows, cells: rows * columns };
+}
+
+/**
+ * Why an export of this size is refused, or null: more points than the configuration allows
+ * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
+ * browser can write.
+ */
+export function exportRefusal(size: ExportSize, maxPoints: number | null): string | null {
+    if (maxPoints !== null && size.points > maxPoints) {
+        return `More than ${maxPoints} points: choose a shorter range or fewer pens.`;
+    }
+    if (size.cells > MAX_EXPORT_CELLS) {
+        return `The table would have ${size.rows.toLocaleString('en')} rows, more than a browser can write with these pens: `
+            + 'choose a shorter range or fewer pens.';
+    }
+    return null;
+}
+
+/**
  * Points of every pen on the union of their timestamps, within [start, end]. When a pen
  * has several points at one timestamp, that timestamp gets as many rows, so no stored
  * value is lost.
