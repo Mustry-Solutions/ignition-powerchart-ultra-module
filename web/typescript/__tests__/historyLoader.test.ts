@@ -154,6 +154,11 @@ describe('history reads', () => {
         const c = again.ops('history')[0];
         expect(c.payload.seq).toBe(1);
         expect(c.payload.loadId).not.toBe(a.payload.loadId);
+        // A series of the earlier load, with the same number, is not this load's.
+        again.loader.onSeries(1, 'p1', raw([T0 - MIN], [9]), a.payload.loadId);
+        expect(again.state.data.p1).toBeUndefined();
+        again.loader.onSeries(1, 'p1', raw([T0 - MIN], [3]), c.payload.loadId);
+        expect(again.state.data.p1.data!.v).toEqual([3]);
     });
 
     test('a failed read says why', async () => {

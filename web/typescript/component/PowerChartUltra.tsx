@@ -310,7 +310,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
             this.unsubscribe.push(d.onLive((s, g, r, f, n) => this.loader.onLive(s, g, r, f, n)),
-                d.onSeries((seq, key, s) => this.loader.onSeries(seq, key, s)));
+                d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)));
         }
         window.addEventListener('hashchange', this.onHashChange);
         window.addEventListener('popstate', this.onPopState);
