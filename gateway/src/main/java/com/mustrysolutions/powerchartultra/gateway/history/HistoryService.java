@@ -79,17 +79,20 @@ public final class HistoryService {
      */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
             throws Exception {
-        Read r = read(tag, start, end, rawLimit, buckets, discrete);
+        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter);
         long width = Math.max(1, (end - start) / Math.max(1, buckets));
         // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
         long slack = r.series().mode() == Series.Mode.RAW ? 0 : r.bucketed() ? 2 * width : width;
-        return Gaps.mark(r.series(), gapAfter, slack, end, r.storedAt() == 0 ? null : r.storedAt());
+        // (A discrete pen bucketed here kept only its changes: its gaps were found from every stored value.)
+        boolean between = !(r.bucketed() && r.series().mode() == Series.Mode.RAW);
+        return Gaps.mark(r.series(), gapAfter, slack, end, r.storedAt() == 0 ? null : r.storedAt(), between);
     }
 
     /** A pen's series as read, whether it was bucketed here, and its last stored value's time (0: none). */
     record Read(Series series, boolean bucketed, long storedAt) {}
 
-    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete) throws Exception {
+    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
+            throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
         // What the historian holds up to the end, taken before the data is read: a value
@@ -124,7 +127,7 @@ public final class HistoryService {
             }
         }
         // Stream every stored point of the range into the slices; nothing is held in memory.
-        Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete);
+        Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete, gapAfter);
         Point prior = lastBefore(tag, start);
         if (prior != null) {
             slices.add(prior.t(), prior.v(), prior.q());

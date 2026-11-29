@@ -85,6 +85,15 @@ public final class Gaps {
      * @param lastStored time of the last value stored up to the end, or null when not known
      */
     public static Series mark(Series in, long gapAfter, long slack, long end, Long lastStored) {
+        return mark(in, gapAfter, slack, end, lastStored, true);
+    }
+
+    /**
+     * As {@link #mark(Series, long, long, long, Long)}; without {@code between} only the gap after
+     * the last value is looked for (a discrete pen reduced to its changes had its gaps found from
+     * every stored value already, see {@link Buckets}).
+     */
+    public static Series mark(Series in, long gapAfter, long slack, long end, Long lastStored, boolean between) {
         if (gapAfter <= 0 || in.size() == 0) {
             in.gapAfter(gapAfter);
             return in;
@@ -93,7 +102,7 @@ public final class Gaps {
         long last = Long.MIN_VALUE;
         for (int i = 0; i < in.size(); i++) {
             long t = in.time(i);
-            if (i > 0 && t - in.time(i - 1) > gapAfter + slack && holds(in, i - 1)) {
+            if (between && i > 0 && t - in.time(i - 1) > gapAfter + slack && holds(in, i - 1)) {
                 out.add(in.time(i - 1) + slack + gapAfter, null, null, null, Series.GAP);
             }
             out.add(t, in.value(i), in.min(i), in.max(i), in.quality(i));
