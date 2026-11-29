@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
+import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer, wrapLabel } from '../chart/names';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { COMPARE_DASHES } from '../chart/compare';
 
@@ -138,10 +138,21 @@ export function Swatch(props: { pen: Pick<LegendPen, 'color' | 'dash' | 'style' 
     return <svg className="pcu-legend__swatch" viewBox="0 0 20 10" width="20" height="10" aria-hidden="true">{inner}</svg>;
 }
 
-/** A fitted label, what was left out drawn lighter. */
+/** A fitted label, what was left out drawn lighter; one on more lines may break after each "/". */
 export function LabelText(props: { fit: FittedLabel }) {
-    return <>{props.fit.parts.map((x, i) => (x.cut ? <span key={i} className="cut">{x.text}</span> : <React.Fragment key={i}>{x.text}</React.Fragment>))}</>;
+    const wrap = (props.fit.lines ?? 1) > 1;
+    const text = (t: string) => (wrap ? t.split('/').map((x, k, all) => (
+        <React.Fragment key={k}>{x}{k < all.length - 1 ? <>/<wbr /></> : null}</React.Fragment>)) : t);
+    return <>{props.fit.parts.map((x, i) => (x.cut ? <span key={i} className="cut">{text(x.text)}</span> : <React.Fragment key={i}>{text(x.text)}</React.Fragment>))}</>;
 }
+
+/** The label's class: one on more lines wraps (its whole name readable, never cut). */
+function labelClass(base: string, fit: FittedLabel): string {
+    return (fit.lines ?? 1) > 1 ? `${base} ${base}--wrap` : base;
+}
+
+/** Height of one line of a label, px (the items' line height). */
+const LINE_H = 16;
 
 /** The kind glyph of a calculated (ƒ) or bound (a chain) pen. */
 export function KindGlyph(props: { label: PenLabel }) {
@@ -153,6 +164,8 @@ export function KindGlyph(props: { label: PenLabel }) {
 interface Layout {
     cols: number;
     cell: number;
+    /** Height of a row: taller when a label takes more lines. */
+    rowH: number;
     items: Map<string, { fit: FittedLabel; qualifier?: string }>;
 }
 
@@ -233,9 +246,24 @@ export class Legend extends React.Component<Props, State> {
     /** What an item takes besides its label: padding, swatch, glyph, unit, qualifier, status. */
     private chrome(p: LegendPen, qualifier: string | undefined, pad: number): number {
         const m = this.measure();
+        return this.chromeBase(p, pad) + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0);
+    }
+
+    /** The chrome without the unit and qualifier: what a label over more lines leaves (they flow after it then). */
+    private chromeBase(p: LegendPen, pad: number): number {
         const glyph = p.label.kind === 'calc' || p.label.kind === 'bound';
-        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.unit ? 6 + m(p.unit) : 0) + (qualifier ? 6 + m(qualifier) : 0)
-            + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0);
+        return pad + 20 + (glyph ? 6 + 12 : 0) + 6 + (p.error ? 6 + 14 : 0) + 4 + (this.editAlways() ? EDIT_W[this.props.mode] : 0);
+    }
+
+    /**
+     * A pen's label in `cell`: on one line with whole folders left out, else over more lines with its
+     * unit and qualifier flowing after it (the whole row's width for the words, the name never cut).
+     */
+    private fitItem(p: LegendPen, cell: number, qualifier: string | undefined, pad: number): FittedLabel {
+        const m = this.measure();
+        const one = fitLabel(p.label, cell - this.chrome(p, qualifier, pad), m, true);
+        if ((one.lines ?? 1) <= 1) return one;
+        return wrapLabel(p.label, cell - this.chromeBase(p, pad), m, [p.unit, qualifier].filter(Boolean).join(' '));
     }
 
     /**
@@ -277,9 +305,12 @@ export class Legend extends React.Component<Props, State> {
             // A qualifier that leaves the label too little room is shortened, never the label first.
             let qualifier = p.qualifier?.long;
             if (p.qualifier && m(fullLabel(p.label)) > cell - this.chrome(p, qualifier, pad)) qualifier = p.qualifier.short;
-            items.set(p.id, { fit: fitLabel(p.label, cell - this.chrome(p, qualifier, pad), m), qualifier });
+            items.set(p.id, { fit: this.fitItem(p, cell, qualifier, pad), qualifier });
         }
-        const value = { cols, cell, items };
+        // A label whose name is wider than its cell takes more lines: every row is that much taller.
+        const lines = Math.max(1, ...[...items.values()].map((x) => x.fit.lines ?? 1));
+        const rowH = Math.max(LEGEND_ROW[mode], lines > 1 ? lines * LINE_H + 6 : 0);
+        const value = { cols, cell, rowH, items };
         this.layoutCache = { key, value };
         return value;
     }
@@ -313,13 +344,19 @@ export class Legend extends React.Component<Props, State> {
         const { mode } = this.props;
         const cls = `pcu-legend__item${p.visible ? '' : ' pcu-legend__item--off'}${p.flash ? ' pcu-legend__item--flash' : ''}`
             + `${p.noData ? ' pcu-legend__item--nodata' : ''}${wide ? ' pcu-legend__item--row' : ''}`;
+        // (A label over more lines has its unit and qualifier flowing after it.)
+        const wrap = (fit.lines ?? 1) > 1;
+        const unit = p.unit && <span className="pcu-legend__unit">{p.unit}</span>;
+        const qual = qualifier && <span className="pcu-legend__qual">{qualifier}</span>;
         const content = (
             <>
                 <Swatch pen={p} />
                 <KindGlyph label={p.label} />
-                <span className="pcu-legend__label"><LabelText fit={fit} /></span>
-                {p.unit && <span className="pcu-legend__unit">{p.unit}</span>}
-                {qualifier && <span className="pcu-legend__qual">{qualifier}</span>}
+                <span className={labelClass('pcu-legend__label', fit)}>
+                    <LabelText fit={fit} />{wrap && unit ? <> {unit}</> : null}{wrap && qual ? <> {qual}</> : null}
+                </span>
+                {!wrap && unit}
+                {!wrap && qual}
                 {p.error && <span className="pcu-legend__status" aria-label="Error">⚠</span>}
             </>
         );
@@ -366,7 +403,7 @@ export class Legend extends React.Component<Props, State> {
         const overflow = pens.length > capacity;
         const expanded = mode === 'full' && s.expanded && overflow;
         const shown = overflow && !expanded ? pens.slice(0, Math.max(0, capacity - 1)) : pens;
-        const rowH = LEGEND_ROW[mode];
+        const rowH = layout.rowH;
         const gap = ROW_GAP[mode];
         const folded = rows * rowH + (rows - 1) * gap;
         const prefixShown = mode !== 'clean' && !!prefix;
@@ -434,7 +471,7 @@ export class Legend extends React.Component<Props, State> {
                     let qualifier = p.qualifier?.long;
                     const room = width - 16 - this.chrome(p, qualifier, 8);
                     if (p.qualifier && m(fullLabel(p.label)) > room) qualifier = p.qualifier.short;
-                    return this.item(p, fitLabel(p.label, width - 16 - this.chrome(p, qualifier, 8), m), qualifier, i, true);
+                    return this.item(p, this.fitItem(p, width - 16, qualifier, 8), qualifier, i, true);
                 })}
             </div>
         );
@@ -591,7 +628,8 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                             <div key={r.pen.id} className={`pcu-readout__row${r.detail ? ' pcu-readout__row--two' : ''}`} data-testid="pcu-readout-row"
                                 data-id={r.pen.id} title={r.title}>
                                 <Swatch pen={r.pen} />
-                                <span className="pcu-readout__label"><LabelText fit={fitLabel(r.pen.label, room, this.measure)} /></span>
+                                {((fit) => <span className={labelClass('pcu-readout__label', fit)}><LabelText fit={fit} /></span>)(
+                                    fitLabel(r.pen.label, room, this.measure, true))}
                                 <span className={`pcu-readout__value${r.noReading ? ' pcu-readout__value--none' : ''}`} data-testid="pcu-readout-value">
                                     {r.state && <i style={{ background: r.state }} />}
                                     {r.value}

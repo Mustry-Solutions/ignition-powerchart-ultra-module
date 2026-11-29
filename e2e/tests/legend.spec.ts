@@ -209,3 +209,48 @@ test('dashboard tiles: path labels, step lanes named on the plot, a range chip o
     await page.keyboard.press('Escape');
     await expect(pop).toHaveCount(0);
 });
+
+// A chart as narrow as a phone's with a sidebar beside it (the view lets it below its usual 280 px):
+// a label loses whole folders only, and a name too wide for its cell takes more lines, never cut.
+for (const width of [140, 200, 390]) {
+    test(`a ${width} px chart keeps every tag name whole in its legend`, async ({ browser }) => {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+        const page = await context.newPage();
+        const named = 'Buffer tank level before the filler';
+        const state = {
+            pens: [
+                { id: 'p1', kind: 'tag', color: '#2a78d6', path: ROOT + 'Line1/Temperature' },
+                { id: 'p2', kind: 'tag', color: '#e8590c', path: ROOT + 'Line2/Pressure' },
+                { id: 'p3', kind: 'tag', color: '#1f7a8c', path: ROOT + 'Tank/Level', name: named }
+            ],
+            live: true, span: 3_600_000
+        };
+        await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+        await page.addStyleTag({ content: `[data-component="mustrysolutions.powerchartultra.chart"] { width: ${width}px !important;`
+            + ` min-width: 0 !important; max-width: ${width}px !important; align-self: flex-start !important; }` });
+        const legend = page.getByTestId('pcu-legend');
+        await expect.poll(async () => Math.round((await legend.boundingBox())!.width)).toBeLessThanOrEqual(width);
+        const labels = legend.locator('.pcu-legend__label');
+        await expect(labels).toHaveCount(3);
+        // The whole names, each once, nothing cut inside one.
+        const texts = await labels.allTextContents();
+        expect(texts[0]).toContain('Temperature');
+        expect(texts[1]).toContain('Pressure');
+        expect(texts[2]).toContain(named);
+        for (const t of texts) expect(t).not.toMatch(/…[^/]/);
+        // Nothing hidden: every label shows all its lines in its row, inside the legend.
+        const box = (await legend.boundingBox())!;
+        for (const label of await labels.all()) {
+            const clipped = await label.evaluate((el) => {
+                const item = el.closest('.pcu-legend__item') as HTMLElement;
+                return el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1 || item.scrollHeight > item.clientHeight + 1;
+            });
+            expect(clipped).toBe(false);
+            const b = (await label.boundingBox())!;
+            expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        }
+        if (width >= 390) await expect(labels.nth(0)).toHaveText('Line1/Temperature');
+        await page.screenshot({ path: test.info().outputPath(`legend-${width}.png`) });
+        await context.close();
+    });
+}
