@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { HistoryLoader, LIVE_LATE_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -261,3 +261,81 @@ describe('comparisons', () => {
         expect(h.state.compare.day.p1.t).toEqual([T0 - MIN]);
     });
 });
+
+describe('live values that may have been lost', () => {
+    /** A live chart whose history has answered, with p1 on screen. */
+    const ready = async () => {
+        const h = harness();
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - MIN], [1]));
+        read.resolve({});
+        await settle();
+        return { ...h, gen: h.ops('live')[0].payload.gen as number };
+    };
+
+    test('numbered messages one after the other read nothing again', async () => {
+        const h = await ready();
+        for (let n = 1; n <= 5; n++) {
+            jest.advanceTimersByTime(4000);
+            h.loader.onLive(n % 2 ? { p1: raw([Date.now()], [n]) } : {}, h.gen, [], [], n);
+        }
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(1);
+        expect(h.state.data.p1.data!.v).toEqual([1, 1, 3, 5]);
+    });
+
+    test('a skipped number reads the history again, and the live values after it stay', async () => {
+        const h = await ready();
+        h.loader.onLive({ p1: raw([T0 + 1000], [2]) }, h.gen, [], [], 1);
+        // Message 2 was lost on the way.
+        h.loader.onLive({ p1: raw([T0 + 3000], [4]) }, h.gen, [], [], 3);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+        const again = h.ops('history')[1];
+        expect(again.payload.end).toBe(Date.now());
+        h.loader.onSeries(again.payload.seq, 'p1', raw([T0 - MIN, T0 + 1000, T0 + 2000], [1, 2, 3]));
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.t).toEqual([T0 - MIN, T0 + 1000, T0 + 2000, T0 + 3000]);
+    });
+
+    test('the gateway\'s end starting anew (numbers from 1 again) reads the history again', async () => {
+        const h = await ready();
+        h.loader.onLive({}, h.gen, [], [], 41);
+        h.loader.onLive({}, h.gen, [], [], 42);
+        h.loader.onLive({}, h.gen, [], [], 1);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+    });
+
+    test('a long silence (connection lost, computer asleep) subscribes again and reads the history once messages come', async () => {
+        const h = await ready();
+        h.loader.onLive({}, h.gen, [], [], 1);
+        jest.advanceTimersByTime(LIVE_LATE_MS + 5000);
+        // The subscription is made again (the gateway's end may have lost it), with the pen as it was.
+        expect(h.ops('live')).toHaveLength(2);
+        expect(h.ops('history')).toHaveLength(1);
+        // Messages come again, in order: what was missed in the silence is read.
+        h.loader.onLive({}, h.ops('live')[1].payload.gen, [], [], 2);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+        // Once: the next message on time reads nothing.
+        jest.advanceTimersByTime(4000);
+        h.loader.onLive({}, h.ops('live')[1].payload.gen, [], [], 3);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(2);
+    });
+
+    test('no messages are expected while nothing is subscribed', async () => {
+        const h = await ready();
+        h.state.chart = { ...h.state.chart, live: false };
+        h.loader.syncLive();
+        jest.advanceTimersByTime(5 * LIVE_LATE_MS);
+        expect(h.ops('live')).toHaveLength(2);
+        expect(h.ops('history')).toHaveLength(1);
+    });
+});
+

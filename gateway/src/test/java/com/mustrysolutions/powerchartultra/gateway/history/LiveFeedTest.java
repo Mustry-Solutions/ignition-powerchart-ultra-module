@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
@@ -14,6 +15,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -159,6 +161,54 @@ class LiveFeedTest {
         value(listeners, "[default]Tank/Temperature", 21.0, 2000);
         feed.flush();
         assertEquals(List.of(2000L), times(sent.get(0), "p1"));
+        feed.stop();
+    }
+
+    @Test
+    void messagesAreNumberedAndAHeartbeatGoesOutWhenNothingChanged() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        AtomicLong now = new AtomicLong(1_000_000);
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, now::get);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1));
+        // Nothing new and no heartbeat due yet: nothing goes out.
+        now.addAndGet(1000);
+        feed.flush();
+        assertEquals(0, sent.size());
+        value(listeners, "[default]Tank/Level", 42.0, now.get());
+        feed.flush();
+        assertEquals(1, sent.size());
+        assertEquals(1, sent.get(0).get("n").getAsLong());
+        // A value went out a moment ago: no heartbeat yet.
+        now.addAndGet(LiveFeed.HEARTBEAT_MS / 2);
+        feed.flush();
+        assertEquals(1, sent.size());
+        // A heartbeat later: an empty message, the next number.
+        now.addAndGet(LiveFeed.HEARTBEAT_MS / 2);
+        feed.flush();
+        assertEquals(2, sent.size());
+        assertEquals(2, sent.get(1).get("n").getAsLong());
+        assertEquals(0, sent.get(1).getAsJsonObject("series").size());
+        // The numbers go on across generations.
+        assertTrue(feed.set(Map.of("p2", new TagRef("default", List.of("Tank", "Temperature"))), 60_000, 2));
+        value(listeners, "[default]Tank/Temperature", 21.0, now.get());
+        feed.flush();
+        assertEquals(3, sent.get(2).get("n").getAsLong());
+        assertEquals(2, sent.get(2).get("gen").getAsLong());
+        // Nothing subscribed: no heartbeat.
+        assertTrue(feed.set(Map.of(), 60_000, 3));
+        now.addAndGet(10 * LiveFeed.HEARTBEAT_MS);
+        feed.flush();
+        assertEquals(3, sent.size());
+        feed.stop();
+    }
+
+    @Test
+    void anOlderGenerationIsRefused() {
+        LiveFeed feed = new LiveFeed(recording(new LinkedHashMap<>()), scheduler, m -> { }, t -> true, () -> 10);
+        assertTrue(feed.set(Map.of(), 1000, 5));
+        assertFalse(feed.set(Map.of(), 1000, 4));
+        assertTrue(feed.set(Map.of(), 1000, 5));
         feed.stop();
     }
 }
