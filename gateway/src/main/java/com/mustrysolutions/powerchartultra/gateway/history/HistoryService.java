@@ -493,10 +493,19 @@ public final class HistoryService {
     /** Most slices of one bar read through the historian's aggregates. */
     static final int MAX_BAR_SLICES = 200_000;
 
+    /** Most stretches of slices with bad samples read raw again; with more, the whole range is read raw. */
+    static final int MAX_MIXED_READS = 100;
+
     /**
      * One bar per period (see {@link Periods}): the historian's sum, count, minimum and maximum
      * per period (or per hour, added up into days, weeks and months), else every stored value
      * read raw (a historian that cannot aggregate so, and always for a median).
+     *
+     * <p>A bar is made from good and uncertain values only, and the historians' aggregates are not:
+     * the Core historian sums, counts and takes the minimum and maximum of bad samples too, the
+     * TimescaleDB historian counts only good samples but sums the bad ones (8.3.6, checked). So the
+     * aggregates are used only for slices whose share of good samples is whole; the other slices
+     * are read raw, their bad values left out.
      */
     public JsonObject bars(TagRef tag, long[] edges, ZoneId zone, PeriodBars.Value value) throws Exception {
         long from = edges[0];
@@ -530,17 +539,17 @@ public final class HistoryService {
     private boolean barsFromSlices(TagRef tag, long[] edges, ZoneId zone, PeriodBars out) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
-        long slice = Periods.uniform(edges) ? edges[1] - edges[0] : Periods.commonSlice(edges, zone);
+        long slice = sliceOf(edges, zone);
         long slices = (to - from) / slice;
         if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
             return false;
         }
         QualifiedPath p = qualified(tag);
         List<Aggregate> modes = List.of(AggregationMode.Sum, AggregationMode.Count, AggregationMode.Minimum,
-            AggregationMode.Maximum);
+            AggregationMode.Maximum, AggregationMode.PctGood);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(List.of(p, p, p, p))
-            .aliases(List.of("sum", "count", "min", "max"))
+            .paths(List.of(p, p, p, p, p))
+            .aliases(List.of("sum", "count", "min", "max", "pctgood"))
             .aggregationModes(modes)
             .aggregationMode(AggregationMode.Sum)
             .startDate(new Date(from))
@@ -549,9 +558,30 @@ public final class HistoryService {
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
-        SliceWriter w = new SliceWriter(out);
+        SliceWriter w = new SliceWriter(out, slice);
         run(params, w);
-        return w.rows > 0 && (out.any() || countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0);
+        if (w.rows == 0) {
+            return false;
+        }
+        List<long[]> mixed = w.mixed();
+        if (mixed.size() > MAX_MIXED_READS) {
+            return false;
+        }
+        // (The stretches with bad samples, read raw: only their good and uncertain values count.)
+        for (long[] r : mixed) {
+            run(rawParams(tag, r[0], r[1], false), new BarWriter(out, r[0], r[1]));
+        }
+        return out.any() || countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0;
+    }
+
+    /**
+     * The slice the historian aggregates bars in: one per bar when the bars are equally long and
+     * the historian can sample by that much (the Core historian cannot sample by more than 2^31 ms,
+     * see {@link #COUNT_SLICE_MS}), else slices that fit every period exactly.
+     */
+    static long sliceOf(long[] edges, ZoneId zone) {
+        long bar = edges[1] - edges[0];
+        return Periods.uniform(edges) && bar <= COUNT_SLICE_MS ? bar : Periods.commonSlice(edges, zone);
     }
 
     /**
@@ -748,15 +778,23 @@ public final class HistoryService {
         }
     }
 
-    /** Tall rows into bars, nothing kept but what a median needs. */
+    /** Tall rows into bars, nothing kept but what a median needs; only those in [from, until). */
     private static final class BarWriter extends Writer {
         private final PeriodBars bars;
+        private final long from;
+        private final long until;
         private int vi = 1;
         private int qi = 2;
         private int ti = 3;
 
         BarWriter(PeriodBars bars) {
+            this(bars, Long.MIN_VALUE, Long.MAX_VALUE);
+        }
+
+        BarWriter(PeriodBars bars, long from, long until) {
             this.bars = bars;
+            this.from = from;
+            this.until = until;
         }
 
         @Override
@@ -769,17 +807,35 @@ public final class HistoryService {
 
         @Override
         void row(Object[] row, QualityCode[] qualities) {
-            bars.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            long t = time(row[ti]);
+            if (t >= from && t < until) {
+                bars.add(t, value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            }
         }
     }
 
-    /** Wide rows of sum, count, minimum and maximum per slice into bars; empty slices left out. */
+    /**
+     * Wide rows of sum, count, minimum, maximum and share of good per slice into bars; empty slices
+     * left out. A slice whose share of good is not whole (or not known) is not added: its time is
+     * kept in {@link #mixed()}, to be read raw.
+     */
     static final class SliceWriter extends Writer {
         private final PeriodBars bars;
+        private final long slice;
+        /** All good: at most the share the Core historian leaves out of a slice of only good samples (1 ms). */
+        private final double whole;
+        private final List<long[]> mixed = new java.util.ArrayList<>();
         int rows;
 
-        SliceWriter(PeriodBars bars) {
+        SliceWriter(PeriodBars bars, long slice) {
             this.bars = bars;
+            this.slice = slice;
+            this.whole = 1 - 2.0 / Math.max(2, slice);
+        }
+
+        /** The stretches of slices to read raw, neighbours joined, in time order. */
+        List<long[]> mixed() {
+            return mixed;
         }
 
         @Override
@@ -789,6 +845,19 @@ public final class HistoryService {
             if (row.length < 5 || !(row[2] instanceof Number c) || c.longValue() <= 0) {
                 return;
             }
+            long t = time(row[0]);
+            double good = row.length > 5 && row[5] instanceof Number pg && column(qualities, 5) != Series.BAD
+                ? fraction(pg.doubleValue()) : Double.NaN;
+            if (!(good >= whole)) {
+                // Bad samples in it (or no share to tell): its aggregates count them too.
+                long[] last = mixed.isEmpty() ? null : mixed.get(mixed.size() - 1);
+                if (last != null && last[1] == t) {
+                    last[1] = t + slice;
+                } else {
+                    mixed.add(new long[] {t, t + slice});
+                }
+                return;
+            }
             double sum = row[1] instanceof Number n && column(qualities, 1) != Series.BAD ? n.doubleValue() : Double.NaN;
             if (!Double.isFinite(sum)) {
                 // A sum the historian could not make: the bars cannot be made from slices.
@@ -796,7 +865,7 @@ public final class HistoryService {
             }
             double lo = row[3] instanceof Number n ? n.doubleValue() : Double.NaN;
             double hi = row[4] instanceof Number n ? n.doubleValue() : Double.NaN;
-            bars.addSlice(time(row[0]), sum, c.longValue(), lo, hi);
+            bars.addSlice(t, sum, c.longValue(), lo, hi);
         }
     }
 
