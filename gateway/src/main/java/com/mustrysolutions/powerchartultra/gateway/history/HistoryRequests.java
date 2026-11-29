@@ -238,8 +238,13 @@ public final class HistoryRequests {
             answers.add(a);
             reads.submit(() -> a.give(readPen(access, pen, start, until, raw, slices, superseded, deadline)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")), gone,
-                () -> a.give(superseded.getAsBoolean() ? error("stale", "A newer request replaced this one.")
-                    : error("timeout", "The historian did not answer in time.")));
+                () -> {
+                    if (superseded.getAsBoolean()) {
+                        a.give(error("stale", "A newer request replaced this one."));
+                    } else {
+                        a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
+                    }
+                });
         }
         return whenAnswered(answers, deadline, timedOut).thenApply(v -> {
             JsonObject out = new JsonObject();
