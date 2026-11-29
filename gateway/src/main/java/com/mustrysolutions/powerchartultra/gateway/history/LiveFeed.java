@@ -68,6 +68,8 @@ public final class LiveFeed {
     private ScheduledFuture<?> flusher;
     private long flushEvery;
     private long generation = Long.MIN_VALUE;
+    /** The load of the component the generation counts in. */
+    private String load;
     private boolean stopped;
 
     private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
@@ -92,6 +94,18 @@ public final class LiveFeed {
      * false when a newer generation was applied already, or the feed has stopped.
      */
     public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen) {
+        return set(pens, intervalMs, gen, null);
+    }
+
+    /**
+     * As {@link #set(Map, long, long)}, for one load of the component ({@code loadId}, null when
+     * the browser sends none): generations count within a load, so a new load starts them again.
+     */
+    public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId) {
+        if (loadId != null && !loadId.equals(load)) {
+            load = loadId;
+            generation = Long.MIN_VALUE;
+        }
         if (stopped || gen < generation) {
             return false;
         }
@@ -266,6 +280,9 @@ public final class LiveFeed {
         }
         JsonObject msg = new JsonObject();
         msg.addProperty("gen", generation);
+        if (load != null) {
+            msg.addProperty("loadId", load);
+        }
         msg.addProperty("n", ++sent);
         msg.add("series", series);
         if (stoppedKeys.size() > 0) {

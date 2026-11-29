@@ -211,4 +211,15 @@ class LiveFeedTest {
         assertTrue(feed.set(Map.of(), 1000, 5));
         feed.stop();
     }
+
+    @Test
+    void aNewLoadOfTheComponentStartsItsGenerationsAgain() {
+        LiveFeed feed = new LiveFeed(recording(new LinkedHashMap<>()), scheduler, m -> { }, t -> true, () -> 10);
+        assertTrue(feed.set(Map.of(), 1000, 40, "load-a"));
+        assertFalse(feed.set(Map.of(), 1000, 3, "load-a"));
+        // (The tab reloaded: its count starts at 1, whatever the last load reached.)
+        assertTrue(feed.set(Map.of(), 1000, 1, "load-b"));
+        assertTrue(feed.set(Map.of(), 1000, 2, "load-b"));
+        feed.stop();
+    }
 }

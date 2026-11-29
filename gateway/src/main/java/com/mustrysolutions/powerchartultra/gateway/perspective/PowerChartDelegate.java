@@ -597,7 +597,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
         }
         long gen = lng(req, "gen", 0);
-        boolean applied = live.set(want, lng(req, "interval", 500), gen);
+        String loadId = req.has("loadId") && req.get("loadId").isJsonPrimitive() ? req.get("loadId").getAsString() : null;
+        boolean applied = live.set(want, lng(req, "interval", 500), gen, loadId);
         JsonObject out = new JsonObject();
         out.addProperty("gen", gen);
         out.addProperty("applied", applied);

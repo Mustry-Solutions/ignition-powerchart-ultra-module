@@ -311,7 +311,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.props.store.delegate;
         if (d instanceof PowerChartDelegate) {
             this.delegate = d;
-            this.unsubscribe.push(d.onLive((s, g, r, f, n) => this.loader.onLive(s, g, r, f, n)),
+            this.unsubscribe.push(d.onLive((s, g, r, f, n, l) => this.loader.onLive(s, g, r, f, n, l)),
                 d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)));
         }
         window.addEventListener('hashchange', this.onHashChange);

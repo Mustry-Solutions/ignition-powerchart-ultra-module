@@ -222,7 +222,7 @@ export class HistoryLoader {
         this.liveRetry = null;
         this.watchLive(false);
         if (this.livePens) {
-            this.host.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
+            this.host.request('live', { loadId: this.loadId, gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
         }
     }
 
@@ -690,9 +690,13 @@ export class HistoryLoader {
         }, 5000);
     }
 
-    /** A batch of live values from the gateway; `n`: its number (see heard). */
-    onLive(series: Record<string, unknown>, gen: number, refusedKeys: string[], failedKeys: string[] = [], n?: number): void {
-        if (!this.host.mounted()) return;
+    /**
+     * A batch of live values from the gateway; `n`: its number (see heard); `loadId`: the load of
+     * the component it was subscribed by (a batch of an earlier load is dropped).
+     */
+    onLive(series: Record<string, unknown>, gen: number, refusedKeys: string[], failedKeys: string[] = [], n?: number,
+        loadId?: string): void {
+        if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
         this.heard(n);
         if (!this.host.state().chart.live) return;
         // Each pen's values when the batch is for the tag it is subscribed to now (see liveSubs).
@@ -806,7 +810,7 @@ export class HistoryLoader {
         this.liveExpect = pens.length > 0;
         this.watchLive(this.liveExpect);
         const gen = this.liveGen;
-        this.host.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
+        this.host.request('live', { loadId: this.loadId, gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .catch((e) => {
                 if (gen !== this.liveGen) return;
                 // A refusal (too many pens, no configuration) says why and is not retried;
@@ -839,7 +843,8 @@ export class HistoryLoader {
         }, wait);
     }
 
+    /** Live subscriptions are counted per load as well (see loadId): never by the clock. */
     private nextLiveGen(): number {
-        return Math.max(this.liveGen + 1, Date.now() * 1000);
+        return this.liveGen + 1;
     }
 }
