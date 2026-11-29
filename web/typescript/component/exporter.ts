@@ -3,7 +3,7 @@
  * by page from the gateway (bound pens come from their binding, calculated pens are
  * evaluated on the raw data), then written as CSV or xlsx and downloaded.
  */
-import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, toCsv, xlsxEntries } from '../chart/exportData';
+import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, toCsv, xlsxEntries } from '../chart/exportData';
 import { PenData, readSeries } from '../chart/series';
 import { zip, ZipEntry } from '../chart/zip';
 
@@ -35,12 +35,23 @@ export class ExportTooLarge extends Error {}
 /** Most pages read for one pen: far beyond any export budget, so a loop that never ends stops. */
 const MAX_PAGES = 100_000;
 
+/** What the reads of one export have used: points of every tag, and of the tags that are columns of the file. */
+interface ReadCount {
+    read: number;
+    columns: number;
+    /** The configuration's export limit (null: none), for the file's points. */
+    maxPoints: number | null;
+}
+
 /**
  * Every stored point of one pen in the range, page by page; the gateway keeps the cursor
- * and the point budget. The value held from before the range comes first, flagged
- * so it feeds calculated pens without becoming a row of the file.
+ * and its own budget. The value held from before the range comes first, flagged
+ * so it feeds calculated pens without becoming a row of the file. Stops as soon as the export
+ * read more than a browser can hold, or the pens that are columns of the file have more points
+ * than the file may (the rest of the file only adds to them).
  */
-async function readAll(r: ExportRequest, token: string, pen: number, name: string): Promise<{ data: PenData; prior: boolean }> {
+async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: string, pen: number, name: string, count: ReadCount, column: boolean):
+    Promise<{ data: PenData; prior: boolean }> {
     const out: PenData = { mode: 'raw', t: [], v: [] };
     const q: number[] = [];
     let anyQ = false;
@@ -71,6 +82,10 @@ async function readAll(r: ExportRequest, token: string, pen: number, name: strin
             throw new Error(`${name}: ${s.error?.message ?? 'the gateway sent no points'}`);
         }
         push(s.data);
+        count.read += s.data.t.length;
+        if (column) count.columns += s.data.t.length;
+        if (count.read > MAX_EXPORT_CELLS) throw new ExportTooLarge(readTooLarge());
+        if (count.maxPoints !== null && count.columns > count.maxPoints) throw new ExportTooLarge(fileTooLarge(count.maxPoints));
         r.progress(`Exporting ${name}: ${(out.t.length - (prior ? 1 : 0)).toLocaleString('en')} points`);
         if (page.done === true) break;
         if (typeof page.done !== 'boolean') throw new Error(`${name}: the gateway sent an incomplete page.`);
@@ -91,13 +106,19 @@ async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> 
     }
 }
 
-/** The gateway's "too many points" refusal, as its own kind so the chart can say what to do. */
+/** The gateway's "too many points" refusals, as their own kind so the chart can say what to do. */
 function tooLarge(e: unknown): unknown {
+    if (e instanceof ExportTooLarge) return e;
     const text = e instanceof Error ? e.message : String(e);
-    return /^More than \d+ points/.test(text) ? new ExportTooLarge(text) : e;
+    return /^More than [\d,]+ points/.test(text) ? new ExportTooLarge(text) : e;
 }
 
-export async function runExport(r: ExportRequest): Promise<string> {
+/**
+ * The raw points of the export's tag pens (shown ones and inputs of calculated ones), and the
+ * export limit in force (the gateway's word on it, when it says one).
+ */
+export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' | 'maxPoints' | 'request' | 'progress'>):
+    Promise<{ raw: Record<string, PenData>; maxPoints: number | null }> {
     const raw: Record<string, PenData> = {};
     let maxPoints = r.maxPoints;
     if (r.tags.length) {
@@ -111,16 +132,22 @@ export async function runExport(r: ExportRequest): Promise<string> {
         }
         // (The gateway's limit as it is now, when it says one.)
         if (start.maxPoints !== undefined) maxPoints = start.maxPoints;
+        const count: ReadCount = { read: 0, columns: 0, maxPoints };
         for (let i = 0; i < r.tags.length; i++) {
             const t = r.tags[i];
             const pen = r.pens.find((p) => p.id === t.id);
             try {
-                raw[t.id] = (await readAll(r, start.token, i, pen?.name ?? t.path)).data;
+                raw[t.id] = (await readAll(r, start.token, i, pen?.name ?? t.path, count, pen?.kind === 'tag')).data;
             } catch (e) {
                 throw tooLarge(e);
             }
         }
     }
+    return { raw, maxPoints };
+}
+
+export async function runExport(r: ExportRequest): Promise<string> {
+    const { raw, maxPoints } = await readTags(r);
     const calc = r.calculate(raw);
     const pens: ExportPen[] = r.pens.map((p) => {
         if (p.kind === 'calc') {

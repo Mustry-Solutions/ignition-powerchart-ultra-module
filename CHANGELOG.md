@@ -8,7 +8,8 @@ All notable changes to PowerChart Ultra. The format follows
 ### Upgrade notes
 
 - A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no
-  limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens.
+  limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
+  and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
 ### Gateway: history that never holds up the rest, bars from good values, safe configuration writes
 
@@ -43,6 +44,14 @@ All notable changes to PowerChart Ultra. The format follows
   revision only: an edit saved at that moment is never overwritten with older settings.
 - A configuration's tables are checked in the background, so an unreachable database never holds
   up the gateway's configuration changes.
+
+### Exports, live and overlays that hold up on large charts
+
+- Export: the limit counts the points of the file. Hidden inputs of a calculated pen no longer
+  count towards it (a sum of two hidden tags of 800 points each fits a 1,000-point limit); no one
+  tag may give more points than the limit, and an export reads at most 20,000,000 points in all.
+  Each refusal says which limit it hit, and the reads stop as soon as one is hit instead of reading
+  everything first.
 
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 

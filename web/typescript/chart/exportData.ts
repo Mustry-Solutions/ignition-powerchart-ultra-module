@@ -89,10 +89,19 @@ export function exportSize(pens: ExportPen[], start: number, end: number): Expor
  * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
  * browser can write.
  */
+/** Why a file is refused under the configuration's export limit (it counts every pen in the file). */
+export function fileTooLarge(maxPoints: number): string {
+    return `The file would hold more than the ${maxPoints.toLocaleString('en')} points an export may hold here: `
+        + 'choose a shorter range or fewer pens.';
+}
+
+/** Why an export stops once it read more than MAX_EXPORT_CELLS points (of every tag it reads, shown or not). */
+export function readTooLarge(): string {
+    return `More than ${MAX_EXPORT_CELLS.toLocaleString('en')} points read for this export: choose a shorter range or fewer pens.`;
+}
+
 export function exportRefusal(size: ExportSize, maxPoints: number | null): string | null {
-    if (maxPoints !== null && size.points > maxPoints) {
-        return `More than ${maxPoints} points: choose a shorter range or fewer pens.`;
-    }
+    if (maxPoints !== null && size.points > maxPoints) return fileTooLarge(maxPoints);
     if (size.cells > MAX_EXPORT_CELLS) {
         return `The table would have ${size.rows.toLocaleString('en')} rows, more than a browser can write with these pens: `
             + 'choose a shorter range or fewer pens.';
