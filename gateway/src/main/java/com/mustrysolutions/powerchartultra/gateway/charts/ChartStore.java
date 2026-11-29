@@ -122,19 +122,28 @@ public final class ChartStore {
     /** A connection for the favourite table, or why favourites are unavailable. */
     private Connection openFavourites() throws Exception {
         Connection c = open();
-        if (favouriteProblem != null && System.currentTimeMillis() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS) {
-            synchronized (this) {
-                if (favouriteProblem != null) {
-                    ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
+        try {
+            if (favouriteProblem != null && System.currentTimeMillis() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS) {
+                synchronized (this) {
+                    if (favouriteProblem != null) {
+                        ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
+                    }
                 }
             }
+            String problem = favouriteProblem;
+            if (problem != null) {
+                throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
+            }
+            return c;
+        } catch (Exception e) {
+            // (Never left open: the caller gets no connection to close.)
+            try {
+                c.close();
+            } catch (SQLException ignored) {
+                // Closing after a failure.
+            }
+            throw e;
         }
-        String problem = favouriteProblem;
-        if (problem != null) {
-            c.close();
-            throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
-        }
-        return c;
     }
 
     private Connection open() throws Exception {
@@ -166,9 +175,9 @@ public final class ChartStore {
      * Claims the chart table for a configuration. The table keeps the name of the
      * configuration that stores in it; another configuration that still exists may not use
      * it (CONFLICT). If the recorded one no longer exists (it was renamed or deleted), the
-     * claim passes to this one.
+     * claim passes to this one. (The store claims on every use; tests claim directly.)
      */
-    public void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
+    void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
         try (Connection c = open()) {
             claim(c, configName, otherExists);
         }

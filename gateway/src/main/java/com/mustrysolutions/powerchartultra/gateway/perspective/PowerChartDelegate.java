@@ -392,8 +392,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             u.addProperty("canStar", a.charts() != null && user.authenticated());
             u.addProperty("isAdmin", p.isAdmin(user));
             u.addProperty("canNote", p.canNote(user));
-            u.add("saveRoles", Json.array(cfg.saveRoles()));
-            u.add("sourceRoles", Json.array(sourceRoles(user)));
+            // (The roles that may save, only to say so to a signed-in user who may not; the user
+            // source's roles, to pick from when sharing, only to a user who may share.)
+            if (user.authenticated() && !p.canSave(user)) {
+                u.add("saveRoles", Json.array(cfg.saveRoles()));
+            }
+            if (a.charts() != null && p.canShare(user)) {
+                u.add("sourceRoles", Json.array(sourceRoles(user)));
+            }
         } else {
             c.addProperty("problem", "No PowerChart Ultra configuration named '" + name
                 + "'. Create it on the gateway under Services > PowerChart Ultra.");
@@ -680,13 +686,22 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return out;
     }
 
+    /** The paths of an alarms or notes request, as many as tag info takes at most (each costs a tag read). */
+    private static List<String> pathsOf(ChartConfiguration cfg, JsonObject req) {
+        List<String> paths = strings(req, "paths");
+        if (paths.size() > (long) cfg.penLimit() * 2 + 10) {
+            throw new IllegalArgumentException("Too many tags.");
+        }
+        return paths;
+    }
+
     private JsonObject alarms(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         long start = lng(req, "start", 0);
         long end = lng(req, "end", 0);
         checkRange(cfg, start, end);
         List<TagRef> tags = new ArrayList<>();
-        for (String p : strings(req, "paths")) {
+        for (String p : pathsOf(cfg, req)) {
             if (tags.size() >= cfg.penLimit()) {
                 break;
             }
@@ -714,7 +729,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         long end = lng(req, "end", 0);
         checkRange(cfg, start, end);
         List<TagRef> tags = new ArrayList<>();
-        for (String p : strings(req, "paths")) {
+        for (String p : pathsOf(cfg, req)) {
             if (tags.size() >= cfg.penLimit()) {
                 break;
             }

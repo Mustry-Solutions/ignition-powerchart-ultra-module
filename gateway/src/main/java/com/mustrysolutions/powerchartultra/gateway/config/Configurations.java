@@ -191,7 +191,8 @@ public final class Configurations {
         for (DecodedResource<ChartConfiguration> r : resources()) {
             existing.add(r.name().toLowerCase(Locale.ROOT));
         }
-        this.enabledNames = existing;
+        this.existingNames = existing;
+        java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
                 continue;
@@ -206,7 +207,9 @@ public final class Configurations {
                 next.put(name.toLowerCase(Locale.ROOT), previous);
                 continue;
             }
-            next.put(name.toLowerCase(Locale.ROOT), build(name, c));
+            Active a = build(name, c);
+            built.add(a);
+            next.put(name.toLowerCase(Locale.ROOT), a);
         }
         // Two configurations on one chart table would share charts under different admin
         // and save roles: neither stores charts until one of them changes. Nothing is moved.
@@ -234,6 +237,13 @@ public final class Configurations {
         active.putAll(next);
         log.infof("%d PowerChart Ultra configuration(s) active: %s", active.size(),
             String.join(", ", active.values().stream().map(Active::name).sorted().toList()));
+        // Tables are checked in the background, never on the platform's thread that hands over
+        // the change: an unreachable database would hold it until the connection times out.
+        for (Active a : next.values()) {
+            if (built.contains(a) && a.charts() != null) {
+                executor().execute(() -> checkTables(a));
+            }
+        }
         // (A resource copied in or restored from an older backup can still carry its description
         // as an attribute.)
         List<DecodedResource<ChartConfiguration>> all = resources();
@@ -253,7 +263,7 @@ public final class Configurations {
     }
 
     /** Names of every configuration resource (enabled or not), for chart table ownership. */
-    private volatile java.util.Set<String> enabledNames = java.util.Set.of();
+    private volatile java.util.Set<String> existingNames = java.util.Set.of();
 
     private Active build(String name, ChartConfiguration c) {
         try {
@@ -270,19 +280,28 @@ public final class Configurations {
         // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name,
-            n -> !n.equalsIgnoreCase(name) && enabledNames.contains(n.toLowerCase(Locale.ROOT)));
-        String problem = null;
+            n -> !n.equalsIgnoreCase(name) && existingNames.contains(n.toLowerCase(Locale.ROOT)));
+        // (Its tables are checked right after, in the background: see checkTables.)
+        return new Active(name, c, new ChartService(store, c.permissions()), null);
+    }
+
+    /**
+     * Creates or extends a configuration's tables and claims its chart table. A table another
+     * configuration owns keeps it from saving; a database that fails is shown on the gateway page
+     * and in the chart, and retried on the next use. Only if nothing replaced it meanwhile.
+     */
+    private void checkTables(Active a) {
+        String key = a.name().toLowerCase(Locale.ROOT);
         try {
-            store.ensureSchema();
+            a.charts().ensureStorage();
         } catch (ChartException e) {
-            log.warnf("Configuration '%s': %s", name, e.getMessage());
-            return new Active(name, c, null, e.getMessage());
+            log.warnf("Configuration '%s': %s", a.name(), e.getMessage());
+            active.replace(key, a, new Active(a.name(), a.config(), null, e.getMessage()));
         } catch (Exception e) {
-            // Visible on the gateway page and in the chart; retried on the next use.
-            problem = databaseProblem(db, e);
-            log.warnf("Configuration '%s': tables could not be checked or created: %s", name, e.getMessage());
+            log.warnf("Configuration '%s': tables could not be checked or created: %s", a.name(), e.getMessage());
+            active.replace(key, a, new Active(a.name(), a.config(), a.charts(),
+                databaseProblem(a.config().databaseConnection(), e)));
         }
-        return new Active(name, c, new ChartService(store, c.permissions()), problem);
     }
 
     /** How long a database check stands before the status asks for a new one. */
