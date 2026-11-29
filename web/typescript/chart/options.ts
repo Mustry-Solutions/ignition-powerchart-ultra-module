@@ -9,7 +9,7 @@ import { segments, STATE_PALETTE, stateColor } from './discrete';
 import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
 import { barOverflows } from './bars';
-import { barSeries, capSeries } from './barSeries';
+import { barSeries, capSeries, compareBarSeries } from './barSeries';
 import { alpha, BLUR, EMPHASIS, group, INK } from './draw';
 import { excursionSeries, limitDrawing, LimitDrawing, limitSeries } from './limitSeries';
 import { barRects, spacedMarks } from './marks';
@@ -414,6 +414,16 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         const lim = pen.limits?.levels.length ? pen.limits : undefined;
         // (Beyond a limit the line takes the limit's colour: a piecewise visual map on its values.)
         const pieces = lim?.outside ? limitPieces(lim.levels, [axis.min, axis.max]) : [];
+        // A bar pen's comparisons are bars of the earlier periods (read with the pen's own period and
+        // value), never a line of earlier values beside them.
+        // (An earlier bar is never still filling: drawn as of the end of time.)
+        const compareBar = (c: CompareCurve) => compareBarSeries(pen, c, axis.plot, yi,
+            barRects(c.data, start, end, input.until, g.plotWidth, Infinity, Infinity, false));
+        const compareBars = () => curves.filter((c) => c.data.ends).map(compareBar);
+        if (pen.style === 'bar' && !pen.data) {
+            series.push(...compareBars());
+            continue;
+        }
         if (pen.data) {
         const held = Math.min(input.until, pen.data.heldUntil ?? Infinity);
         // (Cut where its values are held to, such as a calculation over a comparison.)
@@ -448,6 +458,7 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
             const caps = barOverflows(rects, axis.min, axis.max);
             if (caps.length) series.push(capSeries(pen, axis.plot, yi, caps, pen.unit, flagsOn(axis.plot)));
             if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
+            series.push(...compareBars());
             continue;
         }
         // (A colour set here would win over the visual map's: left out when the limits colour the line.
@@ -498,6 +509,10 @@ export function buildOption(input: RenderInput): Record<string, unknown> {
         // (Bars have theirs pushed with them, above.)
         if (limitDraw.has(pen.id)) series.push(...limitSeries(pen, limitDraw.get(pen.id)!, axis, yi, start));
         for (const c of curves) {
+            if (c.data.ends) {
+                series.push(compareBar(c));
+                continue;
+            }
             series.push({
                 // (The first keeps the id it always had.)
                 id: c.index === 0 ? `cmp:${pen.id}` : `cmp${c.index}:${pen.id}`,

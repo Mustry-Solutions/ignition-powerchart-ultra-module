@@ -49,9 +49,9 @@ export function earlierRange(start: number, end: number, c: CompareOffset, tz = 
     return [start - d, end - d];
 }
 
-/** Earlier data moved forward onto the visible range by the shift it was read with. */
+/** Earlier data moved forward onto the visible range by the shift it was read with (a bar's period end too). */
 export function shiftForward(d: PenData, shift: number): PenData {
-    return { ...d, t: d.t.map((t) => t + shift) };
+    return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}) };
 }
 
 /** A comparison's line per position on the chart: dashes that stay apart when lines cross. */
@@ -245,9 +245,9 @@ export function emphasisedCompare(emphasis: string | null | undefined): number |
     return m ? Number(m[1]) : null;
 }
 
-/** A chart series that draws this comparison (a curve or a lane's strip, of any pen). */
+/** A chart series that draws this comparison (a curve, a lane's strip or bars, of any pen). */
 export function isCompareSeries(id: string, index: number): boolean {
-    const m = /^(?:lane)?cmp(\d*):/.exec(id);
+    const m = /^(?:lane|bar)?cmp(\d*):/.exec(id);
     return !!m && (m[1] ? Number(m[1]) : 0) === index;
 }
 

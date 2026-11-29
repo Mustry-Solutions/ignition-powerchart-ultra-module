@@ -14,7 +14,7 @@ import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatShort, f
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
-import { barCut, barCutWords, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
+import { barCut, barCutWords, barIndexAt, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
 import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
 } from '../chart/favourites';
@@ -195,6 +195,8 @@ interface State {
     barData: Record<string, PenResult & { spec: string }>;
     /** Tag pens' earlier data per comparison (by its key), then per pen. */
     compare: Record<string, Record<string, PenData>>;
+    /** Bar pens' bars of each comparison's earlier period (by its key), then per pen. */
+    compareBars: Record<string, Record<string, PenResult & { spec: string }>>;
     /** The compareTo prop's times as offsets from the chart's start when they were applied. */
     bindingShifts: number[];
     loading: number;
@@ -300,7 +302,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const now = Date.now();
         this.state = {
             phase: 'starting', failure: null, user: ANON, config: null, chart: this.initialChart(now), saved: null,
-            notice: null, toast: null, data: {}, barData: {}, compare: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
+            notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
@@ -414,7 +416,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         this.chartGen++;
         const linked = this.withExpr(d.state, Date.now());
-        this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, loaded: null, notice: null });
+        this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice: null });
         this.afterChartChange(linked);
     };
 
@@ -569,9 +571,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         if (JSON.stringify(prev.props.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
         const keys = new Set(this.comparisons().map((c) => c.key));
-        if (Object.keys(this.state.compare).some((k) => !keys.has(k))) {
+        if (Object.keys(this.state.compare).some((k) => !keys.has(k)) || Object.keys(this.state.compareBars).some((k) => !keys.has(k))) {
             // Earlier values of a comparison that was removed are not shown under another one's label.
-            this.setState((st) => ({ compare: Object.fromEntries(Object.entries(st.compare).filter(([k]) => keys.has(k))) }));
+            this.setState((st) => ({ compare: Object.fromEntries(Object.entries(st.compare).filter(([k]) => keys.has(k))),
+                compareBars: Object.fromEntries(Object.entries(st.compareBars).filter(([k]) => keys.has(k))) }));
         }
         if (prevState.chart.alarms !== chart.alarms) {
             // The overlay reads alarms only: no history read for it.
@@ -599,6 +602,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prevState.bindingShifts !== this.state.bindingShifts && prevState.chart === chart) {
             // The view's comparisons changed: read them, and tell bound pens how far back to read.
             this.scheduleQuery(false);
+            this.scheduleBars(false);
             this.scheduleOutput();
         }
     }
@@ -836,7 +840,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private compareData(): Record<string, CompareCurve[]> {
         const chart = this.state.chart;
         const list = this.comparisons();
-        const key = [chart.pens, list, this.state.compare, this.boundPens(), this.tz, chart.start, chart.end];
+        const key = [chart.pens, list, this.state.compare, this.state.compareBars, this.state.tagInfo, this.boundPens(), this.tz,
+            chart.start, chart.end];
         if (key.every((k, i) => k === this.compareCache.key[i])) {
             return this.compareCache.value;
         }
@@ -847,7 +852,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const read = this.state.compare[cmp.key] ?? {};
             const inputs: Record<string, PenResult> = {};
             for (const p of chart.pens) {
-                if (p.kind === 'tag' && read[p.id]) {
+                const spec = this.barsKeyOf(p);
+                if (spec) {
+                    // A pen shown as bars per period compares bars: the earlier period's, read with its
+                    // own period and value (never the earlier values as a line beside them).
+                    const b = this.state.compareBars[cmp.key]?.[p.id];
+                    if (b && b.spec === spec && b.data) inputs[p.id] = { data: b.data };
+                } else if (p.kind === 'tag' && read[p.id]) {
                     inputs[p.id] = { data: read[p.id] };
                 } else if (p.kind === 'bound') {
                     // Only the binding's rows of the earlier period: never today's rows moved
@@ -2582,7 +2593,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.urlHold = chart;
                 this.clearHash();
                 this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }, saved: null, chart,
-                    history: emptyHistory(chart), data: {}, compare: {}, loaded: null, alarms: [] });
+                    history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [] });
                 this.afterChartChange(chart, false);
                 return;
             }
@@ -2590,7 +2601,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const chart = override ? this.withExpr(override, now) : saved.state;
             const notice: Notice | null = r.chart.damaged
                 ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
-            this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, loaded: null,
+            this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
                 alarms: [] });
             this.navigate(saved.id, push);
             this.afterChartChange(chart);
@@ -2600,7 +2611,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.urlHold = chart;
             this.clearHash();
             this.setState({ notice: { kind: 'error', text: errorText(e) }, saved: null, chart, history: emptyHistory(chart),
-                data: {}, compare: {}, loaded: null, alarms: [] });
+                data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [] });
             this.afterChartChange(chart, false);
         }
     }
@@ -2632,7 +2643,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.chartGen++;
         this.fromLink = false;
         const chart = this.initialChart(Date.now());
-        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, loaded: null,
+        this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, compareBars: {}, loaded: null,
             alarms: [], alarmError: null, alarmsTruncated: false });
         if (nav) this.navigate(null, push);
         else this.routeId = null;
@@ -3001,8 +3012,26 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { label: fitLabel(label, width - keyWidth(key) - 4, this.measureLaneBold).text, key, more: states.length - key.length };
     }
 
-    /** A comparison in a box's tooltip: as the legend says it, and the time of the value shown ("1 week earlier, 20 Nov 18:15"). */
+    /**
+     * A comparison's sample at a time: of a bar pen, the earlier period's bar that holds it (its value
+     * at the bar's start); else its value there.
+     */
+    private compareSample(p: RenderPen, cv: CompareCurve, t: number): Sample | null {
+        if (!cv.data.ends) return sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
+        const k = barIndexAt(cv.data, t);
+        return k < 0 ? null : { t: cv.data.t[k], v: cv.data.v[k], q: cv.data.q?.[k] ?? 0, interpolated: false };
+    }
+
+    /**
+     * A comparison in a box's tooltip: as the legend says it, and the time of the value shown ("1 week
+     * earlier, 20 Nov 18:15"); of bars, the earlier bar's period ("1 week earlier, 20 Nov 08:00 to 09:00").
+     */
     private compareTitle(cv: CompareCurve, t: number): string {
+        const k = cv.data.ends && cv.shift !== undefined ? barIndexAt(cv.data, t) : -1;
+        if (k >= 0) {
+            const shift = cv.shift!;
+            return `${cv.label}, ${barPeriodWords(cv.data.t[k] - shift, cv.data.ends![k] - shift, Infinity, this.tz, this.state.chart.start - shift)}`;
+        }
         const at = comparedAt(cv, t, this.tz, this.state.chart.start);
         return at ? `${cv.label}, ${at}` : cv.label;
     }
@@ -3081,8 +3110,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private barAt(p: RenderPen, t: number): Reading | null {
         const d = p.data!;
         const ends = d.ends!;
-        let k = -1;
-        for (let i = 0; i < d.t.length; i++) if (d.t[i] <= t && t < ends[i]) { k = i; break; }
+        const k = barIndexAt(d, t);
         // (The gateway says "average", "minimum" ...; the box says it short: avg, min, max.)
         const spec = this.state.chart.pens.find((x) => x.id === p.id)?.bars;
         const what = spec?.value ?? ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
@@ -3172,7 +3200,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     lines, name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
             }
             for (const cv of curves) {
-                const c = sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
+                const c = this.compareSample(p, cv, t);
                 // (A bad earlier reading says so, as the current one does; an average says so too.)
                 const value = this.compareValue(p, cv, c);
                 if (c && value !== null) {
@@ -3589,7 +3617,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // Each earlier period's value on a row under the pen, as the desktop's box says it: the
             // value, and the time it is from ("Fri 27 Nov 13:27").
             const compare = (pen.compare ?? []).flatMap((cv) => {
-                const c = sampleAt(cv.data, t, pen.line === 'linear' && !pen.discrete);
+                const c = this.compareSample(pen, cv, t);
                 const was = this.compareValue(pen, cv, c);
                 if (was === null) return [];
                 const tag = compareTraceTag(cv, t, this.tz, chart.start);
