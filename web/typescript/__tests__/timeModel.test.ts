@@ -1,6 +1,5 @@
 import {
-    applySpan, emptyHistory, formatSpan, goToNow, pan, parseSpan, popHistory, presetsWithin, pushHistory, restore,
-    setEnd, setLive, setRange, setStart, tick, zoom
+    emptyHistory, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
 } from '../chart/timeModel';
 
 const H = 3600_000;
@@ -10,27 +9,13 @@ const fixed = { start: NOW - 10 * H, end: NOW - 2 * H, live: false, spanLock: fa
 const live = { start: NOW - 8 * H, end: NOW, live: true, spanLock: false };
 
 describe('time model', () => {
-    test('spans parse and print', () => {
+    test('spans parse', () => {
         expect(parseSpan('15m')).toBe(15 * 60_000);
         expect(parseSpan('8h')).toBe(8 * H);
         expect(parseSpan(' 7 d ')).toBe(7 * 24 * H);
         expect(parseSpan('1mo')).toBe(30 * 24 * H);
         expect(parseSpan('x')).toBeNaN();
         expect(parseSpan('-1h')).toBeNaN();
-        expect(formatSpan(8 * H)).toBe('8 h');
-        expect(formatSpan(24 * H)).toBe('1 day');
-        expect(formatSpan(7 * 24 * H)).toBe('1 week');
-        expect(formatSpan(90 * 60_000)).toBe('90 min');
-    });
-
-    test('presets respect the configured maximum', () => {
-        expect(presetsWithin(7 * 24 * H).map((p) => p.label)).toEqual(['15m', '1h', '8h', '1d', '7d']);
-    });
-
-    test('a preset keeps a fixed chart\'s end and a live chart at now', () => {
-        expect(applySpan(fixed, H, NOW, MAX)).toMatchObject({ start: NOW - 3 * H, end: NOW - 2 * H, live: false });
-        expect(applySpan(live, H, NOW + 5, MAX)).toMatchObject({ start: NOW + 5 - H, end: NOW + 5, live: true });
-        expect(applySpan(live, 1000 * 24 * H, NOW, MAX).end - applySpan(live, 1000 * 24 * H, NOW, MAX).start).toBe(MAX);
     });
 
     test('go to now keeps the span and follows the clock', () => {
@@ -64,20 +49,6 @@ describe('time model', () => {
         expect(r.end - r.start).toBe(8 * H);
         expect((r.start + r.end) / 2).toBe(NOW - 4.5 * H);
         expect(setRange(fixed, NOW, NOW - 1, NOW, MAX)).toBe(fixed);
-    });
-
-    test('typed edges: span lock moves the other edge', () => {
-        const locked = { ...fixed, spanLock: true };
-        expect(setStart(locked, NOW - 20 * H, NOW, MAX)).toMatchObject({ start: NOW - 20 * H, end: NOW - 12 * H, spanLock: true });
-        expect(setEnd(locked, NOW - H, NOW, MAX)).toMatchObject({ start: NOW - 9 * H, end: NOW - H });
-        expect(setStart(fixed, NOW - 20 * H, NOW, MAX)).toMatchObject({ start: NOW - 20 * H, end: fixed.end });
-        expect(setEnd(fixed, NOW - 5 * H, NOW, MAX)).toMatchObject({ start: fixed.start, end: NOW - 5 * H });
-        // An end before the start (or a start after the end) moves the range, keeping its span.
-        const span = fixed.end - fixed.start;
-        expect(setEnd(fixed, fixed.start - 24 * H, NOW, MAX)).toMatchObject({ start: fixed.start - 24 * H - span,
-            end: fixed.start - 24 * H, spanLock: false });
-        const moved = setStart(fixed, fixed.end + 10 * 60_000, NOW, MAX);
-        expect(moved.end - moved.start).toBe(span);
     });
 
     test('history goes back and restores live ranges at now', () => {

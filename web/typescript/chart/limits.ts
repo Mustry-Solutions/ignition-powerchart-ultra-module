@@ -371,12 +371,6 @@ export function conflictWords(c: LimitConflict, marks: Partial<Record<LimitLevel
     return `${LIMIT_NAMES[c.above.level]} must be above ${LIMIT_NAMES[c.below.level]}`;
 }
 
-/** What is wrong with the order of the levels, such as "HiHi is below Hi", or null. */
-export function limitOrderProblem(levels: Limit[]): string | null {
-    const c = limitConflicts(levels)[0];
-    return c ? `${LIMIT_NAMES[c.above.level]} is below ${LIMIT_NAMES[c.below.level]}` : null;
-}
-
 /**
  * The conflicts a typed value takes part in: those the chart does not take on (it keeps the last
  * limits in order, on the plot and in the link, while the typed ones are not). A conflict between
@@ -384,19 +378,6 @@ export function limitOrderProblem(levels: Limit[]): string | null {
  */
 export function typedConflicts(levels: Limit[]): LimitConflict[] {
     return limitConflicts(levels).filter((c) => c.above.typed || c.below.typed);
-}
-
-/**
- * What a level in a conflict is told beside its field, such as "must be above Hi 82.0" (its first
- * conflict), by level. `fmt` formats a value as the pen does.
- */
-export function conflictNotes(conflicts: LimitConflict[], fmt: (v: number) => string): Partial<Record<LimitLevel, string>> {
-    const out: Partial<Record<LimitLevel, string>> = {};
-    for (const c of conflicts) {
-        out[c.above.level] ??= `must be above ${LIMIT_NAMES[c.below.level]} ${fmt(c.below.value)}`;
-        out[c.below.level] ??= `must be below ${LIMIT_NAMES[c.above.level]} ${fmt(c.above.value)}`;
-    }
-    return out;
 }
 
 /**
@@ -555,14 +536,6 @@ export function limitsInView(values: number[], lo: number, hi: number): number[]
     if (!(lo <= hi)) return values;
     const reach = Math.max(hi - lo, Math.abs(hi) * 0.05, 1e-9);
     return values.filter((v) => v >= lo - reach && v <= hi + reach);
-}
-
-/**
- * A typed limit value: a number with a point or a comma, or undefined. (One comma and no point is a
- * decimal comma; commas with a point group thousands.) See readLimitInput for why one is not.
- */
-export function parseLimitInput(text: string): number | undefined {
-    return readLimitInput(text).value;
 }
 
 /** Whether the limits of a pen drawn so apply: not to bars of a count or a sum per period, which are in other units. */

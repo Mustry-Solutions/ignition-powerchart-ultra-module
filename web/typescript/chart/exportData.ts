@@ -5,7 +5,7 @@
  */
 import { formatIso, offsetAt } from './format';
 import { BAD, GAP, PenData, UNCERTAIN } from './series';
-import { zip, ZipEntry } from './zip';
+import { ZipEntry } from './zip';
 
 export interface ExportPen {
     name: string;
@@ -367,11 +367,6 @@ export function xlsxEntries(table: Table, pens: ExportPen[], info: ExportInfo): 
         { name: 'xl/styles.xml', data: [enc.encode(STYLES)] },
         ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.data }))
     ];
-}
-
-/** An uncompressed xlsx file as chunks. The component deflates entries when it can. */
-export function toXlsx(table: Table, pens: ExportPen[], info: ExportInfo): Uint8Array[] {
-    return zip(xlsxEntries(table, pens, info));
 }
 
 /** "Line 1 flows 2026-11-25 1400.xlsx": the title (or "trend") and the range start. */

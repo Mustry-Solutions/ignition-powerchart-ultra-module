@@ -1,4 +1,4 @@
-import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, toXlsx } from '../chart/exportData';
+import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
 import { ExportTooLarge, readTags } from '../component/exporter';
 import { crc32, unzipStored, zip } from '../chart/zip';
 
@@ -81,7 +81,7 @@ describe('export table', () => {
 
     test('xlsx: a valid package with Chart and Data sheets and real dates', () => {
         const info = { title: 'Line 1', start: T0, end: T0 + 2000, timeZone: 'Europe/Brussels', exportedAt: T0, exportedBy: 'alice' };
-        const files = unzipStored(concat(toXlsx(buildTable(pens, T0, T0 + 2000), pens, info)));
+        const files = unzipStored(concat(zip(xlsxEntries(buildTable(pens, T0, T0 + 2000), pens, info))));
         const names = [...files.keys()];
         expect(names).toEqual(expect.arrayContaining(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml',
             'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']));
