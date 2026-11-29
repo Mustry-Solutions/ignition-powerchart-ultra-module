@@ -49,7 +49,7 @@ class PeriodBarsTest {
 
     /** The slice the bars are read in, as the gateway picks it. */
     private static long slice(long[] e) {
-        long s = HistoryService.sliceOf(e);
+        long s = BarReader.sliceOf(e);
         for (long edge : e) {
             assertEquals(0, (edge - e[0]) % s, "every period is whole slices");
         }
