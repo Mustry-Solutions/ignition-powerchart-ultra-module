@@ -2,6 +2,7 @@
  * A bar pen's series: its bars as rectangles in time, the caps of bars beyond the plot. Pure.
  */
 import { capLabelInset, FLAG_HALF } from './bars';
+import { COMPARE_DASHES, compareColor, CompareCurve } from './compare';
 import { alpha, EMPHASIS, group, INK } from './draw';
 import { formatValue } from './format';
 import { Limit, LIMIT_INK, limitBreach } from './limits';
@@ -140,6 +141,48 @@ export function capSeries(pen: RenderPen, plot: number, yi: number, caps: Array<
                     blur: { style: { opacity: 0.18 } } });
             }
             return group(children);
+        }
+    };
+}
+
+/**
+ * A comparison of a bar pen: the bars of the earlier period, read with the same period and value
+ * as the pen's own and moved forward by the comparison's shift, drawn as outlines in the
+ * comparison's shade and dash over the pen's bars, so both read at once.
+ */
+export function compareBarSeries(pen: RenderPen, c: CompareCurve, plot: number, yi: number,
+    rects: Array<[number, number, number, number, number]>): Record<string, unknown> {
+    const color = compareColor(pen.color, c.index);
+    return {
+        // (The first keeps the id pattern of the other comparison series: barcmp, barcmp1 ...)
+        id: c.index === 0 ? `barcmp:${pen.id}` : `barcmp${c.index}:${pen.id}`,
+        name: `${pen.name} (${c.label})`,
+        type: 'custom',
+        xAxisIndex: plot,
+        yAxisIndex: yi,
+        encode: { x: [0, 1], y: 2 },
+        data: rects,
+        clip: true,
+        animation: false,
+        silent: true,
+        emphasis: EMPHASIS,
+        z: 3,
+        renderItem: (params: any, api: any) => {
+            const cs = params.coordSys as { x: number; y: number; width: number; height: number };
+            const a = api.coord([api.value(0), api.value(2)]);
+            const b = api.coord([api.value(1), 0]);
+            const bottom = cs.y + cs.height;
+            const base = Math.max(cs.y, Math.min(bottom, b[1]));
+            const w = b[0] - a[0];
+            const gap = w > 6 ? 1.5 : 0;
+            const x0 = Math.max(cs.x, a[0] + gap);
+            const x1 = Math.min(cs.x + cs.width, b[0] - gap);
+            return {
+                type: 'rect',
+                shape: { x: x0, y: Math.min(a[1], base), width: Math.max(1, x1 - x0), height: Math.abs(base - a[1]) },
+                style: { fill: alpha(color, 0.08), stroke: color, lineWidth: 1.5, lineDash: COMPARE_DASHES[c.index % COMPARE_DASHES.length] },
+                blur: { style: { opacity: 0.18 } }
+            };
         }
     };
 }

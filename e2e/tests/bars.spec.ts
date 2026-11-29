@@ -64,3 +64,26 @@ test('bars beyond the plot get a cap with their value', async ({ page }) => {
     await page.getByTestId('pcu-axis-auto').first().click();
     await expect(plot).not.toHaveAttribute('data-bar-caps', /:([2-9]|\d\d)/);
 });
+
+test('a comparison of bars per hour is the bars of the earlier hours, said with their own period', async ({ page }) => {
+    await openChart(page);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
+    const bars = flow.getByTestId('pcu-pen-bars');
+    await bars.getByTestId('pcu-bars-unit').selectOption('hour');
+    await bars.getByTestId('pcu-bars-value').selectOption('sum');
+    await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/^(8|9) bars, sum per hour/, { timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    await expect(page.getByTestId('pcu-compare-chip')).toContainText('1 day');
+    // The x-trace: the bar of the hour a day earlier, in the pen's own words, with that hour in its tooltip.
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width * 0.45, plot.y + plot.height * 0.5);
+    const box = page.locator('[data-testid=pcu-trace-box][data-id$=":cmp"]').filter({ hasText: 'Line1/Flow' });
+    await expect(box).toHaveCount(1, { timeout: 30_000 });
+    await expect(box).toHaveAttribute('title', /^1 day earlier, \w{3} \d+ \w{3} \d\d:00 to \d\d:00 · .*Line1\/Flow: [\d,.]+$/);
+    await expect(box).not.toContainText('m³/h');
+});

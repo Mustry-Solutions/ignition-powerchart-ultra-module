@@ -29,6 +29,13 @@ export function periodWords(spec: Pick<BarSpec, 'every' | 'unit'>, short = false
     return spec.every === 1 ? one : `${spec.every} ${many}`;
 }
 
+/** The bar whose period holds t (its start, inclusive, to its end), or -1. */
+export function barIndexAt(d: { t: number[]; ends?: number[] }, t: number): number {
+    if (!d.ends) return -1;
+    for (let i = 0; i < d.t.length; i++) if (d.t[i] <= t && t < d.ends[i]) return i;
+    return -1;
+}
+
 /** "sum per hour", "average per 15 minutes"; short: "sum/h", "avg/15 min". */
 export function barQualifier(spec: BarSpec, short = false): string {
     const v = VALUE_WORDS[spec.value];

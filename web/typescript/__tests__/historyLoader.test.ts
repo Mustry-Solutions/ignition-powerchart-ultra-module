@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LIVE_LATE_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { BarPen, HistoryLoader, LIVE_LATE_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -12,18 +12,18 @@ interface Sent {
 }
 
 /** A chart as the loader sees it, with the requests it made and what it said. */
-function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[] } = {}) {
+function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[]; bars?: BarPen[] } = {}) {
     const span = over.span ?? 10 * MIN;
     let pens: LoaderPen[] = over.pens ?? [{ id: 'p1', path: '[default]Tank/Level', discrete: false }];
     let width = 800;
     const state: LoaderState = {
-        chart: { start: T0 - span, end: T0, live: true }, data: {}, barData: {}, compare: {}, loading: 0, loaded: null
+        chart: { start: T0 - span, end: T0, live: true }, data: {}, barData: {}, compare: {}, compareBars: {}, loading: 0, loaded: null
     };
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0 };
     let gen = 0;
     const view = (): LoaderView => ({
-        chart: state.chart, pens, bars: [],
+        chart: state.chart, pens, bars: over.bars ?? [],
         width, comparisons: over.comparisons ?? [], maxRange: Infinity, tz: 'UTC'
     });
     const host: LoaderHost = {
@@ -243,8 +243,9 @@ describe('live values', () => {
     });
 });
 
+const day: Comparison = { key: 'day', index: 0, shift: 24 * 60 * MIN, label: 'Previous day', tag: '-1d', source: 'preset' };
+
 describe('comparisons', () => {
-    const day: Comparison = { key: 'day', index: 0, shift: 24 * 60 * MIN, label: 'Previous day', tag: '-1d', source: 'preset' };
 
     test('each comparison is read on its own and moved forward by its shift', async () => {
         const h = harness({ comparisons: [day] });
@@ -336,6 +337,56 @@ describe('live values that may have been lost', () => {
         jest.advanceTimersByTime(5 * LIVE_LATE_MS);
         expect(h.ops('live')).toHaveLength(2);
         expect(h.ops('history')).toHaveLength(1);
+    });
+});
+
+describe('bars per period', () => {
+    const H = 60 * MIN;
+    const flow: BarPen = { id: 'p1', path: '[default]Line1/Flow', spec: 'hourly sum', every: 1, unit: 'h', value: 'sum' };
+    const bars = (t: number[], v: number[]) => ({ mode: 'raw', t, v, ends: t.map((x) => x + H) });
+
+    test('each comparison reads its own bars with the same setting, moved forward by its shift', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        const [earlier, own] = h.ops('bars');
+        expect(earlier.payload.start).toBe(own.payload.start - day.shift);
+        expect(earlier.payload.pens).toEqual(own.payload.pens);
+        own.resolve({ pens: { p1: bars([T0 - 2 * H, T0 - H], [5, 7]) } });
+        earlier.resolve({ pens: { p1: bars([T0 - 2 * H - day.shift, T0 - H - day.shift], [4, 9]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5, 7]);
+        const b = h.state.compareBars.day.p1;
+        expect(b.spec).toBe('hourly sum');
+        expect(b.data!.t).toEqual([T0 - 2 * H, T0 - H]);
+        expect(b.data!.ends).toEqual([T0 - H, T0]);
+        expect(b.data!.v).toEqual([4, 9]);
+    });
+
+    test('bars read for an earlier setting or chart are dropped', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        const old = h.ops('bars');
+        h.nextChart();
+        old[0].resolve({ pens: { p1: bars([T0 - H], [5]) } });
+        old[1].resolve({ pens: { p1: bars([T0 - H - day.shift], [4]) } });
+        await settle();
+        expect(h.state.barData).toEqual({});
+        expect(h.state.compareBars).toEqual({});
+    });
+
+    test('an earlier period that could not be read says so; the pen\'s own bars still show', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        const [earlier, own] = h.ops('bars');
+        own.resolve({ pens: { p1: bars([T0 - H], [5]) } });
+        earlier.reject(new Error('historian down'));
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5]);
+        expect(h.state.compareBars.day.p1.error?.message).toBe('historian down');
+        expect(h.said.toasts[0]).toMatch(/comparison \(previous day\) of the bars could not be loaded/);
     });
 });
 
