@@ -46,6 +46,29 @@ export interface RenderPen {
 }
 
 /**
+ * Whether two lists of pens draw the same chart: the same pens with the same settings, the same
+ * data and comparison curves (by identity: data is replaced, never changed in place) and equal
+ * states, state colours and limits (rebuilt on every render, so compared by content). The chart's
+ * option is built again only when they differ, so a limit read again from its tag (a new alarm
+ * setpoint) or bars that finished loading reach the chart without any other change.
+ */
+export function sameRenderPens(a: readonly RenderPen[], b: readonly RenderPen[]): boolean {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    const json = (x: unknown) => (x === undefined ? '' : JSON.stringify(x));
+    for (let i = 0; i < a.length; i++) {
+        const p = a[i];
+        const q = b[i];
+        if (p.id !== q.id || p.name !== q.name || p.unit !== q.unit || p.format !== q.format || p.color !== q.color
+            || p.dash !== q.dash || p.visible !== q.visible || p.discrete !== q.discrete || p.line !== q.line
+            || p.style !== q.style || p.data !== q.data || p.compare !== q.compare) return false;
+        if (json(p.states) !== json(q.states) || json(p.stateColors) !== json(q.stateColors) || json(p.limits) !== json(q.limits)
+            || json(p.laneHead) !== json(q.laneHead)) return false;
+    }
+    return true;
+}
+
+/**
  * Pointing at a pen in the legend: that pen stands out (ECharts emphasis, focus on its series),
  * every other series fades to 18%.
  */
