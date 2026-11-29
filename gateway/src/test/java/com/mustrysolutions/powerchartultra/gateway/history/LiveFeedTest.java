@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -17,7 +19,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.inductiveautomation.ignition.common.tags.model.TagPath;
+import com.inductiveautomation.ignition.common.tags.model.event.TagChangeEvent;
+import com.inductiveautomation.ignition.common.tags.model.event.TagChangeListener;
 
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
@@ -77,5 +84,81 @@ class LiveFeedTest {
     @Test
     void aSubscriptionThatFailsLaterIsReportedAndMadeAgain() throws Exception {
         failsThenRecovers(false);
+    }
+
+    /** A tag manager that keeps each subscription's listener, by tag path. */
+    private TagManager recording(Map<String, TagChangeListener> listeners) {
+        return (TagManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagManager.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("subscribeAsync")) {
+                    @SuppressWarnings("unchecked") List<TagPath> paths = (List<TagPath>) args[0];
+                    @SuppressWarnings("unchecked") List<TagChangeListener> ls = (List<TagChangeListener>) args[1];
+                    for (int i = 0; i < paths.size(); i++) {
+                        listeners.put(paths.get(i).toStringFull(), ls.get(i));
+                    }
+                    return CompletableFuture.completedFuture(null);
+                }
+                if (method.getName().equals("unsubscribeAsync")) {
+                    return CompletableFuture.completedFuture(null);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    private static void value(Map<String, TagChangeListener> listeners, String path, Object v, long t) throws Exception {
+        TagChangeListener l = listeners.entrySet().stream().filter(e -> e.getKey().equalsIgnoreCase(path))
+            .findFirst().orElseThrow().getValue();
+        l.tagChanged(new TagChangeEvent(null, new BasicQualifiedValue(v, QualityCode.Good, new Date(t))));
+    }
+
+    private static List<Long> times(JsonObject batch, String key) {
+        List<Long> out = new ArrayList<>();
+        if (batch.has("series") && batch.getAsJsonObject("series").has(key)) {
+            batch.getAsJsonObject("series").getAsJsonObject(key).getAsJsonArray("t").forEach(e -> out.add(e.getAsLong()));
+        }
+        return out;
+    }
+
+    @Test
+    void valuesBufferedForAPenThatStaysGoOutAfterTheSetChanges() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10);
+        TagRef level = new TagRef("default", List.of("Tank", "Level"));
+        TagRef pump = new TagRef("default", List.of("Line1", "PumpRunning"));
+        Map<String, TagRef> both = new LinkedHashMap<>();
+        both.put("p1", level);
+        both.put("p2", pump);
+        assertTrue(feed.set(both, 60_000, 1));
+        // A pulse on the pump and a level, then the pump pen is removed and the interval changes
+        // (a zoom) before the next batch.
+        value(listeners, "[default]Line1/PumpRunning", true, 1000);
+        value(listeners, "[default]Line1/PumpRunning", false, 2000);
+        value(listeners, "[default]Tank/Level", 42.0, 1500);
+        assertTrue(feed.set(Map.of("p1", level), 30_000, 2));
+        // The same pens with another interval: the same generation, nothing dropped.
+        assertTrue(feed.set(Map.of("p1", level), 20_000, 2));
+        value(listeners, "[default]Tank/Level", 43.0, 2500);
+        feed.flush();
+        assertEquals(1, sent.size());
+        assertEquals(2, sent.get(0).get("gen").getAsLong());
+        assertEquals(List.of(1500L, 2500L), times(sent.get(0), "p1"));
+        // The removed pen's values are gone with its subscription.
+        assertEquals(List.of(), times(sent.get(0), "p2"));
+        feed.stop();
+    }
+
+    @Test
+    void aPenMovedToAnotherTagDropsWhatWasBufferedForTheOldTag() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 1000, 1));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Temperature"))), 1000, 2));
+        value(listeners, "[default]Tank/Temperature", 21.0, 2000);
+        feed.flush();
+        assertEquals(List.of(2000L), times(sent.get(0), "p1"));
+        feed.stop();
     }
 }
