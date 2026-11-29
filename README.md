@@ -216,7 +216,7 @@ its description.
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
-| Maximum pens, range (days), export points | Limits per chart: 1 to 100 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): no limit. |
+| Maximum pens, range (days), export points | Limits per chart: 1 to 100 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): no limit (a chart still holds at most 200 pens). |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
@@ -548,17 +548,24 @@ A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setti
   comes first ("the average (for a rate)"), the sum is called "the sum of stored values", and the
   settings say why (see below).
 
-Periods follow the chart's time zone: minutes and hours from the full hour (every 15 minutes
-falls on :00, :15, :30, :45), days from midnight to midnight (also the 23 or 25 hours of a day
-the clocks change), weeks from Monday, months from the first (every 3 months from January).
+Periods follow the chart's time zone, by one fixed rule, so a pan or zoom never changes what a
+finished bar holds. Minutes and hours start again at every midnight: every 15 minutes falls on
+:00, :15, :30, :45, every 8 hours on 00:00, 08:00 and 16:00, a day the clocks change has 23 or 25
+hourly bars, and a period that does not divide the day (5 hours) ends short at midnight. A bar of
+minutes or hours is at most a day. Days run from midnight to midnight, weeks from Monday, months
+from the first; several of them per bar are counted from 1970 (every 3 months falls on January,
+April, July and October, every 2 weeks on the same Mondays in every year).
 A bar is drawn across its whole period, under the line pens. The period that has not ended yet
 (it holds now) is drawn lighter with a dashed edge; a bar whose period the view cuts, at the left
 or the right edge, fades out towards that edge, as it goes on outside the view.
 
 The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per period (per hour,
 added up, for days, weeks and months), else every stored value (a historian that cannot
-aggregate so, and always for a median, up to 2,000,000 values per read). At most 5,000 bars per
-pen. On a live chart, and on a range that ends later than now, the bars are read again every
+aggregate so, and always for a median, up to 2,000,000 values per read). A period with bad
+samples is read value by value, as the historians' aggregates count bad samples too. At most
+5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period
+beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
+a month on a seven-day configuration is refused, with why). On a live chart, and on a range that ends later than now, the bars are read again every
 30 seconds.
 
 Only good and uncertain values count. The sum adds the values *as stored*: right for amounts

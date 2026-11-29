@@ -174,16 +174,23 @@ Perspective session.
   `common/src/main/resources/powerchartultra.props.json`.
 - `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
   at once; the resource type with its route delegate, status delegate and
-  validating actions; text lists; the description move on upgrade) and
-  DBTableSchema setup; `charts/` the saved-chart store (with favourites), service and
-  permissions (pure, unit tested); `history/` path rules, history queries through
-  `TagHistoryManager`, downsampling, live feed; `tags/` browse and tag info;
+  validating actions; text lists; the description move on upgrade, written onto the
+  latest revision only) and DBTableSchema setup; `charts/` the saved-chart store (with
+  favourites), service and permissions (pure, unit tested); `history/` path rules
+  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`), the bucket
+  fallback (`Buckets`), gaps (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
+  a history or bars request from arrival to answer with its deadline and checks
+  (`HistoryRequests`), each session's share of the query threads (`ReadQueue`), export
+  paging (`ExportPager`) and the live feed (`LiveFeed`); `tags/` browse, tag info and a
+  tag's limits (`TagBrowser`, `TagInfoReader`, `TagLimits`);
   `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
   annotations (`TagHistoryManager.queryAnnotations`/`storeAnnotations`);
-  `perspective/PowerChartDelegate` the component's gateway end;
+  `perspective/PowerChartDelegate` the component's gateway end, which only routes
+  Perspective events to these;
   `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
   `resources/mounted/configurations-page.js` the gateway page (Services >
   PowerChart Ultra, `/app/services/powerchart-ultra`).
+- `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: pure logic (state, URL state, time model, the time
   picker's expressions and quick ranges, aggregation sizing, series and live
   appends, sync groups and URL keys of several charts on a page, bound pens,
@@ -200,7 +207,10 @@ answers with `response` `{rid, ok, data|error}`, streams history per pen as
 `series` events and live values as `live` events. Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
-configuration's roots and historians.
+configuration's roots and historians. History, bars and export pages never hold a
+request thread: they are read on the session's `ReadQueue` and answered when read
+or at the request's deadline. Timeouts are staggered: one platform read 90 s, a
+history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`).
 
 ## Ignition 8.3 facts learned here
 
@@ -229,6 +239,11 @@ configuration's roots and historians.
   read: one that fails is dropped from the handler. Check before storing with
   `buildActionSet(a -> a.withValidatingCreate(...).withValidatingModfy(...))`
   instead; the message comes back as the page's error toast.
+- `NamedResourceHandler.modify` writes onto the revision it finds when it writes, so a change
+  built from an older read overwrites an edit saved meanwhile. A push of
+  `ChangeOperation.newModifyOp(resource, signature)` with the signature the change was built
+  from is refused when the stored resource moved on: a plain `PushException` ("MODIFY illegal:
+  signature mismatch"), not `PushConflictException` (8.3.6, checked).
 - `NamedResourceHandler.getResources()` hands over only enabled resources;
   `context.getConfigurationManager().getResources(type)` lists them all.
 - The platform keeps a resource's description in `resource.json`'s own
