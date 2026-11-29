@@ -104,7 +104,6 @@ export class HistoryLoader {
     private querySeq = 0;
     private queryTimer: ReturnType<typeof setTimeout> | undefined;
     private queryKey = '';
-    private liveKey = '';
     private pendingAgg = false;
     /** The tag each pen's data on screen belongs to. */
     private dataPath: Record<string, string> = {};
@@ -130,6 +129,15 @@ export class HistoryLoader {
     /** Live values that arrived before a pen's history, applied when it comes. */
     private liveBuffer: Record<string, PenData[]> = {};
     private liveGen = 0;
+    /** The pens and the interval last subscribed (see syncLive). */
+    private livePens = '';
+    private liveInterval = 0;
+    /**
+     * Per pen, the tag its live values are for and the generation that subscribed it: a batch of
+     * that generation or later is for this pen, also when the set changed since (a pen added
+     * beside it), so no value of a pen that stays subscribed is lost to a change of the set.
+     */
+    private liveSubs: Record<string, { path: string; since: number }> = {};
     private liveBufferKey = '';
     private liveRetries = 0;
     private liveRetry: ReturnType<typeof setTimeout> | null = null;
@@ -158,6 +166,7 @@ export class HistoryLoader {
         this.queryKey = '';
         this.compareReads = {};
         this.liveBuffer = {};
+        this.liveSubs = {};
         this.barsSeq++;
         this.barsCover = null;
     }
@@ -168,7 +177,7 @@ export class HistoryLoader {
         clearTimeout(this.barsTimer);
         if (this.liveRetry) clearTimeout(this.liveRetry);
         this.liveRetry = null;
-        if (this.liveKey) {
+        if (this.livePens) {
             this.host.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
         }
     }
@@ -524,8 +533,15 @@ export class HistoryLoader {
     // ----- live -----
 
     /** A batch of live values from the gateway. */
-    onLive(series: Record<string, unknown>, gen: number, refused: string[], failed: string[] = []): void {
-        if (!this.host.mounted() || !this.host.state().chart.live || gen !== this.liveGen) return;
+    onLive(series: Record<string, unknown>, gen: number, refusedKeys: string[], failedKeys: string[] = []): void {
+        if (!this.host.mounted() || !this.host.state().chart.live) return;
+        // Each pen's values when the batch is for the tag it is subscribed to now (see liveSubs).
+        const mine = (key: string) => {
+            const sub = this.liveSubs[key];
+            return !!sub && gen >= sub.since;
+        };
+        const refused = refusedKeys.filter(mine);
+        const failed = failedKeys.filter(mine);
         // Tags whose subscription failed (a tag provider down, say): say so, and subscribe
         // again a little later.
         if (failed.length) this.liveFailed(failed);
@@ -534,6 +550,7 @@ export class HistoryLoader {
         const keepFrom = chart.start - (chart.end - chart.start) * 0.05;
         const incoming: Record<string, PenData> = {};
         for (const [key, raw] of Object.entries(series)) {
+            if (!mine(key)) continue;
             const r = readSeries(raw);
             if (r.data) incoming[key] = r.data;
         }
@@ -585,14 +602,20 @@ export class HistoryLoader {
         });
     }
 
-    /** Subscribes the live values the chart needs now (none when it is not live). */
-    syncLive(): void {
+    /**
+     * Subscribes the live values the chart needs now (none when it is not live). A new set of pens
+     * is a new generation; a new interval alone (a zoom) is sent with the same one, as nothing
+     * subscribed changes. `again`: sent again as a new generation (a failed subscription is retried).
+     */
+    syncLive(again = false): void {
         const { chart, pens: needed, width } = this.host.view();
         const pens = chart.live ? needed : [];
         const interval = Math.round(Math.max(250, Math.min(2000, (chart.end - chart.start) / Math.max(200, width))));
-        const key = JSON.stringify([this.resets, pens.map((p) => [p.id, p.path]), interval]);
-        if (key === this.liveKey) return;
-        this.liveKey = key;
+        const pensKey = JSON.stringify([this.resets, pens.map((p) => [p.id, p.path])]);
+        const newSet = again || pensKey !== this.livePens;
+        if (!newSet && interval === this.liveInterval) return;
+        this.livePens = pensKey;
+        this.liveInterval = interval;
         // Values held for a pending read stay when only live is switched off (that read still
         // uses them); a different chart or pen set drops them.
         const bufferKey = JSON.stringify([this.resets, needed.map((p) => [p.id, p.path])]);
@@ -600,7 +623,15 @@ export class HistoryLoader {
             this.liveBuffer = {};
             this.liveBufferKey = bufferKey;
         }
-        this.liveGen = this.nextLiveGen();
+        if (newSet) {
+            this.liveGen = this.nextLiveGen();
+            const subs: Record<string, { path: string; since: number }> = {};
+            for (const p of pens) {
+                const was = this.liveSubs[p.id];
+                subs[p.id] = was && was.path === p.path ? was : { path: p.path, since: this.liveGen };
+            }
+            this.liveSubs = subs;
+        }
         const gen = this.liveGen;
         this.host.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .catch((e) => {
@@ -631,8 +662,7 @@ export class HistoryLoader {
         this.liveRetry = setTimeout(() => {
             this.liveRetry = null;
             if (!this.host.mounted()) return;
-            this.liveKey = '';
-            this.syncLive();
+            this.syncLive(true);
         }, wait);
     }
 

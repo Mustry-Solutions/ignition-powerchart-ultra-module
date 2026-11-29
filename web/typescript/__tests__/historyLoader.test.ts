@@ -14,6 +14,8 @@ interface Sent {
 /** A chart as the loader sees it, with the requests it made and what it said. */
 function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[] } = {}) {
     const span = over.span ?? 10 * MIN;
+    let pens: LoaderPen[] = over.pens ?? [{ id: 'p1', path: '[default]Tank/Level', discrete: false }];
+    let width = 800;
     const state: LoaderState = {
         chart: { start: T0 - span, end: T0, live: true }, data: {}, barData: {}, compare: {}, loading: 0, loaded: null
     };
@@ -21,8 +23,8 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
     const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0 };
     let gen = 0;
     const view = (): LoaderView => ({
-        chart: state.chart, pens: over.pens ?? [{ id: 'p1', path: '[default]Tank/Level', discrete: false }], bars: [],
-        width: 800, comparisons: over.comparisons ?? [], maxRange: Infinity, tz: 'UTC'
+        chart: state.chart, pens, bars: [],
+        width, comparisons: over.comparisons ?? [], maxRange: Infinity, tz: 'UTC'
     });
     const host: LoaderHost = {
         request: <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
@@ -41,7 +43,12 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
     };
     const loader = new HistoryLoader(host);
     const ops = (op: string) => sent.filter((s) => s.op === op);
-    return { state, sent, said, loader, ops, nextChart: () => { gen++; loader.reset(); } };
+    return {
+        state, sent, said, loader, ops,
+        nextChart: () => { gen++; loader.reset(); },
+        setPens: (p: LoaderPen[]) => { pens = p; },
+        setWidth: (w: number) => { width = w; }
+    };
 }
 
 const raw = (t: number[], v: number[]) => ({ mode: 'raw', t, v });
@@ -164,6 +171,51 @@ describe('live values', () => {
         h.loader.syncLive();
         h.loader.onLive({ p1: raw([T0 + 1000], [9]) }, first, []);
         expect(h.state.data.p1.data!.v).toEqual([1]);
+    });
+
+    /** A live chart with p1's history on screen. */
+    const liveChart = () => {
+        const h = harness();
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', raw([T0 - MIN], [1]));
+        return h;
+    };
+
+    test('a pen added beside one that stays keeps the values on their way for the one that stays', () => {
+        const h = liveChart();
+        const first = h.ops('live')[0].payload.gen;
+        h.setPens([{ id: 'p1', path: '[default]Tank/Level', discrete: false }, { id: 'p2', path: '[default]Tank/Temp', discrete: false }]);
+        h.loader.syncLive();
+        expect(h.ops('live')[1].payload.gen).toBeGreaterThan(first);
+        // A batch sent before the gateway applied the new set: p1's pulse is kept.
+        h.loader.onLive({ p1: raw([T0 + 1000, T0 + 2000], [1, 0]) }, first, []);
+        expect(h.state.data.p1.data!.t).toEqual([T0 - MIN, T0 + 1000, T0 + 2000]);
+    });
+
+    test('a zoom that only changes how often values come keeps the generation', () => {
+        const h = liveChart();
+        const first = h.ops('live')[0];
+        h.state.chart = { start: T0 - 120 * MIN, end: T0, live: true };
+        h.loader.syncLive();
+        const second = h.ops('live')[1];
+        expect(second.payload.interval).not.toBe(first.payload.interval);
+        expect(second.payload.gen).toBe(first.payload.gen);
+        // Nothing changed at all: nothing is sent.
+        h.loader.syncLive();
+        expect(h.ops('live')).toHaveLength(2);
+    });
+
+    test('a pen moved to another tag drops what was on its way for the old tag', () => {
+        const h = liveChart();
+        const first = h.ops('live')[0].payload.gen;
+        h.setPens([{ id: 'p1', path: '[default]Tank/Temp', discrete: false }]);
+        h.loader.syncLive();
+        h.loader.onLive({ p1: raw([T0 + 1000], [55]) }, first, []);
+        expect(h.state.data.p1.data!.v).toEqual([1]);
+        h.loader.onLive({ p1: raw([T0 + 2000], [21]) }, h.ops('live')[1].payload.gen, []);
+        expect(h.state.data.p1.data!.v).toEqual([1, 21]);
     });
 
     test('a refused tag says so, a failed subscription is tried again', () => {

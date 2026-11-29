@@ -29,9 +29,11 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  *
  * <p>Every change of the subscribed set carries a generation from the browser; an older
  * one arriving late is ignored, and every batch says which generation it belongs to.
- * Values from a subscription that was replaced are dropped. Before each batch the guard
- * (the configuration's current rules) is asked again for every tag, so narrowing a
- * configuration stops live values at once.
+ * Values from a subscription that was replaced are dropped; values buffered for a pen that
+ * stays subscribed (the same key on the same tag) stay and go out with the next batch, also
+ * when the set or the interval changes. Before each batch the guard (the configuration's
+ * current rules) is asked again for every tag, so narrowing a configuration stops live values
+ * at once.
  */
 public final class LiveFeed {
 
@@ -86,8 +88,8 @@ public final class LiveFeed {
             pending.remove(s.key());
             unsubscribe(s);
         }
-        // A new generation starts clean: nothing buffered for the previous set goes out.
-        pending.clear();
+        // (What is buffered for pens that stay goes out with the next batch: the browser takes a
+        // pen's values from any generation since it subscribed that pen's tag.)
         refused.clear();
         failed.clear();
         List<TagPath> paths = new ArrayList<>();
