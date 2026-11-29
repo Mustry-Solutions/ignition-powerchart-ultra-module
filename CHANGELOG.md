@@ -26,6 +26,15 @@ All notable changes to PowerChart Ultra. The format follows
   never cut ("…erature" is gone). A name that still does not fit takes more lines, its unit after
   it, broken after a `/` ("Line1/" over "Temperature °C"); the legend's rows grow to show every
   line. Also in the phone readout and a tile's pen list.
+- No more "Error executing historical tag read" in the gateway log when a range changes or a page
+  closes during a read. A history read is never stopped from its writer: one with more points than
+  wanted, or one given up (a newer range, the chart shut down, an export dropped), is read through
+  and its rows left out, so memory stays bounded; a read not started yet is skipped, and a pen's
+  next read is not started. The cases that stopped reads: a text tag's count, which the Core
+  historian gives as text ("4"), and an empty slice's (no value, Bad_NotFound) read as "cannot
+  count"; the search for the last value before a range; export pages of a historian that cannot
+  count (now pages of a time span that held about a page); and bars whose historian gave no sum. The
+  module's shutdown gives running reads a few seconds before it interrupts them.
 
 ### Phone comparisons, toasts and smaller fixes (UX review, round 4)
 

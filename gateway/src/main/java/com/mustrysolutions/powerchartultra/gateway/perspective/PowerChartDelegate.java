@@ -121,8 +121,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         });
     }
 
+    /** The component has shut down (its page left, its session closed): reads under way are given up. */
+    private volatile boolean stopped;
+
     @Override
     protected void onShutdown() {
+        stopped = true;
         LiveFeed l = live;
         if (l != null) {
             l.stop();
@@ -578,8 +582,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         checkRange(cfg, start, end);
         int rawLimit = Math.max(100, Math.min(MAX_RAW_LIMIT, integer(req, "rawLimit", 5000)));
         int buckets = Math.max(10, Math.min(MAX_BUCKETS, integer(req, "buckets", 1000)));
-        HistoryService history = new HistoryService(session().getTagHistoryManager());
         AtomicLong newest = latest(req);
+        // Given up once a newer read of this stream comes, or the chart shuts down: a read not
+        // started is skipped, one under way drains and drops its rows (never stopped: that makes
+        // the platform log an error).
+        HistoryService history = new HistoryService(session().getTagHistoryManager(),
+            () -> stopped || (seq > 0 && seq < newest.get()));
         String cfgName = currentConfiguration();
 
         // Each pen goes to the browser as its own "series" event as soon as it is read, so
@@ -605,12 +613,18 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                         gapAfter(tag)).toJson();
                     recheckHistorian(now, tag);
                     return series;
+                } catch (HistoryService.Superseded e) {
+                    return error("stale", e.getMessage());
                 } catch (SecurityException e) {
                     return error("forbidden", e.getMessage());
                 } catch (Exception e) {
                     return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 }
-            }, services.queries()).thenAccept(series -> sendSeries(seq, key, series)));
+            }, services.queries()).thenAccept(series -> {
+                if (!stopped) {
+                    sendSeries(seq, key, series);
+                }
+            }));
         }
         long deadline = System.currentTimeMillis() + HISTORY_TIMEOUT_MS;
         int timedOut = 0;
@@ -653,7 +667,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         } catch (Exception e) {
             throw new IllegalArgumentException("Unknown time zone: " + str(req, "tz", ""));
         }
-        HistoryService history = new HistoryService(session().getTagHistoryManager());
+        HistoryService history = new HistoryService(session().getTagHistoryManager(), () -> stopped);
         String cfgName = currentConfiguration();
         Map<String, CompletableFuture<JsonObject>> futures = new LinkedHashMap<>();
         for (JsonObject pen : pens) {
@@ -674,6 +688,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                     JsonObject series = history.bars(tag, edges, zone, PeriodBars.Value.parse(value));
                     recheckHistorian(now, tag);
                     return series;
+                } catch (HistoryService.Superseded e) {
+                    return error("stale", e.getMessage());
                 } catch (SecurityException e) {
                     return error("forbidden", e.getMessage());
                 } catch (IllegalArgumentException e) {
@@ -726,6 +742,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         final int[] skip;
         final boolean[] done;
         final boolean[] started;
+        /** Per pen, the time a page spans when the historian cannot count (see HistoryService.page). */
+        final long[] window;
 
         ExportSession(long start, long end, List<TagRef> tags, long budget) {
             this.start = start;
@@ -736,7 +754,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             this.skip = new int[tags.size()];
             this.done = new boolean[tags.size()];
             this.started = new boolean[tags.size()];
+            this.window = new long[tags.size()];
             java.util.Arrays.fill(cursor, start);
+            java.util.Arrays.fill(window, Math.max(60_000, (end - start) / 16));
         }
     }
 
@@ -808,7 +828,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             exports.remove(token);
             throw e;
         }
-        HistoryService history = new HistoryService(session().getTagHistoryManager());
+        // (An export dropped, or the chart shut down, gives its read up.)
+        HistoryService history = new HistoryService(session().getTagHistoryManager(),
+            () -> stopped || exports.get(token) != x);
         TagRef tag = x.tags.get(pen);
         JsonObject o;
         synchronized (x) {
@@ -819,9 +841,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             int skip = x.skip[pen];
             Series page = new Series(Series.Mode.RAW);
-            HistoryService.Page next = history.page(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip);
+            HistoryService.Page next = history.page(tag, x.cursor[pen], x.end, EXPORT_PAGE + skip, x.window[pen]);
             long to = next.end();
-            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page, next.counted());
+            boolean whole = history.readExport(tag, x.cursor[pen], to, EXPORT_PAGE + skip, page);
+            if (!next.counted()) {
+                x.window[pen] = HistoryService.nextWindow(x.window[pen], x.cursor[pen],
+                    page.size() > 0 ? page.time(page.size() - 1) : to, whole, page.size(), EXPORT_PAGE);
+            }
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
             int skipped = 0;
