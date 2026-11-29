@@ -6,7 +6,7 @@ import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
-import { calculate, CalcError, evaluationOrder, parse, penDependencies, references } from '../chart/calc';
+import { calculate, CalcError, evaluationOrder, parse, penDependencies, penReads, references } from '../chart/calc';
 import {
     COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, compareValueText, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
@@ -1149,6 +1149,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return penDependencies(chart.pens, (ref) => this.resolvePen(chart.pens, ref));
     }
 
+    /**
+     * The tag pens the chart reads: ordinary history (and each comparison's) for those not drawn
+     * as bars per period, bars for those that are (penReads).
+     */
+    private readPens(chart: ChartState): { history: PenState[]; bars: PenState[] } {
+        const r = penReads(chart.pens, (ref) => this.resolvePen(chart.pens, ref), (p) => this.barsKeyOf(p) !== null);
+        const tags = chart.pens.filter((p) => p.kind === 'tag' && !!p.path);
+        return { history: tags.filter((p) => r.history.has(p.id)), bars: tags.filter((p) => r.bars.has(p.id)) };
+    }
+
     /** A tag pen shown as one bar per period: what its bars are read for (else null). */
     private barsKeyOf(p: PenState): string | null {
         if (p.kind !== 'tag' || !p.path || !p.bars || this.penStyle(p) !== 'bar' || this.penDiscrete(p)) return null;
@@ -1181,10 +1191,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** What the loader reads for: the range, the tag pens it needs and how wide the plot is. */
     private loaderView(): LoaderView {
         const chart = this.state.chart;
+        const reads = this.readPens(chart);
         return {
             chart: { start: chart.start, end: chart.end, live: chart.live },
-            pens: this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path!, discrete: this.penDiscrete(p) })),
-            bars: chart.pens.filter((p) => this.barsKeyOf(p) !== null).map((p) => ({ id: p.id, path: p.path!, spec: this.barsKeyOf(p)!,
+            pens: reads.history.map((p) => ({ id: p.id, path: p.path!, discrete: this.penDiscrete(p) })),
+            bars: reads.bars.map((p) => ({ id: p.id, path: p.path!, spec: this.barsKeyOf(p)!,
                 every: p.bars!.every, unit: p.bars!.unit, value: p.bars!.value })),
             width: this.plotWidth(),
             comparisons: this.comparisons(chart),
@@ -3083,7 +3094,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const { loading, loaded, chart } = this.state;
         // (Data that does not cover the range is never a reading for it, also in the moment
         // before its read starts.)
-        if (!this.neededTagPens(chart).length) return false;
+        if (!this.readPens(chart).history.length) return false;
         if (!loaded) return true;
         // (A range ending later than its read was read up to the time of the read: the rest is still
         // to come, not a read on its way.)

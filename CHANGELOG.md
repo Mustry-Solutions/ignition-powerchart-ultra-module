@@ -100,6 +100,11 @@ All notable changes to PowerChart Ultra. The format follows
 - Export: a bound pen with `gapAfter` exports its rows as bound. The gap points the chart draws
   between rows further apart are no longer written as bad samples, nor counted towards the export
   limit; a row the binding itself marks bad is still written, with its quality.
+- Bars: a pen drawn as bars per period reads only its bars. Its history and each comparison's
+  earlier history are no longer read beside them (a calculation over the pen uses its bars, as
+  before), and a hidden bar pen is read only when a visible calculation uses it. Each bar read
+  names its stream (`bars`, `compare0bars` ...), the load of the component and its number, so the
+  gateway gives up a bar read that a newer one of the same stream replaced, as it does for history.
 
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 
