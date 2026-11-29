@@ -5,10 +5,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import com.codahale.metrics.health.HealthCheck;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
+import com.inductiveautomation.ignition.common.resourcecollection.ChangeOperation;
+import com.inductiveautomation.ignition.common.resourcecollection.LastModification;
+import com.inductiveautomation.ignition.common.resourcecollection.Resource;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourceBuilder;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourceId;
+import com.inductiveautomation.ignition.common.resourcecollection.ResourceSignature;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 import com.inductiveautomation.ignition.gateway.config.NamedResourceHandler;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
@@ -67,7 +75,7 @@ public final class Configurations {
      * earlier gateway page, or by hand), when the resource has none of its own; else empty. The
      * platform's resource pages and API read only the resource's own description.
      */
-    static Optional<String> legacyDescription(com.inductiveautomation.ignition.common.resourcecollection.Resource r) {
+    static Optional<String> legacyDescription(Resource r) {
         String own = r.getDocumentation();
         if (own != null && !own.isBlank()) {
             return Optional.empty();
@@ -81,20 +89,22 @@ public final class Configurations {
     /** Moves descriptions kept as an attribute to the resource's own description (once, on upgrade). */
     private void moveLegacyDescriptions() {
         for (DecodedResource<ChartConfiguration> r : resources()) {
-            Optional<String> d = legacyDescription(r.resource());
-            if (d.isEmpty()) {
+            if (legacyDescription(r.resource()).isEmpty()) {
                 continue;
             }
             try {
-                handler.modify(r.name(), r.config(), UPGRADE_ACTOR, b -> {
-                    b.setDocumentation(d.get());
-                    b.removeAttribute("description");
-                }).get(30, java.util.concurrent.TimeUnit.SECONDS);
-                log.infof("Configuration '%s': its description now shows on the gateway page.", r.name());
+                if (rewrite(writer(), r.name(), latest -> UPGRADE_ACTOR, Configurations::descriptionMoved)) {
+                    log.infof("Configuration '%s': its description now shows on the gateway page.", r.name());
+                }
             } catch (Exception e) {
                 log.warnf("Configuration '%s': its description could not be moved: %s", r.name(), e.getMessage());
             }
         }
+    }
+
+    /** The resource with its description attribute moved to its own description; empty when there is none to move. */
+    static Optional<Resource> descriptionMoved(Resource r) {
+        return legacyDescription(r).map(d -> r.toBuilder().setDocumentation(d).removeAttribute("description").build());
     }
 
     /** Who cleared Switch Chart Storage when the one who saved is not known. */
@@ -110,15 +120,99 @@ public final class Configurations {
             if (!r.config().switchChartStorage()) {
                 continue;
             }
-            String actor = com.inductiveautomation.ignition.common.resourcecollection.LastModification.of(r.resource())
-                .map(com.inductiveautomation.ignition.common.resourcecollection.LastModification::actor)
-                .filter(a -> !a.isBlank()).orElse(MODULE_ACTOR);
             try {
-                handler.modify(r.name(), r.config().settled(), actor, b -> { }).get(30, java.util.concurrent.TimeUnit.SECONDS);
+                rewrite(writer(), r.name(), latest -> LastModification.of(latest).map(LastModification::actor)
+                    .filter(a -> !a.isBlank()).orElse(MODULE_ACTOR), Configurations::switchCleared);
             } catch (Exception e) {
                 log.warnf("Configuration '%s': Switch Chart Storage could not be cleared: %s", r.name(), e.getMessage());
             }
         }
+    }
+
+    /** The resource with Switch Chart Storage cleared and every other setting as it is; empty when it is clear. */
+    static Optional<Resource> switchCleared(Resource r) throws Exception {
+        ChartConfiguration c = ChartConfiguration.META.getCodec().decode(r).config();
+        if (!c.switchChartStorage()) {
+            return Optional.empty();
+        }
+        ResourceBuilder b = r.toBuilder();
+        ChartConfiguration.META.getCodec().encode(c.settled(), b);
+        return Optional.of(b.build());
+    }
+
+    /** Where a configuration's own changes are written: the stored resource as it is now, and a push on top of one. */
+    interface Writer {
+        Optional<Resource> latest(String name);
+
+        /**
+         * Writes {@code changed} only if the stored resource is still at {@code base}. (The platform
+         * refuses a stale base with a PushException, "MODIFY illegal: signature mismatch", 8.3.6.)
+         */
+        CompletableFuture<Void> push(Resource changed, ResourceSignature base) throws Exception;
+    }
+
+    private Writer writer() {
+        return new Writer() {
+            @Override
+            public Optional<Resource> latest(String name) {
+                return context.getConfigurationManager().getNamedResource(ChartConfiguration.RESOURCE_TYPE, name);
+            }
+
+            @Override
+            public CompletableFuture<Void> push(Resource changed, ResourceSignature base) throws Exception {
+                return context.getConfigurationManager().push(List.of(ChangeOperation.newModifyOp(changed, base)));
+            }
+        };
+    }
+
+    /** Tries of a change that keeps meeting a newer edit. */
+    static final int REWRITE_TRIES = 3;
+
+    /**
+     * Applies one change of the module's own (a moved description, a cleared tick) to the stored
+     * configuration as it is at the moment of writing, never to an older copy: the change is made on
+     * the latest resource and written only onto that revision ({@code NamedResourceHandler.modify}
+     * takes the revision it finds when it writes, so an edit saved meanwhile would be overwritten
+     * with the older settings). If an edit comes in between, the latest is read again and only the
+     * change is applied to it. False when there was nothing (left) to change.
+     */
+    static boolean rewrite(Writer writer, String name, java.util.function.Function<Resource, String> actor,
+            Change change) throws Exception {
+        for (int attempt = 0; attempt < REWRITE_TRIES; attempt++) {
+            Optional<Resource> latest = writer.latest(name);
+            if (latest.isEmpty()) {
+                return false;
+            }
+            Resource base = latest.get();
+            Optional<Resource> changed = change.apply(base);
+            if (changed.isEmpty()) {
+                return false;
+            }
+            Resource out = LastModification.update(changed.get().toBuilder()
+                .setResourceCollectionName(base.getDefiningCollectionName()).build(), actor.apply(base));
+            try {
+                writer.push(out, signature(base)).get(30, TimeUnit.SECONDS);
+                return true;
+            } catch (Exception e) {
+                // Edited meanwhile (the stored revision is another now): read again and apply the
+                // change to that. Any other failure is said.
+                Optional<Resource> again = writer.latest(name);
+                if (again.isEmpty() || again.get().getContentDigest().equals(base.getContentDigest())) {
+                    throw e;
+                }
+            }
+        }
+        throw new IllegalStateException("The configuration kept changing while it was written; it is tried again on the next change.");
+    }
+
+    /** A change of the module's own to a stored configuration; empty when there is nothing to change. */
+    interface Change {
+        Optional<Resource> apply(Resource r) throws Exception;
+    }
+
+    /** The revision a resource is at, as the platform's own modify names it. */
+    static ResourceSignature signature(Resource r) {
+        return new ResourceSignature(new ResourceId(r.getDefiningCollectionName(), r.getResourcePath()), r.getContentDigest());
     }
 
     public void shutdown() {
@@ -169,8 +263,7 @@ public final class Configurations {
      */
     public List<DecodedResource<ChartConfiguration>> resources() {
         List<DecodedResource<ChartConfiguration>> out = new ArrayList<>();
-        for (com.inductiveautomation.ignition.common.resourcecollection.Resource r
-                : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
+        for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
             try {
                 out.add(ChartConfiguration.META.getCodec().decode(r));
             } catch (Exception e) {
