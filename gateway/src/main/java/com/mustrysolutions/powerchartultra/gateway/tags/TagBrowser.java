@@ -80,17 +80,25 @@ public final class TagBrowser {
 
     /** Children of a folder the rules allow browsing: the first {@link #MAX_CHILDREN} by name, folders first. */
     public Listing children(String path) throws Exception {
-        return children(path, MAX_CHILDREN);
+        return children(path, MAX_CHILDREN, BROWSE_WAIT_MS);
     }
 
-    /** Children of a folder the rules allow browsing, at most {@code max} (folders first, each by name). */
-    Listing children(String path, int max) throws Exception {
+    /** Longest wait for one folder's children. */
+    static final long BROWSE_WAIT_MS = 30_000;
+    /** Longest a search walks before it answers with what it found. */
+    public static final long SEARCH_TIMEOUT_MS = 30_000;
+
+    /**
+     * Children of a folder the rules allow browsing, at most {@code max} (folders first, each by
+     * name), waited for at most {@code waitMs}.
+     */
+    Listing children(String path, int max, long waitMs) throws Exception {
         TagRef folder = PathRules.parse(path).orElseThrow(() -> new IllegalArgumentException("Not a tag path: " + path));
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
             throw new SecurityException("This folder is outside the tags this chart may use.");
         }
         Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE)
-            .get(30, TimeUnit.SECONDS);
+            .get(Math.max(1, waitMs), TimeUnit.MILLISECONDS);
         if (res.getResultQuality() != null && res.getResultQuality().isNotGood()) {
             throw new IllegalStateException("Browse failed: " + res.getResultQuality());
         }
@@ -144,9 +152,16 @@ public final class TagBrowser {
 
     /**
      * Tags whose name, path or friendly name contains every word of the query, under the
-     * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes.
+     * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes, and at most until
+     * {@code deadline}: then it answers with what it found ({@code complete} false,
+     * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
+     * stops at once, answered with nothing.
      */
     public JsonObject search(String query) throws Exception {
+        return search(query, () -> false, System.currentTimeMillis() + SEARCH_TIMEOUT_MS);
+    }
+
+    public JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
         String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
         JsonObject out = new JsonObject();
         JsonArray items = new JsonArray();
@@ -159,12 +174,29 @@ public final class TagBrowser {
         int visited = 0;
         List<Node> hits = new ArrayList<>();
         boolean complete = true;
+        boolean timedOut = false;
         while (!todo.isEmpty()) {
+            if (replaced.getAsBoolean()) {
+                throw new Replaced();
+            }
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0) {
+                timedOut = true;
+                complete = false;
+                break;
+            }
             String folder = todo.poll();
             List<Node> kids;
             try {
                 // (A folder is searched as far as the search goes, not only the part a folder shows.)
-                kids = children(folder, Math.max(1, SEARCH_MAX_NODES - visited)).items();
+                kids = children(folder, Math.max(1, SEARCH_MAX_NODES - visited), Math.min(BROWSE_WAIT_MS, left)).items();
+            } catch (java.util.concurrent.TimeoutException e) {
+                timedOut = System.currentTimeMillis() >= deadline;
+                complete = false;
+                if (timedOut) {
+                    break;
+                }
+                continue;
             } catch (Exception e) {
                 continue;
             }
@@ -183,7 +215,17 @@ public final class TagBrowser {
         }
         hits.stream().limit(SEARCH_MAX_RESULTS).forEach(n -> items.add(n.toJson()));
         out.addProperty("complete", complete && hits.size() < SEARCH_MAX_RESULTS);
+        if (timedOut) {
+            out.addProperty("timedOut", true);
+        }
         return out;
+    }
+
+    /** A search a newer one of the same chart replaced. */
+    public static final class Replaced extends RuntimeException {
+        Replaced() {
+            super("A newer search replaced this one.", null, false, false);
+        }
     }
 
     static boolean matches(Node n, String[] words) {
