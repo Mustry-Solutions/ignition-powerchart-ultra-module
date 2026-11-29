@@ -295,6 +295,29 @@ def limited_page():
                      "children": [header("PowerChart Ultra: a range longer than a chart allows"), bar, charts]}}
 
 
+def pinned_page():
+    """A saved chart's page (/pinned/:chartId) with a clean tile beside it that opens the chart typed
+    in the field above it: the page's chart owns the address, the tile opens its own chartId."""
+    main = chart({"configuration": "default", "chartUrl": "/pinned/{chartId}", "newChartUrl": "/pinned",
+                  "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "8h", "live": True,
+                              "stacked": False}})
+    tile = dashboard_tile("tile", [], "8h", {"chartUrl": "/pinned/{chartId}", "newChartUrl": "/pinned"})
+    tile["position"] = {"grow": 1, "shrink": 0, "basis": "240px"}
+    tile["propConfig"]["props.chartId"] = {"binding": {"type": "property",
+                                                       "config": {"path": "/root/tileBar/tileId.props.text"}}}
+    field = {"type": "ia.input.text-field", "version": 0, "meta": {"name": "tileId"}, "position": {"basis": "240px"},
+             "props": {"text": "", "placeholder": "Saved chart id for the tile"}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "tileBar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "alignItems": "center", "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},
+           "children": [label("tileLabel", "Tile shows", style={"fontSize": "12px", "color": "#52514e"}), field]}
+    return {"custom": {}, "params": {"chartId": ""},
+            "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}},
+            "props": {"defaultSize": {"width": 1280, "height": 900}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: a tile beside a saved chart's page"), main, bar, tile]}}
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -347,6 +370,7 @@ views = {
     "SyncTile": sync_tile_view(),
     "TwoCharts": two_charts_page(),
     "Limited": limited_page(),
+    "Pinned": pinned_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -379,6 +403,8 @@ pages = {"pages": {
     "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
     "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
     "/limited": {"title": "Limited range", "viewPath": "Limited"},
+    "/pinned": {"title": "Pinned", "viewPath": "Pinned"},
+    "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),
