@@ -2513,9 +2513,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.outputHold = false;
             this.scheduleOutput();
             // The rows of the pens as they were when the export started, by their references,
-            // even if the chart is edited while it runs.
+            // even if the chart is edited while it runs: the rows as bound, not the gap points
+            // the chart draws between them.
             const bound = this.boundPens();
-            const boundOf = (p: PenState): PenData | undefined => bound.find((b) => b.id === p.ref)?.data;
+            const boundOf = (p: PenState): PenData | undefined => bound.find((b) => b.id === p.ref)?.rows;
             const msg = await runExport({
                 kind,
                 tags,

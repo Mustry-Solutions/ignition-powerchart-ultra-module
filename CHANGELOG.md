@@ -95,6 +95,12 @@ All notable changes to PowerChart Ultra. The format follows
 - A star clicked just before a reload is sent again only for the same user of the same identity
   source.
 
+### Browser: bound pen exports, fewer bar reads and quiet dashboard tiles
+
+- Export: a bound pen with `gapAfter` exports its rows as bound. The gap points the chart draws
+  between rows further apart are no longer written as bad samples, nor counted towards the export
+  limit; a row the binding itself marks bad is still written, with its quality.
+
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 
 - Live values are no longer dropped when the live subscription changes: a pen added, or a zoom
