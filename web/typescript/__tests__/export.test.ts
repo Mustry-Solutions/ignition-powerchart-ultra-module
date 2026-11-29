@@ -1,6 +1,8 @@
 import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
 import { ExportTooLarge, readTags } from '../component/exporter';
 import { crc32, unzipStored, zip } from '../chart/zip';
+import { parseBoundPens } from '../chart/boundPens';
+import { GAP } from '../chart/series';
 
 const T0 = Date.UTC(2026, 10, 25, 9);
 const pens = [
@@ -104,6 +106,36 @@ describe('export table', () => {
     test('file names are safe', () => {
         expect(fileName('Line 1: flows/pressures', T0, 'Europe/Brussels', 'xlsx')).toBe('Line 1 flows pressures 2026-11-25 1000.xlsx');
         expect(fileName('', T0, 'UTC', 'csv')).toBe('trend 2026-11-25 0900.csv');
+    });
+});
+
+describe('a bound pen in an export', () => {
+    const MIN = 60_000;
+    const D0 = Date.UTC(2026, 10, 25, 0);
+    test('writes the rows as bound, not the gap points the chart draws between them', () => {
+        // Readings at 00:00 and 01:00 with gapAfter 15m: the chart breaks its line at 00:15.
+        const [pen] = parseBoundPens([{ id: 'lab', gapAfter: '15m', data: [[D0, 7.1], [D0 + 60 * MIN, 7.2]] }]);
+        expect(pen.data.t).toEqual([D0, D0 + 15 * MIN, D0 + 60 * MIN]);
+        expect(pen.data.q).toEqual([0, GAP, 0]);
+        // The export has the two readings, both good, and charges the limit for two points.
+        expect(pen.rows.t).toEqual([D0, D0 + 60 * MIN]);
+        const p = { name: 'Lab', unit: '', source: 'bound: lab', data: pen.rows };
+        const table = buildTable([p], D0, D0 + 60 * MIN);
+        expect(table.times).toEqual([D0, D0 + 60 * MIN]);
+        expect(table.values[0]).toEqual([7.1, 7.2]);
+        expect(exportSize([p], D0, D0 + 60 * MIN).points).toBe(2);
+        expect(toCsv(table, 'UTC')).not.toMatch(/Bad/);
+    });
+
+    test('keeps a row the binding marks bad, with its quality', () => {
+        const [pen] = parseBoundPens([{ id: 'lab', gapAfter: '15m',
+            data: [{ t: D0, v: 7.1 }, { t: D0 + 5 * MIN, v: null, quality: 'Bad' }, { t: D0 + 60 * MIN, v: 7.2 }] }]);
+        expect(pen.rows.t).toEqual([D0, D0 + 5 * MIN, D0 + 60 * MIN]);
+        const table = buildTable([{ name: 'Lab', unit: '', source: 'bound: lab', data: pen.rows }], D0, D0 + 60 * MIN);
+        expect(table.times).toEqual([D0, D0 + 5 * MIN, D0 + 60 * MIN]);
+        expect(table.qualities[0][1]).toBeGreaterThanOrEqual(2);
+        // (A bad row breaks the drawn line already: the chart adds no gap point after it.)
+        expect(pen.data.t).toEqual(pen.rows.t);
     });
 });
 
