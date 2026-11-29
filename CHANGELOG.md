@@ -17,6 +17,10 @@ All notable changes to PowerChart Ultra. The format follows
   range with nothing stored says "No data in this range". Flat data of a tag that stores on
   change (or with a deadband) is a value holding, as before, and live values are never split by
   their spacing. Bound pens can say it with `gapAfter` (ms, or `"15m"`, `"8h"`).
+- A chart opened from a menu (a dashboard's tiles) no longer shows "No data in this range." for
+  a moment before its data: it says so only once the read for the range on screen has answered
+  with nothing, not in the frames between the chart starting, or its range changing, and that
+  read.
 
 ### Phone comparisons, toasts and smaller fixes (UX review, round 4)
 

@@ -92,3 +92,32 @@ export function compareTooCoarse(cover: { start: number; end: number; aggregated
     return needsQuery({ start: Math.min(cover.start, start), end: Math.max(cover.end, end), aggregated: true, width: cover.width },
         start, end, width, true);
 }
+
+/**
+ * Whether the history read of [start, end] has answered: what is loaded covers the range (a
+ * range ending after the read covers up to when it was read, which is all there was; a live
+ * chart followed by live values since covers its moving end).
+ */
+export function rangeAnswered(loaded: Loaded | null, start: number, end: number, live = false): boolean {
+    if (!loaded) return false;
+    const from = Math.max(loaded.start, loaded.droppedBefore ?? -Infinity);
+    const to = Math.max(loaded.end, loaded.coveredUntil ?? -Infinity);
+    if (start < from - 1) return false;
+    // (A live chart's end is now: read up to when it was read only when that was a live read.)
+    if (live) return loaded.live === true || end <= to + 1;
+    return Math.min(end, loaded.asOf ?? end) <= to + 1;
+}
+
+/**
+ * Whether a chart says "No data in this range": only once the read for the range on screen has
+ * answered with nothing. Not while it starts, while a pen waits for its first answer (data or an
+ * error), while a read runs, or before one has been made for this range (the frames between a
+ * range or page change and its read).
+ */
+export function noDataShown(o: {
+    ready: boolean; pens: number; visible: number; anyData: boolean; unread: boolean; loading: boolean;
+    loaded: Loaded | null; start: number; end: number; live: boolean;
+}): boolean {
+    return o.ready && o.pens > 0 && o.visible > 0 && !o.anyData && !o.unread && !o.loading
+        && rangeAnswered(o.loaded, o.start, o.end, o.live);
+}
