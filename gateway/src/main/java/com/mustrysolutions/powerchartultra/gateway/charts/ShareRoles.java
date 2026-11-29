@@ -14,7 +14,7 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
  * ({@link ChartUser#source()}); the roles live in a user source, which is often named as the
  * identity provider but need not be. The user source is found by the identity provider's name
  * first, else from the identity provider's own settings (an internal identity provider names its
- * user source). When neither gives one (an OpenID Connect or SAML provider has none) the answer
+ * user source, in its {@code config.json} as {@code settings.userSource}). When neither gives one (an OpenID Connect or SAML provider has none) the answer
  * says so, and the roles are typed by hand. Pure: the lookups are handed in.
  */
 public final class ShareRoles {
@@ -65,7 +65,11 @@ public final class ShareRoles {
         }
     }
 
-    /** The user source an identity provider's settings name ({@code config.userSource}), if any. */
+    private static JsonObject child(JsonObject o, String key) {
+        return o.has(key) && o.get(key).isJsonObject() ? o.getAsJsonObject(key) : null;
+    }
+
+    /** The user source an identity provider's settings name ({@code settings.userSource}), if any. */
     static Optional<String> userSourceOf(String configJson) {
         try {
             JsonElement root = JsonParser.parseString(configJson);
@@ -73,8 +77,8 @@ public final class ShareRoles {
                 return Optional.empty();
             }
             JsonObject o = root.getAsJsonObject();
-            for (JsonObject at : new JsonObject[] {o.has("config") && o.get("config").isJsonObject()
-                    ? o.getAsJsonObject("config") : null, o}) {
+            // (8.3.6 keeps it in settings.userSource; config and the root are looked at too.)
+            for (JsonObject at : new JsonObject[] {child(o, "settings"), child(o, "config"), o}) {
                 if (at != null && at.has("userSource") && at.get("userSource").isJsonPrimitive()) {
                     String s = at.get("userSource").getAsString().trim();
                     if (!s.isEmpty()) {
