@@ -582,9 +582,13 @@ export class HistoryLoader {
         return this.compareSeq;
     }
 
-    /** One pen's history of a read, streamed by the gateway as it is read. */
-    onSeries(seq: number, key: string, raw: unknown): void {
-        if (!this.host.mounted()) return;
+    /**
+     * One pen's history of a read, streamed by the gateway as it is read. `loadId`: the load of
+     * the component it was read for, when the gateway says (one of an earlier load is dropped:
+     * its numbers count from 1 too).
+     */
+    onSeries(seq: number, key: string, raw: unknown, loadId?: string): void {
+        if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
         const cmp = Object.values(this.compareReads).find((x) => x.seq === seq);
         if (cmp) {
             const r = readSeries(raw);
