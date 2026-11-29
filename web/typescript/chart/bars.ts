@@ -61,6 +61,17 @@ export function isRate(unit: string | undefined): boolean {
 }
 
 /**
+ * The most units one bar covers, as the gateway allows: minutes and hours start again at every
+ * midnight, so a bar of them is at most a day.
+ */
+export const MAX_EVERY: Record<BarUnit, number> = { minute: 1440, hour: 24, day: 999, week: 999, month: 999 };
+
+/** How many units per bar, kept within what the unit allows. */
+export function everyFor(unit: BarUnit, every: number): number {
+    return Math.max(1, Math.min(MAX_EVERY[unit], Math.round(every)));
+}
+
+/**
  * The bars a pen gets when a period is picked: one per that period, each the average of the values
  * stored in it, whatever the pen (for a rate the only one of them that is a rate per period).
  */

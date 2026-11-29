@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { barsHelp, barValueChoices, startBars, unitChoice } from '../chart/bars';
+import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
 import { EditorBox } from '../chart/editor';
 import { LimitSource, ResolvedLimits } from '../chart/limits';
 import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
@@ -207,14 +207,15 @@ export class PenEditor extends React.Component<PenEditorProps> {
                 <legend>Bars</legend>
                 <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
                 <span className="pcu-bars__per">
-                    {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={999} value={spec.every}
+                    {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={MAX_EVERY[spec.unit]} value={spec.every}
                         aria-label="How many per bar" data-testid="pcu-bars-every"
                         onChange={(e) => {
                             const n = Math.round(Number(e.target.value));
-                            if (Number.isFinite(n) && n >= 1 && n <= 999) set({ every: n });
+                            if (Number.isFinite(n) && n >= 1 && n <= MAX_EVERY[spec.unit]) set({ every: n });
                         }} />}
                     <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
-                        onChange={(e) => set(e.target.value === 'auto' ? null : { unit: e.target.value as BarUnit, every: spec?.every ?? 1 })}>
+                        onChange={(e) => set(e.target.value === 'auto' ? null
+                            : { unit: e.target.value as BarUnit, every: everyFor(e.target.value as BarUnit, spec?.every ?? 1) })}>
                         <option value="auto">Automatic</option>
                         {BAR_UNITS.map((u) => <option key={u} value={u}>{spec?.every === 1 ? u : unitChoice(u)}</option>)}
                     </select>

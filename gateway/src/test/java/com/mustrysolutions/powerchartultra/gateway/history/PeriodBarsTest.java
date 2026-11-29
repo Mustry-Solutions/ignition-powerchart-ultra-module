@@ -61,6 +61,65 @@ class PeriodBarsTest {
     }
 
     @Test
+    void hoursStartAgainAtMidnightSoAPanNeverMovesABar() {
+        // (Five-hour bars: a read from 23:00 and one from 00:30 agree on the next day's bars.)
+        long[] a = Periods.edges(at("2026-11-19T23:00"), at("2026-11-20T12:00"), BRUSSELS, 5, Periods.Unit.HOUR, 100);
+        long[] b = Periods.edges(at("2026-11-20T00:30"), at("2026-11-20T12:00"), BRUSSELS, 5, Periods.Unit.HOUR, 100);
+        assertArrayEquals(new long[] {at("2026-11-19T20:00"), at("2026-11-20T00:00"), at("2026-11-20T05:00"),
+            at("2026-11-20T10:00"), at("2026-11-20T15:00")}, a);
+        assertArrayEquals(java.util.Arrays.copyOfRange(a, 1, a.length), b);
+    }
+
+    @Test
+    void hourlyBarsOnTheDaysTheClocksChangeAre23And25() {
+        long[] spring = Periods.edges(at("2026-03-29T00:00"), at("2026-03-30T00:00"), BRUSSELS, 1, Periods.Unit.HOUR, 100);
+        assertEquals(24, spring.length);
+        long[] autumn = Periods.edges(at("2026-10-25T00:00"), at("2026-10-26T00:00"), BRUSSELS, 1, Periods.Unit.HOUR, 100);
+        assertEquals(26, autumn.length);
+        for (int k = 1; k < autumn.length; k++) {
+            assertEquals(H, autumn[k] - autumn[k - 1]);
+        }
+    }
+
+    @Test
+    void overlappingReadsAgreeOnEveryBarTheyShare() {
+        // Ranges starting anywhere in a month around both clock changes, for every unit.
+        Object[][] periods = {{15, Periods.Unit.MINUTE}, {7, Periods.Unit.MINUTE}, {1, Periods.Unit.HOUR},
+            {5, Periods.Unit.HOUR}, {8, Periods.Unit.HOUR}, {1, Periods.Unit.DAY}, {3, Periods.Unit.DAY},
+            {2, Periods.Unit.WEEK}, {5, Periods.Unit.MONTH}};
+        java.util.Random rnd = new java.util.Random(11);
+        for (String month : new String[] {"2026-03-15T00:00", "2026-10-10T00:00"}) {
+            long from = at(month);
+            long to = from + 30 * 24 * H;
+            for (Object[] p : periods) {
+                int every = (Integer) p[0];
+                Periods.Unit unit = (Periods.Unit) p[1];
+                long[] whole = Periods.edges(from - 400 * 24 * H, to + 400 * 24 * H, BRUSSELS, every, unit, 200_000);
+                java.util.Set<Long> all = new java.util.HashSet<>();
+                for (long e : whole) {
+                    all.add(e);
+                }
+                for (int i = 0; i < 40; i++) {
+                    long s = from + (long) (rnd.nextDouble() * (to - from));
+                    long[] part = Periods.edges(s, s + (long) (rnd.nextDouble() * 3 * 24 * H) + 1, BRUSSELS, every, unit, 200_000);
+                    for (long e : part) {
+                        assertTrue(all.contains(e), every + " " + unit + " from " + s);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aPeriodOutsideWhatTheEditorOffersIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(0, Periods.Unit.DAY));
+        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(25, Periods.Unit.HOUR));
+        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(1000, Periods.Unit.MONTH));
+        Periods.requireEvery(24, Periods.Unit.HOUR);
+        Periods.requireEvery(999, Periods.Unit.WEEK);
+    }
+
+    @Test
     void tooManyBarsIsRefusedSayingWhatToDo() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
             () -> Periods.edges(0, 10_000 * 60_000L, BRUSSELS, 1, Periods.Unit.MINUTE, 5000));
