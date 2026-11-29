@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { SESSION, chartAction, expect, openChart, signIn, test, unique } from './helpers';
+import { SESSION, chartAction, expect, openChart, signIn, test, toggleTag, unique } from './helpers';
 
 // The sample's /twocharts page: two full charts that both keep the default urlKey "pcu".
 
@@ -103,5 +103,51 @@ test('a saved chart opened in the chart that stays out of the URL leaves the add
     await expect(page.getByTestId('pcu-title')).toContainText(title);
     await chartAction(page, 'pcu-delete');
     await page.getByTestId('pcu-dialog-ok').click();
+    await context.close();
+});
+
+test('a tile beside a saved chart\'s page opens the chart it is given, not the one in the address', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page, '/pinned');
+    await signIn(page, 'alice');
+    await openChart(page, '/pinned');
+    const main = page.getByTestId('pcu-root').first();
+    // Two saved charts of alice's: A with the page's pen, B with the tank level.
+    const save = async (title: string) => {
+        await main.getByTestId('pcu-save').click();
+        await page.getByTestId('pcu-dialog-title').fill(title);
+        await page.getByTestId('pcu-vis-private').check();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page).toHaveURL(/\/pinned\/[A-Za-z0-9]{16}/);
+        return page.url().split('#')[0].split('/').pop()!;
+    };
+    const a = await save(unique('E2E pinned A'));
+    await chartAction(page, 'pcu-new');
+    await expect(page).toHaveURL(/\/pinned(#.*)?$/);
+    await toggleTag(page, '[default]PowerChartDemo/Line1/Flow');
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    await expect(main.getByTestId('pcu-legend')).not.toContainText('Line1/Flow');
+    const b = await save(unique('E2E pinned B'));
+    expect(b).not.toBe(a);
+
+    // On A's page, the tile is given B: it shows B, the page goes on showing A.
+    await openChart(page, `/pinned/${a}`);
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2);
+    const tile = roots.nth(1);
+    await page.locator('#tileId input, input[placeholder="Saved chart id for the tile"]').first().fill(b);
+    await page.keyboard.press('Enter');
+    await expect(tile.getByTestId('pcu-legend')).toContainText('Tank/Level', { timeout: 30_000 });
+    await expect(tile.getByTestId('pcu-legend')).not.toContainText('Line1/Flow');
+    await expect(roots.nth(0).getByTestId('pcu-legend')).toContainText('Line1/Flow');
+    await page.waitForTimeout(1000);
+    expect(new URL(page.url()).pathname).toBe(`${SESSION}/pinned/${a}`);
+
+    for (const id of [a, b]) {
+        await openChart(page, `/pinned/${id}`);
+        await chartAction(page, 'pcu-delete');
+        await page.getByTestId('pcu-dialog-ok').click();
+    }
     await context.close();
 });

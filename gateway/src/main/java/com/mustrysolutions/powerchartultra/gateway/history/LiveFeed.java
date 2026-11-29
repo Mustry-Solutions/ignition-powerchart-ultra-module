@@ -29,9 +29,16 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  *
  * <p>Every change of the subscribed set carries a generation from the browser; an older
  * one arriving late is ignored, and every batch says which generation it belongs to.
- * Values from a subscription that was replaced are dropped. Before each batch the guard
- * (the configuration's current rules) is asked again for every tag, so narrowing a
- * configuration stops live values at once.
+ * Values from a subscription that was replaced are dropped; values buffered for a pen that
+ * stays subscribed (the same key on the same tag) stay and go out with the next batch, also
+ * when the set or the interval changes. Before each batch the guard (the configuration's
+ * current rules) is asked again for every tag, so narrowing a configuration stops live values
+ * at once.
+ *
+ * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
+ * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
+ * nothing new. A browser that misses a number, or hears nothing for a while (a lost
+ * connection, a laptop asleep), knows values may be missing and reads the history again.
  */
 public final class LiveFeed {
 
@@ -40,11 +47,20 @@ public final class LiveFeed {
     /** Most values buffered per pen between two sends: a burst beyond it keeps the earliest. */
     static final int MAX_BUFFER = 5000;
 
+    /** Longest time without a message while anything is subscribed: an empty one goes out then. */
+    public static final long HEARTBEAT_MS = 5000;
+
     private final TagManager tags;
     private final ScheduledExecutorService scheduler;
     private final Consumer<JsonObject> send;
     private final Predicate<TagRef> guard;
     private final java.util.function.IntSupplier maxPens;
+    private final java.util.function.LongSupplier clock;
+    /** Taken while a message is numbered and sent, so messages leave in the order of their numbers. */
+    private final Object sendLock = new Object();
+    /** The number of the last message sent, and when it went. */
+    private long sent;
+    private long lastSent;
     private final Map<String, Subscription> subs = new LinkedHashMap<>();
     private final Map<String, Series> pending = new LinkedHashMap<>();
     private final List<String> refused = new ArrayList<>();
@@ -58,6 +74,12 @@ public final class LiveFeed {
 
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
             Predicate<TagRef> guard, java.util.function.IntSupplier maxPens) {
+        this(tags, scheduler, send, guard, maxPens, System::currentTimeMillis);
+    }
+
+    LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
+            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, java.util.function.LongSupplier clock) {
+        this.clock = clock;
         this.tags = tags;
         this.scheduler = scheduler;
         this.send = send;
@@ -86,8 +108,8 @@ public final class LiveFeed {
             pending.remove(s.key());
             unsubscribe(s);
         }
-        // A new generation starts clean: nothing buffered for the previous set goes out.
-        pending.clear();
+        // (What is buffered for pens that stay goes out with the next batch: the browser takes a
+        // pen's values from any generation since it subscribed that pen's tag.)
         refused.clear();
         failed.clear();
         List<TagPath> paths = new ArrayList<>();
@@ -123,10 +145,14 @@ public final class LiveFeed {
                 failed(added);
             }
         }
-        long every = Math.max(200, Math.min(5000, intervalMs));
+        long every = Math.max(200, Math.min(HEARTBEAT_MS, intervalMs));
         if (subs.isEmpty()) {
             stopFlusher();
         } else if (flusher == null || every != flushEvery) {
+            if (flusher == null) {
+                // (The heartbeat counts from the subscription: the browser expects a first message by then.)
+                lastSent = Math.max(lastSent, clock.getAsLong());
+            }
             // A new span changes how often values go out (a short span updates faster).
             stopFlusher();
             flushEvery = every;
@@ -175,55 +201,72 @@ public final class LiveFeed {
     }
 
     void flush() {
+        synchronized (sendLock) {
+            JsonObject msg = next();
+            if (msg == null) {
+                return;
+            }
+            try {
+                send.accept(msg);
+            } catch (RuntimeException e) {
+                log.debugf("Live: send failed: %s", e.getMessage());
+            }
+        }
+    }
+
+    /** The next message, numbered, or null when there is nothing to send and no heartbeat is due. */
+    private synchronized JsonObject next() {
+        if (stopped) {
+            return null;
+        }
         JsonObject series = new JsonObject();
         JsonArray stoppedKeys = new JsonArray();
         JsonArray failedKeys = new JsonArray();
-        long gen;
-        synchronized (this) {
-            if (stopped) {
-                return;
-            }
-            // The configuration may have changed since the subscription: ask again, also
-            // for its pen limit (the pens beyond it, in the order they came, stop).
-            int limit;
+        // The configuration may have changed since the subscription: ask again, also
+        // for its pen limit (the pens beyond it, in the order they came, stop).
+        int limit;
+        try {
+            limit = maxPens.getAsInt();
+        } catch (RuntimeException e) {
+            limit = 0;
+        }
+        int seen = 0;
+        for (Subscription s : new ArrayList<>(subs.values())) {
+            boolean allowed;
             try {
-                limit = maxPens.getAsInt();
+                allowed = ++seen <= limit && guard.test(s.tag());
             } catch (RuntimeException e) {
-                limit = 0;
+                allowed = false;
             }
-            int seen = 0;
-            for (Subscription s : new ArrayList<>(subs.values())) {
-                boolean allowed;
-                try {
-                    allowed = ++seen <= limit && guard.test(s.tag());
-                } catch (RuntimeException e) {
-                    allowed = false;
-                }
-                if (!allowed) {
-                    subs.remove(s.key());
-                    pending.remove(s.key());
-                    unsubscribe(s);
-                    refused.add(s.key());
-                }
-            }
-            if (pending.isEmpty() && refused.isEmpty() && failed.isEmpty()) {
-                return;
-            }
-            for (Map.Entry<String, Series> e : pending.entrySet()) {
-                series.add(e.getKey(), e.getValue().toJson());
-            }
-            refused.forEach(stoppedKeys::add);
-            failed.forEach(failedKeys::add);
-            pending.clear();
-            refused.clear();
-            failed.clear();
-            gen = generation;
-            if (subs.isEmpty()) {
-                stopFlusher();
+            if (!allowed) {
+                subs.remove(s.key());
+                pending.remove(s.key());
+                unsubscribe(s);
+                refused.add(s.key());
             }
         }
+        long now = clock.getAsLong();
+        if (pending.isEmpty() && refused.isEmpty() && failed.isEmpty()) {
+            // Nothing new: an empty message once the last one is a heartbeat ago (a little early
+            // rather than one flush late), only while something is subscribed.
+            if (subs.isEmpty() || now - lastSent < HEARTBEAT_MS - 100) {
+                return null;
+            }
+        }
+        for (Map.Entry<String, Series> e : pending.entrySet()) {
+            series.add(e.getKey(), e.getValue().toJson());
+        }
+        refused.forEach(stoppedKeys::add);
+        failed.forEach(failedKeys::add);
+        pending.clear();
+        refused.clear();
+        failed.clear();
+        if (subs.isEmpty()) {
+            stopFlusher();
+        }
         JsonObject msg = new JsonObject();
-        msg.addProperty("gen", gen);
+        msg.addProperty("gen", generation);
+        msg.addProperty("n", ++sent);
         msg.add("series", series);
         if (stoppedKeys.size() > 0) {
             msg.add("refused", stoppedKeys);
@@ -231,11 +274,8 @@ public final class LiveFeed {
         if (failedKeys.size() > 0) {
             msg.add("failed", failedKeys);
         }
-        try {
-            send.accept(msg);
-        } catch (RuntimeException e) {
-            log.debugf("Live: send failed: %s", e.getMessage());
-        }
+        lastSent = now;
+        return msg;
     }
 
     public synchronized void stop() {

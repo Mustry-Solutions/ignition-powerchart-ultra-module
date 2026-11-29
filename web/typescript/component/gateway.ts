@@ -13,7 +13,8 @@ export class GatewayError extends Error {
 
 type Pending = { resolve: (data: any) => void; reject: (e: GatewayError) => void; timer: number };
 
-export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[]) => void;
+/** A live message: its values per pen, the generation it is for, pens refused or failed, and its number (from 1). */
+export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[], n?: number) => void;
 export type SeriesListener = (seq: number, key: string, series: unknown) => void;
 
 /**
@@ -87,7 +88,8 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             const gen = Number(eventObject.gen ?? 0);
             const refused = Array.isArray(eventObject.refused) ? (eventObject.refused as unknown[]).map(String) : [];
             const failed = Array.isArray(eventObject.failed) ? (eventObject.failed as unknown[]).map(String) : [];
-            this.liveListeners.forEach((l) => l(series, gen, refused, failed));
+            const n = typeof eventObject.n === 'number' ? eventObject.n : undefined;
+            this.liveListeners.forEach((l) => l(series, gen, refused, failed, n));
         }
     }
 

@@ -44,6 +44,30 @@ All notable changes to PowerChart Ultra. The format follows
 - A configuration's tables are checked in the background, so an unreachable database never holds
   up the gateway's configuration changes.
 
+### Live values that are never lost, comparison bars and a tile that opens its own chart
+
+- Live values are no longer dropped when the live subscription changes: a pen added, or a zoom
+  that changes how often values come, lost what the gateway had buffered (a short pulse of a
+  Boolean during a wheel zoom never reached the chart). Values of a pen that stays subscribed
+  always arrive.
+- A live chart reads its range again when live values may have been lost: the gateway numbers
+  its live messages and sends one at least every 5 seconds, and a skipped number or 20 seconds
+  of silence (a network drop, a laptop asleep) makes the chart read the history once, instead
+  of drawing a straight line across the hole.
+- Comparisons of bars per period: the earlier period's bars, with the same period and value,
+  drawn as outlines over the pen's own bars. The x-trace says the earlier bar, with its own
+  period in the tooltip, never an earlier single value beside a bar.
+- A chart bound to a Time Range longer than its configuration allows (now-30d on a 7-day
+  configuration) shows its last 7 days and passes the whole range on to its sync group; it
+  used to ignore the change.
+- A dashboard tile on a saved chart's page opens the chart its own `chartId` names: only the
+  page's chart reads the saved chart from the address and changes it.
+- The export point limit counts every pen in the file, bound and calculated pens too, and an
+  export whose table would be too large for the browser is refused before it is built.
+- A refreshed alarm setpoint reaches the limit line and shading of a chart that gets no other
+  change, and a calculation over a bar pen follows its bars as they load.
+- The gateway settings table in the README is in one piece again.
+
 ### Gaps, a steady dashboard start, whole legend names and quiet history reads
 
 - Gaps: a time with nothing stored (the gateway was down for two days, say) is a break in the
