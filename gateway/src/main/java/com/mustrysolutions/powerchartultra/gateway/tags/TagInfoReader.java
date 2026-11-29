@@ -16,6 +16,7 @@ import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
+import com.mustrysolutions.powerchartultra.gateway.history.Gaps;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
 /**
@@ -41,6 +42,9 @@ public final class TagInfoReader {
 
     private static final String[] PROPS = {"engUnit", "formatString", "dataType", "historyEnabled",
         "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh"};
+    /** The history settings that say how often a tag stores at most (see {@link Gaps}). */
+    private static final String[] STORE_PROPS = {"sampleMode", "historySampleRate", "historySampleRateUnits",
+        "historicalDeadband", "historyMaxAge", "historyMaxAgeUnits", "historyTimeDeadband", "historyTimeDeadbandUnits"};
     private static final String[] LIMIT_PROPS = {"engLow", "engHigh", "alarms"};
     private static final String[] ALARM_PROPS = {"mode", "enabled", "setpointA", "setpointB"};
     /** Alarms read in one batch (four properties each). */
@@ -57,6 +61,7 @@ public final class TagInfoReader {
     private final TagManager tags;
     private final Map<String, Entry<TagInfo>> infoCache = new ConcurrentHashMap<>();
     private final Map<String, Entry<LimitInfo>> limitCache = new ConcurrentHashMap<>();
+    private final Map<String, Entry<Long>> gapCache = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<LimitInfo>> limitReads = new ConcurrentHashMap<>();
     /** Orders reads: each takes the next number when it starts. */
     private final AtomicLong clock = new AtomicLong();
@@ -72,6 +77,42 @@ public final class TagInfoReader {
         clearedAt = clock.get();
         infoCache.clear();
         limitCache.clear();
+        gapCache.clear();
+    }
+
+    /**
+     * The longest time between two of the tag's stored values that is no gap, from its history
+     * settings ({@link Gaps#gapAfter}); 0 when they give no bound or cannot be read. Kept a minute.
+     */
+    public long gapAfter(TagRef tag) {
+        String k = key(tag);
+        long now = System.currentTimeMillis();
+        Entry<Long> c = gapCache.get(k);
+        if (c != null && now - c.at < TTL_MS) {
+            return c.value;
+        }
+        long version = clock.incrementAndGet();
+        long gap = 0;
+        try {
+            List<TagPath> paths = new ArrayList<>();
+            for (String p : STORE_PROPS) {
+                paths.add(TagPathParser.parse(tag.full() + "." + p));
+            }
+            List<QualifiedValue> v = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
+            if (v.size() == STORE_PROPS.length) {
+                gap = Gaps.gapAfter(Gaps.bound(val(v.get(0)), val(v.get(1)), val(v.get(2)), val(v.get(3)),
+                    val(v.get(4)), val(v.get(5)), val(v.get(6)), val(v.get(7))));
+            }
+        } catch (Exception e) {
+            return 0;
+        }
+        keep(gapCache, k, gap, now, version);
+        return gap;
+    }
+
+    /** A property's value, null when it could not be read. */
+    private static Object val(QualifiedValue q) {
+        return q == null || !q.getQuality().isGood() ? null : q.getValue();
     }
 
     public TagInfo read(TagRef tag) throws Exception {

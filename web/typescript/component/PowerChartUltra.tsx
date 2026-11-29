@@ -25,7 +25,7 @@ import {
     ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
-import { appendLive, BAD, emptyData, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, emptyData, GAP, hasDataIn, indexAtOrBefore, mergePoints, PenData, PenResult, readSeries, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf, withLiveTail } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, PenStyle, sameChart
@@ -2232,10 +2232,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (A step lane's value by its state's name, as the lane, the legend and the trace say it.)
         const discrete = this.penDiscrete(pen);
         const val = (k: number) => formatValue(d.v[k] as Value, this.penFormat(pen), discrete ? undefined : this.penUnit(pen), this.penStates(pen));
-        const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
+        const gap = (k: number) => !!d.q && d.q[k] === GAP;
+        const bad = (k: number) => !gap(k) && (d.v[k] === null || (d.q ? d.q[k] === BAD : false));
+        if (gap(i - 1)) return i >= 2 ? `nothing stored since ${at(i - 2)}` : 'nothing stored';
         if (bad(i - 1)) return `the last earlier value (${at(i - 1)}) is bad quality`;
         const linear = (pen.line ?? 'linear') === 'linear' && !this.penDiscrete(pen);
-        if (linear && i < d.t.length && !bad(i)) return `the line runs from ${val(i - 1)} at ${at(i - 1)} to ${val(i)} at ${at(i)}`;
+        if (linear && i < d.t.length && !bad(i) && !gap(i)) return `the line runs from ${val(i - 1)} at ${at(i - 1)} to ${val(i)} at ${at(i)}`;
         return `holds ${val(i - 1)} from ${at(i - 1)}`;
     }
 
@@ -2247,6 +2249,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (i >= d.t.length || !bad(i)) return word;
         while (i > 0 && bad(i - 1)) i--;
         return d.t[i] < at ? `${word} since ${this.sampleWhen(d.t[i], at)}` : word;
+    }
+
+    /** A reading in a gap: "nothing stored since <the last value before it>". */
+    private storedGapText(d: PenData | undefined, s: Sample, at: number): string {
+        if (!d) return 'nothing stored';
+        const i = indexAtOrBefore(d.t, s.t);
+        // (The last stored value before the gap point, which is held for a while after it.)
+        let k = i - 1;
+        while (k >= 0 && d.q && d.q[k] === GAP) k--;
+        return k >= 0 ? `nothing stored since ${this.sampleWhen(d.t[k], at)}` : 'nothing stored';
     }
 
     /** A reading from aggregated history (between two averages too), not from the live values after it. */
@@ -3508,7 +3520,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const average = !pending && !!s && s.v !== null && this.fromAverages(p.data, s);
         const held = held0 && !pending;
         const estimated = est0 && !pending;
-        const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data' : s.v === null ? this.badText(p.data, s, t, 'bad quality')
+        const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data'
+            : s.q === GAP ? this.storedGapText(p.data, s, t)
+            : s.v === null ? this.badText(p.data, s, t, 'bad quality')
             : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
         // (A sparse pen read from a stored point near the trace: that point's own time.)
         const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
@@ -3908,7 +3922,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const info = this.info(st);
             const infoError = st.kind === 'tag' && st.path ? this.state.tagInfo[st.path.toLowerCase()] : undefined;
             const error = r?.error?.message ?? (infoError && 'error' in infoError ? infoError.error : undefined);
-            const noData = pen.visible && !!d && !this.pendingRead() && (!d.t.length || d.t[0] > chart.end);
+            const noData = pen.visible && !!d && !this.pendingRead() && !hasDataIn(d, chart.start, chart.end);
             const bars = st.bars && this.barsKeyOf(st) ? st.bars : undefined;
             const laneColors = pen.discrete && d
                 ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))]
@@ -4113,7 +4127,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const visible = pens.filter((x) => x.visible);
         const comparisons = this.comparisons();
         // A value held from before the range counts: the line runs across the chart.
-        const anyData = visible.some((x) => (x.data && x.data.t.length > 0 && x.data.t[0] <= chart.end)
+        const anyData = visible.some((x) => (x.data && hasDataIn(x.data, chart.start, chart.end))
             || (x.compare ?? []).some((c) => c.data.t.length > 0));
         const waiting = visible.some((x) => !x.data && !data[x.id]?.error) && s.phase !== 'ready' ? true : s.loading > 0;
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));

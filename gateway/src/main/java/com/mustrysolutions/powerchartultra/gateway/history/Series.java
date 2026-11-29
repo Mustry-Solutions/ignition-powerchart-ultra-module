@@ -10,7 +10,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 /**
  * Points of one pen, columnar as they go to the browser. Raw series carry each stored
  * value; aggregated series carry one bucket per point with min and max for the band.
- * Quality per point: 0 good, 1 uncertain, 2 bad.
+ * Quality per point: 0 good, 1 uncertain, 2 bad, 3 a gap (nothing stored there, see {@link Gaps}).
  */
 public final class Series {
 
@@ -19,6 +19,8 @@ public final class Series {
     public static final int GOOD = 0;
     public static final int UNCERTAIN = 1;
     public static final int BAD = 2;
+    /** A point with no value where nothing was stored for longer than the tag stores at most: a break. */
+    public static final int GAP = 3;
 
     private final Mode mode;
     private final List<Long> t = new ArrayList<>();
@@ -31,6 +33,8 @@ public final class Series {
     private boolean reduced;
     /** Time of the last value the historian holds up to the read's end, when known. */
     private Long storedUntil;
+    /** Longest time between two stored values that is no gap, in ms; 0 when the tag gives no bound. */
+    private long gapAfter;
 
     public Series(Mode mode) {
         this.mode = mode;
@@ -104,6 +108,18 @@ public final class Series {
 
     public Long storedUntil() {
         return storedUntil;
+    }
+
+    /**
+     * The longest time between two stored values that is still no gap (see {@link Gaps}); the
+     * browser keeps it with the pen's data.
+     */
+    public void gapAfter(long ms) {
+        gapAfter = Math.max(0, ms);
+    }
+
+    public long gapAfter() {
+        return gapAfter;
     }
 
     /** A discrete pen with more changes than the chart can show, kept per slice. */
@@ -186,6 +202,9 @@ public final class Series {
         }
         if (storedUntil != null) {
             o.addProperty("stored", storedUntil);
+        }
+        if (gapAfter > 0) {
+            o.addProperty("gap", gapAfter);
         }
         return o;
     }

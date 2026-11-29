@@ -10,7 +10,7 @@
  *   sum(a, b, ...), avg(a, b, ...), min(a, b, ...), max(a, b, ...), abs(x)
  * Series are combined at every timestamp of any input, each holding its last value.
  */
-import { BAD, GOOD, PenData, Value } from './series';
+import { BAD, GAP, GOOD, PenData, Value } from './series';
 
 export type Node =
     | { type: 'num'; value: number }
@@ -453,8 +453,8 @@ export function calculate(src: string | Node, resolve: (name: string) => PenData
     }
     const v: Value[] = r.v;
     const out: PenData = { mode: 'raw', t: r.t, v };
-    // A missing value is bad; else the worst quality of what it was calculated from.
-    const q = r.v.map((x, i) => (x === null ? BAD : r.q ? r.q[i] : GOOD));
+    // A missing value is bad (a gap in an input, a gap); else the worst quality of what it was calculated from.
+    const q = r.v.map((x, i) => (x === null ? (r.q && r.q[i] === GAP ? GAP : BAD) : r.q ? r.q[i] : GOOD));
     if (q.some((x) => x !== GOOD)) {
         out.q = q;
     }

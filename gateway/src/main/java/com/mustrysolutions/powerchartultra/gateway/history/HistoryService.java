@@ -57,9 +57,22 @@ public final class HistoryService {
      * One pen over [start, end]: raw when it has at most {@code rawLimit} points, else
      * aggregated into {@code buckets} slices. Discrete pens are never averaged. The last
      * stored value before the start always leads, so a held value draws from the left edge.
+     * With {@code gapAfter} (from the tag's history settings, see {@link Gaps}) a time longer
+     * than that without a stored value is a gap.
      */
-    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete)
+    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
             throws Exception {
+        Read r = read(tag, start, end, rawLimit, buckets, discrete);
+        long width = Math.max(1, (end - start) / Math.max(1, buckets));
+        // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
+        long slack = r.series().mode() == Series.Mode.RAW ? 0 : r.bucketed() ? 2 * width : width;
+        return Gaps.mark(r.series(), gapAfter, slack, end, r.storedAt() == 0 ? null : r.storedAt());
+    }
+
+    /** A pen's series as read, whether it was bucketed here, and its last stored value's time (0: none). */
+    record Read(Series series, boolean bucketed, long storedAt) {}
+
+    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete) throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
         // What the historian holds up to the end, taken before the data is read: a value
@@ -75,7 +88,7 @@ public final class HistoryService {
             // (Counted: a few values stored since the count are read and left out, not stopped for.)
             if (readRaw(tag, start, end, rawLimit + 2, raw, count >= 0)) {
                 raw.storedUntil(storedAt);
-                return withPrior(tag, start, raw);
+                return new Read(withPrior(tag, start, raw), false, storedAt);
             }
         }
         if (!discrete) {
@@ -85,7 +98,7 @@ public final class HistoryService {
                     // The last value the historian holds: its slices cover up to there only.
                     endOnBad(start, agg, lastStored);
                     agg.storedUntil(storedAt);
-                    return withPrior(tag, start, agg);
+                    return new Read(withPrior(tag, start, agg), false, storedAt);
                 }
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
@@ -101,7 +114,7 @@ public final class HistoryService {
         run(rawParams(tag, start, end, false), w);
         Series out = slices.result();
         out.storedUntil(storedAt);
-        return out;
+        return new Read(out, true, storedAt);
     }
 
     /**

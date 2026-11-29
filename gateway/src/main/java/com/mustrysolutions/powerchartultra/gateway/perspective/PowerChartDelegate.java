@@ -558,6 +558,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
+    /** The longest time between the tag's stored values that is no gap; 0 when its settings give none. */
+    private long gapAfter(TagRef tag) {
+        TagInfoReader r = infos;
+        return r == null ? 0 : r.gapAfter(tag);
+    }
+
     private JsonObject history(JsonObject req) throws Exception {
         ChartConfiguration cfg = configuration().config();
         long seq = lng(req, "seq", 0);
@@ -595,7 +601,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                         .orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
                     checkRange(now, start, end);
                     TagRef tag = checkedTag(now, path);
-                    JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag)).toJson();
+                    JsonObject series = history.query(tag, start, end, rawLimit, buckets, discrete || discreteType(tag),
+                        gapAfter(tag)).toJson();
                     recheckHistorian(now, tag);
                     return series;
                 } catch (SecurityException e) {

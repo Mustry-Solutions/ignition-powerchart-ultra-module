@@ -9,6 +9,11 @@ export type Value = number | string | null;
 export const GOOD = 0;
 export const UNCERTAIN = 1;
 export const BAD = 2;
+/**
+ * No value: nothing was stored here for longer than the pen stores at most (its tag's history
+ * settings, or a bound pen's gapAfter). The line breaks; unlike bad quality nothing is shaded.
+ */
+export const GAP = 3;
 
 export interface PenData {
     mode: 'raw' | 'agg';
@@ -18,6 +23,11 @@ export interface PenData {
     max?: Array<number | null>;
     /** Quality per point; absent when all good. */
     q?: number[];
+    /**
+     * The longest time between two stored values that is no gap (ms), when the pen has one: a
+     * point of quality GAP stands where values are further apart.
+     */
+    gapAfter?: number;
     truncated?: boolean;
     /** A discrete pen whose changes were reduced to two per slice: zoom in for all of them. */
     reduced?: boolean;
@@ -105,6 +115,9 @@ export function readSeries(raw: unknown): PenResult {
     }
     if (typeof o.stored === 'number') {
         data.storedUntil = o.stored;
+    }
+    if (typeof o.gap === 'number' && o.gap > 0) {
+        data.gapAfter = o.gap;
     }
     if (Array.isArray(o.ends) && o.ends.length === o.t.length) {
         data.ends = o.ends as number[];
@@ -245,6 +258,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
     if (open) out.open = open;
     if (foldMs) out.foldMs = foldMs;
     if (d.storedUntil !== undefined) out.storedUntil = d.storedUntil;
+    if (d.gapAfter !== undefined) out.gapAfter = d.gapAfter;
     // Exact digits follow their points as the start is trimmed.
     const kept = Object.entries(exact).filter(([k]) => +k >= cut);
     if (kept.length) out.exact = Object.fromEntries(kept.map(([k, x]) => [+k - cut, x]));
@@ -294,6 +308,7 @@ export function mergePoints(base: PenData, add: PenData): PenData {
     if (base.reduced) out.reduced = true;
     if (base.overrun || add.overrun) out.overrun = true;
     if (base.storedUntil !== undefined) out.storedUntil = base.storedUntil;
+    if (base.gapAfter !== undefined) out.gapAfter = base.gapAfter;
     return out;
 }
 
@@ -381,7 +396,9 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         tail.min?.push(lo);
         tail.max?.push(hi);
     }
-    const merged = tail.t.length ? mergePoints(history, tail) : history;
+    // (Where live values are kept, they cover the time: a gap the history ends on, nothing stored
+    // for a while before the read, gives way to them.)
+    const merged = tail.t.length ? mergePoints(withoutGapsFrom(history, tail.t[0]), tail) : history;
     const out: PenData = { ...merged };
     if (history.storedUntil !== undefined) out.storedUntil = history.storedUntil;
     else delete out.storedUntil;
@@ -398,6 +415,52 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
             ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x), qs: keep.map(([, , q]) => q) };
     }
     return out;
+}
+
+/** The data without its gap points at or after `from`. */
+function withoutGapsFrom(d: PenData, from: number): PenData {
+    if (!d.q || !d.q.some((x, i) => x === GAP && d.t[i] >= from)) return d;
+    const keep = d.t.map((_, i) => i).filter((i) => !(d.q![i] === GAP && d.t[i] >= from));
+    const out: PenData = { ...d, t: keep.map((i) => d.t[i]), v: keep.map((i) => d.v[i]), q: keep.map((i) => d.q![i]) };
+    if (d.min && d.max) {
+        out.min = keep.map((i) => d.min![i]);
+        out.max = keep.map((i) => d.max![i]);
+    }
+    if (d.exact) {
+        const exact: Record<number, string> = {};
+        keep.forEach((i, k) => { if (d.exact![i] !== undefined) exact[k] = d.exact![i]; });
+        out.exact = Object.keys(exact).length ? exact : undefined;
+    }
+    return out;
+}
+
+/**
+ * Gap points in rows of a pen that stores at least every `gapAfter` ms (a bound pen that says so):
+ * where two rows are further apart, a point of quality GAP `gapAfter` after the first, so the line
+ * breaks there. Rows that are bad or no value already break it.
+ */
+export function markGaps(d: PenData, gapAfter: number): PenData {
+    if (!(gapAfter > 0)) return d;
+    const at: number[] = [];
+    for (let i = 1; i < d.t.length; i++) {
+        const prevBreaks = d.v[i - 1] === null || (d.q ? d.q[i - 1] >= BAD : false);
+        if (d.t[i] - d.t[i - 1] > gapAfter && !prevBreaks) at.push(d.t[i - 1] + gapAfter);
+    }
+    if (!at.length) return { ...d, gapAfter };
+    const gaps: PenData = { mode: 'raw', t: at, v: at.map(() => null), q: at.map(() => GAP) };
+    return { ...mergePoints({ ...d, q: d.q ?? d.t.map(() => GOOD) }, gaps), gapAfter };
+}
+
+/**
+ * Whether the pen has something to show in [start, end]: a point in it, or a value held into it
+ * from before, that is not a gap (a bad value is data too, shown as such).
+ */
+export function hasDataIn(d: PenData, start: number, end: number): boolean {
+    const first = Math.max(0, indexAtOrBefore(d.t, start));
+    for (let i = first; i < d.t.length && d.t[i] <= end; i++) {
+        if (!d.q || d.q[i] !== GAP) return true;
+    }
+    return false;
 }
 
 /** Index of the last point at or before t, or -1. */
@@ -477,10 +540,15 @@ export function sampleAt(d: PenData, at: number, linear: boolean): Sample | null
     }
     const v = d.v[i];
     const q = quality(d, i);
+    if (q === GAP) {
+        // Nothing stored here: no value, said as such (not bad quality).
+        return { t: d.t[i], v: null, q: GAP, interpolated: false };
+    }
     if (v === null || q === BAD) {
         return { t: d.t[i], v: null, q: BAD, interpolated: false };
     }
-    if (!linear || typeof v !== 'number' || d.t[i] === at || i + 1 >= d.t.length) {
+    if (!linear || typeof v !== 'number' || d.t[i] === at || i + 1 >= d.t.length || quality(d, i + 1) === GAP) {
+        // (Before a gap the last value is held, never drawn towards a value after it.)
         return { t: d.t[i], v, q, interpolated: false };
     }
     const v2 = d.v[i + 1];
@@ -513,12 +581,12 @@ export function typicalStep(d: PenData): number {
     return step;
 }
 
-/** Bad-quality periods: [start, end] where the pen's values are bad or missing. */
+/** Bad-quality periods: [start, end] where the pen's values are bad or missing (a gap is neither: nothing stored). */
 export function badPeriods(d: PenData, until: number): Array<[number, number]> {
     const out: Array<[number, number]> = [];
     let from: number | null = null;
     for (let i = 0; i < d.t.length; i++) {
-        const bad = d.v[i] === null || quality(d, i) === BAD;
+        const bad = quality(d, i) !== GAP && (d.v[i] === null || quality(d, i) === BAD);
         if (bad && from === null) {
             from = d.t[i];
         } else if (!bad && from !== null) {

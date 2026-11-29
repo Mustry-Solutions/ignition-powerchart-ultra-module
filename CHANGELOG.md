@@ -5,6 +5,19 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gaps, a steady dashboard start, whole legend names and quiet history reads
+
+- Gaps: a time with nothing stored (the gateway was down for two days, say) is a break in the
+  line, the band, the markers and a step lane, no longer a straight line from the last value
+  before to the first after. The tag's own history settings say how often it stores, for every
+  historian: Max Time Between Samples, or sample mode Periodic with a historical deadband of 0
+  (which stores an unchanged value too). A gap is more than twice that, at least 10 seconds more;
+  aggregated reads break where empty slices are surely longer, and a read whose last stored value
+  is long before its end ends on a gap. The x-trace says "nothing stored since ..." there, and a
+  range with nothing stored says "No data in this range". Flat data of a tag that stores on
+  change (or with a deadband) is a value holding, as before, and live values are never split by
+  their spacing. Bound pens can say it with `gapAfter` (ms, or `"15m"`, `"8h"`).
+
 ### Phone comparisons, toasts and smaller fixes (UX review, round 4)
 
 - On a phone a pinned trace's readout has a row under each pen for every earlier period it is
