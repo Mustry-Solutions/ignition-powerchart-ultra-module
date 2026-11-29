@@ -34,7 +34,8 @@ class ShareRolesTest {
     @Test
     void anInternalIdentityProviderNamedOtherwiseIsFollowedToItsUserSource() {
         ShareRoles.Result r = ShareRoles.of(ChartUser.of("plant", "alice", List.of()), SOURCE,
-            providers(Map.of("plant", "{\"type\":\"internal\",\"config\":{\"userSource\":\"plant-users\"}}")));
+            providers(Map.of("plant", "{\"profile\":{\"type\":\"internal\"},\"settings\":{\"authMethods\":[],"
+                + "\"userSource\":\"plant-users\"}}")));
         assertEquals(List.of("Shift Lead"), r.roles());
         assertNull(r.problem());
     }
