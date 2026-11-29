@@ -515,3 +515,21 @@ export function penDependencies<P extends { id: string; kind: string; visible: b
     pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
     return out;
 }
+
+/**
+ * What a chart reads for the pens it needs (penDependencies): ordinary history, and each
+ * comparison's, for the pens not drawn as bars per period; bars for those that are. A pen drawn
+ * as bars is drawn, compared and calculated with from its bars, so its history is not read for
+ * the chart, visible or not (an export reads it raw, through penDependencies); a hidden one is
+ * read only when a visible calculation uses it.
+ */
+export function penReads<P extends { id: string; kind: string; visible: boolean; expr?: string }>(pens: readonly P[],
+    resolve: (ref: string) => P | undefined, asBars: (p: P) => boolean): { history: Set<string>; bars: Set<string> } {
+    const needed = penDependencies(pens, resolve);
+    const history = new Set<string>();
+    const bars = new Set<string>();
+    for (const p of pens) {
+        if (needed.has(p.id)) (asBars(p) ? bars : history).add(p.id);
+    }
+    return { history, bars };
+}
