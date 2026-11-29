@@ -1,0 +1,175 @@
+import { HistorianNote, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
+
+const MIN = 60_000;
+const H = 60 * MIN;
+const DAY = 24 * H;
+const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
+
+interface Sent {
+    op: string;
+    payload: Record<string, any>;
+    resolve(data?: unknown): void;
+    reject(e: unknown): void;
+}
+
+/** A chart as the overlay loader sees it, with the requests it made. */
+function harness(over: Partial<OverlayView> = {}) {
+    const view: OverlayView = {
+        chart: { start: T0 - H, end: T0, live: false, alarms: true },
+        alarmPaths: ['[default]Tank/Level'], alarmsAvailable: true,
+        notePaths: ['[default]Tank/Level'], notesOn: true, maxRange: Infinity, ...over
+    };
+    const state: OverlayState = { alarms: [], alarmError: null, alarmsTruncated: false, hnotes: [], notesError: null, notesTruncated: false };
+    const sent: Sent[] = [];
+    let gen = 0;
+    const host: OverlayHost = {
+        request: <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
+            sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
+        }),
+        view: () => view,
+        state: () => state,
+        update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
+        generation: () => gen,
+        mounted: () => true,
+        pathName: (p) => p.split('/').pop()!
+    };
+    const loader = new OverlayLoader(host);
+    return { view, state, sent, loader, ops: (op: string) => sent.filter((s) => s.op === op), nextChart: () => { gen++; } };
+}
+
+const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+const note = (id: string, time: number, text = id): HistorianNote => ({ id, path: '[default]Tank/Level', type: 'note', time, text });
+
+beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(T0);
+});
+
+afterEach(() => {
+    jest.useRealTimers();
+});
+
+describe('the range a notes read asks for', () => {
+    test('a quarter of the span on each side when there is room, a live chart a minute ahead', () => {
+        expect(notesRange({ start: T0 - 4 * H, end: T0, live: false }, T0, Infinity)).toEqual({ start: T0 - 5 * H, end: T0 + H });
+        expect(notesRange({ start: T0 - 4 * H, end: T0, live: true }, T0, Infinity)).toEqual({ start: T0 - 5 * H, end: T0 + MIN });
+    });
+
+    test('near the longest range the margins shrink, never the newest part of the chart', () => {
+        // Max Range 7 days, live "Last 7 days": the whole week up to now, no margin.
+        expect(notesRange({ start: T0 - 7 * DAY, end: T0, live: true }, T0, 7 * DAY)).toEqual({ start: T0 - 7 * DAY, end: T0 });
+        // Six days of seven: half a day on each side.
+        expect(notesRange({ start: T0 - 6 * DAY, end: T0, live: false }, T0, 7 * DAY)).toEqual({ start: T0 - 6.5 * DAY, end: T0 + 0.5 * DAY });
+        // Longer than allowed (the chart does not allow it): its newest part.
+        expect(notesRange({ start: T0 - 9 * DAY, end: T0, live: false }, T0, 7 * DAY)).toEqual({ start: T0 - 7 * DAY, end: T0 });
+        for (const span of [DAY, 5 * DAY, 6.9 * DAY, 7 * DAY]) {
+            const r = notesRange({ start: T0 - span, end: T0, live: false }, T0, 7 * DAY);
+            expect(r.end - r.start).toBeLessThanOrEqual(7 * DAY);
+            expect(r.start).toBeLessThanOrEqual(T0 - span);
+            expect(r.end).toBeGreaterThanOrEqual(T0);
+        }
+    });
+});
+
+describe('notes', () => {
+    test('the range actually asked is what counts as read', async () => {
+        const h = harness({ chart: { start: T0 - 7 * DAY, end: T0, live: false, alarms: false }, maxRange: 7 * DAY });
+        h.loader.afterRead();
+        const r = h.ops('notes')[0];
+        expect([r.payload.start, r.payload.end]).toEqual([T0 - 7 * DAY, T0]);
+        r.resolve({ items: [], failed: [], truncated: false });
+        await settle();
+        // The same range: no read. An hour later on a fixed range (past what was asked): a read.
+        h.loader.covered(T0);
+        expect(h.ops('notes')).toHaveLength(1);
+        jest.setSystemTime(T0 + 2 * H);
+        h.view.chart = { start: T0 - 7 * DAY + H, end: T0 + H, live: false, alarms: false };
+        h.loader.covered(T0 + H);
+        expect(h.ops('notes')).toHaveLength(2);
+    });
+
+    test('a cut-off answer says so', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('a', T0 - MIN)], failed: [], truncated: true });
+        await settle();
+        expect(h.state.notesTruncated).toBe(true);
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['a']);
+    });
+
+    test('a note saved here shows at once and stays while the historian has not stored it yet', async () => {
+        const h = harness();
+        h.loader.noteSaved(note('new', T0 - 2 * MIN));
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['new']);
+        h.ops('notes')[0].resolve({ items: [note('old', T0 - 5 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['old', 'new']);
+        // Deleted here: gone at once, also from an answer that still has it.
+        h.loader.noteDeleted(note('old', T0 - 5 * MIN));
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['new']);
+        h.ops('notes')[1].resolve({ items: [note('old', T0 - 5 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['new']);
+    });
+
+    test('an older read\'s answer is dropped; a failed tag is named', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.loader.notesAgain();
+        const [first, second] = h.ops('notes');
+        second.resolve({ items: [], failed: [{ path: '[default]Tank/Level', message: 'no annotations here' }] });
+        first.resolve({ items: [note('stale', T0)], failed: [] });
+        await settle();
+        expect(h.state.hnotes).toEqual([]);
+        expect(h.state.notesError).toBe('Notes could not be read for Level: no annotations here');
+    });
+
+    test('no notes shown: nothing read, what was there goes', () => {
+        const h = harness({ notesOn: false });
+        h.state.hnotes = [note('a', T0)];
+        h.loader.afterRead();
+        expect(h.ops('notes')).toHaveLength(0);
+        expect(h.state.hnotes).toEqual([]);
+    });
+});
+
+describe('alarms', () => {
+    test('one read at a time: a range change during a read is read when it settles', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        expect(h.ops('alarms')).toHaveLength(1);
+        h.view.chart = { start: T0 - 3 * H, end: T0, live: false, alarms: true };
+        h.loader.covered(T0);
+        expect(h.ops('alarms')).toHaveLength(1);
+        h.ops('alarms')[0].resolve({ events: [] });
+        await settle();
+        expect(h.ops('alarms')).toHaveLength(2);
+        expect(h.ops('alarms')[1].payload.start).toBe(T0 - 3 * H);
+    });
+
+    test('an answer for the chart that was on screen before is dropped', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.nextChart();
+        h.ops('alarms')[0].resolve({ events: [{ path: 'x' }], truncated: true });
+        await settle();
+        expect(h.state.alarms).toEqual([]);
+        expect(h.state.alarmsTruncated).toBe(false);
+    });
+
+    test('while live, alarms are read every 30 seconds on their own clock', async () => {
+        const h = harness({ chart: { start: T0 - H, end: T0, live: true, alarms: true } });
+        h.loader.syncTimers();
+        h.loader.afterRead();
+        h.ops('alarms')[0].resolve({ events: [] });
+        await settle();
+        jest.advanceTimersByTime(30_000);
+        expect(h.ops('alarms')).toHaveLength(2);
+        h.loader.dispose();
+        jest.advanceTimersByTime(60_000);
+        expect(h.ops('alarms')).toHaveLength(2);
+    });
+});
