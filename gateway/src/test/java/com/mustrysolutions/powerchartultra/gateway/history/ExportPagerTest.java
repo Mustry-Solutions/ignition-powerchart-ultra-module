@@ -125,6 +125,37 @@ class ExportPagerTest {
     }
 
     @Test
+    void theLimitCountsEachTagNotTheInputsTogether() throws Exception {
+        // Two hidden inputs of one calculated pen, 800 points each, with a limit of 1,000: the
+        // file has 800 rows, so the reads are not refused (the browser counts the file itself).
+        rules.set(rules(1_000));
+        TestHistorian h = new TestHistorian().every(START, START + 800 * 60_000L - 1, 60_000);
+        ExportPager x = new ExportPager();
+        String token = x.start(access, List.of("[default]Line1/Flow", "[default]Line1/Level"), START, START + DAY)
+            .get("token").getAsString();
+        int points = 0;
+        for (int pen = 0; pen < 2; pen++) {
+            for (boolean done = false; !done; ) {
+                JsonObject o = x.page(token, pen, access, c -> new HistoryService(h.manager(), c));
+                points += o.getAsJsonArray("t").size();
+                done = o.get("done").getAsBoolean();
+            }
+        }
+        assertEquals(1_600, points);
+    }
+
+    @Test
+    void oneTagPastTheLimitEndsTheExportAndSaysWhich() throws Exception {
+        rules.set(rules(1_000));
+        TestHistorian h = new TestHistorian().every(START, START + 2_000 * 60_000L, 60_000);
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY * 2);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> exportAll(x, token, access, h));
+        assertTrue(e.getMessage().startsWith("More than 1000 points stored for [default]Line1/Flow"), e.getMessage());
+        assertEquals(0, x.size());
+    }
+
+    @Test
     void aTagTheConfigurationNoLongerAllowsEndsTheExport() throws Exception {
         TestHistorian h = new TestHistorian().every(START, START + DAY, 60_000);
         ExportPager x = new ExportPager();

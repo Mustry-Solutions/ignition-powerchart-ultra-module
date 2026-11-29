@@ -15,7 +15,8 @@ type Pending = { resolve: (data: any) => void; reject: (e: GatewayError) => void
 
 /** A live message: its values per pen, the generation it is for, pens refused or failed, and its number (from 1). */
 export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[], n?: number) => void;
-export type SeriesListener = (seq: number, key: string, series: unknown) => void;
+/** One pen's history of a read: the read's number, the pen, its series, and the load of the component that asked (see HistoryLoader). */
+export type SeriesListener = (seq: number, key: string, series: unknown, loadId?: string) => void;
 
 /**
  * How long a request may take before the browser gives it up: longer than the gateway's own
@@ -66,7 +67,8 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
         if (eventName === 'series') {
             const seq = Number(eventObject.seq);
             const key = String(eventObject.key);
-            this.seriesListeners.forEach((l) => l(seq, key, eventObject.series));
+            const loadId = typeof eventObject.loadId === 'string' ? eventObject.loadId : undefined;
+            this.seriesListeners.forEach((l) => l(seq, key, eventObject.series, loadId));
             return;
         }
         if (eventName === 'response') {

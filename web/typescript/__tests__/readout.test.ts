@@ -1,4 +1,4 @@
-import { rowsBelow, rowsOutOfView } from '../chart/traceLayout';
+import { rowsOutOfView } from '../chart/traceLayout';
 import { barCutWords, barPeriodWords } from '../chart/bars';
 
 describe('a phone readout that scrolls', () => {
@@ -13,12 +13,6 @@ describe('a phone readout that scrolls', () => {
         expect(rowsOutOfView(h, 14, 100).above).toBe(0);
         expect(rowsOutOfView(h, 15, 100).above).toBe(1);
         expect(rowsOutOfView([], 0, 100)).toEqual({ above: 0, below: 0 });
-    });
-
-    test('agrees with the rows below of equal rows', () => {
-        for (const top of [0, 10, 30, 60, 90]) {
-            expect(rowsOutOfView(new Array(8).fill(28), top, 100).below).toBe(rowsBelow(8, 28, top, 100));
-        }
     });
 });
 

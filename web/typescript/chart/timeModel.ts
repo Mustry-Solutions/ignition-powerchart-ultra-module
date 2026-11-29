@@ -35,30 +35,6 @@ export function parseSpan(text: string | number): number {
     return ms > 0 ? Math.round(ms) : NaN;
 }
 
-/** A span as people say it: "15 min", "8 h", "7 days". */
-export function formatSpan(ms: number): string {
-    const parts: Array<[number, string, string]> = [
-        [365 * DAY, 'year', 'years'], [30 * DAY, 'month', 'months'], [7 * DAY, 'week', 'weeks'],
-        [DAY, 'day', 'days'], [HOUR, 'h', 'h'], [60_000, 'min', 'min'], [1000, 's', 's']
-    ];
-    for (const [size, one, many] of parts) {
-        if (ms >= size && Math.abs(ms / size - Math.round(ms / size)) < 1e-9) {
-            const n = Math.round(ms / size);
-            return `${n} ${n === 1 ? one : many}`;
-        }
-    }
-    if (ms >= DAY) {
-        return `${(ms / DAY).toFixed(1)} days`;
-    }
-    if (ms >= HOUR) {
-        return `${(ms / HOUR).toFixed(1)} h`;
-    }
-    if (ms >= 60_000) {
-        return `${(ms / 60_000).toFixed(1)} min`;
-    }
-    return `${Math.round(ms / 1000)} s`;
-}
-
 export interface Preset {
     label: string;
     span: number;
@@ -74,11 +50,6 @@ export const PRESETS: Preset[] = [
     { label: '1y', span: 365 * DAY }
 ];
 
-/** The presets a configuration allows. */
-export function presetsWithin(maxRange: number): Preset[] {
-    return PRESETS.filter((p) => p.span <= maxRange);
-}
-
 export function clampSpan(spanMs: number, maxRange: number): number {
     return Math.max(MIN_SPAN, Math.min(maxRange, spanMs));
 }
@@ -87,13 +58,6 @@ type Range = Pick<ChartState, 'start' | 'end' | 'live'>;
 
 function withRange<T extends Range>(state: T, start: number, end: number, live: boolean): T {
     return { ...state, start: Math.round(start), end: Math.round(end), live };
-}
-
-/** A preset span: a live chart ends now, a fixed one keeps its end. */
-export function applySpan<T extends Range>(state: T, spanMs: number, now: number, maxRange: number): T {
-    const s = clampSpan(spanMs, maxRange);
-    const end = state.live ? now : Math.min(state.end, now);
-    return withRange(state, end - s, end, state.live);
 }
 
 /** "Go to now": same span, ending now, following the clock. */
@@ -180,32 +144,6 @@ export function setRange<T extends Range & { spanLock: boolean }>(state: T, star
         a = b - s;
     }
     return withRange(state, a, b, false);
-}
-
-/**
- * Typed start: with span lock the end follows, else the span changes. A start at or
- * after the end moves the whole range, keeping its span.
- */
-export function setStart<T extends Range & { spanLock: boolean }>(state: T, start: number, now: number,
-    maxRange: number): T {
-    if (state.spanLock || start >= state.end) {
-        const s = state.end - state.start;
-        return { ...setRange({ ...state, spanLock: false }, start, start + s, now, maxRange), spanLock: state.spanLock };
-    }
-    return setRange(state, start, Math.max(start + MIN_SPAN, state.end), now, maxRange);
-}
-
-/**
- * Typed end: with span lock the start follows, else the span changes. An end at or
- * before the start moves the whole range, keeping its span.
- */
-export function setEnd<T extends Range & { spanLock: boolean }>(state: T, end: number, now: number,
-    maxRange: number): T {
-    if (state.spanLock || end <= state.start) {
-        const s = state.end - state.start;
-        return { ...setRange({ ...state, spanLock: false }, end - s, end, now, maxRange), spanLock: state.spanLock };
-    }
-    return setRange(state, Math.min(state.start, end - MIN_SPAN), end, now, maxRange);
 }
 
 /**

@@ -213,7 +213,11 @@ Perspective session.
   `web/typescript/component/`: the React class component and its parts;
   `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
   and bars and keeps live values, with the request function and the chart's view
-  and state handed in (its races are Jest tested); and
+  and state handed in (its races are Jest tested); `OverlayLoader.ts`, the same for
+  alarm periods and historian notes (with the notes range rule, `notesRange`);
+  `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
+  the order of their answers, star clicks kept across a reload); `exporter.ts`, an
+  export's reads (`readTags`, with its read and file budgets) and its file; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a

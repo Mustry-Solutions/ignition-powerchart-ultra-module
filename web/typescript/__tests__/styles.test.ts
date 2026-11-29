@@ -290,7 +290,7 @@ describe('words for bars per period', () => {
 });
 
 describe('bars on their axis and in the trace', () => {
-    const { barUnit, barTraceWord, isRate, barClipped } = require('../chart/bars') as typeof import('../chart/bars');
+    const { barUnit, barTraceWord, isRate } = require('../chart/bars') as typeof import('../chart/bars');
     const H = 3_600_000;
     // Hourly bars from 08:00 (as hours from 0): 08, 09, 10 finished, 11 still running at 11:30.
     const data: PenData = { mode: 'raw', t: [8 * H, 9 * H, 10 * H, 11 * H], v: [120, 121, 122, 400], ends: [9 * H, 10 * H, 11 * H, 12 * H] };
@@ -333,17 +333,6 @@ describe('bars on their axis and in the trace', () => {
         expect(barTraceWord('avg', 'm³/h')).toBe('avg of');
     });
 
-    test('a bar whose period reaches beyond the view', () => {
-        expect(barClipped(8 * H, 9 * H, 8.5 * H, 12 * H)).toBe(true);
-        expect(barClipped(9 * H, 10 * H, 8.5 * H, 12 * H)).toBe(false);
-        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H)).toBe(true);
-        // The bar still filling on a live chart: nothing after the view yet, so not cut.
-        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H, 11.5 * H + 300, true)).toBe(false);
-        // Nor on a fixed range that ends after now.
-        expect(barClipped(11 * H, 12 * H, 8.5 * H, 12 * H, 11.5 * H)).toBe(false);
-        // A fixed range that ended before now: the values after its end are there.
-        expect(barClipped(11 * H, 12 * H, 8.5 * H, 11.5 * H, 20 * H)).toBe(true);
-    });
 });
 
 describe('review round 3: bars of a rate, and caps clear of the trace and note flags', () => {

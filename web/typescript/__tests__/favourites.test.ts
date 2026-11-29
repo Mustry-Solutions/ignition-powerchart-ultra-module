@@ -153,19 +153,32 @@ describe('review round 2: a star until the gateway answers', () => {
 
     test('wishes not answered are kept per user, configuration and chart, the last one winning, for two minutes', () => {
         const now = 1_000_000;
-        let list = withWish([], { user: 'bob', config: 'default', id: 'c1', on: true, at: now });
-        list = withWish(list, { user: 'bob', config: 'default', id: 'c1', on: false, at: now + 5 });
-        list = withWish(list, { user: 'alice', config: 'default', id: 'c1', on: true, at: now });
-        list = withWish(list, { user: 'bob', config: 'restricted', id: 'c2', on: true, at: now });
-        expect(wishesFor(list, 'bob', 'default')).toEqual([{ user: 'bob', config: 'default', id: 'c1', on: false, at: now + 5 }]);
+        const bob = { source: 'default', user: 'bob' };
+        let list = withWish([], { ...bob, config: 'default', id: 'c1', on: true, at: now });
+        list = withWish(list, { ...bob, config: 'default', id: 'c1', on: false, at: now + 5 });
+        list = withWish(list, { source: 'default', user: 'alice', config: 'default', id: 'c1', on: true, at: now });
+        list = withWish(list, { ...bob, config: 'restricted', id: 'c2', on: true, at: now });
+        expect(wishesFor(list, bob, 'default')).toEqual([{ ...bob, config: 'default', id: 'c1', on: false, at: now + 5 }]);
         const raw = JSON.stringify(list);
         expect(readWishes(raw, now + 1000)).toHaveLength(3);
         expect(readWishes(raw, now + STAR_WISH_TTL + 10)).toEqual([]);
-        expect(withoutWish(list, 'bob', 'default', 'c1').map((w) => w.user)).toEqual(['alice', 'bob']);
+        expect(withoutWish(list, bob, 'default', 'c1').map((w) => w.user)).toEqual(['alice', 'bob']);
         // (Anything else in the storage is no wish.)
         expect(readWishes('{', now)).toEqual([]);
         expect(readWishes('[{"user":"bob"}]', now)).toEqual([]);
         expect(readWishes(null, now)).toEqual([]);
+    });
+
+    test('a wish is the user\'s of one identity source: another source with the same username does not get it', () => {
+        const now = 1_000_000;
+        const list = withWish([], { source: 'corp-ad', user: 'bob', config: 'default', id: 'c1', on: true, at: now });
+        expect(wishesFor(list, { source: 'default', user: 'bob' }, 'default')).toEqual([]);
+        expect(wishesFor(list, { source: 'corp-ad', user: 'bob' }, 'default')).toHaveLength(1);
+        // Same source, same name: one wish per chart; another source's wish for it stays.
+        const two = withWish(list, { source: 'default', user: 'bob', config: 'default', id: 'c1', on: false, at: now });
+        expect(two).toHaveLength(2);
+        // A wish kept before wishes named their source is dropped.
+        expect(readWishes(JSON.stringify([{ user: 'bob', config: 'default', id: 'c1', on: true, at: now }]), now)).toEqual([]);
     });
 
     test('the queue says a chart\'s change is pending until its answer', async () => {

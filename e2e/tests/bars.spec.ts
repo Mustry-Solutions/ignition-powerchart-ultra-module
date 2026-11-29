@@ -87,3 +87,21 @@ test('a comparison of bars per hour is the bars of the earlier hours, said with 
     await expect(box).toHaveAttribute('title', /^1 day earlier, \w{3} \d+ \w{3} \d\d:00 to \d\d:00 · .*Line1\/Flow: [\d,.]+$/);
     await expect(box).not.toContainText('m³/h');
 });
+
+test('a comparison whose earlier bars could not be read for a pen says so beside it', async ({ page }) => {
+    // Bars of a month on a configuration of 7 days: the gateway refuses them for the pen, for its
+    // own bars and the earlier period's, in an answer that is otherwise fine.
+    await openChart(page, '/restricted');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
+    await flow.getByTestId('pcu-pen-bars').getByTestId('pcu-bars-unit').selectOption('month');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    const error = page.getByTestId('pcu-compare-error');
+    await expect(error).toHaveCount(1, { timeout: 30_000 });
+    await expect(error).toContainText('Flow');
+    await expect(error).toHaveAttribute('title', /could not be read for .*Flow: /);
+});

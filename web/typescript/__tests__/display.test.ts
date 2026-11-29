@@ -1,11 +1,11 @@
-import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt, toInputValue,
+import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt,
     wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT, plotChoice } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
 import { segments, stateColor, TRUE_COLOR } from '../chart/discrete';
-import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
+import { compareShift, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
 import { buildOption, clipPoints } from '../chart/options';
 
@@ -51,9 +51,9 @@ describe('time zones and 24-hour clock', () => {
         expect(formatIso(winter, BXL)).toBe('2026-11-25T14:05:09.042+01:00');
     });
 
-    test('datetime inputs round trip in the zone', () => {
+    test('datetime inputs read in the zone', () => {
         const t = Date.UTC(2026, 2, 29, 3, 30);
-        expect(fromInputValue(toInputValue(t, BXL), BXL)).toBe(t);
+        expect(fromInputValue('2026-03-29T05:30:00', BXL)).toBe(t);
         expect(fromInputValue('nope', BXL)).toBeNull();
     });
 });
@@ -242,7 +242,7 @@ describe('discrete lanes', () => {
 
 describe('period comparison', () => {
     test('UTC: whole days and weeks', () => {
-        expect(earlierRange(1e12, 1e12 + 10, 'day')).toEqual([1e12 - 86_400_000, 1e12 + 10 - 86_400_000]);
+        expect(compareShift(1e12, 'day')).toBe(86_400_000);
         expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, compareShift(0, 'week')).t).toEqual([7 * 86_400_000]);
     });
 
@@ -260,7 +260,8 @@ describe('period comparison', () => {
         // 02:45 +02:00 to 02:15 +01:00 on 25 October 2026: 30 minutes.
         const start = Date.UTC(2026, 9, 25, 0, 45);
         const end = Date.UTC(2026, 9, 25, 1, 15);
-        const [a, b] = earlierRange(start, end, 'day', BXL);
+        const d = compareShift(start, 'day', BXL);
+        const [a, b] = [start - d, end - d];
         expect(b - a).toBe(end - start);
         expect(wallTime(a, BXL)).toMatchObject({ day: 24, hour: 2, minute: 45 });
         // Leap day: 29 February maps to 28 February and back to 29 February.
