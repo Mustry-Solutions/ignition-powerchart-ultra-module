@@ -47,6 +47,14 @@
     "/limited": {
       "title": "Limited range",
       "viewPath": "Limited"
+    },
+    "/pinned": {
+      "title": "Pinned",
+      "viewPath": "Pinned"
+    },
+    "/pinned/:chartId": {
+      "title": "Pinned trend",
+      "viewPath": "Pinned"
     }
   },
   "sharedDocks": {}

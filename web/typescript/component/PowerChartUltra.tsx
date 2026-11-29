@@ -41,7 +41,7 @@ import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '..
 import {
     Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
 } from '../chart/sync';
-import { UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
+import { PATH_KEY, pathOwners, routesCharts, UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
@@ -347,7 +347,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private onPopState = () => {
         // (A chart out of the URL never changed the address, so going back through it is not its own.)
-        if (!this.mounted || this.state.phase !== 'ready' || this.isDesigner() || this.urlShared()) return;
+        if (!this.mounted || this.state.phase !== 'ready' || !this.ownsPath()) return;
         const id = this.chartIdOfPath(window.location.pathname);
         if (id === undefined) return; // not an address of this project
         const encoded = this.urlOn() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
@@ -522,8 +522,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private requestedChartId(): string {
         const id = this.props.props.chartId;
-        if (!id || this.isDesigner()) return id;
-        const inPath = this.urlShared() ? null : this.chartIdOfPath(window.location.pathname);
+        // (Only the chart that owns the path reads it: any other honours its own chartId.)
+        if (!id || !this.ownsPath()) return id;
+        const inPath = this.chartIdOfPath(window.location.pathname);
         if (inPath) return inPath;
         const own = this.chartPath(id);
         const fresh = this.chartPath(null);
@@ -558,7 +559,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (pd && pd.kind === 'pen' && this.state.phase === 'ready' && !(qd && qd.kind === 'pen' && qd.id === pd.id)) {
             this.refreshTagInfo(this.state.chart);
         }
-        if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState) this.claimUrl();
+        if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState || prev.props.chartUrl !== p.chartUrl
+            || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.claimUrl();
         this.followRange();
         if (this.state.phase !== 'ready') return;
         if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.joinGroup();
@@ -1559,9 +1561,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private navigate(id: string | null, push: boolean) {
         this.routeId = id;
-        // A chart out of the URL (another chart on the page keeps its urlKey) leaves the path alone
-        // too: a saved chart's page would otherwise open with the other chart's state.
-        if (this.isDesigner() || this.urlShared()) return;
+        // Only the chart that owns the path changes it (see ownsPath).
+        if (!this.ownsPath()) return;
         const path = this.chartPath(id);
         if (!path || path === window.location.pathname) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
@@ -1927,13 +1928,30 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     };
 
-    /** Lines up for this chart's URL key (with urlState on; a dashboard tile has it off). */
+    private pathClaim: object | null = null;
+
+    /**
+     * Whether this chart owns the page's address path (see pathOwners): a full chart that opens and
+     * saves charts on its own route (chartUrl with {chartId}), the first such on the page, that
+     * also keeps its urlKey (a saved chart's page would otherwise open with another chart's state).
+     */
+    private ownsPath(): boolean {
+        return !this.isDesigner() && !!this.pathClaim && pathOwners.keeps(this.pathClaim, PATH_KEY, this.urlClaimant) && !this.urlShared();
+    }
+
+    /** Lines up for this chart's URL key (with urlState on; a dashboard tile has it off), and for the path. */
     private claimUrl() {
         const p = this.props.props;
         const scope = this.pageScope();
+        const pathScope = routesCharts(p) ? scope : null;
+        if (pathScope !== this.pathClaim) {
+            if (this.pathClaim) pathOwners.release(this.pathClaim, PATH_KEY, this.urlClaimant);
+            this.pathClaim = pathScope;
+            if (pathScope) pathOwners.claim(pathScope, PATH_KEY, this.urlClaimant);
+        }
         const key = p.urlState ? p.urlKey : null;
         if (this.urlClaim?.key === key && this.urlClaim?.scope === scope) return;
-        this.releaseUrl();
+        this.releaseUrlKey();
         if (key === null) return;
         this.urlClaim = { scope, key };
         if (!urlKeys.claim(scope, key, this.urlClaimant) && !this.isDesigner()) {
@@ -1942,7 +1960,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
+    /** Leaves both lines: the path's and the URL key's. */
     private releaseUrl() {
+        if (this.pathClaim) {
+            pathOwners.release(this.pathClaim, PATH_KEY, this.urlClaimant);
+            this.pathClaim = null;
+        }
+        this.releaseUrlKey();
+    }
+
+    private releaseUrlKey() {
         if (!this.urlClaim) return;
         urlKeys.release(this.urlClaim.scope, this.urlClaim.key, this.urlClaimant);
         this.urlClaim = null;

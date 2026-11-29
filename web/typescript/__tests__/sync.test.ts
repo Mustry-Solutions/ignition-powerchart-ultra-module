@@ -2,7 +2,7 @@ import { defaultState, HOUR } from '../chart/state';
 import { clipOf, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
 import { emptyHistory, pickRange, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
 import { boundRange, followClock } from '../chart/timeRange';
-import { UrlKeys } from '../chart/urlKeys';
+import { routesCharts, UrlKeys } from '../chart/urlKeys';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
 const MAX = 366 * 24 * HOUR;
@@ -311,5 +311,15 @@ describe('the Time Range a chart is bound to', () => {
         // A range picked since (shorter, its own) is no cut.
         expect(clipShown({ start: 28, end: 30, live: true }, clip)).toBe(false);
         expect(clipShown(full, clipOf(full, full))).toBe(false);
+    });
+});
+
+describe('the chart that owns the page path', () => {
+    it('is a full, editable chart with a saved-chart route; a dashboard tile or a fixed trend is not', () => {
+        expect(routesCharts({ display: 'full', readOnly: false, chartUrl: '/trends/{chartId}' })).toBe(true);
+        expect(routesCharts({ display: 'clean', readOnly: false, chartUrl: '/trends/{chartId}' })).toBe(false);
+        expect(routesCharts({ display: 'full', readOnly: true, chartUrl: '/trends/{chartId}' })).toBe(false);
+        expect(routesCharts({ display: 'full', readOnly: false, chartUrl: '' })).toBe(false);
+        expect(routesCharts({ display: 'full', readOnly: false, chartUrl: '/trends' })).toBe(false);
     });
 });
