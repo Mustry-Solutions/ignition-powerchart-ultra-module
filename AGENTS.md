@@ -228,7 +228,8 @@ answers with `response` `{rid, ok, data|error}`, streams history per pen as
 random text per component load, and `seq`, a counter within it; a newer `seq`, or another
 `loadId`, replaces what came before, so no clock decides) and live values as `live` events (numbered `n` from 1, an empty
 one at least every 5 s while pens are subscribed: a skipped number or a silence
-makes the chart read its range again). Every request is checked on
+makes the chart read its range again; a `live` request carries the same `loadId` and a `gen`
+counted within it, and each batch says its `loadId` and `gen`). Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
 configuration's roots and historians. A request carries the configuration selection it

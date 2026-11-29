@@ -186,6 +186,21 @@ describe('live values', () => {
         expect(h.state.data.p1.data!.t).toEqual([T0 - 5 * MIN, T0 + 1000]);
     });
 
+    test('live subscriptions count from 1 per load, and a batch of another load is dropped', async () => {
+        const h = harness();
+        h.loader.syncLive();
+        const live = h.ops('live')[0];
+        expect(live.payload.gen).toBe(1);
+        expect(typeof live.payload.loadId).toBe('string');
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', raw([T0 - MIN], [1]));
+        h.loader.onLive({ p1: raw([T0 + 1000], [8]) }, live.payload.gen, [], [], undefined, 'an-earlier-load');
+        expect(h.state.data.p1.data!.t).toEqual([T0 - MIN]);
+        h.loader.onLive({ p1: raw([T0 + 1000], [8]) }, live.payload.gen, [], [], undefined, live.payload.loadId);
+        expect(h.state.data.p1.data!.t).toEqual([T0 - MIN, T0 + 1000]);
+    });
+
     test('a batch of an older subscription is dropped', async () => {
         const h = harness();
         h.loader.syncLive();
