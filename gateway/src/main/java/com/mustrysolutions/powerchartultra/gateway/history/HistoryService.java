@@ -320,11 +320,38 @@ public final class HistoryService {
             Point later = lastIn(tag, mid + 1, to, depth + 1);
             return later != null ? later : lastIn(tag, from, mid, depth + 1);
         }
-        // At most LAST_READ points (or a historian that cannot count): read through, keeping only
-        // the last.
+        if (count < 0 && to - from >= UNCOUNTED_FIRST_PART) {
+            return lastUncounted(tag, from, to);
+        }
+        // At most LAST_READ points: read through, keeping only the last.
         LastWriter w = new LastWriter();
         run(rawParams(tag, from, to, false), w);
         return w.last;
+    }
+
+    /** First part read from the newest end when the historian cannot count; each next one twice as long. */
+    static final long UNCOUNTED_FIRST_PART = 3_600_000L;
+    /** Longest part read at once when the historian cannot count. */
+    static final long UNCOUNTED_MAX_PART = 7 * 86_400_000L;
+
+    /**
+     * The last point in [from, to] on a historian that cannot count: read in parts from the newest
+     * end (an hour, then twice as long each time, at most a week), stopping at the first part that
+     * has a point, so a year of dense values long before the range is never read whole.
+     */
+    private Point lastUncounted(TagRef tag, long from, long to) throws Exception {
+        long part = UNCOUNTED_FIRST_PART;
+        for (long end = to; end >= from;) {
+            long begin = Math.max(from, end - part + 1);
+            LastWriter w = new LastWriter();
+            run(rawParams(tag, begin, end, false), w);
+            if (w.last != null) {
+                return w.last;
+            }
+            end = begin - 1;
+            part = Math.min(part * 2, UNCOUNTED_MAX_PART);
+        }
+        return null;
     }
 
     /** Tall rows, of which only the last is kept. */

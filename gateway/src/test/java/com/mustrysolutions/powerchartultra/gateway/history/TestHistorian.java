@@ -26,6 +26,8 @@ final class TestHistorian {
     final List<Point> points = new ArrayList<>();
     final AtomicInteger reads = new AtomicInteger();
     final AtomicInteger counts = new AtomicInteger();
+    /** Rows written by raw reads. */
+    final java.util.concurrent.atomic.AtomicLong rows = new java.util.concurrent.atomic.AtomicLong();
     final AtomicInteger running = new AtomicInteger();
     final AtomicInteger mostRunning = new AtomicInteger();
     volatile CountDownLatch hold = new CountDownLatch(0);
@@ -69,6 +71,7 @@ final class TestHistorian {
                             new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, points.size());
                         for (Point x : points) {
                             if (x.t() >= from && x.t() <= to) {
+                                rows.incrementAndGet();
                                 w.write(new Object[] {"Line1/Flow", x.v(), x.q(), new Date(x.t())},
                                     new QualityCode[] {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good});
                             }
