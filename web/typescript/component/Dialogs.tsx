@@ -120,6 +120,8 @@ interface SaveProps {
     canShare: boolean;
     folders: string[];
     roleSuggestions: string[];
+    /** Why the roles to share with cannot be listed: they are typed instead. */
+    rolesProblem?: string;
     busy: boolean;
     error: string | null;
     onSubmit(v: SaveValues): void;
@@ -238,6 +240,9 @@ export class SaveDialog extends React.Component<SaveProps, SaveState> {
                                     </div>
                                 );
                             })()}
+                            {s.visibility === 'roles' && this.props.rolesProblem && (
+                                <p className="pcu-muted pcu-small" data-testid="pcu-roles-problem">{this.props.rolesProblem}</p>
+                            )}
                             <datalist id="pcu-roles">{this.props.roleSuggestions.map((r) => <option key={r} value={r} />)}</datalist>
                             {!canShare && <p className="pcu-muted">You may save private charts only.</p>}
                         </fieldset>

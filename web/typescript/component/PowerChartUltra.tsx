@@ -74,8 +74,10 @@ interface ConfigInfo {
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
     canNote?: boolean;
-    /** Every role of the user's user source, to share with. */
+    /** Every role of the user source behind the user's identity provider, to share with. */
     sourceRoles?: string[];
+    /** Why those roles cannot be listed (the identity provider has no user source here). */
+    sourceRolesProblem?: string;
     /** May star charts: signed in, with a chart database. */
     canStar?: boolean;
     userName: string;
@@ -4051,7 +4053,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
                     : { title: this.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
             return <SaveDialog mode={d.mode} initial={initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
-                roleSuggestions={[...new Set([...(s.user.sourceRoles ?? []), ...s.user.roles])]} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
+                roleSuggestions={[...new Set([...(s.user.sourceRoles ?? []), ...s.user.roles])]} rolesProblem={s.user.sourceRolesProblem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
         }
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}
