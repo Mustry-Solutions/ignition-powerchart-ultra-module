@@ -81,8 +81,12 @@ class HistoryRequestsTest {
     };
 
     private HistoryRequests requests(int running, long timeoutMs) {
+        return requests(new ReadQueue(pool, running), timeoutMs);
+    }
+
+    private HistoryRequests requests(ReadQueue queue, long timeoutMs) {
         return new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled, deadline),
-            new ReadQueue(pool, running), timer, () -> false, (seq, key, series) -> sent.put(key, series), timeoutMs);
+            queue, timer, () -> false, (load, seq, key, series) -> sent.put(key, series), timeoutMs);
     }
 
     private static List<HistoryRequests.Pen> pens(int n) {
@@ -97,7 +101,7 @@ class HistoryRequestsTest {
     void aRequestIsAnsweredWhenItsPensAreReadNotByAWaitingCaller() throws Exception {
         historian.hold = new CountDownLatch(1);
         long before = System.nanoTime();
-        var answer = requests(3, 10_000).history(access, 1, "", START, NOW, 5000, 100, pens(4));
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(4));
         // (The caller is back at once: the reads wait on the query threads.)
         assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1));
         assertFalse(answer.isDone());
@@ -111,7 +115,7 @@ class HistoryRequestsTest {
 
     @Test
     void aSessionRunsAtMostItsShareOfReadsAtOnce() throws Exception {
-        requests(2, 10_000).history(access, 1, "", START, NOW, 5000, 100, pens(8)).get(10, TimeUnit.SECONDS);
+        requests(2, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(8)).get(10, TimeUnit.SECONDS);
         assertTrue(historian.mostRunning.get() <= 2, "at most 2 at once, was " + historian.mostRunning.get());
         assertEquals(8, sent.size());
     }
@@ -119,7 +123,7 @@ class HistoryRequestsTest {
     @Test
     void atTheDeadlineThePensStillOutAnswerOnceAsTimedOutAndNoMoreReadsStart() throws Exception {
         historian.hold = new CountDownLatch(1);
-        var answer = requests(1, 300).history(access, 1, "", START, NOW, 5000, 100, pens(3));
+        var answer = requests(1, 300).history(access, "", 1, "", START, NOW, 5000, 100, pens(3));
         JsonObject out = answer.get(5, TimeUnit.SECONDS);
         assertEquals(3, out.get("timedOut").getAsInt(), sent.toString());
         for (int i = 0; i < 3; i++) {
@@ -139,7 +143,7 @@ class HistoryRequestsTest {
     @Test
     void dataTheConfigurationNoLongerAllowsWhenTheReadEndsIsNotSent() throws Exception {
         historian.hold = new CountDownLatch(1);
-        var answer = requests(3, 10_000).history(access, 1, "", START, NOW, 5000, 100, pens(1));
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
         Thread.sleep(100);
         // A browse root added while the read ran: the pen is outside it now.
         rules.set(rules(List.of("[default]Line2"), 7));
@@ -152,7 +156,7 @@ class HistoryRequestsTest {
     @Test
     void aConfigurationGoneWhileReadingSendsNothing() throws Exception {
         historian.hold = new CountDownLatch(1);
-        var answer = requests(3, 10_000).history(access, 1, "", START, NOW, 5000, 100, pens(1));
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
         Thread.sleep(100);
         rules.set(null);
         historian.hold.countDown();
@@ -164,9 +168,9 @@ class HistoryRequestsTest {
     void aNewerRequestOfTheStreamReplacesAnOlderOneStillWaiting() throws Exception {
         historian.hold = new CountDownLatch(1);
         HistoryRequests r = requests(1, 10_000);
-        r.arrived("", 1);
-        var first = r.history(access, 1, "", START, NOW, 5000, 100, pens(2));
-        r.arrived("", 2);
+        r.arrived("", "", 1);
+        var first = r.history(access, "", 1, "", START, NOW, 5000, 100, pens(2));
+        r.arrived("", "", 2);
         historian.hold.countDown();
         first.get(10, TimeUnit.SECONDS);
         assertEquals("stale", sent.get("p1").get("error").getAsString());
@@ -178,10 +182,86 @@ class HistoryRequestsTest {
     @Test
     void tooManyPensOrTooLongARangeIsRefusedBeforeAnyRead() {
         HistoryRequests r = requests(3, 10_000);
-        assertThrows(IllegalArgumentException.class, () -> r.history(access, 1, "", START, NOW, 5000, 100, pens(21)));
+        assertThrows(IllegalArgumentException.class, () -> r.history(access, "", 1, "", START, NOW, 5000, 100, pens(21)));
         assertThrows(IllegalArgumentException.class,
-            () -> r.history(access, 1, "", NOW - 9 * 86_400_000L, NOW, 5000, 100, pens(1)));
+            () -> r.history(access, "", 1, "", NOW - 9 * 86_400_000L, NOW, 5000, 100, pens(1)));
         assertEquals(0, historian.counts.get() + historian.reads.get());
+    }
+
+    @Test
+    void aNewerRequestTakesTheOlderOnesWaitingReadsOutOfTheQueueAtOnce() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        ReadQueue q = new ReadQueue(pool, 1);
+        HistoryRequests r = requests(q, 10_000);
+        r.arrived("load-a", "", 1);
+        var first = r.history(access, "load-a", 1, "", START, NOW, 5000, 100, pens(5));
+        assertEquals(4, q.load()[1]);
+        r.arrived("load-a", "", 2);
+        // (The four waiting are answered as replaced without reading; the one reading drains.)
+        assertEquals(0, q.load()[1]);
+        for (int i = 1; i < 5; i++) {
+            assertEquals("stale", sent.get("p" + i).get("error").getAsString());
+        }
+        historian.hold.countDown();
+        first.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void anotherLoadOfTheComponentStartsANewCountWhateverItsNumbers() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        HistoryRequests r = requests(1, 10_000);
+        // (The tab reloaded: the new load counts from 1 again, below the old load's 41.)
+        r.arrived("old", "", 41);
+        var old = r.history(access, "old", 41, "", START, NOW, 5000, 100, pens(2));
+        r.arrived("new", "", 1);
+        var fresh = r.history(access, "new", 1, "compare0", START, NOW, 5000, 100, List.of(
+            new HistoryRequests.Pen("n0", "[default]Line1/Flow0", false)));
+        r.arrived("new", "chart", 1);
+        var fresh2 = r.history(access, "new", 1, "", START, NOW, 5000, 100, List.of(
+            new HistoryRequests.Pen("c0", "[default]Line1/Flow0", false)));
+        historian.hold.countDown();
+        old.get(10, TimeUnit.SECONDS);
+        assertEquals("stale", sent.get("p1").get("error").getAsString(), "the old load is replaced");
+        assertEquals("new", fresh2.get(10, TimeUnit.SECONDS).get("loadId").getAsString());
+        fresh.get(10, TimeUnit.SECONDS);
+        assertTrue(sent.get("c0").has("t"), "the new load's first read is not stale: " + sent.get("c0"));
+        assertTrue(sent.get("n0").has("t"), sent.get("n0").toString());
+    }
+
+    @Test
+    void aQueuedReadIsAnsweredAtItsDeadlineAndOneStillWaitingNeverRuns() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        ReadQueue q = new ReadQueue(pool, 1);
+        HistoryRequests r = requests(q, 300);
+        // (A history read holds the one place; the export page behind it waits.)
+        r.history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
+        java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
+        var page = r.queued(access, (cancelled, deadline) -> {
+            ran.set(true);
+            return new JsonObject();
+        });
+        var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> page.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        assertEquals(0, q.load()[1], "left the queue");
+        historian.hold.countDown();
+        Thread.sleep(200);
+        assertFalse(ran.get());
+    }
+
+    @Test
+    void aQueuedReadSendsNothingOnceTheConfigurationNoLongerAllowsIt() throws Exception {
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch go = new CountDownLatch(1);
+        var out = requests(1, 10_000).queued(access, (cancelled, deadline) -> {
+            reading.countDown();
+            go.await(5, TimeUnit.SECONDS);
+            return new JsonObject();
+        });
+        reading.await(5, TimeUnit.SECONDS);
+        rules.set(null);
+        go.countDown();
+        var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
     }
 
     // ----- bars -----
