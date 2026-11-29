@@ -445,7 +445,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         String path = str(req, "path");
         TagBrowser b = browser(rules);
         JsonObject out = new JsonObject();
-        out.add("items", TagBrowser.toJson(path == null || path.isBlank() ? b.roots() : b.children(path)));
+        if (path == null || path.isBlank()) {
+            out.add("items", TagBrowser.toJson(b.roots()));
+        } else {
+            TagBrowser.Listing l = b.children(path);
+            out.add("items", TagBrowser.toJson(l.items()));
+            if (l.truncated()) {
+                out.addProperty("truncated", true);
+                out.addProperty("shown", TagBrowser.MAX_CHILDREN);
+            }
+        }
         return out;
     }
 

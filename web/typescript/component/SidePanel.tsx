@@ -30,6 +30,15 @@ export interface TagNodeInfo {
     limits?: Partial<Record<'hihi' | 'hi' | 'lo' | 'lolo', { value: number; alarm: string }>>;
 }
 
+/** A folder's children as the gateway shows them: a big folder only its first ones, by name. */
+export interface TagListing {
+    items: TagNode[];
+    /** More children than shown. */
+    truncated?: boolean;
+    /** How many are shown at most. */
+    shown?: number;
+}
+
 export interface TagNode {
     path: string;
     name: string;
@@ -135,7 +144,7 @@ export interface SidePanelProps {
     /** Per chart, a star change on its way or refused. */
     starStatus?: Record<string, StarStatus>;
     currentChartId: string | null;
-    browse(path: string | null): Promise<TagNode[]>;
+    browse(path: string | null): Promise<TagListing>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
     onTab(tab: Tab): void;
     onToggleTag(node: TagNode): void;
@@ -172,6 +181,8 @@ interface Folder {
     loading: boolean;
     error?: string;
     children?: TagNode[];
+    /** Only the first ones shown (this many): search finds the others. */
+    cut?: number;
 }
 
 interface State {
@@ -232,7 +243,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private loadRoots() {
-        this.props.browse(null).then((roots) => {
+        this.props.browse(null).then(({ items: roots }) => {
             if (!this.mounted) return;
             this.setState({ roots, rootsError: null });
             // A single root opens by itself.
@@ -251,9 +262,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             return;
         }
         this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: true } } });
-        this.props.browse(path).then((children) => {
+        this.props.browse(path).then(({ items: children, truncated, shown }) => {
             if (!this.mounted) return;
-            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, children } } }));
+            const cut = truncated ? shown ?? children.length : undefined;
+            this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, children, cut } } }));
         }).catch((e: Error) => {
             if (!this.mounted) return;
             this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, error: e.message } } }));
@@ -365,6 +377,11 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                             {open && f.children && (f.children.length
                                 ? this.renderNodes(f.children, depth + 1)
                                 : <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }}>Empty folder</div>)}
+                            {open && f.cut !== undefined && (
+                                <div className="pcu-muted pcu-small" style={{ paddingLeft: 40 + depth * 16 }} data-testid="pcu-folder-cut">
+                                    {`First ${f.cut.toLocaleString('en-US')} shown: search to find the others.`}
+                                </div>
+                            )}
                         </li>
                     );
                 })}
