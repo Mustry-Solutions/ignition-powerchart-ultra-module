@@ -3,9 +3,9 @@ import { layoutAxes, niceRange } from '../chart/axes';
 import { parseBoundPens } from '../chart/boundPens';
 import { geometry } from '../chart/layout';
 import {
-    boundLimitsOf, breachWords, checkLimitChange, conflictMarks, conflictNotes, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
+    boundLimitsOf, breachWords, checkLimitChange, conflictMarks, EXCURSION_STITCH, inheritsLevels, LIMIT_DASH, markCurrent,
     conflictWords, coversPast, formatLimit, readLimitInput, LIMIT_EXCURSION_FILL, LIMIT_FLAG_ROOM, LIMIT_INK, limitBands, limitBreach,
-    limitConflicts, limitExcursions, limitOrderProblem, limitPieces, limitsApply, limitsInView, limitsOf, limitValue, parseLimitInput,
+    limitConflicts, limitExcursions, limitPieces, limitsApply, limitsInView, limitsOf, limitValue,
     resolveLimits, typedConflicts
 } from '../chart/limits';
 import { buildOption, RenderPen } from '../chart/options';
@@ -84,12 +84,6 @@ describe('pen limits', () => {
             { level: 'lo', from: 0, to: 42 }]);
     });
 
-    test('the order of the levels is checked', () => {
-        expect(limitOrderProblem(resolveLimits({}, tag)!.levels)).toBeNull();
-        expect(limitOrderProblem(resolveLimits({ hihi: 70 }, tag)!.levels)).toBe('HiHi is below Hi');
-        expect(limitOrderProblem(resolveLimits({ lo: 90, hihi: 95 }, tag)!.levels)).toBe('Hi is below Lo');
-    });
-
     test('auto-range takes in limits near the data only', () => {
         expect(limitsInView([80, 87, 1000, -5], 40, 85)).toEqual([80, 87, -5]);
         expect(limitsInView([80, 1000], Infinity, -Infinity)).toEqual([80, 1000]);
@@ -103,12 +97,12 @@ describe('pen limits', () => {
     });
 
     test('typed values read with a point or a decimal comma', () => {
-        expect(parseLimitInput('82.5')).toBe(82.5);
-        expect(parseLimitInput(' 82,5 ')).toBe(82.5);
-        expect(parseLimitInput('1,250.5')).toBe(1250.5);
-        expect(parseLimitInput('-3e2')).toBe(-300);
-        expect(parseLimitInput('')).toBeUndefined();
-        expect(parseLimitInput('abc')).toBeUndefined();
+        expect(readLimitInput('82.5').value).toBe(82.5);
+        expect(readLimitInput(' 82,5 ').value).toBe(82.5);
+        expect(readLimitInput('1,250.5').value).toBe(1250.5);
+        expect(readLimitInput('-3e2').value).toBe(-300);
+        expect(readLimitInput('').value).toBeUndefined();
+        expect(readLimitInput('abc').value).toBeUndefined();
     });
 });
 
@@ -299,7 +293,7 @@ describe('review: limits that cannot break the axis', () => {
     test('a limit is a number of sensible size from every source', () => {
         for (const bad of [5e-324, 1e-300, 1e308, -1e308, NaN, Infinity]) {
             expect(limitValue(bad)).toBeUndefined();
-            expect(parseLimitInput(String(bad))).toBeUndefined();
+            expect(readLimitInput(String(bad)).value).toBeUndefined();
             expect(limitsOf({ hi: bad })).toEqual({});
             expect(boundLimitsOf({ hi: bad })).toBeUndefined();
             // (A tag's, as the gateway sends it.)
@@ -459,13 +453,6 @@ describe('limits typed out of order', () => {
         const r = resolveLimits({}, inverted)!.levels;
         expect(limitConflicts(r)).toHaveLength(1);
         expect(typedConflicts(r)).toEqual([]);
-    });
-
-    test('each level in a conflict is told what it must be, beside its field', () => {
-        const notes = conflictNotes(typedConflicts(levels({ hihi: 70 })), (v) => v.toFixed(1));
-        expect(notes).toEqual({ hihi: 'must be above Hi 80.0', hi: 'must be below HiHi 70.0' });
-        // (Lo typed above Hi: both told.)
-        expect(conflictNotes(typedConflicts(levels({ lo: 85 })), (v) => v.toFixed(1))).toEqual({ hi: 'must be above Lo 85.0', lo: 'must be below Hi 80.0' });
     });
 
     test('a change that puts a typed level out of order is held: the chart keeps its levels, the editor what was typed', () => {

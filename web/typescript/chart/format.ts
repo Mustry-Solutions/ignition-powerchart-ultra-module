@@ -325,12 +325,6 @@ export function formatIso(t: number, tz: string): string {
         + `${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
 }
 
-/** Value for a datetime-local input. */
-export function toInputValue(t: number, tz: string): string {
-    const w = wallTime(t, tz);
-    return `${w.year}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}:${pad(w.second)}`;
-}
-
 function offsetText(off: number): string {
     const a = Math.abs(Math.round(off / 60000));
     return `${off < 0 ? '-' : '+'}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;

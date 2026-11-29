@@ -43,12 +43,6 @@ export function compareShift(start: number, c: CompareOffset, tz = 'UTC'): numbe
     return start - shiftCalendar(start, c, -1, tz);
 }
 
-/** The earlier range to query for the visible one. */
-export function earlierRange(start: number, end: number, c: CompareOffset, tz = 'UTC'): [number, number] {
-    const d = compareShift(start, c, tz);
-    return [start - d, end - d];
-}
-
 /** Earlier data moved forward onto the visible range by the shift it was read with (a bar's period end too). */
 export function shiftForward(d: PenData, shift: number): PenData {
     return { ...d, t: d.t.map((t) => t + shift), ...(d.ends ? { ends: d.ends.map((e) => e + shift) } : {}) };
