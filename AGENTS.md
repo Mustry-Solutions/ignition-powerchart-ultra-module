@@ -214,8 +214,9 @@ Perspective session.
 
 Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
 answers with `response` `{rid, ok, data|error}`, streams history per pen as
-`series` events (history requests carry the component load's `loadId` and a `seq`
-counted from 1 per load) and live values as `live` events (numbered `n` from 1, an empty
+`series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
+random text per component load, and `seq`, a counter within it; a newer `seq`, or another
+`loadId`, replaces what came before, so no clock decides) and live values as `live` events (numbered `n` from 1, an empty
 one at least every 5 s while pens are subscribed: a skipped number or a silence
 makes the chart read its range again). Every request is checked on
 the gateway: the user comes from the session, the configuration from the
