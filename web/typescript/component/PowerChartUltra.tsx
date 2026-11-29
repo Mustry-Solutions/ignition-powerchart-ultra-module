@@ -3005,11 +3005,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.loadCharts();
     }
 
-    private toSaved(c: any, now: number): SavedChart {
+    /** A chart as the gateway sends it; without its star (favourites could not be read), as it was. */
+    private toSaved(c: any, now: number, was?: SavedChart | null): SavedChart {
+        const known = typeof c.starred === 'boolean';
         return {
             id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
             mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
-            starred: !!c.starred, stars: typeof c.stars === 'number' ? c.stars : null,
+            starred: known ? c.starred : !!was?.starred,
+            stars: typeof c.stars === 'number' ? c.stars : known ? null : was?.stars ?? null,
             state: this.liveAdjusted(normalizeState(c.state, now), now)
         };
     }
@@ -3158,7 +3161,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.loadCharts();
                 return;
             }
-            const next = this.toSaved(r.chart, Date.now());
+            const next = this.toSaved(r.chart, Date.now(), saved);
             this.focusIntent(next.id);
             this.setState({ saved: { ...next, state }, notice: null });
             this.toast('Saved.');
@@ -3203,7 +3206,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     : { visibility: v.visibility, roles: v.roles };
                 const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
                 if (!this.mounted || stale()) return;
-                const next = this.toSaved(r.chart, Date.now());
+                const next = this.toSaved(r.chart, Date.now(), saved);
                 // Rename and share do not save the chart on screen: keep the saved state as it was.
                 this.setState({ saved: { ...next, state: saved.state }, dialog: null, dialogBusy: false });
                 this.toast(d.mode === 'rename' ? 'Renamed.' : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.');
