@@ -2,6 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
@@ -13,6 +14,19 @@ import java.util.Locale;
  * The periods of a bar chart: one bar per so many minutes, hours, days, weeks or months, on
  * the clock and calendar of the chart's time zone (a day from midnight to midnight, also on
  * the days the clocks change; a week from Monday; a month from the first). Pure.
+ *
+ * <p>Where the periods fall is one fixed rule of time, never of the range read, so two reads
+ * that overlap agree on every bar they share (a pan never changes what a finished bar holds):
+ *
+ * <ul>
+ *   <li>Minutes and hours start again at every midnight: a day is cut into periods from its
+ *       midnight on, on the instant timeline (a day the clocks change has 23 or 25 hours, so 23
+ *       or 25 hourly bars), and a period that does not divide the day ends short at the next
+ *       midnight. A bar is at most a day ({@link #maxEvery}).</li>
+ *   <li>Days, weeks and months are counted on the calendar from a fixed start (1 January 1970,
+ *       its first Monday, January 1970): every 3 months falls on January, April, July and
+ *       October; every 2 weeks on the same Mondays in every year.</li>
+ * </ul>
  */
 public final class Periods {
 
@@ -27,27 +41,50 @@ public final class Periods {
     private Periods() {
     }
 
+    /** The first Monday of 1970, which weeks are counted from. */
+    private static final LocalDate FIRST_MONDAY = LocalDate.of(1970, 1, 5);
+
+    /**
+     * The most units one bar may cover: a day of minutes or hours (they start again at
+     * midnight), and as many days, weeks or months as the pen editor offers.
+     */
+    public static int maxEvery(Unit unit) {
+        return switch (unit) {
+            case MINUTE -> 1440;
+            case HOUR -> 24;
+            case DAY, WEEK, MONTH -> 999;
+        };
+    }
+
+    /** Checks a period a request asks for: at least one unit, at most {@link #maxEvery}. */
+    public static void requireEvery(int every, Unit unit) {
+        String name = unit.name().toLowerCase(Locale.ROOT);
+        if (every < 1) {
+            throw new IllegalArgumentException("A bar covers at least one " + name + ".");
+        }
+        if (every > maxEvery(unit)) {
+            throw new IllegalArgumentException("A bar covers at most " + maxEvery(unit) + " " + name + "s"
+                + (unit == Unit.MINUTE || unit == Unit.HOUR ? ": pick days for a longer bar." : "."));
+        }
+    }
+
     /**
      * The edges of the periods that cover [start, end]: the first at or before the start, the
-     * last at or after the end, so bar k is [edges[k], edges[k + 1]). Several units per bar
-     * line up on the calendar: every 15 minutes from the full hour, every 3 months from January.
+     * last at or after the end, so bar k is [edges[k], edges[k + 1]).
      *
-     * @throws IllegalArgumentException with more than {@code max} bars
+     * @throws IllegalArgumentException with more than {@code max} bars, or a period out of bounds
      */
     public static long[] edges(long start, long end, ZoneId zone, int every, Unit unit, int max) {
-        if (every < 1) {
-            throw new IllegalArgumentException("A bar covers at least one " + unit.name().toLowerCase(Locale.ROOT) + ".");
-        }
-        ZonedDateTime t = floor(Instant.ofEpochMilli(start).atZone(zone), every, unit);
+        requireEvery(every, unit);
+        long t = floor(start, zone, every, unit);
         long[] out = new long[16];
         int n = 0;
         while (true) {
-            long ms = t.toInstant().toEpochMilli();
             if (n == out.length) {
                 out = Arrays.copyOf(out, n * 2);
             }
-            out[n++] = ms;
-            if (ms >= end && n >= 2) {
+            out[n++] = t;
+            if (t >= end && n >= 2) {
                 return Arrays.copyOf(out, n);
             }
             // (n edges so far, and more to come: at least n bars.)
@@ -55,52 +92,52 @@ public final class Periods {
                 throw new IllegalArgumentException("That is more than " + max
                     + " bars over this range: pick a longer period per bar or a shorter range.");
             }
-            t = next(t, every, unit);
+            t = next(t, zone, every, unit);
         }
     }
 
     /** The start of the period holding {@code t}. */
-    static ZonedDateTime floor(ZonedDateTime t, int every, Unit unit) {
+    static long floor(long t, ZoneId zone, int every, Unit unit) {
+        ZonedDateTime at = Instant.ofEpochMilli(t).atZone(zone);
+        LocalDate day = at.toLocalDate();
         switch (unit) {
-            case MINUTE -> {
-                ZonedDateTime m = t.truncatedTo(ChronoUnit.MINUTES);
-                // (Counted from midnight, so every 15 minutes falls on :00, :15, :30, :45.)
-                int ofDay = m.getHour() * 60 + m.getMinute();
-                return m.minusMinutes(ofDay % every);
-            }
-            case HOUR -> {
-                ZonedDateTime h = t.truncatedTo(ChronoUnit.HOURS);
-                return h.minusHours(h.getHour() % every);
+            case MINUTE, HOUR -> {
+                long midnight = day.atStartOfDay(zone).toInstant().toEpochMilli();
+                long p = periodMillis(every, unit);
+                return midnight + (t - midnight) / p * p;
             }
             case DAY -> {
-                ZonedDateTime d = t.toLocalDate().atStartOfDay(t.getZone());
-                // (Several days per bar: counted from the first of the month.)
-                return d.minusDays((d.getDayOfMonth() - 1) % every);
+                long d = day.toEpochDay();
+                return day.minusDays(Math.floorMod(d, every)).atStartOfDay(zone).toInstant().toEpochMilli();
             }
             case WEEK -> {
-                ZonedDateTime w = t.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay(t.getZone());
-                // (Several weeks per bar: counted from the ISO week number.)
-                int week = w.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR) - 1;
-                return w.minusWeeks(week % every);
+                LocalDate monday = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+                long w = ChronoUnit.WEEKS.between(FIRST_MONDAY, monday);
+                return monday.minusWeeks(Math.floorMod(w, every)).atStartOfDay(zone).toInstant().toEpochMilli();
             }
             case MONTH -> {
-                ZonedDateTime m = t.toLocalDate().withDayOfMonth(1).atStartOfDay(t.getZone());
-                return m.minusMonths((m.getMonthValue() - 1) % every);
+                LocalDate first = day.withDayOfMonth(1);
+                long m = (first.getYear() - 1970L) * 12 + first.getMonthValue() - 1;
+                return first.minusMonths(Math.floorMod(m, every)).atStartOfDay(zone).toInstant().toEpochMilli();
             }
             default -> throw new IllegalArgumentException("Unknown unit " + unit);
         }
     }
 
-    static ZonedDateTime next(ZonedDateTime t, int every, Unit unit) {
+    /** The start of the period after the one that starts at {@code t}. */
+    static long next(long t, ZoneId zone, int every, Unit unit) {
+        LocalDate day = Instant.ofEpochMilli(t).atZone(zone).toLocalDate();
         return switch (unit) {
-            // (Minutes and hours on the instant timeline: a day the clocks change has 23 or 25 hours.)
-            case MINUTE -> t.plusMinutes(every);
-            case HOUR -> t.plusHours(every);
-            // (Days, weeks and months on the calendar: midnight to midnight.)
-            case DAY -> t.toLocalDate().plusDays(every).atStartOfDay(t.getZone());
-            case WEEK -> t.toLocalDate().plusWeeks(every).atStartOfDay(t.getZone());
-            case MONTH -> t.toLocalDate().plusMonths(every).atStartOfDay(t.getZone());
+            case MINUTE, HOUR -> Math.min(t + periodMillis(every, unit),
+                day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli());
+            case DAY -> day.plusDays(every).atStartOfDay(zone).toInstant().toEpochMilli();
+            case WEEK -> day.plusWeeks(every).atStartOfDay(zone).toInstant().toEpochMilli();
+            case MONTH -> day.plusMonths(every).atStartOfDay(zone).toInstant().toEpochMilli();
         };
+    }
+
+    private static long periodMillis(int every, Unit unit) {
+        return every * (unit == Unit.MINUTE ? 60_000L : 3_600_000L);
     }
 
     /** Whether all periods are equally long (then the historian can make one slice per bar). */
