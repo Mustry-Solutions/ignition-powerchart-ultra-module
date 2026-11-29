@@ -134,6 +134,26 @@ describe('history reads', () => {
         expect(h.ops('history')).toHaveLength(2);
     });
 
+    test('requests are numbered per load of the component, whatever the clock says', () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.state.chart = { start: T0 - 20 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [a, b] = h.ops('history');
+        expect([a.payload.seq, b.payload.seq]).toEqual([1, 2]);
+        expect(a.payload.loadId).toBe(b.payload.loadId);
+        // The tab reloads after the clock stepped back: a new load counts from 1 under its own id.
+        jest.setSystemTime(T0 - 3_600_000);
+        const again = harness();
+        again.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const c = again.ops('history')[0];
+        expect(c.payload.seq).toBe(1);
+        expect(c.payload.loadId).not.toBe(a.payload.loadId);
+    });
+
     test('a failed read says why', async () => {
         const h = harness();
         h.loader.schedule(true);
