@@ -109,6 +109,17 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         if (configurations != null) {
             configurations.shutdown();
         }
+        // History reads run on the query threads themselves (the platform writes their rows on the
+        // caller's thread): interrupting one makes the platform log the read as an error, so they
+        // get a few seconds to drain first (their charts have shut down, so they keep nothing).
+        if (queries != null) {
+            queries.shutdown();
+            try {
+                queries.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         for (ExecutorService e : new ExecutorService[] {requests, queries, scheduler}) {
             if (e != null) {
                 e.shutdownNow();

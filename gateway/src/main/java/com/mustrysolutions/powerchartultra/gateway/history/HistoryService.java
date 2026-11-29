@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
 import com.inductiveautomation.ignition.common.QualifiedPathUtils;
@@ -31,21 +32,37 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * the range than the chart can show ({@code rawLimit}, sized to the chart width by the
  * component), it asks the historian for {@code buckets} slices of mean, minimum and
  * maximum instead; a historian that cannot aggregate gets its raw data bucketed here.
+ *
+ * <p>A platform read is never stopped once it runs: a writer that throws makes the platform log
+ * "Error executing historical tag read". A read with more points than wanted is drained (the rest
+ * read and left out, so memory stays bounded), and a read given up ({@code cancelled}: a newer
+ * range, the chart closed) drains and drops what comes, or is not started at all.
  */
 public final class HistoryService {
 
     private static final long TIMEOUT_S = 120;
 
     private final TagHistoryManager history;
+    private final BooleanSupplier cancelled;
 
     public HistoryService(TagHistoryManager history) {
-        this.history = history;
+        this(history, () -> false);
     }
 
-    /** Thrown inside the writer to stop a raw read that has more points than wanted. */
-    static final class LimitReached extends RuntimeException {
-        LimitReached() {
-            super("limit reached", null, false, false);
+    /**
+     * With {@code cancelled}, asked before every platform read and for every row: once it says
+     * true no new read starts and a running one drains without keeping anything, and the read in
+     * progress ends with {@link Superseded}.
+     */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled) {
+        this.history = history;
+        this.cancelled = cancelled;
+    }
+
+    /** The read was given up (a newer range, the chart closed): nothing to answer, nothing logged. */
+    public static final class Superseded extends RuntimeException {
+        Superseded() {
+            super("A newer request replaced this one.", null, false, false);
         }
     }
 
@@ -84,9 +101,9 @@ public final class HistoryService {
         if (count < 0 || count <= rawLimit) {
             Series raw = new Series(Series.Mode.RAW);
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
-            // is not cut off (and the read not stopped).
-            // (Counted: a few values stored since the count are read and left out, not stopped for.)
-            if (readRaw(tag, start, end, rawLimit + 2, raw, count >= 0)) {
+            // is not cut off. (More than that, values stored since the count or a historian that
+            // cannot count: read and left out, never stopped for.)
+            if (readRaw(tag, start, end, rawLimit + 2, raw)) {
                 raw.storedUntil(storedAt);
                 return new Read(withPrior(tag, start, raw), false, storedAt);
             }
@@ -100,6 +117,8 @@ public final class HistoryService {
                     agg.storedUntil(storedAt);
                     return new Read(withPrior(tag, start, agg), false, storedAt);
                 }
+            } catch (Superseded e) {
+                throw e;
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
             }
@@ -150,20 +169,57 @@ public final class HistoryService {
                 .returnFormat(ReturnFormat.Wide)
                 .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
                 .build();
-            Series out = new Series(Series.Mode.AGGREGATED);
-            run(params, new WideWriter(out));
-            long total = 0;
-            for (int i = 0; i < out.size(); i++) {
-                if (out.value(i) instanceof Number n) {
-                    total += n.longValue();
-                } else {
-                    return -1;
-                }
-            }
-            return out.size() == 0 ? -1 : total;
+            CountWriter w = new CountWriter();
+            run(params, w);
+            return w.rows == 0 || w.unknown ? -1 : w.total;
+        } catch (Superseded e) {
+            throw e;
         } catch (Exception e) {
             return -1;
         }
+    }
+
+    /**
+     * Wide rows of one Count per slice, added up. The Core historian gives a text tag's count as
+     * text ("4") and a slice with nothing in it as no value, Bad_NotFound: both are counts. Any
+     * other answer makes the count unknown.
+     */
+    static final class CountWriter extends Writer {
+        long total;
+        int rows;
+        boolean unknown;
+
+        @Override
+        void row(Object[] row, QualityCode[] qualities) {
+            rows++;
+            Object v = row.length > 1 ? row[1] : null;
+            QualityCode q = qualities != null && qualities.length > 1 ? qualities[1] : null;
+            Long n = countOf(v, q);
+            if (n == null) {
+                unknown = true;
+            } else {
+                total += n;
+            }
+        }
+    }
+
+    /** A slice's count as the historian gives it, or null when it is none. */
+    static Long countOf(Object v, QualityCode q) {
+        if (q != null && q.isNot(QualityCode.Good) && !q.isGood()) {
+            return v == null && q.is(QualityCode.Bad_NotFound) ? Long.valueOf(0) : null;
+        }
+        if (v instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() >= 0) {
+            return n.longValue();
+        }
+        if (v instanceof String text) {
+            try {
+                double d = Double.parseDouble(text.trim());
+                return Double.isFinite(d) && d >= 0 ? Long.valueOf((long) d) : null;
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** A stored point. */
@@ -237,35 +293,44 @@ public final class HistoryService {
             Point later = lastIn(tag, mid + 1, to, depth + 1);
             return later != null ? later : lastIn(tag, from, mid, depth + 1);
         }
-        Series s = new Series(Series.Mode.RAW);
-        boolean complete = readExport(tag, from, to, LAST_READ, s, count >= 0);
-        if (complete || depth > 40 || to - from < 2) {
-            if (s.size() == 0) {
-                return null;
-            }
-            int i = s.size() - 1;
-            return new Point(s.time(i), s.value(i), s.quality(i));
+        // At most LAST_READ points (or a historian that cannot count): read through, keeping only
+        // the last.
+        LastWriter w = new LastWriter();
+        run(rawParams(tag, from, to, false), w);
+        return w.last;
+    }
+
+    /** Tall rows, of which only the last is kept. */
+    private static final class LastWriter extends Writer {
+        Point last;
+        private int vi = 1;
+        private int qi = 2;
+        private int ti = 3;
+
+        @Override
+        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
+            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
+            vi = index("value", 1);
+            qi = index("quality", 2);
+            ti = index("timestamp", 3);
         }
-        long mid = from + (to - from) / 2;
-        Point later = lastIn(tag, mid + 1, to, depth + 1);
-        return later != null ? later : lastIn(tag, from, mid, depth + 1);
+
+        @Override
+        void row(Object[] row, QualityCode[] qualities) {
+            long t = time(row[ti]);
+            if (last == null || t >= last.t()) {
+                last = new Point(t, value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            }
+        }
     }
 
     /**
      * Reads raw points into {@code out}; false when there were more than {@code limit}
-     * (then {@code out} holds the first {@code limit}).
+     * (then {@code out} holds the first {@code limit}). The read is never stopped (that makes the
+     * platform log an error): the rest is read and left out.
      */
     public boolean readRaw(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        return readRaw(tag, start, end, limit, out, false);
-    }
-
-    /**
-     * With {@code drain}, a read past the limit is not stopped (stopping it makes the platform log
-     * an error): the rest is read and left out. For a range just counted, where at most a few
-     * values stored since can come on top.
-     */
-    public boolean readRaw(TagRef tag, long start, long end, int limit, Series out, boolean drain) throws Exception {
-        TallWriter w = new TallWriter(out, limit, drain);
+        TallWriter w = new TallWriter(out, limit);
         run(rawParams(tag, start, end, true), w);
         return !w.limited;
     }
@@ -289,42 +354,51 @@ public final class HistoryService {
 
     /**
      * Raw points for an export: only what is stored in [start, end], no bounding or seed
-     * values. False when there were more than {@code limit}.
+     * values. False when there were more than {@code limit} (read through, left out).
      */
     public boolean readExport(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        return readExport(tag, start, end, limit, out, false);
-    }
-
-    /** As {@link #readRaw(TagRef, long, long, int, Series, boolean)}, without bounding values. */
-    public boolean readExport(TagRef tag, long start, long end, int limit, Series out, boolean drain) throws Exception {
-        TallWriter w = new TallWriter(out, limit, drain);
+        TallWriter w = new TallWriter(out, limit);
         run(rawParams(tag, start, end, false), w);
         return !w.limited;
     }
 
     /**
      * The end of the next export page from {@code from}: the whole range when it holds at
-     * most {@code limit} points, else halved until it does, so each page is read whole and
-     * never stopped (a stopped read makes the platform log an error). The range end when
-     * the historian cannot count.
+     * most {@code limit} points, else halved until it does, so each page is read whole. When the
+     * historian cannot count, {@code window} after {@code from} (every read goes to its end, the
+     * points past a page read through and left out, so a page reads about as much as it keeps).
      */
     public long pageEnd(TagRef tag, long from, long end, int limit) {
-        return page(tag, from, end, limit).end();
+        return page(tag, from, end, limit, end - from).end();
     }
 
-    /** The end of an export page, and whether the historian counted it (then it is read draining). */
+    /** The end of an export page, and whether the historian counted it. */
     public record Page(long end, boolean counted) {}
 
-    public Page page(TagRef tag, long from, long end, int limit) {
+    public Page page(TagRef tag, long from, long end, int limit, long window) {
         long to = end;
         for (int i = 0; i < 48; i++) {
             long count = countPoints(tag, from, to);
-            if (count < 0 || count <= limit || to - from < 2) {
-                return new Page(to, count >= 0 && count <= limit);
+            if (count < 0) {
+                return new Page(Math.min(end, from + Math.max(1, window)), false);
+            }
+            if (count <= limit || to - from < 2) {
+                return new Page(to, count <= limit);
             }
             to = from + (to - from) / 2;
         }
         return new Page(to, false);
+    }
+
+    /**
+     * The window of the next uncounted export page: the time that held a page when this one was
+     * cut off, twice as long when it held less than half a page, else the same.
+     */
+    public static long nextWindow(long window, long from, long lastKept, boolean whole, int kept, int limit) {
+        if (!whole) {
+            return Math.max(1_000, lastKept - from);
+        }
+        return kept < limit / 2 ? Math.min(window * 2, Long.MAX_VALUE / 4) : window;
     }
 
     /**
@@ -337,6 +411,8 @@ public final class HistoryService {
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
         try {
             return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
+        } catch (Superseded e) {
+            throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
             return readAggregated(tag, start, end, buckets, AggregationMode.Average);
@@ -394,6 +470,8 @@ public final class HistoryService {
                 if (barsFromSlices(tag, edges, zone, out)) {
                     return out.toJson();
                 }
+            } catch (Superseded e) {
+                throw e;
             } catch (Exception e) {
                 // Not every historian sums: the stored values below.
             }
@@ -439,35 +517,39 @@ public final class HistoryService {
         return w.rows > 0 && (out.any() || countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0);
     }
 
+    /**
+     * One platform read, not started when the read was given up already; the writer drains it and
+     * drops the rows once it is given up, so it ends quietly with {@link Superseded}.
+     */
     private void run(BasicTagHistoryQueryParams params, Writer w) throws Exception {
+        if (cancelled.getAsBoolean()) {
+            throw new Superseded();
+        }
+        w.cancelled = cancelled;
+        history.queryHistory(params, w);
+        boolean finished;
         try {
-            history.queryHistory(params, w);
-        } catch (LimitReached e) {
-            w.done.countDown();
-            return;
-        } catch (RuntimeException e) {
-            if (hasCause(e, LimitReached.class)) {
-                w.done.countDown();
-                return;
-            }
+            finished = w.done.await(TIMEOUT_S, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            // (The read goes on: what it still writes is dropped.)
+            w.abandoned = true;
+            Thread.currentThread().interrupt();
             throw e;
         }
-        if (!w.done.await(TIMEOUT_S, TimeUnit.SECONDS)) {
+        if (!finished) {
+            w.abandoned = true;
             throw new IllegalStateException("The historian did not answer within " + TIMEOUT_S + " s.");
         }
         Exception e = w.error.get();
-        if (e != null && !hasCause(e, LimitReached.class)) {
+        if (e != null) {
             throw e;
         }
-    }
-
-    private static boolean hasCause(Throwable t, Class<?> type) {
-        for (Throwable c = t; c != null; c = c.getCause()) {
-            if (type.isInstance(c)) {
-                return true;
-            }
+        if (cancelled.getAsBoolean()) {
+            throw new Superseded();
         }
-        return false;
+        if (w.failed != null) {
+            throw w.failed;
+        }
     }
 
     static int quality(QualityCode q) {
@@ -494,10 +576,40 @@ public final class HistoryService {
         return v;
     }
 
+    /**
+     * A platform read's rows. A writer never throws (the platform would log the read as an error):
+     * past its limit, or once the read is given up or abandoned, it reads on and keeps nothing.
+     */
     abstract static class Writer implements StreamingDatasetWriter {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Exception> error = new AtomicReference<>();
         String[] columns = new String[0];
+        volatile BooleanSupplier cancelled = () -> false;
+        /** The reader stopped waiting (timed out): rows still coming are dropped. */
+        volatile boolean abandoned;
+
+        /** A row that could not be taken: the read is drained and fails with it afterwards. */
+        volatile RuntimeException failed;
+
+        /** Whether rows are only read through now, nothing kept. */
+        boolean dropping() {
+            return abandoned || failed != null || cancelled.getAsBoolean();
+        }
+
+        @Override
+        public final void write(Object[] row, QualityCode[] qualities) {
+            if (dropping()) {
+                return;
+            }
+            try {
+                row(row, qualities);
+            } catch (RuntimeException e) {
+                failed = e;
+            }
+        }
+
+        /** Takes one row. */
+        abstract void row(Object[] row, QualityCode[] qualities);
 
         @Override
         public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
@@ -525,20 +637,18 @@ public final class HistoryService {
         }
     }
 
-    /** Tall rows: path, value, quality, timestamp. */
-    private static final class TallWriter extends Writer {
+    /** Tall rows: path, value, quality, timestamp; the first {@code limit} kept, the rest read through. */
+    static final class TallWriter extends Writer {
         private final Series out;
         private final int limit;
-        private final boolean drain;
         boolean limited;
         private int vi = 1;
         private int qi = 2;
         private int ti = 3;
 
-        TallWriter(Series out, int limit, boolean drain) {
+        TallWriter(Series out, int limit) {
             this.out = out;
             this.limit = limit;
-            this.drain = drain;
         }
 
         @Override
@@ -550,13 +660,10 @@ public final class HistoryService {
         }
 
         @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void row(Object[] row, QualityCode[] qualities) {
             if (out.size() >= limit) {
                 limited = true;
-                if (drain) {
-                    return;
-                }
-                throw new LimitReached();
+                return;
             }
             out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
         }
@@ -586,7 +693,7 @@ public final class HistoryService {
         }
 
         @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void row(Object[] row, QualityCode[] qualities) {
             slices.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
         }
     }
@@ -611,7 +718,7 @@ public final class HistoryService {
         }
 
         @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void row(Object[] row, QualityCode[] qualities) {
             bars.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
         }
     }
@@ -626,7 +733,7 @@ public final class HistoryService {
         }
 
         @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void row(Object[] row, QualityCode[] qualities) {
             rows++;
             // (The count decides: a historian gives values, even marked good, for an empty slice.)
             if (row.length < 5 || !(row[2] instanceof Number c) || c.longValue() <= 0) {
@@ -675,7 +782,7 @@ public final class HistoryService {
         }
 
         @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void row(Object[] row, QualityCode[] qualities) {
             // A slice with nothing stored is left out (the line runs from the slice before
             // to the one after, as raw data draws). The count decides, not the values: the
             // Core historian returns arbitrary numbers marked good for an empty slice.
