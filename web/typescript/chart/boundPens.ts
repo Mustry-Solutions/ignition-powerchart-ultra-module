@@ -12,9 +12,11 @@
  *    date or number column is the time, the first other column the value.
  *
  * A pen can pass its limits beside its data: limits: { "lo": 6.9, "hi": 7.3, "draw": "band" }.
+ * And how often it has a row at least: gapAfter (ms, or text such as "15m", "2h"): rows further
+ * apart than that have a gap between them, where the line breaks.
  */
 import { boundLimitsOf, LimitSource } from './limits';
-import { BAD, GOOD, PenData, UNCERTAIN, Value } from './series';
+import { BAD, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
 
 export interface BoundPenDef {
     id: string;
@@ -37,6 +39,8 @@ export interface BoundPenDef {
      * query of the visible range. The chart then knows when the rows have not caught up.
      */
     covers?: { start: number; end: number };
+    /** Rows further apart than this (ms) have a gap between them; absent when the binding gives none. */
+    gapAfter?: number;
     /**
      * Its limits, when the binding passes them: `limits: {"lolo": 6.8, "lo": 6.9, "hi": 7.3,
      * "hihi": 7.4, "draw": "both"}` (keys in any case, `HiHi`, `high`, `LL` ...).
@@ -239,6 +243,20 @@ export function parseRows(data: unknown, keepText: boolean | ((text: string) => 
     return { data: d, skipped };
 }
 
+const DURATION_UNITS: Record<string, number> = { ms: 1, s: 1000, sec: 1000, m: 60_000, min: 60_000, h: 3_600_000,
+    hr: 3_600_000, d: 86_400_000, w: 7 * 86_400_000 };
+
+/** A duration in ms: a number of ms, or text such as "90s", "15m", "2h", "1d"; undefined when not one. */
+export function parseDuration(x: unknown): number | undefined {
+    if (typeof x === 'number') return Number.isFinite(x) && x > 0 ? x : undefined;
+    if (typeof x !== 'string') return undefined;
+    const m = /^\s*(\d+(?:\.\d+)?)\s*([a-z]*)\s*$/i.exec(x);
+    if (!m) return undefined;
+    const unit = m[2] ? DURATION_UNITS[m[2].toLowerCase()] : 1;
+    const ms = unit === undefined ? NaN : parseFloat(m[1]) * unit;
+    return ms > 0 ? ms : undefined;
+}
+
 function s(x: unknown): string {
     return typeof x === 'string' ? x : x === undefined || x === null ? '' : String(x);
 }
@@ -298,7 +316,10 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // that text, and named by the padded key when shown.)
         const padded = new Set(Object.keys(states).filter((k) => k !== k.trim() && named(k)).map((k) => k.trim()));
         const keepCode = (x: string) => (named(x) ? x : named(x.trim()) || padded.has(x.trim()) ? x.trim() : undefined);
-        const { data, skipped } = parseRows(o.data, o.discrete === true || keepCode);
+        const rows = parseRows(o.data, o.discrete === true || keepCode);
+        const gapAfter = parseDuration(o.gapAfter);
+        const data = gapAfter ? markGaps(rows.data, gapAfter) : rows.data;
+        const skipped = rows.skipped;
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({
             id,
@@ -314,6 +335,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             data,
             skipped,
             covers: coverOf(o.start, o.end),
+            ...(gapAfter ? { gapAfter } : {}),
             ...(boundLimitsOf(o.limits) ? { limits: boundLimitsOf(o.limits) } : {})
         });
     });

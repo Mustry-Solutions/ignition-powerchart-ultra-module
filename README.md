@@ -96,12 +96,30 @@ activation, no fee per gateway.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
   one is uncertain); uncertain values are marked in the x-trace.
-  A time with nothing stored is drawn as a line between its neighbours, as the
-  historian stores values on change: an outage shows as a gap only when bad
-  quality was stored for it. (A historian whose Count aggregate counts only good
-  samples shows an all-bad slice of a long range the same way; the Core
-  historian counts every sample.) Data point markers appear when points are sparse
-  (or always, or never).
+  (A historian whose Count aggregate counts only good samples shows an all-bad
+  slice of a long range the same way; the Core historian counts every sample.)
+  Data point markers appear when points are sparse (or always, or never).
+- **Gaps**: a time with nothing stored is a break in the line, the band, the
+  markers and a step lane, when the tag says how often it stores. A value that
+  does not change is not stored again, and no historian tells that from a time
+  nothing was stored (the gateway was down), so the tag's own history settings
+  decide, for every historian alike:
+  - **Max Time Between Samples** (`historyMaxAge`): a value at least that often;
+  - sample mode **Periodic** with a **historical deadband of 0**: every sample at
+    the sample rate, also an unchanged one. With a deadband (the default, 0.01)
+    an unchanged value is not stored, so the rate says nothing.
+
+  A gap is more than twice that (and at least 10 seconds more): the line stops at
+  the last value, the x-trace says "nothing stored since 05:36", and a range with
+  nothing stored at all says "No data in this range". Aggregated reads break where
+  the empty slices are surely longer than that; a read whose last stored value is
+  long before its end (a minute allowed for store and forward) ends on a gap.
+  Live values continue the line as they come, however far apart: a value that
+  does not change is not sent again. A tag with neither setting (on change, or a
+  deadband) has no gaps: a long time without a stored value is the value
+  holding, drawn as a line between its neighbours (an outage shows only when bad
+  quality was stored for it). To have a gap shown for such a tag, give it a Max
+  Time Between Samples. Bound pens say it with `gapAfter`.
 - **Saved charts** with folders: save, save a copy, rename, share or make
   private, revert, delete with confirmation, and a "Changed" mark.
 - **Favourites**: star any chart you can open, from the chart list or beside the
@@ -723,6 +741,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
     "format": "0.00",
     "color": "#6250d6",
     "visible": true,
+    "gapAfter": "8h",
     "data": [
       { "t": 1764064800000, "v": 7.21 },
       { "t": "2026-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
@@ -760,6 +779,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
 | `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. |
 | `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
+| `gapAfter` | no | How often the pen has a row at least: milliseconds, or text such as `"90s"`, `"15m"`, `"8h"`, `"1d"`. Rows further apart than that have a gap between them: the line breaks `gapAfter` after the first, and the x-trace says nothing is stored there. Without it, rows far apart are a value holding (or a line between samples). |
 | `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
 | `data` | yes | The rows, as below. |
 

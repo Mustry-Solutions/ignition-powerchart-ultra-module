@@ -4,7 +4,7 @@
  * that time). xlsx adds a "Chart" sheet saying what was exported. Pure.
  */
 import { formatIso, offsetAt } from './format';
-import { BAD, PenData, UNCERTAIN } from './series';
+import { BAD, GAP, PenData, UNCERTAIN } from './series';
 import { zip, ZipEntry } from './zip';
 
 export interface ExportPen {
@@ -91,7 +91,7 @@ export function buildTable(pens: ExportPen[], start: number, end: number): Table
 
 export function qualityText(q: number | undefined): string {
     if (q === undefined) return '';
-    return q === BAD ? 'Bad' : q === UNCERTAIN ? 'Uncertain' : 'Good';
+    return q === BAD || q === GAP ? 'Bad' : q === UNCERTAIN ? 'Uncertain' : 'Good';
 }
 
 /**

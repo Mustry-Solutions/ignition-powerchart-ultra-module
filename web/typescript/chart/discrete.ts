@@ -2,7 +2,7 @@
  * Boolean and discrete pens as step lanes: the value held from one stored point to the
  * next, one coloured segment per state, with the state's text. Pure.
  */
-import { BAD, PenData, Value } from './series';
+import { BAD, GAP, PenData, Value } from './series';
 import { formatValue } from './format';
 
 export interface Segment {
@@ -31,6 +31,8 @@ export function segments(d: PenData, start: number, end: number, until: number,
         if (b < start || a > end) {
             continue;
         }
+        // Nothing stored here (a gap): no state, the lane is empty up to the next value.
+        if (d.q && d.q[i] === GAP) continue;
         const v = d.v[i];
         const bad = v === null || (d.q ? d.q[i] === BAD : false);
         const text = bad ? 'Bad quality' : formatValue(v, format, undefined, states);

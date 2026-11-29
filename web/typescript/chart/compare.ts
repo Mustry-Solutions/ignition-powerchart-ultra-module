@@ -9,7 +9,7 @@
  */
 import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
 import { CompareOffset, MAX_COMPARISONS } from './state';
-import { PenData, Sample } from './series';
+import { GAP, PenData, Sample } from './series';
 
 export const COMPARE_LABEL: Record<CompareOffset, string> = {
     day: '1 day earlier',
@@ -107,10 +107,10 @@ export function compareTraceTag(c: Pick<CompareCurve, 'label' | 'tag' | 'shift' 
 export function compareValueText(c: Sample | null, pen: { format?: string; unit?: string; states?: Record<string, string>; discrete?: boolean },
     averageOf?: string): string | null {
     if (pen.discrete) {
-        return c === null ? 'no data' : c.v === null ? 'bad quality'
+        return c === null || c.q === GAP ? 'no data' : c.v === null ? 'bad quality'
             : formatValue(c.v, pen.format, undefined, pen.states) + (c.q === 1 ? ' (uncertain)' : '');
     }
-    if (c === null || (typeof c.v !== 'number' && c.v !== null)) return null;
+    if (c === null || c.q === GAP || (typeof c.v !== 'number' && c.v !== null)) return null;
     if (c.v === null) return 'bad quality';
     const how = [c.q === 1 && 'uncertain', averageOf && `avg of ${averageOf}`].filter(Boolean);
     return formatValue(c.v, pen.format, pen.unit) + (how.length ? ` (${how.join(', ')})` : '');
