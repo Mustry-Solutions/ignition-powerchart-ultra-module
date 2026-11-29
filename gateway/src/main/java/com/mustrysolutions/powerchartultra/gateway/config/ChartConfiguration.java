@@ -20,6 +20,7 @@ import com.inductiveautomation.ignition.gateway.web.nav.FormFieldType;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.TablePrefix;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 
 /**
@@ -285,6 +286,11 @@ public record ChartConfiguration(
     /** The most pens on one chart; no limit: Integer.MAX_VALUE. */
     public int penLimit() {
         return maxPens == null ? Integer.MAX_VALUE : maxPens;
+    }
+
+    /** What the history reads of a chart under this configuration may do. */
+    public HistoryRequests.Rules readRules() {
+        return new HistoryRequests.Rules(pathRules(), maxRangeMillis(), maxRangeDays, penLimit(), exportLimit());
     }
 
     /** The most points in one export; no limit: Long.MAX_VALUE. */

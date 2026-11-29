@@ -18,7 +18,7 @@ class WideRowsTest {
     void anEmptySliceWithNoGoodShareStartsAGap() {
         // (Core historian: the value held through the slice was bad, its share of good is 0, marked good.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out);
+        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
         w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
         w.write(row(10, null, 0, 0.0), new QualityCode[] {G, G, G, G, G, G});
         assertEquals(2, out.size());
@@ -29,7 +29,7 @@ class WideRowsTest {
     void anEmptySliceWhoseShareIsItselfBadIsNoGap() {
         // (TimescaleDB historian: nothing stored, the share of good 0 marked Bad_Stale.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out);
+        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
         QualityCode stale = QualityCode.Bad_Stale;
         w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
         w.write(row(10, null, 0, 0.0), new QualityCode[] {G, stale, stale, stale, G, stale});
@@ -38,4 +38,5 @@ class WideRowsTest {
         assertEquals(Series.GOOD, out.quality(0));
         assertEquals(Series.GOOD, out.quality(1));
     }
+
 }

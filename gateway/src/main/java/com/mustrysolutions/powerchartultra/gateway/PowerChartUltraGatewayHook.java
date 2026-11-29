@@ -27,6 +27,7 @@ import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.PowerChartDelegate;
 import com.mustrysolutions.powerchartultra.gateway.perspective.Services;
 import com.mustrysolutions.powerchartultra.gateway.web.ConfigRoutes;
@@ -85,7 +86,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
-        Services services = new Services(context, configurations, requests, queries, scheduler);
+        Services services = new Services(context, configurations, requests, queries, scheduler,
+            new ReadQueue.Sessions(queries));
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {

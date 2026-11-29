@@ -36,14 +36,23 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * <p>A platform read is never stopped once it runs: a writer that throws makes the platform log
  * "Error executing historical tag read". A read with more points than wanted is drained (the rest
  * read and left out, so memory stays bounded), and a read given up ({@code cancelled}: a newer
- * range, the chart closed) drains and drops what comes, or is not started at all.
+ * range, the chart closed) drains and drops what comes, or is not started at all. A read past
+ * its request's deadline is not started either, and one that runs past it drops what comes and
+ * ends with {@link TimedOut}.
  */
 public final class HistoryService {
 
-    private static final long TIMEOUT_S = 120;
+    /**
+     * Longest wait for one platform read: shorter than a request's own deadline
+     * ({@link HistoryRequests#REQUEST_TIMEOUT_MS}), which is shorter than the browser's, so the
+     * chart hears which pen did not answer instead of only that the request failed.
+     */
+    static final long TIMEOUT_S = 90;
 
     private final TagHistoryManager history;
     private final BooleanSupplier cancelled;
+    /** No platform read starts after this time (ms); a running one gives up its rows. */
+    private final long deadline;
 
     public HistoryService(TagHistoryManager history) {
         this(history, () -> false);
@@ -55,8 +64,25 @@ public final class HistoryService {
      * progress ends with {@link Superseded}.
      */
     public HistoryService(TagHistoryManager history, BooleanSupplier cancelled) {
+        this(history, cancelled, Long.MAX_VALUE);
+    }
+
+    /** With a {@code deadline} (ms since the epoch) checked before every platform read and for every row. */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled, long deadline) {
         this.history = history;
         this.cancelled = cancelled;
+        this.deadline = deadline;
+    }
+
+    /** The request's deadline passed: the read was not started or its rows were dropped, nothing logged. */
+    public static final class TimedOut extends RuntimeException {
+        TimedOut() {
+            super("The historian did not answer in time.", null, false, false);
+        }
+    }
+
+    private boolean pastDeadline() {
+        return deadline != Long.MAX_VALUE && System.currentTimeMillis() >= deadline;
     }
 
     /** The read was given up (a newer range, the chart closed): nothing to answer, nothing logged. */
@@ -120,7 +146,7 @@ public final class HistoryService {
                     agg.storedUntil(storedAt);
                     return new Read(withPrior(tag, start, agg), false, storedAt);
                 }
-            } catch (Superseded e) {
+            } catch (Superseded | TimedOut e) {
                 throw e;
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
@@ -175,7 +201,7 @@ public final class HistoryService {
             CountWriter w = new CountWriter();
             run(params, w);
             return w.rows == 0 || w.unknown ? -1 : w.total;
-        } catch (Superseded e) {
+        } catch (Superseded | TimedOut e) {
             throw e;
         } catch (Exception e) {
             return -1;
@@ -365,32 +391,40 @@ public final class HistoryService {
         return !w.limited;
     }
 
-    /**
-     * The end of the next export page from {@code from}: the whole range when it holds at
-     * most {@code limit} points, else halved until it does, so each page is read whole. When the
-     * historian cannot count, {@code window} after {@code from} (every read goes to its end, the
-     * points past a page read through and left out, so a page reads about as much as it keeps).
-     */
-    public long pageEnd(TagRef tag, long from, long end, int limit) {
-        return page(tag, from, end, limit, end - from).end();
-    }
-
     /** The end of an export page, and whether the historian counted it. */
     public record Page(long end, boolean counted) {}
 
-    public Page page(TagRef tag, long from, long end, int limit, long window) {
-        long to = end;
-        for (int i = 0; i < 48; i++) {
-            long count = countPoints(tag, from, to);
-            if (count < 0) {
-                return new Page(Math.min(end, from + Math.max(1, window)), false);
-            }
-            if (count <= limit || to - from < 2) {
-                return new Page(to, count <= limit);
-            }
-            to = from + (to - from) / 2;
+    /**
+     * The end of the next export page from {@code from}, at most {@code limit} points, starting
+     * from {@code span} (the time the last page spanned): halved while it holds too many, doubled
+     * (a few times) while it holds less than half a page, so a long export counts a few spans near
+     * the cursor rather than the whole rest of the range for every page. When the historian cannot
+     * count, {@code span} after {@code from} (every read goes to its end, the points past a page
+     * read through and left out, so a page reads about as much as it keeps).
+     */
+    public Page page(TagRef tag, long from, long end, int limit, long span) {
+        long to = Math.min(end, from + Math.max(1, span));
+        long count = countPoints(tag, from, to);
+        if (count < 0) {
+            return new Page(to, false);
         }
-        return new Page(to, false);
+        for (int i = 0; i < 8 && count <= limit / 2 && to < end; i++) {
+            long wider = Math.min(end, from + Math.max(2 * (to - from), 1_000));
+            long c = countPoints(tag, from, wider);
+            if (c < 0 || c > limit) {
+                break;
+            }
+            to = wider;
+            count = c;
+        }
+        for (int i = 0; i < 48 && count > limit && to - from >= 2; i++) {
+            to = from + (to - from) / 2;
+            count = countPoints(tag, from, to);
+            if (count < 0) {
+                return new Page(to, false);
+            }
+        }
+        return new Page(to, count <= limit);
     }
 
     /**
@@ -414,7 +448,7 @@ public final class HistoryService {
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
         try {
             return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
-        } catch (Superseded e) {
+        } catch (Superseded | TimedOut e) {
             throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
@@ -473,7 +507,7 @@ public final class HistoryService {
                 if (barsFromSlices(tag, edges, zone, out)) {
                     return out.toJson();
                 }
-            } catch (Superseded e) {
+            } catch (Superseded | TimedOut e) {
                 throw e;
             } catch (Exception e) {
                 // Not every historian sums: the stored values below.
@@ -528,11 +562,18 @@ public final class HistoryService {
         if (cancelled.getAsBoolean()) {
             throw new Superseded();
         }
-        w.cancelled = cancelled;
+        if (pastDeadline()) {
+            throw new TimedOut();
+        }
+        w.cancelled = deadline == Long.MAX_VALUE ? cancelled : () -> cancelled.getAsBoolean() || pastDeadline();
         history.queryHistory(params, w);
         boolean finished;
         try {
-            finished = w.done.await(TIMEOUT_S, TimeUnit.SECONDS);
+            long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
+            if (deadline != Long.MAX_VALUE) {
+                wait = Math.max(1, Math.min(wait, deadline - System.currentTimeMillis()));
+            }
+            finished = w.done.await(wait, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             // (The read goes on: what it still writes is dropped.)
             w.abandoned = true;
@@ -541,6 +582,9 @@ public final class HistoryService {
         }
         if (!finished) {
             w.abandoned = true;
+            if (pastDeadline()) {
+                throw new TimedOut();
+            }
             throw new IllegalStateException("The historian did not answer within " + TIMEOUT_S + " s.");
         }
         Exception e = w.error.get();
@@ -549,6 +593,9 @@ public final class HistoryService {
         }
         if (cancelled.getAsBoolean()) {
             throw new Superseded();
+        }
+        if (pastDeadline()) {
+            throw new TimedOut();
         }
         if (w.failed != null) {
             throw w.failed;
@@ -774,10 +821,6 @@ public final class HistoryService {
         private final Series out;
         /** Slices starting after this one reach the range's end (and maybe beyond now). */
         private final long lastSliceFrom;
-
-        WideWriter(Series out) {
-            this(out, Long.MAX_VALUE);
-        }
 
         WideWriter(Series out, long lastSliceFrom) {
             this.out = out;
