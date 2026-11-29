@@ -161,8 +161,9 @@ public final class BarReader {
 
     /**
      * Wide rows of sum, count, minimum, maximum and share of good per slice into bars; empty slices
-     * left out. A slice whose share of good is not whole (or not known) is not added: its time is
-     * kept in {@link #mixed()}, to be read raw.
+     * left out. A slice whose share of good is not whole (or not known), or that lacks a good
+     * aggregate the bar's value needs, is not added: its time is kept in {@link #mixed()}, to be
+     * read raw.
      */
     static final class SliceWriter extends HistoryService.Writer {
         private final PeriodBars bars;
@@ -191,10 +192,15 @@ public final class BarReader {
                 return;
             }
             long t = HistoryService.time(row[0]);
-            double good = row.length > 5 && row[5] instanceof Number pg && HistoryService.column(qualities, 5) != Series.BAD
-                ? HistoryService.fraction(pg.doubleValue()) : Double.NaN;
-            if (!(good >= whole)) {
-                // Bad samples in it (or no share to tell): its aggregates count them too.
+            double good = number(row, 5, qualities);
+            double sum = number(row, 1, qualities);
+            double lo = number(row, 3, qualities);
+            double hi = number(row, 4, qualities);
+            // Bad samples in it (or no share to tell): its aggregates count them too. A count marked
+            // bad, or no usable aggregate for the value the bar shows (a minimum of 0 at bad quality,
+            // no maximum at all): the slice is read raw as well.
+            if (!(HistoryService.fraction(good) >= whole) || HistoryService.column(qualities, 2) == Series.BAD
+                    || !usable(sum, lo, hi)) {
                 long[] last = mixed.isEmpty() ? null : mixed.get(mixed.size() - 1);
                 if (last != null && last[1] == t) {
                     last[1] = t + slice;
@@ -203,14 +209,24 @@ public final class BarReader {
                 }
                 return;
             }
-            double sum = row[1] instanceof Number n && HistoryService.column(qualities, 1) != Series.BAD ? n.doubleValue() : Double.NaN;
-            if (!Double.isFinite(sum)) {
-                // A sum the historian could not make: the bars cannot be made from slices.
-                throw new IllegalStateException("No sum for a slice with values.");
-            }
-            double lo = row[3] instanceof Number n ? n.doubleValue() : Double.NaN;
-            double hi = row[4] instanceof Number n ? n.doubleValue() : Double.NaN;
             bars.addSlice(t, sum, c.longValue(), lo, hi);
+        }
+
+        /** Whether the slice has the aggregate the bar's value is made of. */
+        private boolean usable(double sum, double lo, double hi) {
+            return switch (bars.value()) {
+                case SUM, AVERAGE -> Double.isFinite(sum);
+                case MINIMUM -> Double.isFinite(lo);
+                case MAXIMUM -> Double.isFinite(hi);
+                case COUNT -> true;
+                case MEDIAN -> false;
+            };
+        }
+
+        /** A column's number, NaN when it has none or its quality is bad. */
+        private static double number(Object[] row, int i, QualityCode[] qualities) {
+            return row.length > i && row[i] instanceof Number n && HistoryService.column(qualities, i) != Series.BAD
+                ? n.doubleValue() : Double.NaN;
         }
     }
 }

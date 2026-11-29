@@ -136,7 +136,7 @@ public final class PeriodBars {
         if (count[k] == 0) {
             return null;
         }
-        return switch (value) {
+        double v = switch (value) {
             case SUM -> sum[k];
             case AVERAGE -> sum[k] / count[k];
             case MINIMUM -> lo[k];
@@ -144,6 +144,8 @@ public final class PeriodBars {
             case COUNT -> (double) count[k];
             case MEDIAN -> median(values[k], filled[k]);
         };
+        // (No bar rather than an endless one: slices without a minimum or maximum added none.)
+        return Double.isFinite(v) ? v : null;
     }
 
     static double median(double[] a, int n) {
