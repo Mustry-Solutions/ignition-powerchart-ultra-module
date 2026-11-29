@@ -20,7 +20,8 @@ class ChartConfigurationTest {
         assertEquals(null, c.maxRangeDays());
         assertEquals(ChartConfiguration.UNSET_MAX_PENS, c.penLimit());
         assertEquals(Long.MAX_VALUE, c.maxRangeMillis());
-        assertEquals(Long.MAX_VALUE, c.exportLimit());
+        // (An export has the gateway's ceiling, as a chart has its pens.)
+        assertEquals(ChartConfiguration.LIMIT_MAX_EXPORT_POINTS, c.exportLimit());
         assertEquals(List.of(), c.saveRoles());
         assertTrue(!c.savesCharts());
         assertEquals(List.of(), c.noteRoles());

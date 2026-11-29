@@ -21,6 +21,12 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * page is checked again against the configuration in force (tags, historian, range, pens and
  * point budget) before it goes out. The browser only asks for the next page.
  *
+ * <p>Two budgets: no tag gives more points than the configuration's export limit (a pen in the
+ * file, or the input of a calculated one, which has a value at each of its input's timestamps,
+ * so a file that fits never trips it), and the points read for one export, whatever pens the
+ * file shows, stay within {@link #MAX_READ}. The file's own count (every pen in it, bound and
+ * calculated ones too) is the browser's to check.
+ *
  * <p>Points with one timestamp are never split across pages without being counted: a page
  * that ends on a timestamp remembers how many of its points it gave, and the next skips those.
  */
@@ -32,6 +38,8 @@ public final class ExportPager {
     public static final int PAGE = 20_000;
     /** Exports kept at once; an older abandoned one gives way to a new one. */
     static final int MAX_EXPORTS = 2;
+    /** Most points read for one export, of all its tags together (the highest export limit). */
+    public static final long MAX_READ = 20_000_000L;
 
     /** One export: its pens' cursors, and the points sent so far. */
     private static final class Export {
@@ -40,7 +48,9 @@ public final class ExportPager {
         final List<TagRef> tags;
         final long budget;
         final long createdAt;
+        /** Points sent so far, of all tags and per tag. */
         long used;
+        final long[] usedPen;
         final long[] cursor;
         final int[] skip;
         final boolean[] done;
@@ -54,6 +64,7 @@ public final class ExportPager {
             this.tags = tags;
             this.budget = budget;
             this.createdAt = now;
+            this.usedPen = new long[tags.size()];
             this.cursor = new long[tags.size()];
             this.skip = new int[tags.size()];
             this.done = new boolean[tags.size()];
@@ -101,7 +112,7 @@ public final class ExportPager {
             JsonObject out = new JsonObject();
             out.addProperty("token", token);
             out.addProperty("pens", tags.size());
-            out.addProperty("maxPoints", rules.exportLimit() == Long.MAX_VALUE ? null : rules.exportLimit());
+            out.addProperty("maxPoints", rules.exportLimit());
             return out;
         }
     }
@@ -169,10 +180,17 @@ public final class ExportPager {
                 out.add(t, page.value(i), page.quality(i));
             }
             x.used += out.size();
+            x.usedPen[pen] += out.size();
             long budget = Math.min(x.budget, rules.exportLimit());
-            if (x.used > budget) {
+            if (x.usedPen[pen] > budget) {
                 exports.remove(token);
-                throw new IllegalArgumentException("More than " + budget + " points: choose a shorter range or fewer pens.");
+                throw new IllegalArgumentException("More than " + budget + " points stored for " + tag.full()
+                    + " in this range, more than an export may hold: choose a shorter range.");
+            }
+            if (x.used > MAX_READ) {
+                exports.remove(token);
+                throw new IllegalArgumentException("More than " + MAX_READ + " points read for this export: "
+                    + "choose a shorter range or fewer pens.");
             }
             o = out.toJson();
             if (!x.started[pen]) {

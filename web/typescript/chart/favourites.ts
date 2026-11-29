@@ -93,9 +93,12 @@ export function starAction(starred: boolean, canStar: boolean, status?: StarStat
  * A star change not yet answered by the gateway, kept in the tab's session storage: Perspective sends
  * a component's event a few milliseconds after the click, so a reload right after it can drop the
  * request before it leaves the page. The chart that starts next in the tab sends it again (starring
- * is the same however often it is asked), for the same user and configuration only.
+ * is the same however often it is asked), for the same user (identity source and username, as the
+ * gateway names a chart's user) and configuration only.
  */
 export interface StarWish {
+    /** The identity source the user signed in through. */
+    source: string;
     user: string;
     config: string;
     id: string;
@@ -109,9 +112,19 @@ export const STAR_WISHES_KEY = 'pcu-star-wishes';
 /** A wish older than this is not sent again (the page was left long ago, or the gateway refused it). */
 export const STAR_WISH_TTL = 2 * 60_000;
 
-const sameChart = (w: StarWish, user: string, config: string, id: string) => w.user === user && w.config === config && w.id === id;
+/** A signed-in user as the gateway tells them apart: identity source and username. */
+export interface StarUser {
+    source: string;
+    user: string;
+}
 
-/** The wishes kept, as stored: those still young enough; anything else in the storage is no wish. Never throws. */
+const sameUser = (w: StarWish, who: StarUser) => w.source === who.source && w.user === who.user;
+const sameChart = (w: StarWish, who: StarUser, config: string, id: string) => sameUser(w, who) && w.config === config && w.id === id;
+
+/**
+ * The wishes kept, as stored: those still young enough; anything else in the storage is no wish
+ * (also one kept before wishes named the identity source). Never throws.
+ */
 export function readWishes(raw: string | null | undefined, now: number): StarWish[] {
     let list: unknown;
     try {
@@ -120,23 +133,24 @@ export function readWishes(raw: string | null | undefined, now: number): StarWis
         return [];
     }
     if (!Array.isArray(list)) return [];
-    return list.filter((w): w is StarWish => !!w && typeof w === 'object' && typeof w.user === 'string' && typeof w.config === 'string'
+    return list.filter((w): w is StarWish => !!w && typeof w === 'object' && typeof w.source === 'string' && typeof w.user === 'string'
+        && typeof w.config === 'string'
         && typeof w.id === 'string' && typeof w.on === 'boolean' && typeof w.at === 'number' && now - w.at >= 0 && now - w.at <= STAR_WISH_TTL);
 }
 
 /** The wishes with this one in place of any earlier one for its chart (the last click wins). */
 export function withWish(list: StarWish[], wish: StarWish): StarWish[] {
-    return [...list.filter((w) => !sameChart(w, wish.user, wish.config, wish.id)), wish];
+    return [...list.filter((w) => !sameChart(w, wish, wish.config, wish.id)), wish];
 }
 
 /** The wishes without the one for this chart, once the gateway answered it (or refused it). */
-export function withoutWish(list: StarWish[], user: string, config: string, id: string): StarWish[] {
-    return list.filter((w) => !sameChart(w, user, config, id));
+export function withoutWish(list: StarWish[], who: StarUser, config: string, id: string): StarWish[] {
+    return list.filter((w) => !sameChart(w, who, config, id));
 }
 
-/** The wishes this user made on charts of this configuration. */
-export function wishesFor(list: StarWish[], user: string, config: string): StarWish[] {
-    return list.filter((w) => w.user === user && w.config === config);
+/** The wishes this user (of this identity source) made on charts of this configuration. */
+export function wishesFor(list: StarWish[], who: StarUser, config: string): StarWish[] {
+    return list.filter((w) => sameUser(w, who) && w.config === config);
 }
 
 /** Charts by star count, the most first, then by title. */
@@ -181,7 +195,8 @@ export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], 
 /** The gateway's answer to a star or unstar. */
 export interface StarReply {
     starred: boolean;
-    stars: number | null;
+    /** How many people starred it now (null: not a shared chart); absent when the gateway could not count them. */
+    stars?: number | null;
 }
 
 /** How a star change ended: the gateway's answer, or why it failed (and what was asked). */

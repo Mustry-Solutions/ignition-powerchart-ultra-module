@@ -185,3 +185,31 @@ test('notes written by a script on the TimescaleDB historian show, and new ones 
     await page.getByTestId('pcu-note-delete-confirm').click();
     await expect(item).toHaveCount(0);
 });
+
+test('a note near the newest end of a chart as long as its configuration allows is read again after a reload', async ({ page }) => {
+    // The restricted configuration allows 7 days: "Last 7 days" leaves no room for margins, and the
+    // notes read keeps the newest part of the chart (it once lost the last 1.75 days).
+    await openChart(page, '/restricted');
+    await signIn(page, 'bob');
+    await preset(page, '7d');
+    const text = unique('Newest note');
+    await page.getByTestId('pcu-note').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.click(plot.x + plot.width * 0.96, plot.y + plot.height * 0.5);
+    await page.getByTestId('pcu-note-text').fill(text);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible();
+    // (The Core historian stores notes through store and forward: read back a little later.)
+    await page.waitForTimeout(5000);
+    await page.reload();
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await preset(page, '7d');
+    await openTab(page, 'pens');
+    const item = page.getByTestId('pcu-note-item').filter({ hasText: text });
+    await expect(item).toBeVisible({ timeout: 30_000 });
+    await item.locator('button').click();
+    await page.getByTestId('pcu-note-delete').click();
+    await page.getByTestId('pcu-note-delete-confirm').click();
+    await expect(item).toHaveCount(0);
+});

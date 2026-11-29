@@ -1,4 +1,5 @@
-import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, MAX_EXPORT_CELLS, safeText, toCsv, toXlsx } from '../chart/exportData';
+import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
+import { ExportTooLarge, readTags } from '../component/exporter';
 import { crc32, unzipStored, zip } from '../chart/zip';
 
 const T0 = Date.UTC(2026, 10, 25, 9);
@@ -80,7 +81,7 @@ describe('export table', () => {
 
     test('xlsx: a valid package with Chart and Data sheets and real dates', () => {
         const info = { title: 'Line 1', start: T0, end: T0 + 2000, timeZone: 'Europe/Brussels', exportedAt: T0, exportedBy: 'alice' };
-        const files = unzipStored(concat(toXlsx(buildTable(pens, T0, T0 + 2000), pens, info)));
+        const files = unzipStored(concat(zip(xlsxEntries(buildTable(pens, T0, T0 + 2000), pens, info))));
         const names = [...files.keys()];
         expect(names).toEqual(expect.arrayContaining(['[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml',
             'xl/styles.xml', 'xl/worksheets/sheet1.xml', 'xl/worksheets/sheet2.xml']));
@@ -124,7 +125,7 @@ describe('the size of an export, before its table is built', () => {
         // (A bound pen of 10,000 rows on a configuration of 1,000 points: refused, as a tag pen is.)
         const bound = pen(Array.from({ length: 10_000 }, (_, i) => i));
         const size = exportSize([bound], 0, 10_000);
-        expect(exportRefusal(size, 1000)).toBe('More than 1000 points: choose a shorter range or fewer pens.');
+        expect(exportRefusal(size, 1000)).toBe('The file would hold more than the 1,000 points an export may hold here: choose a shorter range or fewer pens.');
         expect(exportRefusal(size, 10_000)).toBeNull();
         expect(exportRefusal(size, null)).toBeNull();
     });
@@ -139,3 +140,56 @@ describe('the size of an export, before its table is built', () => {
     });
 });
 
+
+describe('export reads', () => {
+    /** A gateway whose tags each hold `per` points, a page of `page` at a time. */
+    const gateway = (per: number, page: number, maxPoints: number | null) => {
+        const sent: Array<{ op: string; payload: Record<string, any> }> = [];
+        const at: Record<number, number> = {};
+        const request = async <T>(op: string, payload: Record<string, any>): Promise<T> => {
+            sent.push({ op, payload });
+            if (op === 'export.start') return { token: 'x', maxPoints } as unknown as T;
+            const from = at[payload.pen] ?? 0;
+            const n = Math.min(page, per - from);
+            at[payload.pen] = from + n;
+            return { t: Array.from({ length: n }, (_, i) => from + i), v: Array.from({ length: n }, () => 1), done: from + n >= per } as unknown as T;
+        };
+        return { sent, request };
+    };
+    const info = { title: '', start: 0, end: 1e12, timeZone: 'UTC', exportedAt: 0, exportedBy: '' };
+    const tag = (id: string) => ({ id, path: `[default]${id}` });
+
+    test('inputs of a calculated pen do not count as points of the file', async () => {
+        // Two hidden inputs of 800 points each, with a limit of 1,000: read, the file counts later.
+        const g = gateway(800, 500, 1000);
+        const r = await readTags({ tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
+            info, maxPoints: 1000, request: g.request, progress: () => undefined });
+        expect(r.raw.a.t.length + r.raw.b.t.length).toBe(1600);
+        expect(r.maxPoints).toBe(1000);
+    });
+
+    test('pens that are columns stop the reads as soon as the file cannot hold them', async () => {
+        const g = gateway(800, 500, 1000);
+        const pens = ['a', 'b', 'c'].map((id) => ({ id, name: id, unit: '', source: '', kind: 'tag' }));
+        await expect(readTags({ tags: [tag('a'), tag('b'), tag('c')], pens, info, maxPoints: 1000, request: g.request, progress: () => undefined }))
+            .rejects.toThrow(new ExportTooLarge(fileTooLarge(1000)));
+        // (Refused on the second pen's first page: the third was never asked for.)
+        expect(g.sent.filter((s) => s.op === 'export.page' && s.payload.pen === 2)).toHaveLength(0);
+    });
+
+    test('an export stops once it read more than a browser can hold, also without a limit', async () => {
+        const g = gateway(MAX_EXPORT_CELLS, 2_000_000, null);
+        await expect(readTags({ tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
+            info, maxPoints: null, request: g.request, progress: () => undefined })).rejects.toThrow(new ExportTooLarge(readTooLarge()));
+        expect(g.sent.filter((s) => s.op === 'export.page' && s.payload.pen === 1).length).toBeLessThanOrEqual(1);
+    });
+
+    test('the gateway\'s refusal of too many points says so as one', async () => {
+        const request = async <T>(op: string): Promise<T> => {
+            if (op === 'export.start') return { token: 'x', maxPoints: 1000 } as unknown as T;
+            throw new Error('More than 1000 points stored for [default]a in this range, more than an export may hold: choose a shorter range.');
+        };
+        await expect(readTags({ tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined }))
+            .rejects.toBeInstanceOf(ExportTooLarge);
+    });
+});

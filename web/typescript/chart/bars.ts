@@ -159,12 +159,6 @@ export function barCut(barStart: number, barEnd: number, viewStart: number, view
     return { left: barStart < viewStart, right, running };
 }
 
-/** A bar's period cut by the view's edges: some of its values lie outside the view. */
-export function barClipped(barStart: number, barEnd: number, viewStart: number, viewEnd: number, now = Infinity, live = false): boolean {
-    const c = barCut(barStart, barEnd, viewStart, viewEnd, now, live);
-    return c.left || c.right;
-}
-
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /**

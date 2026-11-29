@@ -46,7 +46,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
  * @param maxPens most pens on one chart; null: no limit
  * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
- * @param maxExportPoints most points in one export; null: no limit
+ * @param maxExportPoints most points in one export; null: the gateway's ceiling of 20,000,000
  * @param noteRoles roles that may add, change and remove notes (historian annotations); empty: everyone who may save
  * @param stateColors colours of step-lane states for every chart of this configuration, one per entry as
  *     {@code "Cleaning = #2f6fb0"} (a state's value or label, then a #rrggbb colour); empty: automatic colours
@@ -143,7 +143,7 @@ public record ChartConfiguration(
     @FormField(FormFieldType.NUMBER)
     @Minimum("1000")
     @Maximum("20000000")
-    @Description("Most stored points in one CSV or Excel export (1,000 to 20,000,000). Empty: no limit.")
+    @Description("Most stored points in one CSV or Excel export (1,000 to 20,000,000). Empty: 20,000,000.")
     Integer maxExportPoints,
 
     @FormCategory(PERMISSIONS)
@@ -298,9 +298,9 @@ public record ChartConfiguration(
         return new HistoryRequests.Rules(pathRules(), maxRangeMillis(), maxRangeDays, penLimit(), exportLimit());
     }
 
-    /** The most points in one export; no limit: Long.MAX_VALUE. */
+    /** The most points in one export; with Maximum Export Points empty, {@link #LIMIT_MAX_EXPORT_POINTS}. */
     public long exportLimit() {
-        return maxExportPoints == null ? Long.MAX_VALUE : maxExportPoints;
+        return maxExportPoints == null ? LIMIT_MAX_EXPORT_POINTS : maxExportPoints;
     }
 
     public boolean savesCharts() {

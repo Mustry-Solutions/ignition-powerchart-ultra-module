@@ -8,7 +8,8 @@ All notable changes to PowerChart Ultra. The format follows
 ### Upgrade notes
 
 - A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no
-  limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens.
+  limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
+  and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
 ### Gateway: history that never holds up the rest, bars from good values, safe configuration writes
 
@@ -66,6 +67,33 @@ All notable changes to PowerChart Ultra. The format follows
   revision only: an edit saved at that moment is never overwritten with older settings.
 - A configuration's tables are checked in the background, so an unreachable database never holds
   up the gateway's configuration changes.
+
+### Exports, live and overlays that hold up on large charts
+
+- Export: the limit counts the points of the file. Hidden inputs of a calculated pen no longer
+  count towards it (a sum of two hidden tags of 800 points each fits a 1,000-point limit); no one
+  tag may give more points than the limit, and an export reads at most 20,000,000 points in all.
+  Each refusal says which limit it hit, and the reads stop as soon as one is hit instead of reading
+  everything first.
+- Bars on a slow historian: the 30-second refresh no longer starts a new read while one is on its
+  way and throws its answer away, so bars that take longer than 30 seconds to read now show. Only a
+  read whose pens, setting, comparison or range changed is given up.
+- Comparison bars are drawn only for the shift they were read with (a preset's shift changes across
+  daylight saving time), and a pen whose earlier bars could not be read is named beside the
+  comparison in the legend instead of disappearing.
+- Live: a slice of live values folded into one point keeps running statistics instead of every
+  sample behind it, and a live pen keeps at most 120,000 points (discrete pens and bad readings are
+  never folded), reading the history again for the time it dropped.
+- Notes near the configuration's longest range no longer lose the newest part of the chart: the
+  margins around the range shrink instead, and "Notes: more not shown" says when the historians
+  had more notes than the chart shows.
+- History requests are numbered per page load instead of by the browser's clock: a clock that
+  stepped back no longer makes every read look stale on the gateway.
+- A saved chart whose link could not be opened because the gateway was busy, timed out or not
+  connected keeps its link: a reload opens it again. Only "no access", "removed" or "not found"
+  clear it.
+- A star clicked just before a reload is sent again only for the same user of the same identity
+  source.
 
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 

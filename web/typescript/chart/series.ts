@@ -57,17 +57,80 @@ export interface PenData {
     open?: OpenSlice;
 }
 
-/** A live slice still taking values: its index, sum and count, and the samples it holds. */
+/**
+ * A live slice still taking values: its index and running statistics of every sample counted
+ * (count, sum, lowest, highest, worst quality, oldest and newest time), and the last samples that
+ * came (at most OPEN_WINDOW), so a sample sent again is not counted twice and a refresh can
+ * rebuild the slice from the samples the history lacks.
+ */
 export interface OpenSlice {
     slice: number;
     n: number;
     sum: number;
-    /** Source timestamps counted, so a value sent again is not counted twice. */
+    min: number;
+    max: number;
+    /** The worst quality of its samples. */
+    q: number;
+    first: number;
+    newest: number;
+    /** The last samples that came, in that order: time, value and quality. */
     ts: number[];
-    /** The values at those timestamps, so a refresh can rebuild the slice from what it lacks. */
     vs: number[];
-    /** And their qualities. */
-    qs?: number[];
+    qs: number[];
+}
+
+/** Samples an open live slice keeps one by one (see OpenSlice); the rest only count in its statistics. */
+export const OPEN_WINDOW = 64;
+
+/**
+ * Most points a live pen keeps: the oldest go once it has more (a discrete pen, or bad readings,
+ * are never folded into slices), and the chart reads the history again for the time they covered.
+ */
+export const LIVE_MAX_POINTS = 120_000;
+
+function newOpen(slice: number, t: number, v: number, q: number): OpenSlice {
+    return { slice, n: 1, sum: v, min: v, max: v, q, first: t, newest: t, ts: [t], vs: [v], qs: [q] };
+}
+
+/** The slice with one more sample counted. */
+function addToOpen(o: OpenSlice, t: number, v: number, q: number): OpenSlice {
+    const keep = o.ts.length >= OPEN_WINDOW ? 1 : 0;
+    return { slice: o.slice, n: o.n + 1, sum: o.sum + v, min: Math.min(o.min, v), max: Math.max(o.max, v), q: Math.max(o.q, q),
+        first: Math.min(o.first, t), newest: Math.max(o.newest, t),
+        ts: [...o.ts.slice(keep), t], vs: [...o.vs.slice(keep), v], qs: [...o.qs.slice(keep), q] };
+}
+
+/** Whether the slice counted this sample already, as far as it can tell (see OpenSlice). */
+function openHas(o: OpenSlice, t: number): boolean {
+    if (o.ts.includes(t)) return true;
+    // (Older than every sample it still keeps, once it dropped some: taken as sent again.)
+    if (o.n > o.ts.length) {
+        let oldest = Infinity;
+        for (const x of o.ts) oldest = Math.min(oldest, x);
+        return t < oldest;
+    }
+    return false;
+}
+
+/**
+ * The part of an open slice the history does not hold: its samples after `cut`, and a bad or
+ * uncertain one after `stored`. From its kept samples when it still has all of them, or when
+ * every sample it dropped is from before the cut; else (some dropped ones may be after it) the
+ * whole slice, which may count a few stored samples again: the smaller harm. Null: nothing.
+ */
+export function openSince(o: OpenSlice, cut: number, stored: number): OpenSlice | null {
+    if (o.first > cut) return o;
+    let oldest = Infinity;
+    for (const x of o.ts) oldest = Math.min(oldest, x);
+    if (o.n > o.ts.length && cut < oldest) return o;
+    let out: OpenSlice | null = null;
+    for (let k = 0; k < o.ts.length; k++) {
+        const t = o.ts[k];
+        const q = o.qs[k];
+        if (!(t > cut || (q !== GOOD && t > stored))) continue;
+        out = out ? addToOpen(out, t, o.vs[k], q) : newOpen(o.slice, t, o.vs[k], q);
+    }
+    return out;
 }
 
 /** How a live pen folds its values once it has more than it should draw raw. */
@@ -141,9 +204,10 @@ function quality(d: PenData, i: number): number {
 /**
  * Appends live values that are newer than what the pen has (a value at the same
  * timestamp replaces nothing), then drops points before keepFrom except the last one
- * before it, which still draws the line into the chart.
+ * before it, which still draws the line into the chart, and the oldest beyond `maxPoints`.
  */
-export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold?: LiveFold): PenData {
+export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold?: LiveFold,
+    maxPoints = LIVE_MAX_POINTS): PenData {
     let last = d.t.length ? d.t[d.t.length - 1] : -Infinity;
     let t = d.t.slice();
     let v = d.v.slice();
@@ -152,8 +216,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
     let q = d.q ? d.q.slice() : undefined;
     let mode = d.mode;
     // The open slice is only valid while it is still the last point.
-    let open: OpenSlice | undefined = d.open && d.t.length && d.t[d.t.length - 1] === Math.max(...d.open.ts)
-        ? { ...d.open, ts: d.open.ts.slice(), vs: d.open.vs.slice(), qs: d.open.qs?.slice() } : undefined;
+    let open: OpenSlice | undefined = d.open && d.t.length && d.t[d.t.length - 1] === d.open.newest ? d.open : undefined;
     let foldMs = d.foldMs;
     const exact: Record<number, string> = d.exact ? { ...d.exact } : {};
     // Values older than the newest point (a batch out of order) are merged in at their
@@ -168,13 +231,9 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
         // Folding: a pen already aggregated, or past its raw budget, takes new numeric values
         // into slices of about a pixel. Only the open slice (the last point) changes.
         if (open && foldable(value, qi) && Math.floor(ti / fold!.sliceMs) === open.slice) {
-            if (open.ts.includes(ti)) continue; // the same sample sent again
+            if (openHas(open, ti)) continue; // the same sample sent again
             const k = t.length - 1;
-            open.n++;
-            open.sum += value as number;
-            open.ts.push(ti);
-            open.vs.push(value as number);
-            (open.qs ||= new Array(open.ts.length - 1).fill(GOOD)).push(qi);
+            open = addToOpen(open, ti, value as number, qi);
             v[k] = open.sum / open.n;
             delete exact[k]; // a mean has no exact digits
             min![k] = Math.min(min![k] ?? (value as number), value as number);
@@ -204,8 +263,7 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
             }
             mode = 'agg';
             foldMs = fold!.sliceMs;
-            open = { slice: Math.floor(ti / fold!.sliceMs), n: 1, sum: value as number, ts: [ti], vs: [value as number],
-                qs: [qi] };
+            open = newOpen(Math.floor(ti / fold!.sliceMs), ti, value as number, qi);
         } else {
             open = undefined;
         }
@@ -242,11 +300,13 @@ export function appendLive(d: PenData, incoming: PenData, keepFrom: number, fold
         for (const k of Object.keys(exact)) delete exact[+k];
         Object.assign(exact, merged.exact ?? {});
     }
-    // Drop what scrolled out, keeping one point before the window for the line.
+    // Drop what scrolled out, keeping one point before the window for the line; and the oldest
+    // beyond the most a live pen keeps.
     let cut = 0;
     while (cut + 1 < t.length && t[cut + 1] < keepFrom) {
         cut++;
     }
+    cut = Math.max(cut, t.length - maxPoints);
     const out: PenData = { mode, t: t.slice(cut), v: v.slice(cut) };
     if (min && max) {
         out.min = min.slice(cut);
@@ -373,16 +433,13 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
         let qi = current.q ? current.q[i] : GOOD;
         if (i === openAt && current.open) {
             // The open slice is rebuilt from its samples the history does not have yet.
-            const o = current.open;
             // While a fault is kept, by what the history itself holds (not the previous read).
-            const cut = keepAll ? stored : last;
-            const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts, , q]) => ts > cut || (q !== GOOD && ts > stored));
-            if (!keep.length) continue;
-            const vals = keep.map(([, x]) => x);
-            v = vals.reduce((a, x) => a + x, 0) / vals.length;
-            lo = Math.min(...vals);
-            hi = Math.max(...vals);
-            qi = Math.max(...keep.map(([, , q]) => q));
+            const o = openSince(current.open, keepAll ? stored : last, stored);
+            if (!o) continue;
+            v = o.sum / o.n;
+            lo = o.min;
+            hi = o.max;
+            qi = o.q;
         }
         // (A closed live slice that began before what the historian holds is kept as it is:
         // its later samples, a spike say, are not stored yet; its mean may repeat a few
@@ -408,11 +465,8 @@ export function withLiveTail(history: PenData, current: PenData | undefined, rea
     if (current.foldMs) out.foldMs = current.foldMs;
     // A live slice still filling stays open if it is still the last point.
     if (current.open && out.t.length && out.t[out.t.length - 1] === current.t[current.t.length - 1]) {
-        const o = current.open;
-        const cut = keepAll ? stored : last;
-        const keep = o.ts.map((ts, k) => [ts, o.vs[k], o.qs ? o.qs[k] : GOOD]).filter(([ts, , q]) => ts > cut || (q !== GOOD && ts > stored));
-        out.open = { slice: o.slice, n: keep.length, sum: keep.reduce((a, [, x]) => a + x, 0),
-            ts: keep.map(([ts]) => ts), vs: keep.map(([, x]) => x), qs: keep.map(([, , q]) => q) };
+        const o = openSince(current.open, keepAll ? stored : last, stored);
+        if (o) out.open = o;
     }
     return out;
 }

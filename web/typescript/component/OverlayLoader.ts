@@ -1,0 +1,324 @@
+/**
+ * Loads what a chart draws over its pens: the alarm periods of its tag pens from the alarm
+ * journal, and the notes on their tags from their historians (annotations). It decides when to
+ * read again (after a history read, when the range leaves what was read, on its own timers while
+ * live), keeps replies in order (one for an older chart or read is dropped), and lays this
+ * session's recent note edits over what the historian answers. The chart gives it a request
+ * function and what it shows (its view); the loader writes into the chart's state through
+ * `update`. No React and no browser APIs beyond timers, so it is tested on its own.
+ */
+import { AlarmEvent } from '../chart/options';
+
+/** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
+export interface HistorianNote {
+    id: string;
+    path: string;
+    type: string;
+    time: number;
+    endTime?: number;
+    text: string;
+}
+
+/** What the chart shows now, as the overlay loader reads it. */
+export interface OverlayView {
+    chart: { start: number; end: number; live: boolean; alarms: boolean };
+    /** The tag pens whose alarms are read (visible ones, and inputs of visible calculated pens). */
+    alarmPaths: string[];
+    /** The configuration reads alarms. */
+    alarmsAvailable: boolean;
+    /** The tags whose notes are read (hidden pens too: hiding a line does not hide its notes). */
+    notePaths: string[];
+    /** Notes are shown, and the configuration exists. */
+    notesOn: boolean;
+    /** The configuration's longest range (Infinity: no limit). */
+    maxRange: number;
+}
+
+/** The part of the chart's state the overlay loader writes. */
+export interface OverlayState {
+    alarms: AlarmEvent[];
+    alarmError: string | null;
+    /** The journal had more alarm periods than the chart shows. */
+    alarmsTruncated: boolean;
+    /** Notes from the pens' historians around the visible range. */
+    hnotes: HistorianNote[];
+    /** Why notes could not be read, per pen path or for all. */
+    notesError: string | null;
+    /** The historians had more notes than the chart shows (the newest are shown). */
+    notesTruncated: boolean;
+}
+
+export interface OverlayHost {
+    request<T = unknown>(op: string, payload: Record<string, unknown>): Promise<T>;
+    view(): OverlayView;
+    state(): OverlayState;
+    /** Changes the chart's state from its latest value; null: no change. */
+    update(fn: (s: OverlayState) => Partial<OverlayState> | null): void;
+    /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
+    generation(): number;
+    mounted(): boolean;
+    /** A tag's name as the chart shows it (its pen's label), for messages. */
+    pathName(path: string): string;
+}
+
+/** How long a note saved or deleted here is shown so, if the historian does not answer with it yet. */
+export const NOTE_EDIT_MS = 120_000;
+
+function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * The range a notes read asks for: the visible range with a margin on each side (a quarter of
+ * the span, so panning a little needs no new read; a live chart a minute ahead), within the
+ * configuration's longest range. The margins give way, never the visible range: a range near the
+ * longest one is read with less margin or none, and one longer than it (which the chart does not
+ * allow) keeps its newest part.
+ */
+export function notesRange(chart: { start: number; end: number; live: boolean }, now: number, maxRange: number): { start: number; end: number } {
+    const end = chart.live ? now : chart.end;
+    const span = Math.max(0, end - chart.start);
+    if (span >= maxRange) return { start: end - maxRange, end };
+    const room = maxRange - span;
+    const before = Math.min(Math.round(span / 4), Math.floor(room / 2));
+    const after = Math.min(chart.live ? 60_000 : Math.round(span / 4), room - before);
+    return { start: chart.start - before, end: end + after };
+}
+
+export class OverlayLoader {
+    constructor(private host: OverlayHost) {}
+
+    private alarmSeq = 0;
+    private alarmsInFlight = false;
+    /** The range of the last alarm read, whatever its outcome, and whether it was complete. */
+    private alarmTried: { start: number; end: number; complete: boolean; span: number } | null = null;
+    /** The range changed while an alarm read ran. */
+    private alarmsAgain = false;
+    private alarmsReadAt = 0;
+    private alarmTicker: ReturnType<typeof setInterval> | undefined;
+
+    private notesSeq = 0;
+    /** The tags and the range the last notes read asked for (the range actually asked). */
+    private notesTried: { key: string; start: number; end: number } | null = null;
+    private notesReadAt = 0;
+    private notesTicker: ReturnType<typeof setInterval> | undefined;
+    /**
+     * Notes saved or deleted here, shown so at once: a historian may store an annotation a
+     * little later (store and forward), so a read right after can still miss it.
+     */
+    private noteEdits = new Map<string, { note: HistorianNote | null; until: number }>();
+
+    /** The component goes away: timers stop. */
+    dispose(): void {
+        clearInterval(this.alarmTicker);
+        clearInterval(this.notesTicker);
+        this.alarmTicker = undefined;
+        this.notesTicker = undefined;
+    }
+
+    /** A history read answered (or there are no tag pens): alarms and notes follow it. */
+    afterRead(): void {
+        this.refreshAlarms();
+        this.refreshNotes();
+    }
+
+    /**
+     * History is there or on its way for the range up to `end`: alarms and notes are read again
+     * when the range leaves what they were read for (a live chart's moving end is left to their
+     * timers; a range ending in the future counts as reaching now). Judged against the range
+     * last tried, whatever its outcome: a failed or cut-off answer is not asked again for the
+     * same range.
+     */
+    covered(end: number): void {
+        const v = this.host.view();
+        if (this.notesWanted(v, end)) this.refreshNotes();
+        if (v.chart.alarms && this.alarmsWanted(v.chart, end)) {
+            // One read at a time: a range change during a read is read when it settles.
+            if (this.alarmsInFlight) this.alarmsAgain = true;
+            else this.refreshAlarms();
+        }
+    }
+
+    /** The alarm overlay was switched on or off: alarms only, no history read for it. */
+    alarmsSwitched(): void {
+        this.refreshAlarms();
+        this.syncTimers();
+    }
+
+    /** Notes were shown or hidden, or the pens changed what they are read for: read them again now. */
+    notesAgain(): void {
+        this.notesTried = null;
+        this.refreshNotes();
+        this.syncTimers();
+    }
+
+    /** A note was saved here: shown at once, and read again. */
+    noteSaved(note: HistorianNote): void {
+        this.noteEdits.set(note.id, { note, until: Date.now() + NOTE_EDIT_MS });
+        this.host.update((s) => ({ hnotes: this.withNoteEdits(s.hnotes) }));
+        this.notesAgain();
+    }
+
+    /** A note was deleted here: gone at once, and read again. */
+    noteDeleted(note: HistorianNote): void {
+        this.noteEdits.set(note.id, { note: null, until: Date.now() + NOTE_EDIT_MS });
+        this.host.update((s) => ({ hnotes: s.hnotes.filter((x) => x.id !== note.id) }));
+        this.notesAgain();
+    }
+
+    /** Alarms and notes on their own clocks while live (the chart's ticker may run only once a minute). */
+    syncTimers(): void {
+        const { chart, notesOn } = this.host.view();
+        const alarmsLive = chart.live && chart.alarms;
+        if (alarmsLive && this.alarmTicker === undefined) {
+            this.alarmTicker = setInterval(() => {
+                const c = this.host.view().chart;
+                if (!this.host.mounted() || !c.live || !c.alarms || this.alarmsInFlight) return;
+                if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
+            }, 30_000);
+        } else if (!alarmsLive && this.alarmTicker !== undefined) {
+            clearInterval(this.alarmTicker);
+            this.alarmTicker = undefined;
+        }
+        const notesLive = chart.live && notesOn;
+        if (notesLive && this.notesTicker === undefined) {
+            this.notesTicker = setInterval(() => {
+                const v = this.host.view();
+                if (this.host.mounted() && v.chart.live && this.notesWanted(v, Date.now())) this.refreshNotes();
+            }, 30_000);
+        } else if (!notesLive && this.notesTicker !== undefined) {
+            clearInterval(this.notesTicker);
+            this.notesTicker = undefined;
+        }
+    }
+
+    // ----- alarms -----
+
+    /**
+     * Whether the visible range needs an alarm read: it leaves the range last tried, or (on a
+     * fixed range) that read was not complete (it failed or was cut off) and the range
+     * changed, for example zoomed in as the error asks. A live chart's moving end and its
+     * retries are left to the alarm timer.
+     */
+    private alarmsWanted(chart: OverlayView['chart'], end: number): boolean {
+        const tried = this.alarmTried;
+        const e = Math.min(end, Date.now());
+        if (!tried) return true;
+        if (chart.start < tried.start - 1) return true;
+        // Live: the moving end is the timer's, but a shorter span after an incomplete answer
+        // (zoomed in as the error asks) reads at once.
+        if (chart.live) return !tried.complete && chart.end - chart.start < tried.span - 1000;
+        if (e > tried.end + 1) return true;
+        return !tried.complete && (chart.start > tried.start + 1 || e < tried.end - 1);
+    }
+
+    /**
+     * The alarm periods of the visible range, read on their own: after each history read,
+     * and every 30 seconds while live, so a new or cleared alarm shows without a re-query.
+     */
+    private async refreshAlarms(): Promise<void> {
+        const { chart, alarmPaths, alarmsAvailable } = this.host.view();
+        const gen = this.host.generation();
+        const seq = ++this.alarmSeq;
+        this.alarmsReadAt = Date.now();
+        if (!chart.alarms || !alarmsAvailable || !alarmPaths.length) {
+            // (Also with no tag pens: a reply still on its way is dropped by the new sequence.)
+            this.alarmTried = null;
+            this.alarmsInFlight = false;
+            this.alarmsAgain = false;
+            const s = this.host.state();
+            if (s.alarmsTruncated || s.alarms.length || s.alarmError) this.host.update(() => ({ alarms: [], alarmError: null, alarmsTruncated: false }));
+            return;
+        }
+        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        // A failed or cut-off answer is not asked again for the same range.
+        this.alarmTried = { start: chart.start, end, complete: false, span: chart.end - chart.start };
+        this.alarmsInFlight = true;
+        const mine = () => this.host.mounted() && gen === this.host.generation() && seq === this.alarmSeq;
+        try {
+            const r = await this.host.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
+                { paths: alarmPaths, start: chart.start, end });
+            if (mine()) {
+                this.host.update(() => ({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true }));
+                if (r.truncated !== true && this.alarmTried) this.alarmTried = { ...this.alarmTried, complete: true };
+            }
+        } catch (e) {
+            if (mine()) this.host.update(() => ({ alarms: [], alarmError: errorText(e) }));
+        } finally {
+            if (seq === this.alarmSeq) {
+                this.alarmsInFlight = false;
+                if (this.alarmsAgain && this.host.mounted()) {
+                    this.alarmsAgain = false;
+                    // The range moved while the read ran: read it if the answer does not cover it.
+                    const c = this.host.view().chart;
+                    if (c.alarms && this.alarmsWanted(c, c.live ? Date.now() : c.end)) this.refreshAlarms();
+                }
+            }
+        }
+    }
+
+    // ----- notes -----
+
+    /** Whether the range or the pens left what the notes were read for (live: once a minute). */
+    private notesWanted(v: OverlayView, end: number): boolean {
+        if (!v.notesOn) return false;
+        const t = this.notesTried;
+        if (!t || t.key !== v.notePaths.join('|')) return true;
+        if (v.chart.start < t.start - 1) return true;
+        if (v.chart.live) return Date.now() - this.notesReadAt > 60_000;
+        return Math.min(end, Date.now()) > t.end + 1;
+    }
+
+    /**
+     * The notes on the pens' tags around the visible range (see notesRange), from their
+     * historians, the same ones system.historian.queryAnnotations returns. Read after each
+     * history read and once a minute while live; a note added elsewhere shows within that minute.
+     */
+    private async refreshNotes(): Promise<void> {
+        const v = this.host.view();
+        const seq = ++this.notesSeq;
+        const paths = v.notePaths;
+        if (!v.notesOn || !paths.length) {
+            this.notesTried = null;
+            const s = this.host.state();
+            if (s.hnotes.length || s.notesError || s.notesTruncated) this.host.update(() => ({ hnotes: [], notesError: null, notesTruncated: false }));
+            return;
+        }
+        const now = Date.now();
+        const { start, end } = notesRange(v.chart, now, v.maxRange);
+        this.notesTried = { key: paths.join('|'), start, end };
+        this.notesReadAt = now;
+        try {
+            const r = await this.host.request<{ items: HistorianNote[]; failed?: Array<{ path: string; message: string }>; truncated?: boolean }>(
+                'notes', { paths, start, end });
+            if (!this.host.mounted() || seq !== this.notesSeq) return;
+            const failed = r.failed ?? [];
+            this.host.update(() => ({
+                hnotes: this.withNoteEdits(r.items),
+                notesError: failed.length ? `Notes could not be read for ${failed.map((f) => this.host.pathName(f.path)).join(', ')}: ${failed[0].message}` : null,
+                notesTruncated: r.truncated === true
+            }));
+        } catch (e) {
+            if (this.host.mounted() && seq === this.notesSeq) {
+                this.host.update(() => ({ hnotes: [], notesError: `Notes could not be read: ${errorText(e)}`, notesTruncated: false }));
+            }
+        }
+    }
+
+    /** The historian's notes with this session's recent saves and deletes laid over them. */
+    private withNoteEdits(items: HistorianNote[]): HistorianNote[] {
+        const now = Date.now();
+        let out = items;
+        for (const [id, e] of [...this.noteEdits]) {
+            const read = items.find((n) => n.id === id);
+            // The historian caught up (or the edit is old): its answer counts.
+            if (e.until < now || (e.note ? read && read.text === e.note.text && read.time === e.note.time : !read)) {
+                this.noteEdits.delete(id);
+                continue;
+            }
+            out = out.filter((n) => n.id !== id);
+            if (e.note) out = [...out, e.note];
+        }
+        return out.sort((a, b) => a.time - b.time);
+    }
+}
