@@ -36,6 +36,25 @@ All notable changes to PowerChart Ultra. The format follows
   day (50-minute bars, whose last bar of the day is 40 minutes) was read in hourly slices, which put
   part of one bar's values in the bar before it; the slice is now the widest that fits every period
   (here ten minutes), and with none that keeps the read to 200,000 slices the stored values are read.
+- A read under way when the component's configuration prop switches to another configuration
+  (a binding moving a chart from a broad configuration to a restricted one) sends nothing, and
+  exports started under the old one stop.
+- Notes, alarms and export pages are read on the session's read queue like history, each
+  answered at the latest at its deadline (120 s), so a slow historian or alarm journal no longer
+  takes the request threads every chart shares. A session keeps at most 1,000 reads waiting and
+  the gateway 10,000 ("busy" past that); a history request replaced by a newer one, or past its
+  deadline, takes its waiting reads out of the queue unread.
+- A tag search ends after 30 s with what it found ("timedOut"), and a newer search of the chart
+  stops the one before.
+- History requests are numbered per load of the component instead of by the browser clock: a
+  clock that steps back no longer makes every read of a page "stale".
+- A star that was stored is reported as stored when its count cannot be read afterwards (the
+  count is left out).
+- Sharing with roles: where the identity provider is not named like its user source, the roles
+  come from the user source it names; an identity provider without one says so in the dialog
+  instead of offering no roles. Charts belong to the identity provider's name plus the user
+  name, as before; the docs now say so.
+- Cached tag info expires and is capped per chart.
 - Discrete pens read through the bucket fallback no longer show a long gap where a state was
   stored every second but did not change: gaps are found from every stored value first.
 - A saved chart is never reported as not saved because its star could not be read afterwards.
