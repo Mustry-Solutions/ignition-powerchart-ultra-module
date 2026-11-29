@@ -107,6 +107,13 @@ interface CompareRead {
     errors: string[];
 }
 
+/** A random name for one load of the component (see HistoryLoader.nextSeq). */
+function newLoadId(): string {
+    const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+    if (c?.randomUUID) return c.randomUUID();
+    return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
 export class HistoryLoader {
     constructor(private host: LoaderHost) {}
 
@@ -397,7 +404,7 @@ export class HistoryLoader {
         this.host.update((s) => ({ data, loading: s.loading + 1 }));
         try {
             await this.host.request('history', {
-                seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
+                loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
@@ -473,7 +480,7 @@ export class HistoryLoader {
         const mine = () => this.host.mounted() && this.compareReads[slot] === read && gen === this.host.generation();
         try {
             await this.host.request('history', {
-                stream: `compare${slot}`, seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
+                stream: `compare${slot}`, loadId: this.loadId, seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!mine()) return;
@@ -508,18 +515,22 @@ export class HistoryLoader {
     }
 
     /**
-     * History request numbers, increasing across page loads: Perspective keeps a page (and
-     * the component's gateway delegate, which drops requests older than the newest it saw)
-     * when the tab reloads, so a count from 1 would be taken as stale.
+     * History requests are numbered per load of the component: `loadId` names this load, `seq`
+     * counts its requests from 1. Perspective keeps a page (and the component's gateway end,
+     * which drops a request older than the newest of its stream) when the tab reloads: a new
+     * load id tells it the numbers start again, whatever the browser's clock says.
      */
+    private readonly loadId = newLoadId();
+    private requests = 0;
+
     private nextSeq(): number {
-        this.querySeq = Math.max(this.querySeq + 1, this.compareSeq + 1, Date.now() * 1000);
+        this.querySeq = ++this.requests;
         return this.querySeq;
     }
 
     private nextCompareSeq(): number {
-        this.compareSeq = Math.max(this.querySeq + 1, this.compareSeq + 1, Date.now() * 1000);
-        // The main query's own number stays the newest the gateway has seen for it.
+        // (One count for both: a series names its read by its number alone.)
+        this.compareSeq = ++this.requests;
         return this.compareSeq;
     }
 
