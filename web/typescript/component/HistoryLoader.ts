@@ -85,6 +85,13 @@ function errorText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * Longest time without a live message (the gateway sends one at least every 5 seconds while
+ * anything is subscribed) before live values may have been lost: the connection dropped, the
+ * computer slept.
+ */
+export const LIVE_LATE_MS = 20_000;
+
 /** One comparison's read of the earlier history. */
 interface CompareRead {
     /** The comparison's key. */
@@ -139,6 +146,16 @@ export class HistoryLoader {
      */
     private liveSubs: Record<string, { path: string; since: number }> = {};
     private liveBufferKey = '';
+    /** The number of the last live message (see heard), null before the first one. */
+    private liveN: number | null = null;
+    /** When the last live message came, or the subscription was made. */
+    private liveAt = 0;
+    /** Live messages are expected: pens are subscribed. */
+    private liveExpect = false;
+    /** No live message came for longer than LIVE_LATE_MS: the next one reads the history again. */
+    private liveLate = false;
+    private liveWatch: ReturnType<typeof setInterval> | undefined;
+    private resubscribedAt = 0;
     private liveRetries = 0;
     private liveRetry: ReturnType<typeof setTimeout> | null = null;
     /** A loaded range set in this update, before the state update lands. */
@@ -177,6 +194,7 @@ export class HistoryLoader {
         clearTimeout(this.barsTimer);
         if (this.liveRetry) clearTimeout(this.liveRetry);
         this.liveRetry = null;
+        this.watchLive(false);
         if (this.livePens) {
             this.host.request('live', { gen: this.nextLiveGen(), pens: [] }).catch(() => undefined);
         }
@@ -532,9 +550,48 @@ export class HistoryLoader {
 
     // ----- live -----
 
-    /** A batch of live values from the gateway. */
-    onLive(series: Record<string, unknown>, gen: number, refusedKeys: string[], failedKeys: string[] = []): void {
-        if (!this.host.mounted() || !this.host.state().chart.live) return;
+    /**
+     * A live message came (numbered `n` by the gateway). A number skipped (a message lost on the
+     * way, or the gateway's end of the chart started anew), or a message after a long silence (a
+     * connection lost, the computer asleep), means values may be missing that no later message
+     * brings: the history of the range is read again, live values on screen after it stay.
+     */
+    private heard(n: number | undefined): void {
+        const now = Date.now();
+        const skipped = n !== undefined && this.liveN !== null && n !== this.liveN + 1;
+        const late = this.liveLate || now - this.liveAt > LIVE_LATE_MS;
+        if (n !== undefined) this.liveN = n;
+        this.liveAt = now;
+        this.liveLate = false;
+        if ((skipped || late) && this.liveExpect && this.host.state().chart.live) this.schedule(true);
+    }
+
+    /** While pens are subscribed, checks every few seconds that live messages still come. */
+    private watchLive(on: boolean): void {
+        if (!on) {
+            clearInterval(this.liveWatch);
+            this.liveWatch = undefined;
+            return;
+        }
+        if (this.liveWatch !== undefined) return;
+        this.liveWatch = setInterval(() => {
+            const now = Date.now();
+            if (!this.host.mounted() || !this.liveExpect || now - this.liveAt <= LIVE_LATE_MS) return;
+            this.liveLate = true;
+            // (The gateway's end may have lost the subscription: made again, at most every
+            // LIVE_LATE_MS; the first message after it reads the history again.)
+            if (now - this.resubscribedAt > LIVE_LATE_MS) {
+                this.resubscribedAt = now;
+                this.syncLive(true);
+            }
+        }, 5000);
+    }
+
+    /** A batch of live values from the gateway; `n`: its number (see heard). */
+    onLive(series: Record<string, unknown>, gen: number, refusedKeys: string[], failedKeys: string[] = [], n?: number): void {
+        if (!this.host.mounted()) return;
+        this.heard(n);
+        if (!this.host.state().chart.live) return;
         // Each pen's values when the batch is for the tag it is subscribed to now (see liveSubs).
         const mine = (key: string) => {
             const sub = this.liveSubs[key];
@@ -632,6 +689,13 @@ export class HistoryLoader {
             }
             this.liveSubs = subs;
         }
+        // Messages are expected from now on while pens are subscribed (the first within a heartbeat).
+        if (pens.length && !this.liveExpect) {
+            this.liveAt = Date.now();
+            this.liveLate = false;
+        }
+        this.liveExpect = pens.length > 0;
+        this.watchLive(this.liveExpect);
         const gen = this.liveGen;
         this.host.request('live', { gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
             .catch((e) => {
