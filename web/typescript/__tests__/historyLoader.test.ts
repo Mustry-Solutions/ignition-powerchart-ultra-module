@@ -13,6 +13,7 @@ interface Sent {
 
 /** A chart as the loader sees it, with the requests it made and what it said. */
 function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[]; bars?: BarPen[] } = {}) {
+    let bars = over.bars ?? [];
     const span = over.span ?? 10 * MIN;
     let pens: LoaderPen[] = over.pens ?? [{ id: 'p1', path: '[default]Tank/Level', discrete: false }];
     let width = 800;
@@ -23,7 +24,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
     const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0 };
     let gen = 0;
     const view = (): LoaderView => ({
-        chart: state.chart, pens, bars: over.bars ?? [],
+        chart: state.chart, pens, bars,
         width, comparisons: over.comparisons ?? [], maxRange: Infinity, tz: 'UTC'
     });
     const host: LoaderHost = {
@@ -47,6 +48,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         state, sent, said, loader, ops,
         nextChart: () => { gen++; loader.reset(); },
         setPens: (p: LoaderPen[]) => { pens = p; },
+        setBars: (b: BarPen[]) => { bars = b; },
         setWidth: (w: number) => { width = w; }
     };
 }
@@ -369,7 +371,7 @@ describe('bars per period', () => {
         const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
         h.loader.scheduleBars(true);
         jest.advanceTimersByTime(0);
-        const [earlier, own] = h.ops('bars');
+        const [own, earlier] = h.ops('bars');
         expect(earlier.payload.start).toBe(own.payload.start - day.shift);
         expect(earlier.payload.pens).toEqual(own.payload.pens);
         own.resolve({ pens: { p1: bars([T0 - 2 * H, T0 - H], [5, 7]) } });
@@ -378,6 +380,8 @@ describe('bars per period', () => {
         expect(h.state.barData.p1.data!.v).toEqual([5, 7]);
         const b = h.state.compareBars.day.p1;
         expect(b.spec).toBe('hourly sum');
+        // (Kept with the shift it was read for: a preset's shift changes across daylight saving time.)
+        expect(b.shift).toBe(day.shift);
         expect(b.data!.t).toEqual([T0 - 2 * H, T0 - H]);
         expect(b.data!.ends).toEqual([T0 - H, T0]);
         expect(b.data!.v).toEqual([4, 9]);
@@ -396,11 +400,48 @@ describe('bars per period', () => {
         expect(h.state.compareBars).toEqual({});
     });
 
+    test('a slow read is not given up for the 30-second refresh: its answer shows, then the next read starts', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        // Refreshes come while it is still read (40 seconds): none starts another.
+        for (let i = 0; i < 8; i++) {
+            jest.advanceTimersByTime(5_000);
+            h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+            h.loader.scheduleBars(true);
+            jest.advanceTimersByTime(0);
+        }
+        expect(h.ops('bars')).toHaveLength(1);
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - H], [5]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5]);
+        // Then one read for the time that passed meanwhile.
+        jest.advanceTimersByTime(200);
+        expect(h.ops('bars')).toHaveLength(2);
+    });
+
+    test('a read whose setting changed is given up; one whose inputs did not, is kept', async () => {
+        const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        const [own, earlier] = h.ops('bars');
+        h.setBars([{ ...flow, spec: 'daily sum', unit: 'd' }]);
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(4);
+        own.resolve({ pens: { p1: bars([T0 - H], [5]) } });
+        earlier.resolve({ pens: { p1: bars([T0 - H - day.shift], [4]) } });
+        await settle();
+        expect(h.state.barData).toEqual({});
+        expect(h.state.compareBars).toEqual({});
+    });
+
     test('an earlier period that could not be read says so; the pen\'s own bars still show', async () => {
         const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
         h.loader.scheduleBars(true);
         jest.advanceTimersByTime(0);
-        const [earlier, own] = h.ops('bars');
+        const [own, earlier] = h.ops('bars');
         own.resolve({ pens: { p1: bars([T0 - H], [5]) } });
         earlier.reject(new Error('historian down'));
         await settle();

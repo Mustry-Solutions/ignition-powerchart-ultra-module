@@ -44,6 +44,9 @@ export interface LoaderView {
 }
 
 /** The part of the chart's state the loader writes. */
+/** A bar pen's bars of a comparison's earlier period, moved forward by the shift they were read for. */
+export type CompareBars = PenResult & { spec: string; shift: number };
+
 export interface LoaderState {
     chart: { start: number; end: number; live: boolean };
     data: Record<string, PenResult>;
@@ -52,7 +55,7 @@ export interface LoaderState {
     /** Tag pens' earlier data per comparison (by its key), then per pen. */
     compare: Record<string, Record<string, PenData>>;
     /** Bar pens' bars of each comparison's earlier period (by its key), moved forward, then per pen. */
-    compareBars: Record<string, Record<string, PenResult & { spec: string }>>;
+    compareBars: Record<string, Record<string, CompareBars>>;
     loading: number;
     loaded: Loaded | null;
 }
@@ -112,6 +115,14 @@ function newLoadId(): string {
     const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
     if (c?.randomUUID) return c.randomUUID();
     return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
+/** A bar read on its way: what it was read for and the range it covers. */
+interface BarsRead {
+    seq: number;
+    inputs: string;
+    start: number;
+    end: number;
 }
 
 export class HistoryLoader {
@@ -175,10 +186,15 @@ export class HistoryLoader {
     private resets = 0;
 
     private barsTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Numbers bar reads (each read's own, see barsReads). */
     private barsSeq = 0;
     /** When bars were last read, and the range they cover. */
     barsAt = 0;
     private barsCover: { start: number; end: number; key: string } | null = null;
+    /** Per read ('own', or a comparison's key), the bar read on its way: its answer is shown while it is still there. */
+    private barsReads: Record<string, BarsRead> = {};
+    /** A bar read was asked for while an equivalent one was on its way: once that is in, the range is checked again. */
+    private barsQueued = false;
 
     /** Another chart is on screen: series still streaming for the one before are dropped from here on. */
     reset(): void {
@@ -193,7 +209,8 @@ export class HistoryLoader {
         this.compareReads = {};
         this.liveBuffer = {};
         this.liveSubs = {};
-        this.barsSeq++;
+        this.barsReads = {};
+        this.barsQueued = false;
         this.barsCover = null;
     }
 
@@ -255,63 +272,94 @@ export class HistoryLoader {
         return JSON.stringify([bars.map((p) => [p.id, p.spec]), comparisons.map((c) => [c.key, c.shift])]);
     }
 
+    /**
+     * The bars of the visible range, and each comparison's of its earlier range. Each is one read
+     * at a time: while one for the same pens and setting covering the range is on its way (a
+     * slow historian, the 30-second refresh coming again), no other starts, and its answer is
+     * shown when it comes; once it is in, the range is checked again. A read whose pens,
+     * setting, comparison or range changed is given up for a new one.
+     */
     private async queryBars(): Promise<void> {
         const { chart, bars: pens, tz, comparisons } = this.host.view();
         if (!pens.length) return;
-        const seq = ++this.barsSeq;
         const start = chart.start;
         const now = Date.now();
         const end = chart.live ? now : Math.min(chart.end, now);
+        // (A range whose newest period still grows: any read of it on its way is as new as can be.)
+        const growing = chart.live || chart.end > now;
         const key = this.barsKey(pens, comparisons);
         this.barsAt = now;
-        this.barsCover = { start, end, key };
-        // Each comparison's bars: the same periods and value of the earlier range, moved forward
-        // (read to the earlier range's own end, as a comparison's history is).
-        this.queryCompareBars(seq, pens, comparisons, start, chart.live ? now : Math.min(chart.end, now + Math.max(0, ...comparisons.map((c) => c.shift)) - 1000), tz);
-        try {
-            const res = await this.host.request('bars', {
-                start, end, tz,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }))
-            }) as { pens?: Record<string, unknown> };
-            if (!this.host.mounted() || seq !== this.barsSeq) return;
-            const barData: Record<string, PenResult & { spec: string }> = {};
-            for (const p of pens) barData[p.id] = { ...readSeries(res?.pens?.[p.id]), spec: p.spec };
-            this.host.update(() => ({ barData }));
-        } catch (e) {
-            if (!this.host.mounted() || seq !== this.barsSeq) return;
-            this.barsCover = null;
-            const barData: Record<string, PenResult & { spec: string }> = {};
-            for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: p.spec };
-            this.host.update(() => ({ barData }));
-        }
-    }
-
-    private async queryCompareBars(seq: number, pens: BarPen[], comparisons: Comparison[], start: number, end: number, tz: string) {
-        const kept = new Set(comparisons.map((c) => c.key));
+        const pensKey = JSON.stringify(pens.map((p) => [p.id, p.spec]));
+        const kept = new Set(['own', ...comparisons.map((c) => c.key)]);
+        for (const k of Object.keys(this.barsReads)) if (!kept.has(k)) delete this.barsReads[k];
         if (Object.keys(this.host.state().compareBars).some((k) => !kept.has(k))) {
             this.host.update((s) => ({ compareBars: Object.fromEntries(Object.entries(s.compareBars).filter(([k]) => kept.has(k))) }));
         }
-        await Promise.all(comparisons.map(async (cmp) => {
-            const until = Math.min(end, Date.now() + cmp.shift - 1000);
-            let res: { pens?: Record<string, unknown> } | null = null;
-            let failed: unknown = null;
+        const payload = pens.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }));
+        const reads: Array<Promise<void>> = [];
+        // A read for these inputs, unless an equivalent one is on its way.
+        const begin = (slot: string, inputs: string, a: number, b: number, run: (read: BarsRead, mine: () => boolean) => Promise<void>): boolean => {
+            const f = this.barsReads[slot];
+            if (f && f.inputs === inputs && a >= f.start - 1 && (growing || b <= f.end + 1)) {
+                this.barsQueued = true;
+                return false;
+            }
+            const read: BarsRead = { seq: ++this.barsSeq, inputs, start: a, end: b };
+            this.barsReads[slot] = read;
+            const mine = () => this.host.mounted() && this.barsReads[slot] === read;
+            reads.push(run(read, mine).finally(() => {
+                if (this.barsReads[slot] === read) delete this.barsReads[slot];
+            }));
+            return true;
+        };
+        begin('own', pensKey, start, end, async (_read, mine) => {
             try {
-                res = await this.host.request('bars', {
-                    start: start - cmp.shift, end: until - cmp.shift, tz,
-                    pens: pens.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }))
-                }) as { pens?: Record<string, unknown> };
+                const res = await this.host.request('bars', { start, end, tz, pens: payload }) as { pens?: Record<string, unknown> };
+                if (!mine()) return;
+                const barData: Record<string, PenResult & { spec: string }> = {};
+                for (const p of pens) barData[p.id] = { ...readSeries(res?.pens?.[p.id]), spec: p.spec };
+                this.host.update(() => ({ barData }));
             } catch (e) {
-                failed = e;
+                if (!mine()) return;
+                this.barsCover = null;
+                const barData: Record<string, PenResult & { spec: string }> = {};
+                for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: p.spec };
+                this.host.update(() => ({ barData }));
             }
-            if (!this.host.mounted() || seq !== this.barsSeq) return;
-            const read: Record<string, PenResult & { spec: string }> = {};
-            for (const p of pens) {
-                const r = failed ? { error: { code: 'error', message: errorText(failed) } } : readSeries(res?.pens?.[p.id]);
-                read[p.id] = { ...(r.data ? { data: { ...shiftForward(r.data, cmp.shift), heldUntil: until } } : { error: r.error }), spec: p.spec };
-            }
-            if (failed) this.host.toast(`The comparison (${cmp.label.toLowerCase()}) of the bars could not be loaded: ${errorText(failed)}`);
-            this.host.update((s) => ({ compareBars: { ...s.compareBars, [cmp.key]: read } }));
-        }));
+        });
+        // (What is read counts from when its read started: one still on its way, its own range.)
+        const ownRead = this.barsReads.own;
+        if (ownRead) this.barsCover = { start: ownRead.start, end: ownRead.end, key };
+        // Each comparison's bars: the same periods and value of the earlier range, moved forward
+        // (read to the earlier range's own end, as a comparison's history is), kept with the
+        // shift they were read for.
+        for (const cmp of comparisons) {
+            const until = chart.live ? now : Math.min(chart.end, now + cmp.shift - 1000);
+            const shift = cmp.shift;
+            begin(cmp.key, JSON.stringify([pensKey, shift, tz]), start, until, async (_read, mine) => {
+                let res: { pens?: Record<string, unknown> } | null = null;
+                let failed: unknown = null;
+                try {
+                    res = await this.host.request('bars', { start: start - shift, end: until - shift, tz, pens: payload }) as { pens?: Record<string, unknown> };
+                } catch (e) {
+                    failed = e;
+                }
+                if (!mine()) return;
+                const read: Record<string, CompareBars> = {};
+                for (const p of pens) {
+                    const r = failed ? { error: { code: 'error', message: errorText(failed) } } : readSeries(res?.pens?.[p.id]);
+                    read[p.id] = { ...(r.data ? { data: { ...shiftForward(r.data, shift), heldUntil: until } } : { error: r.error }), spec: p.spec, shift };
+                }
+                if (failed) this.host.toast(`The comparison (${cmp.label.toLowerCase()}) of the bars could not be loaded: ${errorText(failed)}`);
+                this.host.update((s) => ({ compareBars: { ...s.compareBars, [cmp.key]: read } }));
+            });
+        }
+        if (!reads.length) return;
+        await Promise.all(reads);
+        if (this.barsQueued && !Object.keys(this.barsReads).length && this.host.mounted()) {
+            this.barsQueued = false;
+            this.scheduleBars(false);
+        }
     }
 
     // ----- history -----

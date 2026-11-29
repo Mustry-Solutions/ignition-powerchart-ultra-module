@@ -25,7 +25,7 @@ import {
     ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
-import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -195,8 +195,8 @@ interface State {
     barData: Record<string, PenResult & { spec: string }>;
     /** Tag pens' earlier data per comparison (by its key), then per pen. */
     compare: Record<string, Record<string, PenData>>;
-    /** Bar pens' bars of each comparison's earlier period (by its key), then per pen. */
-    compareBars: Record<string, Record<string, PenResult & { spec: string }>>;
+    /** Bar pens' bars of each comparison's earlier period (by its key), then per pen, with the shift they were read for. */
+    compareBars: Record<string, Record<string, CompareBars>>;
     /** The compareTo prop's times as offsets from the chart's start when they were applied. */
     bindingShifts: number[];
     loading: number;
@@ -856,8 +856,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 if (spec) {
                     // A pen shown as bars per period compares bars: the earlier period's, read with its
                     // own period and value (never the earlier values as a line beside them).
+                    // (Only bars moved forward by this comparison's shift: a preset's shift changes
+                    // across a change of daylight saving time.)
                     const b = this.state.compareBars[cmp.key]?.[p.id];
-                    if (b && b.spec === spec && b.data) inputs[p.id] = { data: b.data };
+                    if (b && b.spec === spec && b.shift === shift && b.data) inputs[p.id] = { data: b.data };
                 } else if (p.kind === 'tag' && read[p.id]) {
                     inputs[p.id] = { data: read[p.id] };
                 } else if (p.kind === 'bound') {
@@ -3562,6 +3564,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     </span>
                 );
             }
+        }
+        // A comparison whose earlier bars could not be read for some pens says so beside it (the
+        // pens' own bars still show).
+        for (const c of pens.some((x) => x.visible) ? comparisons : []) {
+            const failed = chart.pens.filter((p) => p.visible && this.barsKeyOf(p) !== null).map((p) => ({ p, b: s.compareBars[c.key]?.[p.id] }))
+                .filter(({ p, b }) => b && b.error && b.spec === this.barsKeyOf(p) && b.shift === c.shift);
+            if (!failed.length) continue;
+            const names = failed.map(({ p }) => this.shortLabel(p)).join(', ');
+            const why = failed[0].b!.error!.message;
+            items.push(<span key={`compare-error-${c.key}`} className="pcu-legend__error" data-testid="pcu-compare-error" data-key={c.key}
+                title={`The bars of ${c.label.toLowerCase()} could not be read for ${names}: ${why}`}>⚠ {c.label}: {names}</span>);
         }
         if (s.alarmError && chart.alarms) {
             items.push(<span key="alarm-error" className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>);
