@@ -131,7 +131,8 @@ activation, no fee per gateway.
   hover, x-traces, zoom, pan, Go to now and Live (see *Synchronised charts*).
 - **Export** to CSV or Excel: every stored point of the pens on screen over the
   visible range, one column per pen with its name and unit, real timestamps.
-  The Excel file has a Chart sheet saying what was exported.
+  The Excel file has a Chart sheet saying what was exported. The configuration's
+  export point limit counts every pen in the file, bound and calculated pens too.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
 - **Period comparison**: the same pens a day, week or year earlier, or from
@@ -142,7 +143,9 @@ activation, no fee per gateway.
   An x-trace box says a preset in the legend's words ("1 week earlier") and any
   other by the time of the value it shows ("Sun 22 Nov 18:15"); its tooltip has both.
   Point at a comparison in the legend's head (or tap it, until tapped again) to bring
-  its curves and x-trace boxes forward while the others fade.
+  its curves and x-trace boxes forward while the others fade. A pen shown as bars per
+  period is compared bar for bar: the earlier period's bars, with the same period and
+  value, as outlines over the pen's own bars.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
   and notes. A note is put on a pen at a time (or over a period) and stored in
   that pen's historian as an 8.3 annotation, the same record
@@ -449,7 +452,7 @@ times… or from Chart settings.
 |---|---|---|
 | `configuration` | `default` | Name of the gateway configuration. |
 | `chartId` | `""` | Saved chart to open. Bind to the page parameter of `/trends/:chartId`. |
-| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone, so a saved chart cannot be linked or kept over a reload on that page. |
+| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone, so a saved chart cannot be linked or kept over a reload on that page. Of the charts on a page, only the first full, editable one with a `chartUrl` (that keeps its `urlKey`) reads its chart from the address and changes it; any other chart (a dashboard tile beside it) opens the chart its own `chartId` names. |
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
@@ -523,6 +526,12 @@ start. A time that is not before the chart's start is refused.
 A typed time is kept as its distance from the chart's start, so a live chart
 keeps comparing with the same stretch as it moves, and zoom and pan move the
 comparison along. Saved charts and links keep the comparisons.
+
+A pen shown as bars per period is compared with the bars of the earlier period, read
+with the same period and value (a sum per hour a day earlier) and drawn as outlines in
+the comparison's dash over the pen's own bars. The x-trace says the earlier bar that
+holds the time, its tooltip that bar's own period ("1 day earlier, Sat 28 Nov 19:00 to
+20:00").
 
 `compareTo` does the same from a binding, for example the starts of earlier
 batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
@@ -956,8 +965,10 @@ component lifts its editors' buttons and the last rows of its lists clear of it
 
 Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
 historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
-`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts) and
-`/twocharts` (two charts with one `urlKey`), and the gateway page at
+`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
+`/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
+Range longer than it allows), `/pinned` (a tile beside a saved chart's page) and
+the gateway page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

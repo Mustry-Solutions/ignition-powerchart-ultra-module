@@ -184,12 +184,19 @@ Perspective session.
   `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
   `resources/mounted/configurations-page.js` the gateway page (Services >
   PowerChart Ultra, `/app/services/powerchart-ultra`).
-- `web/typescript/chart/`: pure logic (state, URL state, time model, the time
-  picker's expressions and quick ranges, aggregation sizing, series and live
-  appends, sync groups and URL keys of several charts on a page, bound pens,
-  calculated pens, formats, time axis, axes and plot layouts, trace layout,
-  lanes, export, zip, ECharts option), all Jest tested.
-  `web/typescript/component/`: the React class component and its parts, and
+- `web/typescript/chart/`: chart logic, all Jest tested (state, URL state, time
+  model, the time picker's expressions and quick ranges, aggregation sizing,
+  series and live appends, bound pens, calculated pens and the pens a chart needs
+  (`calc.penDependencies`, for reads and exports alike), formats, time axis, axes
+  and plot layouts, trace layout, lanes, export and its size check, zip, the
+  ECharts option in `options.ts` with its bar and comparison-bar series in
+  `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
+  `draw.ts`), plus small browser registries shared by the charts on a page (sync
+  groups in `sync.ts`, URL keys and the page path's owner in `urlKeys.ts`).
+  `web/typescript/component/`: the React class component and its parts;
+  `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
+  and bars and keeps live values, with the request function and the chart's view
+  and state handed in (its races are Jest tested); and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a
@@ -197,7 +204,9 @@ Perspective session.
 
 Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
 answers with `response` `{rid, ok, data|error}`, streams history per pen as
-`series` events and live values as `live` events. Every request is checked on
+`series` events and live values as `live` events (numbered `n` from 1, an empty
+one at least every 5 s while pens are subscribed: a skipped number or a silence
+makes the chart read its range again). Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
 configuration's roots and historians.
@@ -248,6 +257,9 @@ configuration's roots and historians.
   `ACCEPT_MODULE_CERTS` environment variable (its id) plus
   `-Dignition.allowunsignedmodules=true`; the licence still goes in modules.json.
 
+- A network drop in Chromium (Playwright `context.setOffline`, 25 s) keeps the
+  Perspective websocket open; component events the gateway fired meanwhile
+  arrive all at once on reconnect, in order, none lost. Checked on 8.3.6.
 - Read a component's property tree only on the session's execution queue
   (`session.queue().runOrSubmit`). From other threads the read fails.
 - `system.tag.storeTagHistory` does not reach the 8.3 Core historian; use
