@@ -26,6 +26,7 @@ import {
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -151,16 +152,6 @@ type Dialog =
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
 const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
 
-/** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
-export interface HistorianNote {
-    id: string;
-    path: string;
-    type: string;
-    time: number;
-    endTime?: number;
-    text: string;
-}
-
 /** A tag's limits as read for the chart: the levels its alarms give, its engineering range, whether it has more alarms than were read. */
 interface TagLimitsRead {
     levels: TagNodeInfo['limits'];
@@ -233,6 +224,8 @@ interface State {
     hnotes: HistorianNote[];
     /** Why notes could not be read, per pen path or for all. */
     notesError: string | null;
+    /** The historians had more notes than the chart shows. */
+    notesTruncated: boolean;
     showNotes: boolean;
     /** A tag is being dragged over the chart. */
     dropping: boolean;
@@ -306,7 +299,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
-            hnotes: [], notesError: null, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
+            hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
         };
     }
@@ -506,12 +499,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearTimeout(this.urlTimer);
         window.clearTimeout(this.outputTimer);
         window.clearInterval(this.ticker);
-        window.clearInterval(this.alarmTicker);
-        window.clearInterval(this.notesTicker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
         this.areaObserver?.disconnect();
         this.loader.dispose();
+        this.overlays.dispose();
     }
 
     /**
@@ -578,9 +570,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (prevState.chart.alarms !== chart.alarms) {
             // The overlay reads alarms only: no history read for it.
-            this.refreshAlarms();
-            this.syncTicker();
-            this.syncNotesTicker();
+            this.overlays.alarmsSwitched();
         }
         if (prevState.chart.live && !chart.live) {
             // Live values stop: what is on screen stays as it is, and going live again reads the gap.
@@ -591,7 +581,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.scheduleBars(false);
             this.syncLive();
             this.syncTicker();
-            this.syncNotesTicker();
             this.scheduleUrl();
             this.scheduleOutput();
         }
@@ -708,7 +697,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.scheduleQuery(true);
             this.syncLive();
             this.syncTicker();
-            this.syncNotesTicker();
             this.scheduleOutput();
         }
         // The page asked for another chart while this one started (its chartId changed then,
@@ -1196,24 +1184,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         },
         toast: (text) => this.toast(text),
         failed: (text) => this.setState({ notice: { kind: 'error', text } }),
-        afterRead: () => {
-            this.refreshAlarms();
-            this.refreshNotes();
-        },
-        covered: (end) => {
-            // Alarms likewise: read again when the range leaves what they were read for.
-            // (A live chart's moving end is left to the 30-second alarm timer; a range ending
-            // in the future counts as reaching now.)
-            // Judged against the range last tried, whatever its outcome: a failed or cut-off
-            // answer is not asked again for the same range (a live chart retries on its timer).
-            const chart = this.state.chart;
-            if (this.notesWanted(chart, end)) this.refreshNotes();
-            if (chart.alarms && this.alarmsWanted(chart, end)) {
-                // One read at a time: a range change during a read is read when it settles.
-                if (this.alarmsInFlight) this.alarmsAgain = true;
-                else this.refreshAlarms();
-            }
-        }
+        afterRead: () => this.overlays.afterRead(),
+        covered: (end) => this.overlays.covered(end)
     });
 
     /** The plot's width in pixels (before the first layout, the component's less the axes). */
@@ -1251,174 +1223,35 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
     private chartGen = 0;
 
-    private alarmSeq = 0;
-    private alarmsInFlight = false;
-    /** The range of the last alarm read, whatever its outcome, and whether it was complete. */
-    private alarmTried: { start: number; end: number; complete: boolean; span: number } | null = null;
+    /** Alarms and notes over the pens: read and kept by their loader, written into this state. */
+    private overlays = new OverlayLoader({
+        request: (op, payload) => this.request(op, payload),
+        view: () => this.overlayView(),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof OverlayState> | null),
+        generation: () => this.chartGen,
+        mounted: () => this.mounted,
+        pathName: (path) => this.pathName(path)
+    });
 
-    /**
-     * Whether the visible range needs an alarm read: it leaves the range last tried, or (on a
-     * fixed range) that read was not complete (it failed or was cut off) and the range
-     * changed, for example zoomed in as the error asks. A live chart's moving end and its
-     * retries are left to the alarm timer.
-     */
-    private alarmsWanted(chart: ChartState, end: number): boolean {
-        const tried = this.alarmTried;
-        const e = Math.min(end, Date.now());
-        if (!tried) return true;
-        if (chart.start < tried.start - 1) return true;
-        // Live: the moving end is the timer's, but a shorter span after an incomplete answer
-        // (zoomed in as the error asks) reads at once.
-        if (chart.live) return !tried.complete && chart.end - chart.start < tried.span - 1000;
-        if (e > tried.end + 1) return true;
-        return !tried.complete && (chart.start > tried.start + 1 || e < tried.end - 1);
-    }
-    /** The range changed while an alarm read ran. */
-    private alarmsAgain = false;
-    private alarmsReadAt = 0;
-
-    /**
-     * The alarm periods of the visible range, read on their own: after each history read,
-     * and every 30 seconds while live, so a new or cleared alarm shows without a re-query.
-     */
-    private async refreshAlarms(): Promise<void> {
+    /** What the overlay loader reads for. */
+    private overlayView(): OverlayView {
         const chart = this.state.chart;
-        const gen = this.chartGen;
-        const seq = ++this.alarmSeq;
-        this.alarmsReadAt = Date.now();
-        if (!chart.alarms || !this.state.config?.alarms || !this.neededTagPens(chart).length) {
-            // (Also with no tag pens: a reply still on its way is dropped by the new sequence.)
-            this.alarmTried = null;
-            this.alarmsInFlight = false;
-            this.alarmsAgain = false;
-            if (this.state.alarmsTruncated) this.setState({ alarmsTruncated: false });
-            if (this.state.alarms.length || this.state.alarmError) this.setState({ alarms: [], alarmError: null });
-            return;
-        }
-        const pens = this.neededTagPens(chart);
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        // A failed or cut-off answer is not asked again for the same range.
-        this.alarmTried = { start: chart.start, end, complete: false, span: chart.end - chart.start };
-        this.alarmsInFlight = true;
-        try {
-            const r = await this.request<{ events: AlarmEvent[]; truncated?: boolean }>('alarms',
-                { paths: pens.map((p) => p.path), start: chart.start, end });
-            if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
-                this.setState({ alarms: r.events, alarmError: null, alarmsTruncated: r.truncated === true });
-                if (r.truncated !== true && this.alarmTried) this.alarmTried = { ...this.alarmTried, complete: true };
-            }
-        } catch (e) {
-            if (this.mounted && gen === this.chartGen && seq === this.alarmSeq) {
-                this.setState({ alarms: [], alarmError: errorText(e) });
-            }
-        } finally {
-            if (seq === this.alarmSeq) {
-                this.alarmsInFlight = false;
-                if (this.alarmsAgain && this.mounted) {
-                    this.alarmsAgain = false;
-                    // The range moved while the read ran: read it if the answer does not cover it.
-                    const c = this.state.chart;
-                    if (c.alarms && this.alarmsWanted(c, c.live ? Date.now() : c.end)) this.refreshAlarms();
-                }
-            }
-        }
+        return {
+            chart: { start: chart.start, end: chart.end, live: chart.live, alarms: chart.alarms },
+            alarmPaths: this.neededTagPens(chart).map((p) => p.path!),
+            alarmsAvailable: !!this.state.config?.alarms,
+            // (Hidden pens too: hiding a pen's line does not hide what was noted on it.)
+            notePaths: [...new Set(chart.pens.filter((p) => p.kind === 'tag' && !!p.path).map((p) => p.path!))],
+            notesOn: this.state.showNotes && !!this.state.config?.exists,
+            maxRange: this.maxRange
+        };
     }
-
-
-    // ----- notes: historian annotations on the pens' tags -----
 
     /** The chart has reported its size once. */
     private sized = false;
-    private notesSeq = 0;
-    /**
-     * Notes saved or deleted here, shown so at once: a historian may store an annotation a
-     * little later (store and forward), so a read right after can still miss it.
-     */
-    private noteEdits = new Map<string, { note: HistorianNote | null; until: number }>();
-    private notesTried: { key: string; start: number; end: number } | null = null;
-    private notesReadAt = 0;
-    private notesTicker = 0;
     private futureTicker = 0;
     private limitsTicker = 0;
-
-    private notePaths(chart: ChartState): string[] {
-        // (Hidden pens too: hiding a pen's line does not hide what was noted on it.)
-        return [...new Set(chart.pens.filter((p) => p.kind === 'tag' && !!p.path).map((p) => p.path!))];
-    }
-
-    /** Whether the range or the pens left what the notes were read for (live: once a minute). */
-    private notesWanted(chart: ChartState, end: number): boolean {
-        if (!this.state.showNotes) return false;
-        const t = this.notesTried;
-        if (!t || t.key !== this.notePaths(chart).join('|')) return true;
-        if (chart.start < t.start - 1) return true;
-        if (chart.live) return Date.now() - this.notesReadAt > 60_000;
-        return Math.min(end, Date.now()) > t.end + 1;
-    }
-
-    /**
-     * The notes on the pens' tags in the visible range, from their historians, the same ones
-     * system.historian.queryAnnotations returns. Read after each history read and once a
-     * minute while live; a note added elsewhere shows within that minute.
-     */
-    private async refreshNotes(): Promise<void> {
-        const chart = this.state.chart;
-        const seq = ++this.notesSeq;
-        const paths = this.notePaths(chart);
-        if (!this.state.showNotes || !paths.length || !this.state.config?.exists) {
-            this.notesTried = null;
-            if (this.state.hnotes.length || this.state.notesError) this.setState({ hnotes: [], notesError: null });
-            return;
-        }
-        // A margin around the range, so panning a little needs no new read.
-        const span = chart.end - chart.start;
-        const start = chart.start - Math.round(span / 4);
-        const end = chart.live ? Date.now() + 60_000 : chart.end + Math.round(span / 4);
-        this.notesTried = { key: paths.join('|'), start, end };
-        this.notesReadAt = Date.now();
-        try {
-            const r = await this.request<{ items: HistorianNote[]; failed: Array<{ path: string; message: string }>; truncated: boolean }>(
-                'notes', { paths, start, end: Math.min(end, start + this.maxRange) });
-            if (!this.mounted || seq !== this.notesSeq) return;
-            const failed = r.failed ?? [];
-            this.setState({
-                hnotes: this.withNoteEdits(r.items),
-                notesError: failed.length ? `Notes could not be read for ${failed.map((f) => this.pathName(f.path)).join(', ')}: ${failed[0].message}` : null
-            });
-        } catch (e) {
-            if (this.mounted && seq === this.notesSeq) this.setState({ hnotes: [], notesError: `Notes could not be read: ${errorText(e)}` });
-        }
-    }
-
-    /** The historian's notes with this session's recent saves and deletes laid over them. */
-    private withNoteEdits(items: HistorianNote[]): HistorianNote[] {
-        const now = Date.now();
-        let out = items;
-        for (const [id, e] of [...this.noteEdits]) {
-            const read = items.find((n) => n.id === id);
-            // The historian caught up (or the edit is old): its answer counts.
-            if (e.until < now || (e.note ? read && read.text === e.note.text && read.time === e.note.time : !read)) {
-                this.noteEdits.delete(id);
-                continue;
-            }
-            out = out.filter((n) => n.id !== id);
-            if (e.note) out = [...out, e.note];
-        }
-        return out.sort((a, b) => a.time - b.time);
-    }
-
-    private syncNotesTicker() {
-        const want = this.state.chart.live && this.state.showNotes;
-        if (want && !this.notesTicker) {
-            this.notesTicker = window.setInterval(() => {
-                const c = this.state.chart;
-                if (this.mounted && c.live && this.notesWanted(c, Date.now())) this.refreshNotes();
-            }, 30_000);
-        } else if (!want && this.notesTicker) {
-            window.clearInterval(this.notesTicker);
-            this.notesTicker = 0;
-        }
-    }
 
     private pathName(path: string): string {
         const pen = this.state.chart.pens.find((p) => p.path && p.path.toLowerCase() === path.toLowerCase());
@@ -1465,10 +1298,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (!this.mounted) return;
             const note: HistorianNote = { id: r.id, path, type: v.endTime ? 'range' : 'note', time: v.time,
                 endTime: v.endTime ?? undefined, text: v.text };
-            this.noteEdits.set(r.id, { note, until: Date.now() + 120_000 });
-            this.setState((st) => ({ dialog: null, dialogBusy: false, hnotes: this.withNoteEdits(st.hnotes) }));
-            this.notesTried = null;
-            this.refreshNotes();
+            this.setState({ dialog: null, dialogBusy: false });
+            this.overlays.noteSaved(note);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -1479,10 +1310,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try {
             await this.request('notes.delete', { path: n.path, id: n.id, time: n.time });
             if (!this.mounted) return;
-            this.noteEdits.set(n.id, { note: null, until: Date.now() + 120_000 });
-            this.setState((s) => ({ dialog: null, dialogBusy: false, hnotes: s.hnotes.filter((x) => x.id !== n.id) }));
-            this.notesTried = null;
-            this.refreshNotes();
+            this.setState({ dialog: null, dialogBusy: false });
+            this.overlays.noteDeleted(n);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -1506,21 +1335,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 }, every);
             }
         }
-        // Alarms on their own clock: the chart ticker may run only once a minute.
-        const alarmsLive = chart.live && chart.alarms;
-        if (alarmsLive && !this.alarmTicker) {
-            this.alarmTicker = window.setInterval(() => {
-                if (!this.mounted || !this.state.chart.live || !this.state.chart.alarms || this.alarmsInFlight) return;
-                if (Date.now() - this.alarmsReadAt > 25_000) this.refreshAlarms();
-            }, 30_000);
-        } else if (!alarmsLive && this.alarmTicker) {
-            window.clearInterval(this.alarmTicker);
-            this.alarmTicker = 0;
-        }
+        // Alarms and notes on their own clocks: the chart ticker may run only once a minute.
+        this.overlays.syncTimers();
     }
 
     private tickerEvery = 0;
-    private alarmTicker = 0;
 
     // ----- URL and outputs -----
 
@@ -2629,7 +2448,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.scheduleQuery(true);
         this.syncLive();
         this.syncTicker();
-        this.syncNotesTicker();
         if (url) this.scheduleUrl();
         this.scheduleOutput();
     }
@@ -3595,6 +3413,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (s.notesError && s.showNotes && !clean) {
             items.push(<span key="notes-error" className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>);
+        } else if (s.notesTruncated && s.showNotes && !clean) {
+            items.push(<span key="notes-more" className="pcu-legend__more" data-testid="pcu-notes-truncated"
+                title="The historians have more notes in this range than the chart shows (the newest are shown): zoom in to see them all">
+                Notes: more not shown</span>);
         }
         return items.length ? items : null;
     }
@@ -3826,7 +3648,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onBand={(on) => this.setState({ chart: { ...chart, band: on } })}
                     onAlarms={(on) => this.setState({ chart: { ...chart, alarms: on } })}
                     multiPin={s.multiPin} onMultiPin={(on) => this.setState({ multiPin: on })}
-                    onNotes={(on) => this.setState({ showNotes: on }, () => { this.notesTried = null; this.refreshNotes(); this.syncNotesTicker(); })}
+                    onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
                     onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
                     onNew={() => this.newChart(true)} onSave={this.onSave}
@@ -4029,7 +3851,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onMarkers={(m) => this.setState({ chart: { ...this.state.chart, markers: m } })}
                 onBand={(on) => this.setState({ chart: { ...this.state.chart, band: on } })}
                 onAlarms={(on) => this.setState({ chart: { ...this.state.chart, alarms: on } })}
-                onNotes={(on) => this.setState({ showNotes: on }, () => { this.notesTried = null; this.refreshNotes(); this.syncNotesTicker(); })}
+                onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                 onMultiPin={(on) => this.setState({ multiPin: on })}
                 onCompare={(c) => this.setState({ chart: c ? { ...this.state.chart, compare: c }
                     : { ...this.state.chart, compare: null, compareShifts: undefined } })}

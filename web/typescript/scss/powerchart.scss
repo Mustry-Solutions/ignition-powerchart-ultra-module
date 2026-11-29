@@ -1030,6 +1030,7 @@ textarea.pcu-input { height: auto; padding: 6px 8px; }
 @media (max-width: 640px) { .pcu-alarmlist.pcu-cmplist { bottom: 0; width: auto; max-width: none; padding-bottom: 16px; } }
 .pcu-legend__alarms { padding: 0; font-size: 12px; &:disabled { color: var(--pcu-ink-2); cursor: default; text-decoration: none; } }
 .pcu-legend__error { color: #9b2424; font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pcu-legend__more { color: var(--pcu-ink-2); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcu-legend__grid { display: grid; column-gap: 8px; overflow: hidden; }
 .pcu-legend--expanded .pcu-legend__grid { overflow-y: auto; scrollbar-width: thin; }
 .pcu .pcu-legend__item { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 6px; border: 0; border-radius: 4px;
