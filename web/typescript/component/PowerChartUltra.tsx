@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, lostChart, LOST_STATUSES, openChartGone, openFailure, UserInfo } from '../chart/actions';
+import { chartActions, lostChart, openFailure, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
@@ -15,9 +15,7 @@ import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
 import { barCut, barCutWords, barIndexAt, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
-import {
-    applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarWish, wishesFor, withoutWish, withWish
-} from '../chart/favourites';
+import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import {
@@ -27,6 +25,7 @@ import {
 import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { SavedChart, SavedCharts, SavedState } from './SavedCharts';
 import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -79,27 +78,11 @@ interface Me extends UserInfo {
     sourceRoles?: string[];
     /** May star charts: signed in, with a chart database. */
     canStar?: boolean;
+    /** The identity source the user signed in through (with the username, who the gateway says owns a chart). */
+    source?: string;
     userName: string;
     displayName: string;
     roles: string[];
-}
-
-interface SavedChart {
-    id: string;
-    title: string;
-    folder: string;
-    visibility: 'private' | 'everyone' | 'roles';
-    roles: string[];
-    owner: string;
-    mine: boolean;
-    canEdit: boolean;
-    canShare: boolean;
-    revision: number;
-    /** The session user starred it. */
-    starred: boolean;
-    /** How many people starred it: a shared chart only, else null. */
-    stars: number | null;
-    state: ChartState;
 }
 
 /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
@@ -707,11 +690,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             else this.newChart(false);
         }
         if (this.state.config?.savesCharts) {
-            this.loadCharts();
+            void this.savedCharts.load();
         }
         // (Once the user and configuration from init are in the state: React applies them later.)
         this.setState({}, () => {
-            if (this.mounted && this.state.config?.savesCharts) this.replayStars();
+            if (this.mounted && this.state.config?.savesCharts) this.savedCharts.replay();
         });
     }
 
@@ -2212,50 +2195,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- saved charts -----
 
-    private async loadCharts() {
-        // (A list read while a star change was on its way, or before one, may show an older star:
-        // it is left out, and the list is read again once the change is answered.)
-        const rev = this.stars.revision;
-        try {
-            const r = await this.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string }>('charts.list');
-            if (!this.mounted || this.stars.busy || rev !== this.stars.revision) return;
-            // The open chart's star follows the list, the gateway's word on it.
-            const saved = this.state.saved;
-            const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
-            this.setState({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                chartsError: null, saved: saved && item ? { ...saved, starred: !!item.starred, stars: item.stars ?? null } : saved });
-            // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
-            if (saved && this.state.saved?.id === saved.id) {
-                const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
-                if (gone === 'ask') void this.checkOpenChart();
-                else if (gone) this.chartLost(saved.id, gone, false);
+    /** Saved charts and stars: their requests and the order of their answers, written into this state. */
+    private savedCharts = new SavedCharts({
+        request: (op, payload) => this.request(op, payload),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SavedState> | null),
+        generation: () => this.chartGen,
+        mounted: () => this.mounted,
+        configName: () => this.state.config?.name ?? this.props.props.configuration,
+        chartState: (raw, now) => this.liveAdjusted(normalizeState(raw, now), now),
+        toast: (text) => this.toast(text),
+        lost: (id, status, reload) => this.chartLost(id, status, reload),
+        storage: () => {
+            try {
+                return window.sessionStorage;
+            } catch {
+                return null;
             }
-        } catch (e) {
-            if (this.mounted) this.setState({ charts: null, favourites: null, chartsError: errorText(e) });
         }
-    }
+    });
 
-    /**
-     * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
-     * longer shared), it says so. One read of that chart, nothing else.
-     */
-    private checkedAt = 0;
-    private async checkOpenChart(): Promise<void> {
-        const saved = this.state.saved;
-        if (!saved) return;
-        this.checkedAt = Date.now();
-        const gen = this.chartGen;
-        try {
-            const r = await this.request<{ status: string }>('charts.open', { id: saved.id });
-            if (this.mounted && gen === this.chartGen && LOST_STATUSES.has(r.status)) this.chartLost(saved.id, r.status);
-        } catch {
-            // (Not reachable now: the next request says so.)
-        }
-    }
-
-    private onWindowFocus = () => {
-        if (this.state.saved && Date.now() - this.checkedAt >= 30_000) void this.checkOpenChart();
-    };
+    private onWindowFocus = () => this.savedCharts.focused();
 
     /**
      * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it
@@ -2271,130 +2231,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.scheduleUrl();
         // The Charts list as it is now (unless it was what said so): it still had this chart, and
         // maybe more of the owner's, deleted with it.
-        if (reload) this.loadCharts();
-    }
-
-    /** A request about the open chart failed because it is gone: true when that was said. */
-    private lostBy(e: unknown, id: string): boolean {
-        if (!(e instanceof GatewayError) || !LOST_STATUSES.has(e.code)) return false;
-        this.chartLost(id, e.code);
-        return true;
-    }
-
-    /** Star changes, one request at a time per chart, the last click winning. */
-    private stars = new StarQueue((id, on) => this.request<StarReply>('charts.star', { id, on }), (id, o) => this.starSettled(id, o));
-    /** Where each chart's last star click was: the title bar tells what it did. */
-    private starFrom = new Map<string, 'list' | 'title' | 'replay'>();
-
-    /** A chart's star on screen: in the list, in Favourites and beside the open chart's title. */
-    private showStar(id: string, starred: boolean, stars?: number | null) {
-        this.setState((s) => {
-            const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, stars);
-            const saved = s.saved;
-            return {
-                charts: s.charts ? lists.charts : null,
-                favourites: s.favourites ? lists.favourites : null,
-                saved: saved && saved.id === id ? { ...saved, starred,
-                    stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
-                        : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
-            };
-        });
-    }
-
-    /**
-     * Stars a chart or takes the star off, at once on screen; the gateway's answer to the last
-     * click then sets the count, and a refusal puts it back as it was. A session that may not
-     * star is told why.
-     */
-    private onStar = (id: string, on: boolean, from: 'list' | 'title' | 'replay' = 'list') => {
-        if (!this.state.user.canStar) {
-            this.toast(this.state.user.authenticated ? 'Starring needs a chart database in this configuration.'
-                : 'Sign in to star charts.');
-            return;
-        }
-        this.showStar(id, on);
-        this.setStarStatus(id, { pending: true });
-        this.keepWish(id, on);
-        this.starFrom.set(id, from);
-        this.stars.set(id, on);
-    };
-
-    private setStarStatus(id: string, status: StarStatus | null) {
-        this.setState((st) => {
-            const next = { ...st.starStatus };
-            if (status) next[id] = status;
-            else delete next[id];
-            return { starStatus: next };
-        });
-    }
-
-    // Star changes not answered yet, kept in the tab's session storage, so a reload right after a
-    // click (before Perspective sent it) does not lose it: the chart that starts next sends it again.
-    private wishes(): StarWish[] {
-        try {
-            return readWishes(window.sessionStorage.getItem(STAR_WISHES_KEY), Date.now());
-        } catch {
-            return [];
-        }
-    }
-
-    private storeWishes(list: StarWish[]) {
-        try {
-            if (list.length) window.sessionStorage.setItem(STAR_WISHES_KEY, JSON.stringify(list));
-            else window.sessionStorage.removeItem(STAR_WISHES_KEY);
-        } catch { /* private mode: nothing kept */ }
-    }
-
-    private keepWish(id: string, on: boolean) {
-        const user = this.state.user.userName;
-        const config = this.state.config?.name ?? this.props.props.configuration;
-        if (user) this.storeWishes(withWish(this.wishes(), { user, config, id, on, at: Date.now() }));
-    }
-
-    private dropWish(id: string) {
-        const user = this.state.user.userName;
-        const config = this.state.config?.name ?? this.props.props.configuration;
-        if (user) this.storeWishes(withoutWish(this.wishes(), user, config, id));
-    }
-
-    /** Sends again the star changes this user asked for in this tab that were not answered (the page was reloaded). */
-    private replayStars() {
-        if (!this.state.user.canStar || !this.state.user.userName) return;
-        const config = this.state.config?.name ?? this.props.props.configuration;
-        for (const w of wishesFor(this.wishes(), this.state.user.userName, config)) {
-            if (!this.stars.pending(w.id)) this.onStar(w.id, w.on, 'replay');
-        }
-    }
-
-    private starSettled(id: string, o: StarOutcome) {
-        if (!this.mounted) return;
-        const from = this.starFrom.get(id);
-        this.starFrom.delete(id);
-        this.dropWish(id);
-        if ('reply' in o) {
-            this.showStar(id, o.reply.starred, o.reply.stars);
-            this.setStarStatus(id, null);
-            if (from === 'title') this.toast(o.reply.starred ? 'Added to your favourites (Charts tab).' : 'Removed from your favourites.');
-        } else {
-            // (Back as it was, and said at the star itself, until it is clicked again.)
-            this.showStar(id, !o.on);
-            const why = errorText(o.error);
-            this.setStarStatus(id, { failed: /[.!?]$/.test(why) ? why : `${why}.` });
-            this.toast(`${o.on ? 'Not starred' : 'The star stays'}: ${why}`);
-        }
-        this.loadCharts();
-    }
-
-    /** A chart as the gateway sends it; without its star (favourites could not be read), as it was. */
-    private toSaved(c: any, now: number, was?: SavedChart | null): SavedChart {
-        const known = typeof c.starred === 'boolean';
-        return {
-            id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
-            mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
-            starred: known ? c.starred : !!was?.starred,
-            stars: typeof c.stars === 'number' ? c.stars : known ? null : was?.stars ?? null,
-            state: this.liveAdjusted(normalizeState(c.state, now), now)
-        };
+        if (reload) void this.savedCharts.load();
     }
 
     /** A saved live chart opens on the present with its span. */
@@ -2405,39 +2242,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
         const now = Date.now();
-        const gen = ++this.chartGen;
-        try {
-            const r = await this.request<{ status: string; chart?: any }>('charts.open', { id });
-            if (!this.mounted || gen !== this.chartGen) return;
-            if (r.status !== 'ok' || !r.chart) {
-                // Nothing of a chart the user may not read stays on screen, not even a state
-                // carried in the link next to its id.
-                const chart = this.initialChart(now);
-                this.lastHash = null;
-                this.urlHold = chart;
-                this.clearHash();
-                this.setState({ notice: { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }, saved: null, chart,
-                    history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [] });
-                this.afterChartChange(chart, false);
-                return;
-            }
-            const saved = this.toSaved(r.chart, now);
-            const chart = override ? this.withExpr(override, now) : saved.state;
-            const notice: Notice | null = r.chart.damaged
-                ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
-            this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
-                alarms: [] });
-            this.navigate(saved.id, push);
-            this.afterChartChange(chart);
-        } catch (e) {
-            if (!this.mounted || gen !== this.chartGen) return;
+        ++this.chartGen;
+        const r = await this.savedCharts.open(id);
+        if (!r) return;
+        if (!('chart' in r)) {
+            // Nothing of a chart the user may not read stays on screen, not even a state carried
+            // in the link next to its id.
             const chart = this.initialChart(now);
             this.urlHold = chart;
+            if ('status' in r) this.lastHash = null;
             this.clearHash();
-            this.setState({ notice: { kind: 'error', text: errorText(e) }, saved: null, chart, history: emptyHistory(chart),
-                data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [] });
+            const notice: Notice = 'status' in r
+                ? { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }
+                : { kind: 'error', text: errorText(r.error) };
+            this.setState({ notice, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null,
+                alarms: [] });
             this.afterChartChange(chart, false);
+            return;
         }
+        const saved = r.chart;
+        const chart = override ? this.withExpr(override, now) : saved.state;
+        const notice: Notice | null = r.damaged
+            ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
+        this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
+            alarms: [] });
+        this.navigate(saved.id, push);
+        this.afterChartChange(chart);
     }
 
     private afterChartChange(chart: ChartState, url = true) {
@@ -2479,11 +2309,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return [...set].sort();
     }
 
-    /** Whether the chart a request was made for is still the one on screen. */
-    private stillShowing(gen: number, id: string | null): boolean {
-        return gen === this.chartGen && (this.state.saved?.id ?? null) === id;
-    }
-
     /**
      * Where the keyboard focus goes once a saved chart has drawn: Share (Save is gone then). Kept in
      * the session too, for when saving a new chart opens its page and the component starts again.
@@ -2522,27 +2347,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private async saveExisting() {
         const saved = this.state.saved!;
         const state = this.state.chart;
-        const gen = this.chartGen;
-        try {
-            const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch: { state } });
-            if (!this.mounted) return;
-            if (!this.stillShowing(gen, saved.id)) {
-                // Another chart is on screen now: the reply belongs to the one that was saved.
-                this.toast('Saved.');
-                this.loadCharts();
-                return;
-            }
-            const next = this.toSaved(r.chart, Date.now(), saved);
+        const r = await this.savedCharts.update(saved, { state });
+        if (!this.mounted) return;
+        if (r.ok && !r.current) {
+            // Another chart is on screen now: the reply belongs to the one that was saved.
+            this.toast('Saved.');
+            void this.savedCharts.load();
+        } else if (r.ok) {
+            const next = r.value;
             this.focusIntent(next.id);
             this.setState({ saved: { ...next, state }, notice: null });
             this.toast('Saved.');
             this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
-            this.loadCharts();
-        } catch (e) {
-            if (!this.mounted) return;
-            if (this.stillShowing(gen, saved.id) && this.lostBy(e, saved.id)) return;
-            if (this.stillShowing(gen, saved.id)) this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(e)}` } });
-            else this.toast(`A chart was not saved: ${errorText(e)}`);
+            void this.savedCharts.load();
+        } else if (!r.current) {
+            this.toast(`A chart was not saved: ${errorText(r.error)}`);
+        } else if (!this.savedCharts.lostBy(r.error, saved.id)) {
+            this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(r.error)}` } });
         }
     }
 
@@ -2552,45 +2373,39 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ dialogBusy: true, dialogError: null });
         const saved = this.state.saved;
         const gen = this.chartGen;
-        const stale = () => {
-            if (this.stillShowing(gen, saved?.id ?? null)) return false;
+        const fresh = d.mode === 'save' || d.mode === 'copy';
+        const state = this.state.chart;
+        const r = fresh ? await this.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
+            : saved ? await this.savedCharts.update(saved, d.mode === 'rename'
+                ? { title: v.title, folder: v.folder } : { visibility: v.visibility, roles: v.roles }) : null;
+        if (!this.mounted || !r) return;
+        if (r.ok && !r.current) {
+            // Another chart is on screen now: the dialog goes, the list shows what was done.
             this.setState({ dialog: null, dialogBusy: false });
-            this.loadCharts();
-            return true;
-        };
-        try {
-            if (d.mode === 'save' || d.mode === 'copy') {
-                const state = this.state.chart;
-                const r = await this.request<{ chart: any }>('charts.create', {
-                    title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state
-                });
-                if (!this.mounted || stale()) return;
-                const next = { ...this.toSaved(r.chart, Date.now()), state };
+            void this.savedCharts.load();
+            return;
+        }
+        if (r.ok) {
+            if (fresh) {
+                const next = { ...r.value, state };
                 this.focusIntent(next.id);
                 this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
                 this.navigate(next.id, true);
                 this.toast(d.mode === 'copy' ? 'Saved as a copy.' : 'Saved.');
                 this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
             } else if (saved) {
-                const patch: Record<string, unknown> = d.mode === 'rename'
-                    ? { title: v.title, folder: v.folder }
-                    : { visibility: v.visibility, roles: v.roles };
-                const r = await this.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
-                if (!this.mounted || stale()) return;
-                const next = this.toSaved(r.chart, Date.now(), saved);
                 // Rename and share do not save the chart on screen: keep the saved state as it was.
-                this.setState({ saved: { ...next, state: saved.state }, dialog: null, dialogBusy: false });
+                this.setState({ saved: { ...r.value, state: saved.state }, dialog: null, dialogBusy: false });
                 this.toast(d.mode === 'rename' ? 'Renamed.' : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.');
             }
-            this.loadCharts();
-        } catch (e) {
-            if (!this.mounted) return;
-            // (Renamed or shared after someone else deleted it: said as on a link to it.)
-            if (gen === this.chartGen && saved && d.mode !== 'save' && d.mode !== 'copy' && this.lostBy(e, saved.id)) return;
-            // The dialog shows the error only while it still belongs to the chart on screen.
-            if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(e) });
-            else this.toast(`Not done: ${errorText(e)}`);
+            void this.savedCharts.load();
+            return;
         }
+        // (Renamed or shared after someone else deleted it: said as on a link to it.)
+        if (gen === this.chartGen && saved && !fresh && this.savedCharts.lostBy(r.error, saved.id)) return;
+        // The dialog shows the error only while it still belongs to the chart on screen.
+        if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
+        else this.toast(`Not done: ${errorText(r.error)}`);
     };
 
     private submitDelete = async () => {
@@ -2598,25 +2413,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!saved) return;
         this.setState({ dialogBusy: true, dialogError: null });
         const gen = this.chartGen;
-        try {
-            await this.request('charts.delete', { id: saved.id });
-            if (!this.mounted) return;
-            if (!this.stillShowing(gen, saved.id)) {
-                this.setState({ dialog: null, dialogBusy: false });
-                this.loadCharts();
-                return;
-            }
+        const r = await this.savedCharts.remove(saved);
+        if (!this.mounted) return;
+        if (r.ok && !r.current) {
+            this.setState({ dialog: null, dialogBusy: false });
+            void this.savedCharts.load();
+        } else if (r.ok) {
             this.setState({ saved: null, dialog: null, dialogBusy: false });
             this.navigate(null, false);
             this.scheduleUrl();
             this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
             this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
-            this.loadCharts();
-        } catch (e) {
-            if (!this.mounted) return;
+            void this.savedCharts.load();
+        } else if (gen === this.chartGen) {
             // The dialog shows the error only while it still belongs to the chart on screen.
-            if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(e) });
-            else this.toast(`Not done: ${errorText(e)}`);
+            this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
+        } else {
+            this.toast(`Not done: ${errorText(r.error)}`);
         }
     };
 
@@ -3622,7 +3435,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     visibility={s.saved?.visibility ?? null} roles={s.saved?.roles} actions={actions} readOnly={p.readOnly}
                     starred={!!s.saved?.starred} stars={s.saved?.stars ?? null} canStar={!!s.user.canStar}
                     starStatus={s.saved ? s.starStatus[s.saved.id] : undefined}
-                    onStar={() => { if (s.saved) this.onStar(s.saved.id, !s.saved.starred, 'title'); }}
+                    onStar={() => { if (s.saved) this.savedCharts.star(s.saved.id, !s.saved.starred, 'title'); }}
                     start={chart.start} end={chart.end} live={chart.live} expr={limited ? undefined : chart.expr} limited={limited}
                     spanLock={chart.spanLock} quickRanges={p.quickRanges}
                     plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} plotCount={layout?.plots ?? 1}
@@ -3683,11 +3496,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             currentChartId={s.saved?.id ?? null}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             starStatus={s.starStatus}
-                            onStar={(id, on) => this.onStar(id, on)}
-                            onClearRemoved={(ids) => ids.forEach((id) => this.onStar(id, false))}
+                            onStar={(id, on) => this.savedCharts.star(id, on)}
+                            onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
                             browse={(path) => this.request<TagListing>('browse', path ? { path } : {})}
                             search={(query) => this.request<{ items: TagNode[]; complete: boolean }>('search', { query })}
-                            onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') this.loadCharts(); }}
+                            onTab={(tab) => { this.setState({ tab }); if (tab === 'charts') void this.savedCharts.load(); }}
                             onToggleTag={this.toggleTag} onToggleBound={this.toggleBound}
                             signedIn={s.user.authenticated}
                             onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
@@ -3702,7 +3515,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             }}
                             onNoteRemove={(id) => this.setState({ chart: { ...chart, notes: chart.notes.filter((n) => n.id !== id) } })}
                             onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
-                            onRefreshCharts={() => this.loadCharts()} onClose={() => this.setState({ panelOpen: false })} />
+                            onRefreshCharts={() => void this.savedCharts.load()} onClose={() => this.setState({ panelOpen: false })} />
                     )}
                     <div className="pcu-plot-area" ref={this.setArea}>
                         {/* (A strip of its own above the chart: on the chart it covered the flags a note is placed by.) */}
