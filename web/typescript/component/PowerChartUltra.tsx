@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, lostChart, openFailure, UserInfo } from '../chart/actions';
+import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
@@ -2247,15 +2247,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!r) return;
         if (!('chart' in r)) {
             // Nothing of a chart the user may not read stays on screen, not even a state carried
-            // in the link next to its id.
+            // in the link next to its id. Only an answer that says why (no access, removed, not
+            // found) takes that state out of the address: one that did not come (busy, timed out,
+            // not connected) leaves the link as it is, to open again.
             const chart = this.initialChart(now);
             this.urlHold = chart;
-            if ('status' in r) this.lastHash = null;
-            this.clearHash();
-            const notice: Notice = 'status' in r
-                ? { kind: 'error', text: openFailure(r.status, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty') }
-                : { kind: 'error', text: errorText(r.error) };
-            this.setState({ notice, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null,
+            const why = openRefused(r, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty');
+            if (why.clearLink) {
+                this.lastHash = null;
+                this.clearHash();
+            }
+            this.setState({ notice: { kind: 'error', text: why.text }, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null,
                 alarms: [] });
             this.afterChartChange(chart, false);
             return;
