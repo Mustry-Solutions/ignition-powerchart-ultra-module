@@ -3,7 +3,7 @@ import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
 import { chartActions, lostChart, LOST_STATUSES, openChartGone, openFailure, UserInfo } from '../chart/actions';
-import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
+import { compareTooCoarse, Loaded, needsQuery, noDataShown, planFor } from '../chart/aggregation';
 import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
@@ -4129,7 +4129,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // A value held from before the range counts: the line runs across the chart.
         const anyData = visible.some((x) => (x.data && hasDataIn(x.data, chart.start, chart.end))
             || (x.compare ?? []).some((c) => c.data.t.length > 0));
-        const waiting = visible.some((x) => !x.data && !data[x.id]?.error) && s.phase !== 'ready' ? true : s.loading > 0;
+        // (A tag pen waits for its first answer, data or an error, however the chart started.)
+        const unread = visible.some((x) => !x.data && !data[x.id]?.error && chart.pens.find((c) => c.id === x.id)?.kind === 'tag');
+        const noData = noDataShown({ ready: s.phase === 'ready', pens: chart.pens.length, visible: visible.length, anyData, unread,
+            loading: s.loading > 0, loaded: s.loaded, start: chart.start, end: chart.live ? Date.now() : chart.end, live: chart.live });
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
         // Which plot each pen is drawn in, and the units on each plot, for the Pens tab.
@@ -4355,7 +4358,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                     )}
                                 </div>
                             )}
-                            {chart.pens.length > 0 && visible.length > 0 && !anyData && !waiting && s.phase === 'ready' && (
+                            {noData && (
                                 <div className="pcu-empty" data-testid="pcu-nodata">No data in this range.</div>
                             )}
                             {s.phase === 'starting' && <div className="pcu-empty" data-testid="pcu-starting">Loading…</div>}
