@@ -18,7 +18,7 @@ class ChartConfigurationTest {
         // A limit left out is no limit.
         assertEquals(null, c.maxPens());
         assertEquals(null, c.maxRangeDays());
-        assertEquals(Integer.MAX_VALUE, c.penLimit());
+        assertEquals(ChartConfiguration.UNSET_MAX_PENS, c.penLimit());
         assertEquals(Long.MAX_VALUE, c.maxRangeMillis());
         assertEquals(Long.MAX_VALUE, c.exportLimit());
         assertEquals(List.of(), c.saveRoles());

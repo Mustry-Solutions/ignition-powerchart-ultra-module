@@ -203,6 +203,11 @@ public record ChartConfiguration(
         new ResourceType(PowerChartUltraModule.MODULE_ID, "configuration");
 
     public static final int LIMIT_MAX_PENS = 100;
+    /**
+     * Most pens on one chart when Maximum Pens is empty: what a chart holds at most, so a request
+     * made by hand never fans out into thousands of reads.
+     */
+    public static final int UNSET_MAX_PENS = 200;
     public static final int LIMIT_MAX_RANGE_DAYS = 36_600;
     public static final int LIMIT_MAX_EXPORT_POINTS = 20_000_000;
 
@@ -283,9 +288,9 @@ public record ChartConfiguration(
         return maxRangeDays == null ? Long.MAX_VALUE : maxRangeDays * 86_400_000L;
     }
 
-    /** The most pens on one chart; no limit: Integer.MAX_VALUE. */
+    /** The most pens on one chart; with Maximum Pens empty, {@link #UNSET_MAX_PENS}. */
     public int penLimit() {
-        return maxPens == null ? Integer.MAX_VALUE : maxPens;
+        return maxPens == null ? UNSET_MAX_PENS : maxPens;
     }
 
     /** What the history reads of a chart under this configuration may do. */
