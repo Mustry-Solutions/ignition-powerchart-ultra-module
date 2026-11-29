@@ -259,7 +259,7 @@ property a client script writes), or a user could pick a looser configuration.
 
 ### Tables
 
-`<prefix>chart` holds one row per saved chart: id, owner (user source and user
+`<prefix>chart` holds one row per saved chart: id, owner (identity provider and user
 name), title, folder, visibility (`private`, `everyone`, `roles`), the roles it
 is shared with, the chart state as JSON, created and updated times, the last
 editor, a revision and a deletion time. Deleted charts stay as tombstones so a
@@ -267,8 +267,8 @@ link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 
 `<prefix>favourite` holds one row per user and starred chart: a key made from
-the user (user source and user name) and the chart id, the user source, user
-name, chart id and when it was starred. A configuration's stars are in its own
+the user (identity provider and user name) and the chart id, the identity provider
+(in the `user_source` column), user name, chart id and when it was starred. A configuration's stars are in its own
 tables, like its charts. The table is created on the first start of a version
 that has favourites; existing charts are untouched. If the database account may
 not create it, saved charts keep working: favourites say they are unavailable
@@ -279,7 +279,14 @@ text without case.
 
 ## Saved charts and sharing
 
-- A chart belongs to the Perspective session user: user source plus user name.
+- A chart belongs to the Perspective session user: the name of the identity
+  provider the session signed in through, plus the user name. Renaming an identity
+  provider leaves its users' charts with the old name: they no longer show as theirs
+  (an admin still manages them).
+- When sharing with roles, the dialog offers the roles of the user source behind
+  the identity provider: the user source of the same name, else the one an internal
+  identity provider names. An identity provider without one (OpenID Connect, SAML)
+  says so in the dialog, and the roles are typed.
 - Visibility is private, everyone (anonymous sessions included), or specific
   roles. Owners edit, rename, share and delete their charts; the admin role
   manages every chart. Roles match by name, whatever user source the session

@@ -39,7 +39,9 @@ re-queries and resamples the whole window, so values do not jitter.
 
 ### Saved charts and sharing
 
-- A chart belongs to the Perspective session user (user source plus username).
+- A chart belongs to the Perspective session user (identity provider name plus
+  username, as stored since v1; the share dialog's roles come from the identity
+  provider's user source, `charts/ShareRoles`).
 - Visibility: private, shared with everyone, or shared with specific roles.
 - Anonymous sessions can explore and open shared charts but cannot save.
 - Owners edit and delete their charts. An admin role from the configuration
@@ -175,17 +177,25 @@ Perspective session.
   at once; the resource type with its route delegate, status delegate and
   validating actions; text lists; the description move on upgrade, written onto the
   latest revision only) and DBTableSchema setup; `charts/` the saved-chart store (with
-  favourites), service and permissions (pure, unit tested); `history/` path rules
+  favourites) and service; `ChartPermissions` the pure part (who may save, share, edit,
+  note, unit tested); `ChartStateRules` what a stored chart state may hold;
+  `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
+  stars); `ShareRoles` the roles to share with; `history/` path rules
   (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`), the bucket
   fallback (`Buckets`), gaps (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
-  a history or bars request from arrival to answer with its deadline and checks
-  (`HistoryRequests`), each session's share of the query threads (`ReadQueue`), export
-  paging (`ExportPager`) and the live feed (`LiveFeed`); `tags/` browse, tag info and a
-  tag's limits (`TagBrowser`, `TagInfoReader`, `TagLimits`);
+  a history or bars request from arrival to answer with its deadline and checks, and any
+  other read on the queue (`HistoryRequests`, `queued`), notes and alarms reads
+  (`OverlayRequests`), each session's share of the query threads with its bounded wait
+  (`ReadQueue`), export paging (`ExportPager`) and the live feed (`LiveFeed`); `tags/`
+  browse, search with its deadline and tag info with the limits merge (`TagRequests`),
+  over `TagBrowser`, `TagInfoReader` (capped caches) and `TagLimits`;
   `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
   annotations (`TagHistoryManager.queryAnnotations`/`storeAnnotations`);
-  `perspective/PowerChartDelegate` the component's gateway end, which only routes
-  Perspective events to these;
+  `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
+  context (the user from the session, the configuration selection from the props in
+  `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
+  the classes above; the authorization itself is in them (`HistoryRequests.Access`, asked
+  before a read and before its data goes out, `ChartService`, `PathRules`);
   `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
   `resources/mounted/configurations-page.js` the gateway page (Services >
   PowerChart Ultra, `/app/services/powerchart-ultra`).
@@ -210,14 +220,20 @@ Perspective session.
 
 Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
 answers with `response` `{rid, ok, data|error}`, streams history per pen as
-`series` events and live values as `live` events (numbered `n` from 1, an empty
+`series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
+random text per component load, and `seq`, a counter within it; a newer `seq`, or another
+`loadId`, replaces what came before, so no clock decides) and live values as `live` events (numbered `n` from 1, an empty
 one at least every 5 s while pens are subscribed: a skipped number or a silence
 makes the chart read its range again). Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
-configuration's roots and historians. History, bars and export pages never hold a
-request thread: they are read on the session's `ReadQueue` and answered when read
-or at the request's deadline. Timeouts are staggered: one platform read 90 s, a
+configuration's roots and historians. A request carries the configuration selection it
+arrived under: once the component switches configuration, reads under way send nothing
+and export tokens are dropped. History, bars, export pages, notes and alarms never hold
+a request thread: they are read on the session's `ReadQueue` (at most 1,000 waiting per
+session, 10,000 on the gateway; a replaced or expired read leaves it unread) and
+answered when read or at the request's deadline. A tag search ends after 30 s with what
+it found, and a newer search of the chart stops the one before. Timeouts are staggered: one platform read 90 s, a
 history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`).
 
 ## Ignition 8.3 facts learned here
