@@ -69,4 +69,28 @@ class TagBrowserTest {
         assertFalse(l.truncated());
         assertEquals(12, l.items().size());
     }
+
+    @Test
+    void aSearchStopsAtItsDeadlineWithWhatItFound() throws Exception {
+        // (A provider whose browse never answers.)
+        TagManager slow = (TagManager) Proxy.newProxyInstance(TagBrowserTest.class.getClassLoader(),
+            new Class<?>[] {TagManager.class}, (proxy, method, args) -> {
+                if (method.getName().equals("browseAsync")) {
+                    return new CompletableFuture<>();
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+        long before = System.currentTimeMillis();
+        var out = browser(slow).search("flow", () -> false, System.currentTimeMillis() + 300);
+        assertTrue(System.currentTimeMillis() - before < 5_000, "answered at the deadline, not after a browse wait");
+        assertFalse(out.get("complete").getAsBoolean());
+        assertTrue(out.get("timedOut").getAsBoolean());
+    }
+
+    @Test
+    void aSearchReplacedByANewerOneStops() {
+        java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
+        org.junit.jupiter.api.Assertions.assertThrows(TagBrowser.Replaced.class,
+            () -> browser(tags(10)).search("tag", () -> asked.incrementAndGet() > 3, System.currentTimeMillis() + 10_000));
+    }
 }
