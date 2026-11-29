@@ -228,4 +228,20 @@ class TagInfoReaderTest {
         r.read(LEVEL);
         assertEquals(2, calls.size(), "read again: the one from before the clear was not kept");
     }
+
+    @Test
+    void aCacheDropsExpiredEntriesAndStaysUnderItsSize() {
+        java.util.Map<String, TagInfoReader.Entry<String>> cache = new java.util.concurrent.ConcurrentHashMap<>();
+        long now = 1_000_000_000L;
+        cache.put("old", new TagInfoReader.Entry<>("x", now - 61_000, 1));
+        for (int i = 0; i < TagInfoReader.MAX_ENTRIES + 10; i++) {
+            cache.put("t" + i, new TagInfoReader.Entry<>("x", now - TagInfoReader.MAX_ENTRIES + i, i + 2));
+        }
+        TagInfoReader.prune(cache, now);
+        assertFalse(cache.containsKey("old"), "expired");
+        assertTrue(cache.size() <= TagInfoReader.MAX_ENTRIES, "" + cache.size());
+        // The oldest went first, the newest stayed.
+        assertFalse(cache.containsKey("t0"));
+        assertTrue(cache.containsKey("t" + (TagInfoReader.MAX_ENTRIES + 9)));
+    }
 }

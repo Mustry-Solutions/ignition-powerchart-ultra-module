@@ -52,11 +52,13 @@ public final class TagInfoReader {
     /** Most alarms of one tag read for its limits; a tag with more says its limits are incomplete. */
     static final int MAX_ALARMS = 500;
     private static final long TTL_MS = 60_000;
+    /** Most entries each cache keeps (a search reads up to 20,000 tags); past it, the expired and then the oldest go. */
+    static final int MAX_ENTRIES = 25_000;
 
     /** A tag's limits as read: the levels its alarms give, its engineering range, whether alarms were left out. */
     public record LimitInfo(Map<String, TagLimits.Limit> limits, Double engLow, Double engHigh, boolean truncated) {}
 
-    private record Entry<T>(T value, long at, long version) {}
+    record Entry<T>(T value, long at, long version) {}
 
     private final TagManager tags;
     private final Map<String, Entry<TagInfo>> infoCache = new ConcurrentHashMap<>();
@@ -87,8 +89,8 @@ public final class TagInfoReader {
     public long gapAfter(TagRef tag) {
         String k = key(tag);
         long now = System.currentTimeMillis();
-        Entry<Long> c = gapCache.get(k);
-        if (c != null && now - c.at < TTL_MS) {
+        Entry<Long> c = fresh(gapCache, k, now);
+        if (c != null) {
             return c.value;
         }
         long version = clock.incrementAndGet();
@@ -135,8 +137,8 @@ public final class TagInfoReader {
         List<TagRef> missing = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (TagRef r : refs) {
-            Entry<TagInfo> c = infoCache.get(key(r));
-            if (c != null && now - c.at < TTL_MS) {
+            Entry<TagInfo> c = fresh(infoCache, key(r), now);
+            if (c != null) {
                 out.put(key(r), c.value);
             } else {
                 missing.add(r);
@@ -189,8 +191,8 @@ public final class TagInfoReader {
             if (out.containsKey(k) || waiting.containsKey(k) || mineFutures.containsKey(k)) {
                 continue;
             }
-            Entry<LimitInfo> c = fresh ? null : limitCache.get(k);
-            if (c != null && now - c.at < TTL_MS) {
+            Entry<LimitInfo> c = fresh ? null : fresh(limitCache, k, now);
+            if (c != null) {
                 out.put(k, c.value);
                 continue;
             }
@@ -235,6 +237,34 @@ public final class TagInfoReader {
     private <T> void keep(Map<String, Entry<T>> cache, String k, T value, long at, long version) {
         cache.compute(k, (x, old) -> version <= clearedAt || (old != null && old.version > version)
             ? old : new Entry<>(value, at, version));
+        if (cache.size() > MAX_ENTRIES) {
+            prune(cache, System.currentTimeMillis());
+        }
+    }
+
+    /** Drops the expired entries, then the oldest until the cache is back under its size. */
+    static <T> void prune(Map<String, Entry<T>> cache, long now) {
+        cache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
+        int over = cache.size() - MAX_ENTRIES * 9 / 10;
+        if (over > 0) {
+            cache.entrySet().stream().sorted(java.util.Comparator.comparingLong(e -> e.getValue().at)).limit(over)
+                .map(Map.Entry::getKey).toList().forEach(cache::remove);
+        }
+    }
+
+    /** The entry if it is still fresh; an expired one is dropped. */
+    private static <T> Entry<T> fresh(Map<String, Entry<T>> cache, String k, long now) {
+        Entry<T> c = cache.get(k);
+        if (c != null && now - c.at >= TTL_MS) {
+            cache.remove(k, c);
+            return null;
+        }
+        return c;
+    }
+
+    /** Entries kept, for tests. */
+    int[] sizes() {
+        return new int[] {infoCache.size(), limitCache.size(), gapCache.size()};
     }
 
     private Map<String, LimitInfo> readLimitsNow(List<TagRef> refs) throws Exception {
