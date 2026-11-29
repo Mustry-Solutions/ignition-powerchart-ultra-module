@@ -169,6 +169,30 @@ describe('note labels', () => {
 });
 
 describe('bars per period', () => {
+    test('a bar pen\'s comparison is bars of the earlier periods, outlined, never a line', () => {
+        const H = 3_600_000;
+        const data = { mode: 'raw' as const, t: [0, H, 2 * H], v: [5, 7, 2], ends: [H, 2 * H, 3 * H] };
+        const earlier = { mode: 'raw' as const, t: [0, H, 2 * H], v: [4, 9, 1], ends: [H, 2 * H, 3 * H] };
+        const pen: RenderPen = { id: 'a', name: 'A', unit: '', color: '#2a78d6', dash: 'solid', visible: true, discrete: false,
+            line: 'linear', style: 'bar', data, compare: [{ index: 0, label: '1 day earlier', tag: '1 day earlier', data: earlier, shift: 24 * H, source: 'preset' }] };
+        const layout = layoutAxes([{ id: 'a', unit: '', side: 'auto', visible: true, discrete: false, data, extra: [earlier] }], 0, 3 * H, false, {});
+        const g = geometry(1000, 300, layout);
+        const build = (p: RenderPen) => (buildOption({ pens: [p], layout, geometry: g, start: 0, end: 3 * H, until: 3 * H,
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any).series as any[];
+        const series = build(pen);
+        const cmp = series.find((x) => x.id === 'barcmp:a');
+        expect(cmp.type).toBe('custom');
+        expect(cmp.name).toBe('A (1 day earlier)');
+        expect(cmp.data.map((r: number[]) => [r[0], r[1], r[2]])).toEqual([[0, H, 4], [H, 2 * H, 9], [2 * H, 3 * H, 1]]);
+        expect(series.some((x) => x.id === 'cmp:a')).toBe(false);
+        // Before the pen's own bars are in, its comparison's bars are drawn already.
+        const waiting = build({ ...pen, data: undefined });
+        expect(waiting.map((x) => x.id).filter((id: string) => id.includes(':a'))).toEqual(['barcmp:a']);
+        const { isCompareSeries } = require('../chart/compare') as typeof import('../chart/compare');
+        expect(isCompareSeries('barcmp:a', 0)).toBe(true);
+        expect(isCompareSeries('barcmp2:a', 2)).toBe(true);
+    });
+
     test('a bar per period spans its period exactly, the one still running marked', () => {
         const { barRects } = require('../chart/marks') as typeof import('../chart/marks');
         const H = 3_600_000;
@@ -192,7 +216,7 @@ describe('bars per period', () => {
 
     test('a bar beyond the plot gets a cap with its value, "so far" while it fills', () => {
         const { barOverflows } = require('../chart/bars') as typeof import('../chart/bars');
-        const { capText } = require('../chart/options') as typeof import('../chart/options');
+        const { capText } = require('../chart/barSeries') as typeof import('../chart/barSeries');
         const H = 3_600_000;
         const rects: Array<[number, number, number, number, number]> = [[0, H, 7000, 0, 0], [H, 2 * H, 102138.9, 1, 0], [2 * H, 3 * H, -5, 0, 0]];
         expect(barOverflows(rects, 0, 8000)).toEqual([[H, 2 * H, 102138.9, 1, 1], [2 * H, 3 * H, -5, 0, -1]]);

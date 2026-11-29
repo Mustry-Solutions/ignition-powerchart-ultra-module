@@ -487,3 +487,31 @@ export function evaluationOrder(ids: string[], refsOf: (id: string) => string[])
     ids.forEach((id) => visit(id, []));
     return { order: order.filter((id) => !cyclic.has(id)), cyclic: [...cyclic] };
 }
+
+/**
+ * The pens a chart needs the data of: the visible ones, and every pen a visible calculated pen
+ * uses, at any depth (a calculation over a hidden calculation over a hidden tag). The one rule
+ * for history reads and exports. `resolve` finds the pen a reference names; an expression that
+ * does not parse needs nothing.
+ */
+export function penDependencies<P extends { id: string; kind: string; visible: boolean; expr?: string }>(pens: readonly P[],
+    resolve: (ref: string) => P | undefined): Set<string> {
+    const out = new Set<string>();
+    const visit = (p: P, depth: number) => {
+        if (depth > 20 || out.has(p.id)) return;
+        out.add(p.id);
+        if (p.kind !== 'calc' || !p.expr) return;
+        let refs: string[];
+        try {
+            refs = references(parse(p.expr));
+        } catch {
+            return;
+        }
+        for (const ref of refs) {
+            const t = resolve(ref);
+            if (t) visit(t, depth + 1);
+        }
+    };
+    pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
+    return out;
+}

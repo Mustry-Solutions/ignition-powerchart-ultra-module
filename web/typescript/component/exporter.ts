@@ -3,7 +3,7 @@
  * by page from the gateway (bound pens come from their binding, calculated pens are
  * evaluated on the raw data), then written as CSV or xlsx and downloaded.
  */
-import { buildTable, ExportInfo, ExportPen, fileName, toCsv, xlsxEntries } from '../chart/exportData';
+import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, toCsv, xlsxEntries } from '../chart/exportData';
 import { PenData, readSeries } from '../chart/series';
 import { zip, ZipEntry } from '../chart/zip';
 
@@ -16,6 +16,8 @@ export interface ExportRequest {
     /** Evaluates calculated pens once the raw data is in. */
     calculate(raw: Record<string, PenData>): Record<string, { data?: PenData; error?: { message: string } }>;
     info: ExportInfo;
+    /** The configuration's export point limit (null: none), for every pen in the file, bound and calculated ones too. */
+    maxPoints: number | null;
     request<T>(op: string, payload: Record<string, unknown>): Promise<T>;
     progress(text: string): void;
 }
@@ -97,15 +99,18 @@ function tooLarge(e: unknown): unknown {
 
 export async function runExport(r: ExportRequest): Promise<string> {
     const raw: Record<string, PenData> = {};
+    let maxPoints = r.maxPoints;
     if (r.tags.length) {
-        let start: { token: string };
+        let start: { token: string; maxPoints?: number | null };
         try {
-            start = await r.request<{ token: string }>('export.start', {
+            start = await r.request<{ token: string; maxPoints?: number | null }>('export.start', {
                 paths: r.tags.map((t) => t.path), start: r.info.start, end: r.info.end
             });
         } catch (e) {
             throw tooLarge(e);
         }
+        // (The gateway's limit as it is now, when it says one.)
+        if (start.maxPoints !== undefined) maxPoints = start.maxPoints;
         for (let i = 0; i < r.tags.length; i++) {
             const t = r.tags[i];
             const pen = r.pens.find((p) => p.id === t.id);
@@ -126,6 +131,10 @@ export async function runExport(r: ExportRequest): Promise<string> {
         if (p.kind === 'tag' && !raw[p.id]) throw new Error(`${p.name}: no points were read.`);
         return { name: p.name, unit: p.unit, source: p.source, data: raw[p.id] ?? p.data ?? { mode: 'raw', t: [], v: [] } };
     });
+    // The file's own size, before its table is built: the limit counts every pen in it (a bound
+    // pen's rows and a calculation's results too, which the gateway never sees).
+    const refusal = exportRefusal(exportSize(pens, r.info.start, r.info.end), maxPoints);
+    if (refusal) throw new ExportTooLarge(refusal);
     r.progress('Writing the file…');
     const table = buildTable(pens, r.info.start, r.info.end);
     const name = fileName(r.info.title, r.info.start, r.info.timeZone, r.kind);

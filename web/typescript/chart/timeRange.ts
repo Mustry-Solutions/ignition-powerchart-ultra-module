@@ -167,6 +167,23 @@ export function resolveRange(from: string, to: string, tz: string, now: number, 
         ? { ok: true, start, end, live, expr: { from: compact(from), to: compact(to) } } : { ok: true, start, end, live };
 }
 
+/**
+ * A bound range (a Time Range component's value, or start and end in epoch milliseconds) as the
+ * whole range it stands for, null when it says no range. Never cut to a chart's maximum range: a
+ * chart shows the part it may (see pickRange and clipOf) and shares the whole with its group.
+ */
+export function boundRange(r: { from?: string; to?: string; start?: number; end?: number }, tz: string, now: number):
+    { start: number; end: number; live: boolean; expr?: RangeExpr } | null {
+    if (r.from || r.to) {
+        const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', tz, now);
+        return res.ok ? { start: res.start, end: res.end, live: res.live, ...(res.expr ? { expr: res.expr } : {}) } : null;
+    }
+    if (r.start !== undefined && r.end !== undefined && r.end > r.start) {
+        return { start: r.start, end: Math.min(r.end, now), live: r.end >= now - 1000 };
+    }
+    return null;
+}
+
 export interface QuickRange {
     label: string;
     from: string;
