@@ -183,4 +183,19 @@ class QuietReadsTest {
         assertEquals(120_000, HistoryService.nextWindow(60_000, 0, 0, true, 10, 100));
         assertEquals(60_000, HistoryService.nextWindow(60_000, 0, 0, true, 80, 100));
     }
+
+    @Test
+    void onAHistorianThatCannotCountTheLastEarlierValueIsReadFromTheNewestEndNotAYearWhole() throws Exception {
+        // (A point a minute for 200 days, then nothing for 60 days: the value before is in the
+        // last step of the search, which once read all 335 days raw.)
+        long day = 86_400_000L;
+        long before = 1_700_000_000_000L;
+        TestHistorian h = new TestHistorian().every(before - 300 * day, before - 60 * day, 60_000);
+        h.counting = false;
+        HistoryService.Point p = new HistoryService(h.manager()).lastBefore(FLOW, before);
+        assertEquals(h.points.get(h.points.size() - 1).t(), p.t());
+        // (At most the part that reached the values: a week of them, not 200 days.)
+        assertTrue(h.rows.get() <= 7 * 1440 + 1, h.rows.get() + " rows read");
+        assertEquals(List.of(), h.logged);
+    }
 }
