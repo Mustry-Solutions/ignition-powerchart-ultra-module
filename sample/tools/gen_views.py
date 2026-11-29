@@ -268,6 +268,33 @@ def two_charts_page():
                                   full("second", ["[default]PowerChartDemo/Tank/Level"], urls=True)]}}
 
 
+def limited_page():
+    """A chart whose configuration allows 7 days at most is the only chart of its group that follows
+    the Time Range: of a longer range it shows the latest 7 days, and the group gets the whole range."""
+    week = sync_tile("week", ["[default]PowerChartDemo/Line1/Temperature"], "limited", {"configuration": "restricted"})
+    week["propConfig"]["props.range"] = {"binding": {"type": "property", "config": {"path": "/root/bar/timeRange.props.value"}}}
+    free = sync_tile("free", ["[default]PowerChartDemo/Tank/Level"], "limited")
+    for t in (week, free):
+        t["props"]["style"]["minHeight"] = "240px"
+    time_range = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "timeRange"},
+                  "position": {"shrink": 0},
+                  "props": {"from": "now-8h", "to": "now", "value": {"from": "now-8h", "to": "now"}}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "justify": "flex-end", "alignItems": "center",
+                     "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},
+           "children": [label("rangeLabel", "Time range", style={"fontSize": "12px", "color": "#52514e"}), time_range]}
+    charts = {"type": "ia.container.flex", "version": 0, "meta": {"name": "charts"},
+              "position": {"grow": 1, "basis": "400px"},
+              "props": {"direction": "column", "style": {"gap": "12px", "padding": "12px"}},
+              "children": [column("weekTile", [caption("weekCaption", "Follows the time range, at most 7 days"), week]),
+                           column("freeTile", [caption("freeCaption", "Same group, no limit"), free])]}
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#f4f4f2"}},
+                     "children": [header("PowerChart Ultra: a range longer than a chart allows"), bar, charts]}}
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -319,6 +346,7 @@ views = {
     "Sync": sync_page(),
     "SyncTile": sync_tile_view(),
     "TwoCharts": two_charts_page(),
+    "Limited": limited_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -350,6 +378,7 @@ pages = {"pages": {
     "/batches": {"title": "Batches", "viewPath": "Batches"},
     "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
     "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
+    "/limited": {"title": "Limited range", "viewPath": "Limited"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),

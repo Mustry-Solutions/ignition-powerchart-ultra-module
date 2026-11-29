@@ -250,3 +250,21 @@ test.describe('synchronised charts', () => {
         await expect(plantTile).toHaveAttribute('data-span', String(7 * DAY));
     });
 });
+
+test('a Time Range longer than its chart allows: the chart shows its last 7 days, its group the whole range', async ({ page }) => {
+    // /limited: a 7-day chart follows the Time Range, the only one of its group that does.
+    await openChart(page, '/limited');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const [week, free] = [roots.nth(0), roots.nth(1)];
+    await expect(week).toHaveAttribute('data-span', String(8 * 3600_000));
+    const picker = page.getByTestId('pcu-timerange');
+    await picker.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ }).click();
+    await expect(week).toHaveAttribute('data-span', String(7 * 86_400_000));
+    await expect(week).toHaveAttribute('data-live', 'true');
+    await expect(free).toHaveAttribute('data-span', String(30 * 86_400_000));
+    await expect(free).toHaveAttribute('data-live', 'true');
+    // The Time Range keeps what was picked.
+    await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 30 days');
+});
