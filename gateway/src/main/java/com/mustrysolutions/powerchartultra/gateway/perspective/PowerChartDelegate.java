@@ -826,15 +826,22 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return o;
     }
 
-    private JsonObject stars(JsonObject o, ChartService charts, ChartUser user, ChartRecord r) throws ChartException {
+    /**
+     * The chart with its star, when favourites can be read. When they cannot (their table is
+     * unavailable, or the database failed just now) the chart still goes out, without saying
+     * whether it is starred, and with why: a chart that was saved is never reported as not saved
+     * for its favourites.
+     */
+    private JsonObject stars(JsonObject o, ChartService charts, ChartUser user, ChartRecord r) {
         try {
             return stars(o, r, charts.isStarred(user, r.id()), r.visibility() == Visibility.PRIVATE ? 0 : charts.starCount(r.id()));
-        } catch (ChartException e) {
-            if (charts.favouritesProblem() == null) {
-                throw e;
-            }
-            // (Favourites unavailable: the chart opens without its star; starring says why.)
-            return stars(o, r, false, null);
+        } catch (Exception e) {
+            String problem = charts.favouritesProblem();
+            log.debugf("Favourites of chart %s could not be read: %s", r.id(), e.toString());
+            o.addProperty("stars", (Number) null);
+            o.addProperty("favouritesProblem", problem != null ? "Favourites are unavailable: " + problem
+                : e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            return o;
         }
     }
 
