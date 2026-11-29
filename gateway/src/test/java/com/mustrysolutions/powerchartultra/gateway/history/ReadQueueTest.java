@@ -75,4 +75,70 @@ class ReadQueueTest {
         s.release("s1");
         assertEquals(1, s.size());
     }
+
+    @Test
+    void waitingIsBoundedPerSessionAndOnTheWholeGateway() {
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicInteger all = new java.util.concurrent.atomic.AtomicInteger();
+        ReadQueue a = new ReadQueue(pool, 1, 3, all, 5);
+        ReadQueue b = new ReadQueue(pool, 1, 3, all, 5);
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            a.submit(() -> out.add("a"), () -> out.add("a busy"));
+        }
+        // (One running, three waiting, the fifth refused at once.)
+        assertEquals(List.of("a busy"), out);
+        for (int i = 0; i < 4; i++) {
+            b.submit(() -> out.add("b"), () -> out.add("b busy"));
+        }
+        // (b: one running; two waiting fill the gateway's five; the last refused.)
+        assertEquals(List.of("a busy", "b busy"), out);
+        assertEquals(5, all.get());
+        while (!pool.given.isEmpty()) {
+            pool.runOne();
+        }
+        assertEquals(0, all.get());
+    }
+
+    @Test
+    void aReadNoLongerWantedLeavesTheQueueWithoutRunning() {
+        ManualPool pool = new ManualPool();
+        ReadQueue q = new ReadQueue(pool, 1);
+        java.util.concurrent.atomic.AtomicBoolean replaced = new java.util.concurrent.atomic.AtomicBoolean();
+        List<String> out = new ArrayList<>();
+        q.submit(() -> out.add("first"), () -> out.add("busy"));
+        for (int i = 0; i < 3; i++) {
+            q.submit(() -> out.add("old"), () -> out.add("busy"), replaced::get, () -> out.add("dropped"));
+        }
+        assertEquals(3, q.load()[1]);
+        replaced.set(true);
+        q.purge();
+        assertEquals(List.of("dropped", "dropped", "dropped"), out);
+        assertEquals(0, q.load()[1]);
+        // (One replaced while waiting, found when its turn comes: skipped, the next one runs.)
+        java.util.concurrent.atomic.AtomicBoolean late = new java.util.concurrent.atomic.AtomicBoolean();
+        q.submit(() -> out.add("late"), () -> out.add("busy"), late::get, () -> out.add("skipped"));
+        q.submit(() -> out.add("next"), () -> out.add("busy"));
+        late.set(true);
+        pool.runOne();
+        pool.runOne();
+        assertEquals(List.of("dropped", "dropped", "dropped", "first", "skipped", "next"), out);
+        assertEquals(0, q.load()[0]);
+    }
+
+    @Test
+    void thousandsOfWaitingReadsRefusedAfterAShutdownUnwindWithoutRecursion() {
+        ManualPool pool = new ManualPool();
+        ReadQueue q = new ReadQueue(pool, 1, 200_000, new java.util.concurrent.atomic.AtomicInteger(), 200_000);
+        int[] busy = {0};
+        q.submit(() -> { }, () -> busy[0]++);
+        for (int i = 0; i < 100_000; i++) {
+            q.submit(() -> { }, () -> busy[0]++);
+        }
+        pool.refusing = true;
+        pool.runOne();
+        assertEquals(100_000, busy[0]);
+        assertEquals(0, q.load()[0]);
+        assertEquals(0, q.load()[1]);
+    }
 }
