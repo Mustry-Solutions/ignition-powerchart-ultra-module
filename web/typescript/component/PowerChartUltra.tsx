@@ -35,7 +35,7 @@ import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
-import { followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
+import { boundRange, followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
 import { boxLines, layoutLabels, TRACE_BOX_H, TRACE_BOX_H2 } from '../chart/traceLayout';
 import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
 import {
@@ -2158,13 +2158,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.followed = key;
         // (The Time Range this value came from: the one on the page that wrote this From and To.)
         if (r.from || r.to) this.rangeSource = rangeSources.find(this.pageScope(), r.from, r.to) ?? this.rangeSource;
-        const now = this.now();
-        if (r.from || r.to) {
-            const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', this.tz, now, this.maxRange);
-            if (res.ok) this.onBoundRange(res.start, res.end, res.live, res.expr);
-        } else if (r.start !== undefined && r.end !== undefined && r.end > r.start) {
-            this.onBoundRange(r.start, Math.min(r.end, now), r.end >= now - 1000);
-        }
+        // The whole range, also one longer than this chart's maximum: the chart shows its newest
+        // part and shares the whole with its group (see onRange).
+        const b = boundRange(r, this.tz, this.now());
+        if (b) this.onBoundRange(b.start, b.end, b.live, b.expr);
     }
 
     private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr): ChartState => {

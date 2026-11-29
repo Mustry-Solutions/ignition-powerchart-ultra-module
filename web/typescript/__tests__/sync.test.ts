@@ -1,7 +1,7 @@
 import { defaultState, HOUR } from '../chart/state';
 import { clipOf, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
-import { emptyHistory, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
-import { followClock } from '../chart/timeRange';
+import { emptyHistory, pickRange, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
+import { boundRange, followClock } from '../chart/timeRange';
 import { UrlKeys } from '../chart/urlKeys';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -102,6 +102,21 @@ describe('a chart with a shorter maximum range than its group', () => {
         // (Without a limit, as before.)
         const all = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW);
         expect([all.start, all.end]).toEqual([NOW - 8 * HOUR, NOW]);
+    });
+
+    it('a bound Time Range longer than the chart\'s limit is shown cut and shared whole', () => {
+        // A seven-day chart bound to now-30d..now: resolved whole, not refused for its length.
+        const b = boundRange({ from: 'now-30d', to: 'now' }, 'UTC', NOW)!;
+        expect(b).toEqual({ start: NOW - 30 * DAY, end: NOW, live: true, expr: { from: 'now-30d', to: 'now' } });
+        // The chart shows its newest seven days (as onRange does) and stands for the 30 days.
+        const shown = { ...pickRange(defaultState(NOW, HOUR), b.start, b.end, b.live, NOW, 7 * DAY), expr: b.expr };
+        expect([shown.start, shown.end, shown.live]).toEqual([NOW - 7 * DAY, NOW, true]);
+        expect(fullTime(shown, clipOf(shown, b))).toEqual(b);
+        // Start and end in epoch milliseconds likewise; nothing given or a reversed range: none.
+        expect(boundRange({ start: NOW - 30 * DAY, end: NOW - DAY }, 'UTC', NOW)).toEqual({ start: NOW - 30 * DAY, end: NOW - DAY, live: false });
+        expect(boundRange({}, 'UTC', NOW)).toBeNull();
+        expect(boundRange({ start: NOW, end: NOW - DAY }, 'UTC', NOW)).toBeNull();
+        expect(boundRange({ from: 'nonsense', to: 'now' }, 'UTC', NOW)).toBeNull();
     });
 
     it('a live expression keeps to the limit on every tick', () => {

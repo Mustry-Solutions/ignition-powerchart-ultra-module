@@ -43,6 +43,10 @@
     "/twocharts": {
       "title": "Two charts",
       "viewPath": "TwoCharts"
+    },
+    "/limited": {
+      "title": "Limited range",
+      "viewPath": "Limited"
     }
   },
   "sharedDocks": {}
