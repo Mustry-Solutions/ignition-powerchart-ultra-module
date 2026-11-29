@@ -316,9 +316,10 @@ test('a star is pending until the gateway answers, and one not answered before a
     await expect(star()).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => bob.page.evaluate(() => sessionStorage.getItem('pcu-star-wishes'))).toBeNull();
     // A wish left in the tab, as a reload right after a click leaves it (the click never sent): the
-    // chart that starts after the reload sends it.
+    // chart that starts after the reload sends it. (Bob of the gateway's identity provider
+    // 'default': a wish names the identity source with the username.)
     await bob.page.evaluate((chart) => sessionStorage.setItem('pcu-star-wishes',
-        JSON.stringify([{ user: 'bob', config: 'default', id: chart, on: false, at: Date.now() }])), id);
+        JSON.stringify([{ source: 'default', user: 'bob', config: 'default', id: chart, on: false, at: Date.now() }])), id);
     await bob.page.reload();
     await expect(bob.page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
     await expect(bob.page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
