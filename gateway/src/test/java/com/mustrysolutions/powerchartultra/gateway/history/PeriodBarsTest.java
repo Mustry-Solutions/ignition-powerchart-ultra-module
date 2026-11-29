@@ -27,7 +27,6 @@ class PeriodBarsTest {
         long[] e = Periods.edges(at("2026-11-20T08:20"), at("2026-11-20T11:05"), BRUSSELS, 1, Periods.Unit.HOUR, 100);
         assertArrayEquals(new long[] {at("2026-11-20T08:00"), at("2026-11-20T09:00"), at("2026-11-20T10:00"),
             at("2026-11-20T11:00"), at("2026-11-20T12:00")}, e);
-        assertTrue(Periods.uniform(e));
     }
 
     @Test
@@ -44,10 +43,85 @@ class PeriodBarsTest {
         assertEquals(4, e.length);
         assertEquals(24 * H, e[1] - e[0]);
         assertEquals(23 * H, e[2] - e[1]);
-        assertFalse(Periods.uniform(e));
-        assertEquals(H, Periods.commonSlice(e, BRUSSELS));
-        // A zone half an hour off the hour needs quarter-hour slices.
-        assertEquals(15 * 60_000L, Periods.commonSlice(e, ZoneId.of("Asia/Kolkata")));
+        // (Slices of an hour fit 24, 23 and 24 hours.)
+        assertEquals(H, slice(e));
+    }
+
+    /** The slice the bars are read in, as the gateway picks it. */
+    private static long slice(long[] e) {
+        long s = HistoryService.sliceOf(e);
+        for (long edge : e) {
+            assertEquals(0, (edge - e[0]) % s, "every period is whole slices");
+        }
+        return s;
+    }
+
+    @Test
+    void fiftyMinuteBarsOverADayAreReadInTenMinuteSlices() {
+        // (A day of 50-minute bars ends with one of 40 minutes: hourly slices would put ten
+        // minutes of the second bar in the first.)
+        long[] e = Periods.edges(at("2026-11-20T00:00"), at("2026-11-21T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 100);
+        assertEquals(40 * 60_000L, e[e.length - 1] - e[e.length - 2]);
+        assertEquals(10 * 60_000L, slice(e));
+    }
+
+    @Test
+    void fiftyMinuteBarsOnTheDaysTheClocksChange() {
+        // Spring: 23 hours, so the last bar is 30 minutes; autumn: 25 hours, 30 whole bars.
+        long[] spring = Periods.edges(at("2026-03-29T00:00"), at("2026-03-30T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 100);
+        assertEquals(30 * 60_000L, spring[spring.length - 1] - spring[spring.length - 2]);
+        assertEquals(10 * 60_000L, slice(spring));
+        long[] autumn = Periods.edges(at("2026-10-25T00:00"), at("2026-10-26T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 100);
+        assertEquals(31, autumn.length);
+        assertEquals(50 * 60_000L, slice(autumn));
+        // Over both days and the ones around them, the slice still fits every bar.
+        long[] around = Periods.edges(at("2026-10-24T00:00"), at("2026-10-27T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 200);
+        assertEquals(10 * 60_000L, slice(around));
+    }
+
+    @Test
+    void aZoneWhoseClocksMoveHalfAnHourGetsHalfHourSlicesForDays() {
+        ZoneId lordHowe = ZoneId.of("Australia/Lord_Howe");
+        long from = ZonedDateTime.of(java.time.LocalDateTime.parse("2026-04-04T12:00"), lordHowe).toInstant().toEpochMilli();
+        long[] e = Periods.edges(from, from + 2 * 86_400_000L, lordHowe, 1, Periods.Unit.DAY, 100);
+        assertEquals(30 * 60_000L, slice(e));
+        // A zone half an hour off the hour without daylight saving: days are all 24 hours.
+        long[] k = Periods.edges(from, from + 2 * 86_400_000L, ZoneId.of("Asia/Kolkata"), 1, Periods.Unit.DAY, 100);
+        assertEquals(24 * H, slice(k));
+    }
+
+    @Test
+    void aSliceTooWideForTheHistorianIsCutIntoOnesThatStillFit() {
+        // (Months of 30 and 31 days: slices of a day, at most 20 days wide.)
+        long[] q = Periods.edges(at("2026-05-10T00:00"), at("2026-08-10T00:00"), BRUSSELS, 1, Periods.Unit.MONTH, 10);
+        long s = slice(q);
+        assertTrue(s <= HistoryService.COUNT_SLICE_MS, "" + s);
+        // A uniform bar longer than the historian samples by: a divisor of it.
+        long[] two = {0, 40 * 86_400_000L, 80 * 86_400_000L};
+        assertEquals(20 * 86_400_000L, Periods.commonSlice(two, HistoryService.COUNT_SLICE_MS, 1000));
+    }
+
+    @Test
+    void withoutASliceThatFitsTheBudgetTheStoredValuesAreRead() {
+        long[] e = Periods.edges(at("2026-11-20T00:00"), at("2026-11-21T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 100);
+        // (144 slices of ten minutes; with room for 100, none.)
+        assertEquals(0, Periods.commonSlice(e, HistoryService.COUNT_SLICE_MS, 100));
+        assertEquals(10 * 60_000L, Periods.commonSlice(e, HistoryService.COUNT_SLICE_MS, 144));
+    }
+
+    @Test
+    void tenMinuteSlicesOfFiftyMinuteBarsEachLandInTheirOwnBar() {
+        long day = at("2026-11-20T00:00");
+        long[] e = Periods.edges(day, at("2026-11-21T00:00"), BRUSSELS, 50, Periods.Unit.MINUTE, 100);
+        PeriodBars bars = new PeriodBars(e, PeriodBars.Value.SUM);
+        long s = slice(e);
+        for (long t = e[0]; t < e[e.length - 1]; t += s) {
+            bars.addSlice(t, 1, 1, 1, 1);
+        }
+        // Five slices in each 50-minute bar, four in the last of 40 minutes.
+        assertEquals(5.0, bars.barValue(0), 1e-9);
+        assertEquals(5.0, bars.barValue(1), 1e-9);
+        assertEquals(4.0, bars.barValue(e.length - 2), 1e-9);
     }
 
     @Test

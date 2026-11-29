@@ -1,6 +1,5 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
-import java.time.ZoneId;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -498,7 +497,7 @@ public final class HistoryService {
 
     /**
      * One bar per period (see {@link Periods}): the historian's sum, count, minimum and maximum
-     * per period (or per hour, added up into days, weeks and months), else every stored value
+     * per period (or per slice that fits every period, added up into its bar), else every stored value
      * read raw (a historian that cannot aggregate so, and always for a median).
      *
      * <p>A bar is made from good and uncertain values only, and the historians' aggregates are not:
@@ -507,13 +506,13 @@ public final class HistoryService {
      * aggregates are used only for slices whose share of good samples is whole; the other slices
      * are read raw, their bad values left out.
      */
-    public JsonObject bars(TagRef tag, long[] edges, ZoneId zone, PeriodBars.Value value) throws Exception {
+    public JsonObject bars(TagRef tag, long[] edges, PeriodBars.Value value) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
         if (value != PeriodBars.Value.MEDIAN) {
             try {
                 PeriodBars out = new PeriodBars(edges, value);
-                if (barsFromSlices(tag, edges, zone, out)) {
+                if (barsFromSlices(tag, edges, out)) {
                     return out.toJson();
                 }
             } catch (Superseded | TimedOut e) {
@@ -536,11 +535,11 @@ public final class HistoryService {
     }
 
     /** False when the historian answered with nothing usable (then the stored values are read). */
-    private boolean barsFromSlices(TagRef tag, long[] edges, ZoneId zone, PeriodBars out) throws Exception {
+    private boolean barsFromSlices(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
-        long slice = sliceOf(edges, zone);
-        long slices = (to - from) / slice;
+        long slice = sliceOf(edges);
+        long slices = slice <= 0 ? 0 : (to - from) / slice;
         if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
             return false;
         }
@@ -575,13 +574,13 @@ public final class HistoryService {
     }
 
     /**
-     * The slice the historian aggregates bars in: one per bar when the bars are equally long and
-     * the historian can sample by that much (the Core historian cannot sample by more than 2^31 ms,
-     * see {@link #COUNT_SLICE_MS}), else slices that fit every period exactly.
+     * The slice the historian aggregates bars in: the widest that fits every period exactly (one
+     * per bar when the bars are equally long) and that the historian can sample by (the Core
+     * historian cannot sample by more than 2^31 ms, see {@link #COUNT_SLICE_MS}); 0 when none
+     * keeps the read to {@link #MAX_BAR_SLICES} slices (then the stored values are read).
      */
-    static long sliceOf(long[] edges, ZoneId zone) {
-        long bar = edges[1] - edges[0];
-        return Periods.uniform(edges) && bar <= COUNT_SLICE_MS ? bar : Periods.commonSlice(edges, zone);
+    static long sliceOf(long[] edges) {
+        return Periods.commonSlice(edges, COUNT_SLICE_MS, MAX_BAR_SLICES);
     }
 
     /**

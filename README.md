@@ -568,8 +568,9 @@ A bar is drawn across its whole period, under the line pens. The period that has
 (it holds now) is drawn lighter with a dashed edge; a bar whose period the view cuts, at the left
 or the right edge, fades out towards that edge, as it goes on outside the view.
 
-The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per period (per hour,
-added up, for days, weeks and months), else every stored value (a historian that cannot
+The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per period, or per
+slice that fits every period exactly (an hour for days on the days the clocks change, ten minutes
+for 50-minute bars whose last bar of the day is 40 minutes), added up; else every stored value (a historian that cannot
 aggregate so, and always for a median, up to 2,000,000 values per read). A period with bad
 samples is read value by value, as the historians' aggregates count bad samples too. At most
 5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period

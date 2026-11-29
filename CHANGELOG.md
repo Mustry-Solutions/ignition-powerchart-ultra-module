@@ -32,6 +32,10 @@ All notable changes to PowerChart Ultra. The format follows
 - Bars: a period whose whole edge periods would read more than the configuration's longest range
   (a bar of a month on a seven-day configuration) is refused with why, and a long bar (a month) is
   read from hourly slices instead of every stored value.
+- Bars: the historian's slices always fit every period exactly. A period that does not divide the
+  day (50-minute bars, whose last bar of the day is 40 minutes) was read in hourly slices, which put
+  part of one bar's values in the bar before it; the slice is now the widest that fits every period
+  (here ten minutes), and with none that keeps the read to 200,000 slices the stored values are read.
 - Discrete pens read through the bucket fallback no longer show a long gap where a state was
   stored every second but did not change: gaps are found from every stored value first.
 - A saved chart is never reported as not saved because its star could not be read afterwards.

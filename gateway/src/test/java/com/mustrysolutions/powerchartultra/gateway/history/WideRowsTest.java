@@ -81,11 +81,12 @@ class WideRowsTest {
 
     @Test
     void aLongBarIsMadeFromSlicesTheHistorianCanSample() {
-        // (One bar of a month: longer than the Core historian samples by, so hourly slices.)
+        // (One bar of a month, November 2025 in Brussels: 30 days, longer than the Core historian
+        // samples by, so slices of 15 days.)
         java.time.ZoneId z = java.time.ZoneId.of("Europe/Brussels");
         long[] month = Periods.edges(1_762_000_000_000L, 1_762_000_000_000L + 86_400_000L, z, 1, Periods.Unit.MONTH, 10);
-        assertEquals(3_600_000L, HistoryService.sliceOf(month, z));
+        assertEquals(15 * 86_400_000L, HistoryService.sliceOf(month));
         long[] hours = Periods.edges(1_762_000_000_000L, 1_762_000_000_000L + 86_400_000L, z, 1, Periods.Unit.HOUR, 100);
-        assertEquals(3_600_000L, HistoryService.sliceOf(hours, z));
+        assertEquals(3_600_000L, HistoryService.sliceOf(hours));
     }
 }
