@@ -16,7 +16,7 @@ import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
 import { finalReadDue } from '../chart/timeModel';
-import { errorText } from './errors';
+import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { LoadCount } from './LoadCount';
 
 /** A tag pen shown as one bar per period: what its bars are read for. */
@@ -70,6 +70,8 @@ interface BarsRead {
     inputs: string;
     start: number;
     end: number;
+    /** A read again of some pens that did not come through (see Owed): no read of the stream's every pen counts on it. */
+    only: boolean;
 }
 
 /**
@@ -84,6 +86,22 @@ interface BarsDone {
 }
 
 type Reply = { pens?: Record<string, unknown> };
+
+/**
+ * A stream's pens whose bars did not come through this time (TRANSIENT: the gateway busy, the
+ * historian or the gateway not answering in time, for the pen or the whole read): read again
+ * alone after the backoff, over the same range, while the chart still shows what they were read
+ * for; the bars of the stream's other pens stay as they came. Else the stream is read anew.
+ */
+interface Owed {
+    pens: string[];
+    /** What the read that owed them was for (its stream's inputs), and the chart's range then. */
+    inputs: string;
+    chart: { start: number; end: number; live: boolean };
+    /** The same read of these pens alone. */
+    again(only: string[]): Promise<void> | null;
+    timer: ReturnType<typeof setTimeout> | null;
+}
 
 export class BarsLoader {
     constructor(private host: BarsHost, private count: LoadCount) {}
@@ -108,6 +126,10 @@ export class BarsLoader {
     private owed: number | null = null;
     /** The range whose bars were read once more after their last period settled (made once, also when it fails). */
     private settled: { start: number; end: number } | null = null;
+    /** Per stream, its pens that did not come through, read again after the backoff. */
+    private owedPens: Record<string, Owed> = {};
+    /** Per stream, reads in a row with pens that did not come through, for the backoff. */
+    private failures: Record<string, number> = {};
 
     /** Another chart is on screen, or another configuration: answers on their way are dropped, nothing is built on. */
     reset(): void {
@@ -117,10 +139,13 @@ export class BarsLoader {
         this.cover = null;
         this.owed = null;
         this.settled = null;
+        for (const k of Object.keys(this.owedPens)) this.forgive(k);
+        this.failures = {};
     }
 
     dispose(): void {
         clearTimeout(this.timer);
+        for (const k of Object.keys(this.owedPens)) this.forgive(k);
     }
 
     /**
@@ -139,6 +164,7 @@ export class BarsLoader {
             this.cover = null;
             this.done = {};
             this.owed = null;
+            for (const k of Object.keys(this.owedPens)) this.forgive(k);
             const s = this.host.state();
             if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
             return;
@@ -195,6 +221,81 @@ export class BarsLoader {
         return from > a ? from : null;
     }
 
+    /** A stream's pens no longer owed: a read of all of them started, or the chart changed. */
+    private forgive(stream: string): void {
+        const o = this.owedPens[stream];
+        if (o?.timer) clearTimeout(o.timer);
+        delete this.owedPens[stream];
+    }
+
+    /**
+     * After a read of a stream: its pens that did not come through are read again after the
+     * backoff (10 s, then twice as long each time, up to a minute), the others counted as read.
+     */
+    private owe(stream: string, pens: string[], o: Omit<Owed, 'pens' | 'timer'>): void {
+        this.forgive(stream);
+        if (!pens.length) {
+            this.failures[stream] = 0;
+            return;
+        }
+        const failures = this.failures[stream] ?? 0;
+        this.failures[stream] = failures + 1;
+        const owed: Owed = { ...o, pens, timer: null };
+        owed.timer = setTimeout(() => {
+            owed.timer = null;
+            if (this.owedPens[stream] === owed) this.retry(stream, owed);
+        }, backoff(failures));
+        this.owedPens[stream] = owed;
+    }
+
+    /**
+     * The read again of a stream's pens that did not come through: those pens alone over the same
+     * range while the chart shows the same range for the same inputs, else the bars read anew.
+     */
+    private retry(stream: string, owed: Owed): void {
+        if (!this.host.mounted()) return;
+        const { chart, bars: pens, tz, comparisons } = this.host.view();
+        const pensKey = JSON.stringify(pens.map((p) => [p.id, p.spec]));
+        const slot = stream === 'bars' ? -1 : Number(stream.slice('compare'.length, -'bars'.length));
+        const cmp = comparisons[slot];
+        const inputs = slot < 0 ? pensKey : cmp ? JSON.stringify([pensKey, cmp.key, cmp.shift, tz]) : null;
+        const same = inputs === owed.inputs && chart.start === owed.chart.start && chart.end === owed.chart.end
+            && chart.live === owed.chart.live;
+        if (same) {
+            void owed.again(owed.pens);
+            return;
+        }
+        // (What the stream's bars shown were read for was left as it was: the read anew builds on
+        // it only where those pens' bars are kept, and reads their open periods again.)
+        this.forgive(stream);
+        this.schedule(true);
+    }
+
+    /**
+     * A read for these inputs of the chart's range a to b, unless an equivalent one is on its way
+     * (null). `only`: a read again of some pens, which never stands for a read of them all.
+     */
+    private begin(stream: string, inputs: string, a: number, b: number, growing: boolean, only: boolean,
+        run: (read: BarsRead, mine: () => boolean) => Promise<void>): Promise<void> | null {
+        const f = this.reads[stream];
+        // (While a read is owed, an equivalent one on its way started before it was: its
+        // answer still shows, then the owed read starts, as the debt stays until one does.)
+        if (f && !f.only && f.inputs === inputs && a >= f.start - 1 && (growing || b <= f.end + 1)) {
+            this.queued = true;
+            return null;
+        }
+        if (!only) {
+            if (stream === 'bars') this.owed = null;
+            this.forgive(stream);
+        }
+        const read: BarsRead = { stream, seq: this.count.next(), inputs, start: a, end: b, only };
+        this.reads[stream] = read;
+        const mine = () => this.host.mounted() && this.reads[stream] === read;
+        return run(read, mine).finally(() => {
+            if (this.reads[stream] === read) delete this.reads[stream];
+        });
+    }
+
     /**
      * The bars of the visible range, and each comparison's of its earlier range. Each is one read
      * at a time: while one for the same pens and setting covering the range is on its way (a
@@ -223,31 +324,22 @@ export class BarsLoader {
         const streams = new Set(['bars', ...comparisons.map((_, slot) => `compare${slot}bars`)]);
         for (const k of Object.keys(this.reads)) if (!streams.has(k)) delete this.reads[k];
         for (const k of Object.keys(this.done)) if (!streams.has(k)) delete this.done[k];
+        for (const k of Object.keys(this.owedPens)) if (!streams.has(k)) this.forgive(k);
         const kept = new Set(comparisons.map((c) => c.key));
         if (Object.keys(this.host.state().compareBars).some((k) => !kept.has(k))) {
             this.host.update((s) => ({ compareBars: Object.fromEntries(Object.entries(s.compareBars).filter(([k]) => kept.has(k))) }));
         }
-        const payload = pens.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }));
         const reads: Array<Promise<void>> = [];
-        // A read for these inputs of the chart's range a to b, unless an equivalent one is on its way.
-        const begin = (stream: string, inputs: string, a: number, b: number, run: (read: BarsRead, mine: () => boolean) => Promise<void>) => {
-            const f = this.reads[stream];
-            // (While a read is owed, an equivalent one on its way started before it was: its
-            // answer still shows, then the owed read starts, as the debt stays until one does.)
-            if (f && f.inputs === inputs && a >= f.start - 1 && (growing || b <= f.end + 1)) {
-                this.queued = true;
-                return;
-            }
-            if (stream === 'bars') this.owed = null;
-            const read: BarsRead = { stream, seq: this.count.next(), inputs, start: a, end: b };
-            this.reads[stream] = read;
-            const mine = () => this.host.mounted() && this.reads[stream] === read;
-            reads.push(run(read, mine).finally(() => {
-                if (this.reads[stream] === read) delete this.reads[stream];
-            }));
-        };
-        const ask = (read: BarsRead, a: number, b: number) => this.host.request('bars',
-            { stream: read.stream, loadId: this.count.loadId, seq: read.seq, start: a, end: b, tz, pens: payload }) as Promise<Reply>;
+        const ask = (read: BarsRead, a: number, b: number, asked: BarPen[]) => this.host.request('bars', {
+            stream: read.stream, loadId: this.count.loadId, seq: read.seq, start: a, end: b, tz,
+            pens: asked.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }))
+        }) as Promise<Reply>;
+        // The pens a read asks (`only`: some again), and those of them that did not come through.
+        const askedOf = (only: string[] | null) => (only ? pens.filter((p) => only.includes(p.id)) : pens);
+        const owedOf = (asked: BarPen[], res: Reply | null, failed: unknown) => (failed
+            ? (TRANSIENT.includes(codeOf(failed)) ? asked.map((p) => p.id) : [])
+            : asked.filter((p) => TRANSIENT.includes(readSeries(res?.pens?.[p.id]).error?.code ?? '')).map((p) => p.id));
+        const range = { start: chart.start, end: chart.end, live: chart.live };
 
         // The chart's own bars.
         const own = this.host.state().barData;
@@ -255,31 +347,45 @@ export class BarsLoader {
         // (Nothing of the range still open when what is shown was read: that read came after it
         // settled, so no read is owed.)
         if (from !== null && from >= end) this.owed = null;
-        if (from === null || from < end) {
-            begin('bars', pensKey, start, end, async (read, mine) => {
+        const readOwn = (only: string[] | null): Promise<void> | null => this.begin('bars', pensKey, start, end, growing, only !== null,
+            async (read, mine) => {
+                const asked = askedOf(only);
+                let res: Reply | null = null;
+                let failed: unknown = null;
                 try {
-                    const res = await ask(read, from ?? start, end);
-                    if (!mine()) return;
-                    this.host.update((s) => {
-                        const barData: Record<string, PenResult & { spec: string }> = {};
-                        for (const p of pens) {
-                            const r = readSeries(res?.pens?.[p.id]);
-                            const was = s.barData[p.id];
-                            barData[p.id] = { ...(from !== null && r.data && was?.spec === p.spec && was.data
-                                ? { data: mergeBars(was.data, r.data, from, start) } : r), spec: p.spec };
-                        }
-                        return { barData };
-                    });
-                    this.done.bars = { inputs: pensKey, start, end: readTo, at: now };
+                    res = await ask(read, from ?? start, end, asked);
                 } catch (e) {
-                    if (!mine()) return;
+                    failed = e;
+                }
+                if (!mine()) return;
+                const owed = owedOf(asked, res, failed);
+                this.host.update((s) => {
+                    // (A read again of some pens leaves the others' bars as they are.)
+                    const barData: Record<string, PenResult & { spec: string }> = only ? { ...s.barData } : {};
+                    for (const p of asked) {
+                        const was = s.barData[p.id];
+                        // (The finished bars a refresh builds on: kept for a pen read again later.)
+                        const kept = from !== null && was?.spec === p.spec ? was.data : undefined;
+                        const r: PenResult = failed ? { error: { code: codeOf(failed) || 'error', message: errorText(failed) } }
+                            : readSeries(res?.pens?.[p.id]);
+                        barData[p.id] = { ...(r.data && kept ? { data: mergeBars(kept, r.data, from!, start) }
+                            : kept && owed.includes(p.id) ? { data: kept } : r), spec: p.spec };
+                    }
+                    return { barData };
+                });
+                if (failed && !owed.length && !only) {
                     this.cover = null;
                     delete this.done.bars;
-                    const barData: Record<string, PenResult & { spec: string }> = {};
-                    for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: p.spec };
-                    this.host.update(() => ({ barData }));
+                } else if (!owed.length) {
+                    this.done.bars = { inputs: pensKey, start, end: readTo, at: now };
                 }
+                // (A read whose pens did not come through leaves what the bars shown were read for:
+                // a refresh builds on the older read, so it reads the pens' open periods again.)
+                this.owe('bars', owed, { inputs: pensKey, chart: range, again: readOwn });
             });
+        if (from === null || from < end) {
+            const r = readOwn(null);
+            if (r) reads.push(r);
         }
         // (What is read counts from when its read started: one still on its way, its own range.)
         const ownRead = this.reads.bars;
@@ -299,32 +405,43 @@ export class BarsLoader {
                 return b && b.spec === p.spec && b.shift === shift ? b.data : undefined;
             }));
             if (cmpFrom !== null && cmpFrom >= until) return;
-            begin(stream, inputs, start, until, async (barsRead, mine) => {
-                let res: Reply | null = null;
-                let failed: unknown = null;
-                try {
-                    res = await ask(barsRead, (cmpFrom ?? start) - shift, until - shift);
-                } catch (e) {
-                    failed = e;
-                }
-                if (!mine()) return;
-                if (failed) delete this.done[stream];
-                else this.done[stream] = { inputs, start, end: until, at: now + shift };
-                this.host.update((s) => {
-                    const read: Record<string, CompareBars> = {};
-                    for (const p of pens) {
-                        const r = failed ? { error: { code: 'error', message: errorText(failed) } } : readSeries(res?.pens?.[p.id]);
-                        const was = s.compareBars[cmp.key]?.[p.id];
-                        let data: PenData | undefined = r.data ? { ...shiftForward(r.data, shift), heldUntil: until } : undefined;
-                        if (data && cmpFrom !== null && was?.data && was.spec === p.spec && was.shift === shift) {
-                            data = mergeBars(was.data, data, cmpFrom, start);
-                        }
-                        read[p.id] = { ...(data ? { data } : { error: r.error }), spec: p.spec, shift };
+            const readCmp = (only: string[] | null): Promise<void> | null => this.begin(stream, inputs, start, until, growing, only !== null,
+                async (barsRead, mine) => {
+                    const asked = askedOf(only);
+                    let res: Reply | null = null;
+                    let failed: unknown = null;
+                    try {
+                        res = await ask(barsRead, (cmpFrom ?? start) - shift, until - shift, asked);
+                    } catch (e) {
+                        failed = e;
                     }
-                    return { compareBars: { ...s.compareBars, [cmp.key]: read } };
+                    if (!mine()) return;
+                    const owed = owedOf(asked, res, failed);
+                    if (failed && !owed.length && !only) delete this.done[stream];
+                    else if (!owed.length) this.done[stream] = { inputs, start, end: until, at: now + shift };
+                    this.host.update((s) => {
+                        const read: Record<string, CompareBars> = only ? { ...s.compareBars[cmp.key] } : {};
+                        for (const p of asked) {
+                            const r = failed ? { error: { code: codeOf(failed) || 'error', message: errorText(failed) } } : readSeries(res?.pens?.[p.id]);
+                            const was = s.compareBars[cmp.key]?.[p.id];
+                            const kept = cmpFrom !== null && was?.data && was.spec === p.spec && was.shift === shift ? was.data : undefined;
+                            let data: PenData | undefined = r.data ? { ...shiftForward(r.data, shift), heldUntil: until } : undefined;
+                            if (data && kept) data = mergeBars(kept, data, cmpFrom!, start);
+                            else if (!data && kept && owed.includes(p.id)) data = kept;
+                            read[p.id] = { ...(data ? { data } : { error: r.error }), spec: p.spec, shift };
+                        }
+                        return { compareBars: { ...s.compareBars, [cmp.key]: read } };
+                    });
+                    // (Said once for a read that did not come through, which is tried again.)
+                    const first = !this.failures[stream];
+                    if (failed && (!owed.length || first)) {
+                        this.host.toast(`The comparison (${cmp.label.toLowerCase()}) of the bars could not be loaded: ${errorText(failed)}`
+                            + `${owed.length ? ' Trying again.' : ''}`);
+                    }
+                    this.owe(stream, owed, { inputs, chart: range, again: readCmp });
                 });
-                if (failed) this.host.toast(`The comparison (${cmp.label.toLowerCase()}) of the bars could not be loaded: ${errorText(failed)}`);
-            });
+            const r = readCmp(null);
+            if (r) reads.push(r);
         });
         if (!reads.length) return;
         await Promise.all(reads);

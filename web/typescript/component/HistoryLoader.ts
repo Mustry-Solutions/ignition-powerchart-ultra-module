@@ -11,7 +11,7 @@ import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregat
 import { Comparison, shiftForward } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
-import { codeOf, errorText } from './errors';
+import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { LiveSubscription } from './LiveSubscription';
 import { LoadCount } from './LoadCount';
 
@@ -77,16 +77,6 @@ export interface LoaderHost {
  * the history of the range is read again for them: time for the historian to store them.
  */
 export const LIVE_SKIPPED_READ_MS = 5_000;
-
-/**
- * What a pen's series says when its read did not come through this time (the gateway busy, the
- * historian or the gateway not answering in time): the pen is read again, with the backoff of a
- * failed read, and the rest of the read counts as loaded.
- */
-const TRANSIENT = ['busy', 'timeout'];
-
-/** The wait before a read that did not come through is made again: 10 s, then twice as long each time, up to a minute. */
-const backoff = (failures: number) => Math.min(60_000, 10_000 * 2 ** Math.min(failures, 3));
 
 /** The range a comparison's read covers, as the chart shows it, what for and how it was read. */
 interface CompareCover {

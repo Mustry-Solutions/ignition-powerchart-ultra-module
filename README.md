@@ -663,7 +663,9 @@ A pen shown as bars per period is compared with the bars of the earlier period, 
 with the same period and value (a sum per hour a day earlier) and drawn as outlines in
 the comparison's dash over the pen's own bars. The x-trace says the earlier bar that
 holds the time, its tooltip that bar's own period ("1 day earlier, Sat 28 Nov 19:00 to
-20:00").
+20:00"). A pen whose bars, or earlier bars, did not come through this time (the gateway
+busy, no answer in time) is read again on its own after 10 s, then up to a minute, also
+on a fixed range whose bars have all settled; the other pens' bars stay as they came.
 
 `compareTo` does the same from a binding, for example the starts of earlier
 batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
