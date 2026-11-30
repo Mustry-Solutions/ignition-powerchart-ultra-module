@@ -61,7 +61,17 @@ describe('export table, edge cases', () => {
         const p = { name: '=cmd', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-2+3'] } };
         const csv = toCsv(buildTable([p], T0, T0), 'UTC');
         expect(csv).toContain("'=cmd");
-        expect(csv).toContain("'-2+3");
+        expect(csv).toContain('"\'-2+3"');
+    });
+
+    test('CSV: a text value is text, quoted, also when it looks like a number; numbers and exact digits are numbers', () => {
+        const code = { name: 'Code', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0, T0 + 1, T0 + 2, T0 + 3, T0 + 4],
+            v: ['001', '1', 1, 'say "hi"', 9007199254740992], exact: { 4: '9007199254740993' } } };
+        const lines = toCsv(buildTable([code], T0, T0 + 4), 'UTC').slice(1).trim().split('\r\n').slice(1).map((l) => l.split(',').slice(1).join(','));
+        expect(lines).toEqual(['"001"', '"1"', '1', '"say ""hi"""', '9007199254740993']);
+        // (Text that looks like a negative number is still text, and neutralised as a formula would be.)
+        const neg = { name: 'N', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-5'] } };
+        expect(toCsv(buildTable([neg], T0, T0), 'UTC')).toContain(',"\'-5"');
     });
 });
 
