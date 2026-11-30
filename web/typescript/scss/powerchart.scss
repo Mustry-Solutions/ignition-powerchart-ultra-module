@@ -200,7 +200,7 @@
     &--on { color: var(--pcu-ink); border-bottom-color: var(--pcu-accent); font-weight: 600; }
 }
 .pcu-panel__close { margin-left: auto; }
-// (Room at the bottom for the device's safe area and for anything the page floats over it, see overlays.ts.)
+// (Room at the bottom for the device's safe area and for anything the page floats over it, see pageCover.ts.)
 .pcu-panel__body { flex: 1 1 auto; overflow: auto; padding: 8px 8px calc(max(8px, env(safe-area-inset-bottom)) + var(--pcu-cover, 0px)); }
 
 .pcu-input {
