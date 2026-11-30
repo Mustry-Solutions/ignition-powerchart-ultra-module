@@ -156,7 +156,9 @@ activation, no fee per gateway.
   text values in the browser (text pens, bound and calculated ones too; every bound
   pen the file needs, a hidden input of a calculated pen too, counts before anything
   is read). In the CSV a number is a number and a text value is quoted text, also
-  one that looks like a number (`"001"`). The gateway
+  one that looks like a number (`"001"`). An Excel file with a text value longer
+  than the 32,767 characters an Excel cell holds is refused before it is written,
+  naming the pen and the time; the CSV keeps the whole value. The gateway
   sends the points in pages of at most 20,000 points and about 8 MiB of value text,
   and refuses an export past 512 MiB of value text (a text value counts its length,
   any other value 16 bytes), naming the range. It works out only the
