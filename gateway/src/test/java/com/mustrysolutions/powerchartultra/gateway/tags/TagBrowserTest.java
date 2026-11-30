@@ -81,7 +81,7 @@ class TagBrowserTest {
                 throw new UnsupportedOperationException(method.getName());
             });
         long before = System.currentTimeMillis();
-        var out = browser(slow).search("flow", () -> false, System.currentTimeMillis() + 300);
+        var out = browser(slow).find("flow", () -> false, System.currentTimeMillis() + 300).toJson();
         assertTrue(System.currentTimeMillis() - before < 5_000, "answered at the deadline, not after a browse wait");
         assertFalse(out.get("complete").getAsBoolean());
         assertTrue(out.get("timedOut").getAsBoolean());
@@ -109,7 +109,7 @@ class TagBrowserTest {
                 }
                 throw new UnsupportedOperationException(method.getName());
             });
-        var out = browser(broken).search("flow", () -> false, System.currentTimeMillis() + 10_000);
+        var out = browser(broken).find("flow", () -> false, System.currentTimeMillis() + 10_000).toJson();
         assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
         assertFalse(out.get("complete").getAsBoolean(), "Zone was not searched");
         assertFalse(out.has("timedOut"), "not for lack of time");
@@ -119,6 +119,6 @@ class TagBrowserTest {
     void aSearchReplacedByANewerOneStops() {
         java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
         org.junit.jupiter.api.Assertions.assertThrows(TagBrowser.Replaced.class,
-            () -> browser(tags(10)).search("tag", () -> asked.incrementAndGet() > 3, System.currentTimeMillis() + 10_000));
+            () -> browser(tags(10)).find("tag", () -> asked.incrementAndGet() > 3, System.currentTimeMillis() + 10_000).toJson());
     }
 }

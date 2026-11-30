@@ -383,7 +383,8 @@ class OverlayRequestsTest {
 
     /** A note on Line1/Level, stored at {@code NOW}: its id. */
     private static String levelNote(Notes store) throws Exception {
-        return new HistorianNotes(store).save(HistorianNotesTest.at(LEVEL), null, NOW, null, "Level probe cleaned",
+        return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
+            null, NOW, null, "Level probe cleaned",
             HistorianNotesTest.ANY);
     }
 

@@ -103,7 +103,7 @@ class QuietReadsTest {
     void aReadGivenUpBeforeItStartsIsNotStarted() {
         FakeHistorian h = new FakeHistorian();
         assertThrows(HistoryService.Superseded.class,
-            () -> service(h, () -> true).query(FLOW, 0, 20_000, 100, 10, false, 0));
+            () -> service(h, () -> true).query(FLOW, 0, 20_000, 100, 10, false, 0, HistorianType.UNKNOWN));
         assertEquals(0, h.reads.get());
         assertEquals(List.of(), h.logged);
     }
@@ -135,7 +135,7 @@ class QuietReadsTest {
         // (More points than wanted raw: counted, then aggregated or bucketed; nothing stopped.)
         FakeHistorian h = new FakeHistorian();
         h.points = 50;
-        Series s = service(h, () -> false).query(FLOW, 0, 49_000, 100, 10, false, 0);
+        Series s = service(h, () -> false).query(FLOW, 0, 49_000, 100, 10, false, 0, HistorianType.UNKNOWN);
         assertTrue(s.size() > 0);
         assertEquals(List.of(), h.logged);
     }

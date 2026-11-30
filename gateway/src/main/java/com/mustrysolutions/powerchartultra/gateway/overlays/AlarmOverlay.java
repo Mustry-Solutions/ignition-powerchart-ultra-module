@@ -173,16 +173,10 @@ public final class AlarmOverlay {
      * Rows grouped by event id into periods that overlap the range, in order of their start.
      * An event without a clear time that went active before the range counts only if the
      * alarm status says it is still active ({@code activeNow}; null: status unknown, kept),
-     * since a gateway restart can leave such an event without one.
-     */
-    static List<Period> assemble(List<Row> rows, Set<String> activeNow, long start, long end) {
-        return assemble(rows, activeNow, start, end, start);
-    }
-
-    /**
-     * As above; an event read without its activation but with a later transition (it went
-     * active before {@code readFrom}, where the journal was read from, and cleared or was
-     * acknowledged since) counts as active from {@code readFrom}: drawn from there, not lost.
+     * since a gateway restart can leave such an event without one. An event read without its
+     * activation but with a later transition (it went active before {@code readFrom}, where the
+     * journal was read from, and cleared or was acknowledged since) counts as active from
+     * {@code readFrom}: drawn from there, not lost.
      */
     static List<Period> assemble(List<Row> rows, Set<String> activeNow, long start, long end, long readFrom) {
         Map<String, Period> byId = new LinkedHashMap<>();

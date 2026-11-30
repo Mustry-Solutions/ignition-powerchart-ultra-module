@@ -213,18 +213,6 @@ public final class TagBrowser {
         return out;
     }
 
-    /**
-     * Tags whose name, path or friendly name contains every word of the query, under the
-     * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes, and at most until
-     * {@code deadline}: then it answers with what it found ({@code complete} false,
-     * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
-     * stops at once, answered with nothing. (The gateway searches through {@link #find}; tests
-     * read the answer here.)
-     */
-    JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
-        return find(query, replaced, deadline).toJson();
-    }
-
     /** What a search found: its hits (at most {@link #SEARCH_MAX_RESULTS}), whether it saw every tag, and whether it ran out of time. */
     public record Found(List<Node> hits, boolean complete, boolean timedOut) {
         /** Only the hits the rules show (see {@link #shown}). */
@@ -243,7 +231,13 @@ public final class TagBrowser {
         }
     }
 
-    /** As {@link #search}, before it is put into an answer. */
+    /**
+     * Tags whose name, path or friendly name contains every word of the query, under the
+     * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes, and at most until
+     * {@code deadline}: then it answers with what it found ({@code complete} false,
+     * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
+     * stops at once ({@link Replaced}).
+     */
     public Found find(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
         String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
         if (words.length == 0 || words[0].isEmpty()) {
