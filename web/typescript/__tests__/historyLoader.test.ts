@@ -127,7 +127,7 @@ describe('history reads', () => {
         expect(h.state.data.p1.error?.code).toBe('timeout');
     });
 
-    test('pens that streamed busy or timeout are not loaded: read again after the backoff, live or not; the others are', async () => {
+    test('pens that streamed busy or timeout are not loaded: read again alone after the backoff, live or not; the others are', async () => {
         for (const live of [true, false]) {
             const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false },
                 { id: 'p3', path: '[default]C', discrete: false }] });
@@ -152,9 +152,12 @@ describe('history reads', () => {
             // (A timer set while timers run starts a millisecond later on the fake clock.)
             jest.advanceTimersByTime(501);
             expect(h.ops('history')).toHaveLength(2);
-            // Still busy: the next wait is twice as long (20 s).
+            // Only the pens that did not come through, with the whole read's plan; p1 stays as it is.
             const second = h.ops('history')[1];
-            h.loader.onSeries(second.payload.seq, 'p1', raw([T0 - MIN], [1]));
+            expect(second.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2', 'p3']);
+            expect([second.payload.rawLimit, second.payload.buckets]).toEqual([first.payload.rawLimit, first.payload.buckets]);
+            expect(h.state.data.p1.data!.v).toEqual([1]);
+            // Still busy: the next wait is twice as long (20 s).
             h.loader.onSeries(second.payload.seq, 'p2', { error: 'busy', message: 'busy' });
             h.loader.onSeries(second.payload.seq, 'p3', raw([T0 - MIN], [3]));
             second.resolve({});
@@ -165,12 +168,72 @@ describe('history reads', () => {
             expect(h.ops('history')).toHaveLength(3);
             // Once every pen came through, nothing more is read.
             const third = h.ops('history')[2];
-            for (const k of ['p1', 'p2', 'p3']) h.loader.onSeries(third.payload.seq, k, raw([T0 - MIN], [1]));
+            expect(third.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+            h.loader.onSeries(third.payload.seq, 'p2', raw([T0 - MIN], [1]));
             third.resolve({});
             await settle();
             jest.advanceTimersByTime(120_000);
             expect(h.ops('history')).toHaveLength(3);
             expect(h.state.data.p2.data!.v).toEqual([1]);
+            expect(h.state.data.p3.data!.v).toEqual([3]);
+            expect(h.state.data.p1.data!.v).toEqual([1]);
+            h.loader.dispose();
+        }
+    });
+
+    test('a read again of some pens keeps the others and their live values; a missing pen is owed too', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const first = h.ops('history')[0];
+        h.loader.onSeries(first.payload.seq, 'p1', { mode: 'agg', t: [T0 - 2 * MIN], v: [1], min: [1], max: [1] });
+        // p2: nothing came at all.
+        first.resolve({});
+        await settle();
+        expect(h.state.data.p2.error?.code).toBe('timeout');
+        expect(h.state.loaded?.aggregated).toBe(true);
+        // p1's live values come meanwhile.
+        const gen = h.ops('live')[0].payload.gen;
+        jest.advanceTimersByTime(5000);
+        h.loader.onLive({ p1: raw([T0 + 4000], [7]) }, gen, [], [], 1);
+        jest.advanceTimersByTime(5001);
+        const again = h.ops('history')[1];
+        expect(again.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+        h.loader.onSeries(again.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.v).toEqual([1, 7]);
+        expect(h.state.data.p2.data!.v).toEqual([2]);
+        // (p1 came aggregated: a zoom in still reads it finer.)
+        expect(h.state.loaded?.aggregated).toBe(true);
+        expect(h.said.afterRead).toBe(1);
+        h.loader.dispose();
+    });
+
+    test('a read again owed after the range, the pens or the width changed reads the whole range', async () => {
+        const pens = [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }];
+        for (const change of ['range', 'pens', 'width'] as const) {
+            const h = harness({ pens });
+            h.state.chart = { start: T0 - 10 * MIN, end: T0, live: false };
+            h.loader.schedule(true);
+            jest.advanceTimersByTime(0);
+            const first = h.ops('history')[0];
+            h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - MIN], [1]));
+            h.loader.onSeries(first.payload.seq, 'p2', { error: 'busy', message: 'busy' });
+            first.resolve({});
+            await settle();
+            if (change === 'range') {
+                // (A zoom the loaded range covers: no read of its own.)
+                h.state.chart = { start: T0 - 5 * MIN, end: T0, live: false };
+                h.loader.schedule(false);
+            }
+            if (change === 'pens') h.setPens([...pens, { id: 'p3', path: '[default]C', discrete: false }]);
+            if (change === 'width') h.setWidth(1200);
+            jest.advanceTimersByTime(10_001);
+            const again = h.ops('history').at(-1)!;
+            expect(again).not.toBe(first);
+            expect(again.payload.pens.length).toBeGreaterThan(1);
             h.loader.dispose();
         }
     });

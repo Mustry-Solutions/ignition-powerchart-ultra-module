@@ -1,9 +1,9 @@
 import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries } from '../chart/exportData';
-import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, waitForBound } from '../component/exporter';
+import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, runExport, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
-import { boundAnswers, parseBoundPens } from '../chart/boundPens';
+import { boundAnswers, BoundPenDef, parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
 import { penDependencies } from '../chart/calc';
 import { CalcOptions, CalcTooLarge, evaluateCalcs } from '../chart/penData';
@@ -61,7 +61,27 @@ describe('export table, edge cases', () => {
         const p = { name: '=cmd', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-2+3'] } };
         const csv = toCsv(buildTable([p], T0, T0), 'UTC');
         expect(csv).toContain("'=cmd");
-        expect(csv).toContain("'-2+3");
+        expect(csv).toContain('"\'-2+3"');
+    });
+
+    test('CSV: a text value is text, quoted, also when it looks like a number; numbers and exact digits are numbers', () => {
+        const code = { name: 'Code', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0, T0 + 1, T0 + 2, T0 + 3, T0 + 4],
+            v: ['001', '1', 1, 'say "hi"', 9007199254740992], exact: { 4: '9007199254740993' } } };
+        const lines = toCsv(buildTable([code], T0, T0 + 4), 'UTC').slice(1).trim().split('\r\n').slice(1).map((l) => l.split(',').slice(1).join(','));
+        expect(lines).toEqual(['"001"', '"1"', '1', '"say ""hi"""', '9007199254740993']);
+        // (Text that looks like a negative number is still text, and neutralised as a formula would be.)
+        const neg = { name: 'N', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-5'] } };
+        expect(toCsv(buildTable([neg], T0, T0), 'UTC')).toContain(',"\'-5"');
+    });
+
+    test('xlsx: characters XML does not allow are left out, a character past U+FFFF kept', () => {
+        const p = { name: 'Text', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0],
+            v: ['a\ufffeb\uffffc\ud800d\udc00e\u0001f\ud83d\ude00g'] } };
+        const info = { title: '', start: T0, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' };
+        const files = unzipStored(concat(zip(xlsxEntries(buildTable([p], T0, T0), [p], info))));
+        const data = new TextDecoder().decode(files.get('xl/worksheets/sheet2.xml'));
+        expect(data).toContain('>abcdef\ud83d\ude00g</t>');
+        expect(data).not.toMatch(/[\ufffe\uffff]/);
     });
 });
 
@@ -224,7 +244,7 @@ describe('export reads', () => {
     test('inputs of a calculated pen do not count as points of the file', async () => {
         // Two hidden inputs of 800 points each, with a limit of 1,000: read, the file counts later.
         const g = gateway(800, 500, 1000);
-        const r = await readTags({ tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
+        const r = await readTags({ bound: [], tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
             info, maxPoints: 1000, request: g.request, progress: () => undefined });
         expect(r.raw.a.t.length + r.raw.b.t.length).toBe(1600);
         expect(r.maxPoints).toBe(1000);
@@ -233,7 +253,7 @@ describe('export reads', () => {
     test('pens that are columns stop the reads as soon as the file cannot hold them', async () => {
         const g = gateway(800, 500, 1000);
         const pens = ['a', 'b', 'c'].map((id) => ({ id, name: id, unit: '', source: '', kind: 'tag' }));
-        await expect(readTags({ tags: [tag('a'), tag('b'), tag('c')], pens, info, maxPoints: 1000, request: g.request, progress: () => undefined }))
+        await expect(readTags({ bound: [], tags: [tag('a'), tag('b'), tag('c')], pens, info, maxPoints: 1000, request: g.request, progress: () => undefined }))
             .rejects.toThrow(new ExportTooLarge(fileTooLarge(1000)));
         // (Refused on the second pen's first page: the third was never asked for.)
         expect(g.sent.filter((s) => s.op === 'export.page' && s.payload.pen === 2)).toHaveLength(0);
@@ -241,7 +261,7 @@ describe('export reads', () => {
 
     test('an export stops once it read more than a browser can hold, also without a limit', async () => {
         const g = gateway(MAX_EXPORT_CELLS, 2_000_000, null);
-        await expect(readTags({ tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
+        await expect(readTags({ bound: [], tags: [tag('a'), tag('b')], pens: [{ id: 'c', name: 'Sum', unit: '', source: '', kind: 'calc' }],
             info, maxPoints: null, request: g.request, progress: () => undefined })).rejects.toThrow(new ExportTooLarge(readTooLarge()));
         expect(g.sent.filter((s) => s.op === 'export.page' && s.payload.pen === 1).length).toBeLessThanOrEqual(1);
     });
@@ -259,12 +279,12 @@ describe('export reads', () => {
                 done: pages >= 3, maxPoints: pages === 1 ? 1000 : 500 } as unknown as T;
         };
         const pens = [{ id: 'a', name: 'a', unit: '', source: '', kind: 'tag' }];
-        await expect(readTags({ tags: [tag('a')], pens, info, maxPoints: 1000, request, progress: () => undefined }))
+        await expect(readTags({ bound: [], tags: [tag('a')], pens, info, maxPoints: 1000, request, progress: () => undefined }))
             .rejects.toThrow(new ExportTooLarge(fileTooLarge(500)));
         expect(sent.filter((op) => op === 'export.page')).toHaveLength(2);
         // (Hidden inputs fit: the file is checked against the lower limit afterwards.)
         pages = 0;
-        const r = await readTags({ tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined });
+        const r = await readTags({ bound: [], tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined });
         expect(r.maxPoints).toBe(500);
     });
 
@@ -273,7 +293,7 @@ describe('export reads', () => {
             if (op === 'export.start') return { token: 'x', maxPoints: 1000 } as unknown as T;
             throw new Error('More than 1000 points stored for [default]a in this range, more than an export may hold: choose a shorter range.');
         };
-        await expect(readTags({ tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined }))
+        await expect(readTags({ bound: [], tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined }))
             .rejects.toBeInstanceOf(ExportTooLarge);
     });
 });
@@ -499,7 +519,7 @@ describe('an export\'s text budget', () => {
             return { t: Array.from({ length: 20_000 }, (_, i) => from + i), v: Array.from({ length: 20_000 }, () => KIB4), done: false } as unknown as T;
         };
         const pens = [{ id: 'a', name: 'a', unit: '', source: '', kind: 'tag' }];
-        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens, info, maxPoints: null, request, progress: () => undefined }))
+        await expect(readTags({ bound: [], tags: [{ id: 'a', path: '[default]a' }], pens, info, maxPoints: null, request, progress: () => undefined }))
             .rejects.toThrow(new ExportTooLarge(textTooLarge()));
         // (20,000 points of 4 KiB are 82 MB: the second page passes 100 MB.)
         expect(pages).toBe(Math.ceil(MAX_EXPORT_TEXT / (20_000 * 4096)));
@@ -509,10 +529,36 @@ describe('an export\'s text budget', () => {
         const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
         const rows = { mode: 'raw' as const, t: Array.from({ length: n }, (_, i) => i), v: Array.from({ length: n }, () => KIB4) };
         const asked: string[] = [];
-        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens: [{ id: 'b', name: 'Lab', unit: '', source: '', kind: 'bound', data: rows }],
+        await expect(readTags({ bound: [rows], tags: [{ id: 'a', path: '[default]a' }], pens: [{ id: 'b', name: 'Lab', unit: '', source: '', kind: 'bound', data: rows }],
             info, maxPoints: null, request: async (op) => { asked.push(op); throw new Error('not asked'); }, progress: () => undefined }))
             .rejects.toThrow(new ExportTooLarge(textTooLarge()));
         expect(asked).toEqual([]);
+    });
+
+    test('a hidden bound input of a visible calculation counts first too: nothing is read, nothing calculated', async () => {
+        const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
+        const t = Array.from({ length: n }, (_, i) => i);
+        const lab: PenState = { id: 'p1', kind: 'bound', ref: 'lab', color: '#000', visible: false, axis: 'auto', line: 'linear' };
+        const flow: PenState = { id: 'p2', kind: 'tag', path: '[default]Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const calc: PenState = { id: 'p3', kind: 'calc', expr: 'offset({#p1}, 0)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        // (Another hidden bound pen no visible pen uses is not held: not counted.)
+        const unused: PenState = { ...lab, id: 'p4', ref: 'other' };
+        const rows = { mode: 'raw' as const, t, v: t.map(() => KIB4) };
+        const asked: string[] = [];
+        let calculated = 0;
+        const r = exportRequest({
+            kind: 'csv', pens: [lab, flow, calc, unused], visible: [flow, calc], needed: new Set(['p1', 'p2', 'p3']),
+            tags: [{ id: 'p2', path: flow.path! }],
+            bound: [{ id: 'lab', name: 'Lab', rows } as BoundPenDef, { id: 'other', name: 'Other', rows: { mode: 'raw', t: [1], v: ['x'] } } as BoundPenDef],
+            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: () => { calculated++; return {}; },
+            info, maxPoints: null,
+            request: async (op) => { asked.push(op); throw new Error('not asked'); }, progress: () => undefined
+        });
+        expect(r.bound).toEqual([rows]);
+        await expect(runExport(r, () => undefined)).rejects.toThrow(new ExportTooLarge(textTooLarge()));
+        expect(asked).toEqual([]);
+        expect(calculated).toBe(0);
     });
 
     test('the gateway\'s refusal of a page\'s size says so as one too', async () => {
@@ -520,7 +566,7 @@ describe('an export\'s text budget', () => {
             if (op === 'export.start') return { token: 'x' } as unknown as T;
             throw new Error('More than 16,000,000 bytes in one page for [default]a: choose a shorter range.');
         };
-        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens: [], info, maxPoints: null, request, progress: () => undefined }))
+        await expect(readTags({ bound: [], tags: [{ id: 'a', path: '[default]a' }], pens: [], info, maxPoints: null, request, progress: () => undefined }))
             .rejects.toBeInstanceOf(ExportTooLarge);
     });
 });

@@ -399,8 +399,10 @@ Perspective session.
   - `bars.ts`: bars per period in words, where the latest period of a range ends on the
     gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
     open, which replaces every kept bar ending after where it starts.
-  - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`) and its size checks
-    (points, cells, and the text values over the whole export, `MAX_EXPORT_TEXT`).
+  - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
+    text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
+    allow) and its size checks (points, cells, and the text values over the whole export,
+    `MAX_EXPORT_TEXT`).
   - `zip.ts`: zip.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
@@ -457,7 +459,9 @@ Perspective session.
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
-    loaded and are read again after the same backoff, live or not, `TRANSIENT`).
+    loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
+    while the read still applies, the same pens, range, width and plan, else the whole range,
+    `retry`).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
@@ -469,7 +473,8 @@ Perspective session.
     `seq`).
   - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
     rule, `notesRange`, and the visible range within it the gateway keeps notes for first,
-    `notesFocus`; a note stored or removed, shown only on the chart and configuration it
+    `notesFocus`; the part of a cut-off answer it holds whole, its focus when a note of the margin
+    came, else none, `answeredFor`, and a range changed out of it read again, `notesWanted`; a note stored or removed, shown only on the chart and configuration it
     was asked for, a moved note replacing its old one in the same update unless the gateway says
     the move is `incomplete`; the notes as the chart draws them, only those on its tag pens now,
     and its pending edits kept only for its tags, `historianNotes`; the notes it shows, the one
@@ -496,8 +501,9 @@ Perspective session.
     at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
     that same range), and the end a range-bound pen should cover (`coverWanted`).
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render.
-  - `props.ts`: the component's props, read from the property tree, and whether it is drawn in the
-    Designer (`inDesigner`), where neither component writes its props: the Designer saves every
+  - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
+    comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
+    in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
     prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
     the browser's deadline).
@@ -524,8 +530,9 @@ Perspective session.
     why), released also on failure; every column named once as it starts; stopped at once,
     `ExportCancelled`, when the chart switches configuration (`onSwitch`); its input (`exportRequest`: only the
     calculations the file needs, at most 20,000,000 calculated values); its reads (`readTags`,
-    with its read, file and text budgets, the text counted as pages arrive, bound rows first and
-    calculated results after, all before the table is built) and its file (`runExport`).
+    with its read, file and text budgets, the text counted as pages arrive, the rows of every bound
+    pen the file needs first, hidden inputs of its calculations too, and calculated results after,
+    all before the table is built) and its file (`runExport`).
   - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
     the chart hands what they show.
   - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own

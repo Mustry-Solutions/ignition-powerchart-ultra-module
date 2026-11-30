@@ -26,6 +26,21 @@ All notable changes to PowerChart Ultra. The format follows
   one; the alarm journal reads a path as a `LIKE` pattern). A provider name may still hold `%`.
 - Internal: `TableClaims.claim` reads the claim through `claimOf`.
 
+### Browser: review round 21
+
+- After a notes answer that left some out, a zoom or pan to a range not within the part it held
+  whole reads the notes again, also when the history needs no read (a fixed range with more than
+  1,000 notes zoomed into an earlier hour showed none of that hour's).
+- A history read again after some pens were `busy`, timed out or missing reads those pens only,
+  while the range, pens and plan are the same; the other pens keep their history and live values.
+- An export counts the text of every bound pen the file needs, hidden inputs of a visible
+  calculated pen too, against its 100 MB before it reads a tag or makes a calculation.
+- Bound pens, annotations and comparison times are parsed again only when their content changes,
+  not on every change of another prop (a followed Time Range every few seconds).
+- The CSV writes a text value as quoted text, also one that looks like a number (`"001"`);
+  numbers, and a large integer's exact digits, stay numbers.
+- The xlsx leaves out U+FFFE, U+FFFF and a half of a surrogate pair, which XML does not allow.
+
 ### Gateway: review round 20
 
 - A live batch is checked once more right before it is sent, once its values are put together,
