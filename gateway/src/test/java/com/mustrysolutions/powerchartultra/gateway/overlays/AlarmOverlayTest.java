@@ -87,4 +87,17 @@ class AlarmOverlayTest {
         var p = AlarmOverlay.assemble(List.of(row("e1", 100, 0, 0), row("e1", 100, 0, 300)), Set.of(), 50, 600);
         assertEquals(300, p.get(0).clear);
     }
+
+    @Test
+    void aCutKeepsTheNewestPeriods() {
+        List<AlarmOverlay.Row> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < AlarmOverlay.MAX_EVENTS + 5; i++) {
+            rows.add(row("e" + i, 1000 + i, 0, 1000 + i + 1));
+        }
+        var all = AlarmOverlay.assemble(rows, Set.of(), 0, 1_000_000);
+        var kept = AlarmOverlay.newest(all);
+        assertEquals(AlarmOverlay.MAX_EVENTS, kept.size());
+        assertEquals(1005, kept.get(0).active);
+        assertEquals(1000 + AlarmOverlay.MAX_EVENTS + 4, kept.get(kept.size() - 1).active);
+    }
 }

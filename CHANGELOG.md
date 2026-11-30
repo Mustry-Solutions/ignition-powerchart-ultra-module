@@ -30,6 +30,8 @@ All notable changes to PowerChart Ultra. The format follows
   shared but for case and who owns which table are decided from one snapshot of every record.
 - A history, bars, export page, notes or alarms request ends at the deadline stamped when it
   arrived: its wait for the session's queue no longer adds to the 120 seconds it has.
+- An alarm overlay with more than 2,000 periods keeps the newest, as notes do, not the oldest: the
+  end of the range (now, on a live chart) is never the part cut off.
 - A chart table claim whose write fails (the database's failure) no longer switches saving off
   until a configuration changes: the store stays, the gateway page shows the problem, and the claim
   is tried again at the next use. Only a table another configuration keeps switches saving off.
