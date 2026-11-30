@@ -217,6 +217,49 @@ test('gateway page: a hand-edited configuration that cannot be read is faulted w
     }
 });
 
+test('gateway page: names that differ only in case are refused, and two such records on disk both stay off with why', async ({ page }) => {
+    const id = Date.now().toString(36).slice(-6);
+    const lower = `e2e-case-${id}`;
+    const upper = lower.toUpperCase();
+    const dir = `/usr/local/bin/ignition/data/config/resources/core/${TYPE}`;
+    const container = `${process.env.PCU_STACK || 'pcu'}-ignition`;
+    const shell = (script: string) => execFileSync('docker', ['exec', '-u', '0', container, 'sh', '-c', script],
+        { encoding: 'utf8' });
+    await gatewayLogin(page);
+    const scan = () => api(page, 'POST', '/data/api/v1/scan/config');
+    const record = (name: string) => `mkdir -p ${dir}/${name} && printf '%s' '{"scope":"A","version":1,"restricted":false,`
+        + `"overridable":true,"files":["config.json"],"attributes":{"enabled":true}}' > ${dir}/${name}/resource.json && `
+        + `printf '%s' '{"databaseConnection":"","tablePrefix":"pcc_"}' > ${dir}/${name}/config.json && `
+        + `chown -R $(stat -c %u:%g ${dir}/default) ${dir}/${name}`;
+    try {
+        // (Through the platform's API, as the create wizard does: the second name is refused before it is stored.)
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: lower, enabled: true,
+            config: { databaseConnection: '', tablePrefix: 'pcc_' } }])).status).toBe(200);
+        const refused = await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: upper, enabled: true,
+            config: { databaseConnection: '', tablePrefix: 'pcc_' } }]);
+        expect(refused.status).not.toBe(200);
+        expect(JSON.stringify(refused.json)).toContain('has this name but for case');
+        expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${upper}`)).status).not.toBe(200);
+        // (Two such records put on disk by hand: neither runs, both stay, each says why.)
+        shell(record(upper));
+        expect((await scan()).status).toBe(200);
+        await page.goto(LIST);
+        for (const name of [lower, upper]) {
+            await expect(async () => {
+                await page.reload();
+                await expect(row(page, name)).toContainText('FAULTED', { timeout: 2000 });
+            }).toPass({ timeout: 30_000 });
+        }
+        await row(page, upper).getByText(/FAULTED$/).click();
+        await expect(page.getByText('differ only in case, so none of them runs').first()).toBeVisible();
+        await page.screenshot({ path: test.info().outputPath('case-twins.png') });
+        await page.keyboard.press('Escape');
+    } finally {
+        shell(`rm -rf ${dir}/${upper} ${dir}/${lower}`);
+        await scan();
+    }
+});
+
 test('gateway page: a renamed configuration keeps its chart table once its old name goes to another table', async ({ page }) => {
     test.setTimeout(180_000);
     const id = Date.now().toString(36).slice(-6);
