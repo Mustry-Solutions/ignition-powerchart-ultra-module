@@ -244,4 +244,27 @@ class TagInfoReaderTest {
         assertFalse(cache.containsKey("t0"));
         assertTrue(cache.containsKey("t" + (TagInfoReader.MAX_ENTRIES + 9)));
     }
+
+    @Test
+    void whatASearchReadOnceIsDroppedOnceItExpires() throws Exception {
+        tag("[default]Tank/Level", "%");
+        TagInfoReader r = new TagInfoReader(tags(null));
+        r.read(LEVEL);
+        assertEquals(1, r.sizes()[0]);
+        r.pruneExpired(System.currentTimeMillis());
+        assertEquals(1, r.sizes()[0], "still fresh");
+        r.pruneExpired(System.currentTimeMillis() + 61_000);
+        assertEquals(0, r.sizes()[0]);
+    }
+
+    @Test
+    void theHistoriansOfManyTagsAreReadInOneRead() throws Exception {
+        tag("[default]Tank/Level", "%");
+        TagInfoReader r = new TagInfoReader(tags(null));
+        int before = reads.size();
+        var out = r.historyProviders(List.of(LEVEL, new PathRules.TagRef("default", List.of("Tank", "Flow"))),
+            System.currentTimeMillis() + 10_000);
+        assertEquals(1, reads.size() - before, "one read");
+        assertEquals(2, out.size());
+    }
 }
