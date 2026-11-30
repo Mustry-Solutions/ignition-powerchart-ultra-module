@@ -105,3 +105,30 @@ test('a comparison whose earlier bars could not be read for a pen says so beside
     await expect(error).toContainText('Flow');
     await expect(error).toHaveAttribute('title', /could not be read for .*Flow: /);
 });
+
+// On the TimescaleDB historian, whose share of good counts samples, bars come from its aggregates
+// per slice (every demo value there is good, a value a minute), within the pen's raw-read budget.
+test('bars on the TimescaleDB historian: from its aggregates, every stored value counted, nothing said to be missing', async ({ page }) => {
+    test.setTimeout(120_000);
+    await openChart(page, '/timescale');
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' }).getByTestId('pcu-pen-edit').click();
+    const flow = page.getByTestId('pcu-pen-editor');
+    await flow.getByTestId('pcu-pen-show-as').selectOption('bar');
+    const bars = flow.getByTestId('pcu-pen-bars');
+    await bars.getByTestId('pcu-bars-unit').selectOption('hour');
+    await bars.getByTestId('pcu-bars-value').selectOption('count');
+    await expect(flow.getByTestId('pcu-pen-editor-stat')).toHaveText(/^(24|25) bars, count per hour/, { timeout: 30_000 });
+    await flow.getByTestId('pcu-pen-editor-done').click();
+    const legend = page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' });
+    await expect(legend).toHaveAttribute('title', /One bar per hour: the count of its values/);
+    await expect(legend).not.toHaveAttribute('title', /bad-quality|Some periods have no bar/);
+    // A finished hour holds its 60 values, one a minute.
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Line1/Flow' });
+    await expect(async () => {
+        await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.6);
+        await page.mouse.move(plot.x + plot.width * 0.42, plot.y + plot.height * 0.6);
+        await expect(box).toContainText(/^60Line1\/Flow/, { timeout: 1000 });
+    }).toPass({ timeout: 30_000 });
+});
