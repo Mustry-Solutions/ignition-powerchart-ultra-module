@@ -329,27 +329,31 @@ Perspective session.
       each read; one rule for an activation not read (`byEvent`).
     - `HistorianNotes`: notes as historian annotations
       (`TagHistoryManager.queryAnnotations`/`storeAnnotations`, lists only, no paging in 8.3.6),
-      read per tag in windows newest first sized to what they hold (`nextWindow`; the first a day,
-      or the whole range when shorter), a note in two
-      windows kept once, a tag's older windows left unread once none could be kept, the read
-      stopped at `READ_BUDGET` notes handed over; the notes of the focus (the range on screen)
-      read first with the whole allowance, the margin only filling what they leave (`Reading`);
-      a changed note stored as an update of its id
-      when only its text or type changed, else under a new id with the old one removed (`save`;
-      before each of a move's two writes, after its last read, the tag's permissions and historian
-      read again, `Recheck`, then the grant and the deadline with nothing read in between, `Guard`;
-      a refusal or failure of the removal an `incomplete` success with the new id, logged under a
-      reference; the new id told once stored, `stored`; in its turn a move asked again takes the
-      replacement `NoteMoves` recorded, any other reads its note again and is refused as gone,
-      `GONE`, when it is not there or the gateway took it away; a note at the new times with
-      the same type and text is never taken for the replacement).
-    - `NoteMoves`: the moves of notes over the gateway, one at a time per note by its storage
-      identity (`key`: the tag's provider path and the note id, the same over every configuration
-      and session, no tag read; waited for until the deadline at most); each move's replacement
-      recorded against its note and where it moved it (times, type, text) and each note a move
-      or a removal took away (`gone`), both kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000
-      each), also before the historian lists either (the Core historian's store and forward); a
-      note removed through the gateway is never taken again as a replacement.
+      their writes: a new note (`add`), a changed note stored as an update of its id
+      when only its text or type changed, else under a new id with the old one removed (`change`),
+      a removal (`delete`); a change and a removal in the note's turn (`NoteMoves`), where a move
+      asked again takes the replacement `NoteMoves` recorded before anything is read (also once the
+      historian no longer lists the note it moved), any other reads its note again and is refused
+      as gone, `GONE`, when the gateway took it away, or `NOT_THERE`; then, before each write (a
+      move's two), the tag's permissions and historian read again, `Recheck`, then the grant and
+      the deadline with nothing read in between, `Guard`; a refusal or failure of a move's removal
+      an `incomplete` success with the new id, logged under a reference; the new id told once
+      stored, `stored`; a note at the new times with the same type and text is never taken for the
+      replacement.
+    - `NoteReads`: the read side of the notes, no write, no lock: each tag read in windows newest
+      first sized to what they hold (`nextWindow`; the first a day, or the whole range when
+      shorter), a note in two windows kept once, a tag's older windows left unread once none could
+      be kept, the read stopped at `READ_BUDGET` notes handed over; the notes of the focus (the
+      range on screen) read first with the whole allowance, the margin only filling what they
+      leave (`Reading`).
+    - `NoteMoves`: the changes of notes over the gateway, one change or removal at a time per note
+      by its storage identity (`key`: the tag's provider path and the note id, the same over every
+      configuration and session, no tag read; waited for until the deadline at most); each move's
+      replacement recorded against its note, the time it moved it from and where it moved it
+      (times, text, with the replacement's type) and each note a move or a removal took away
+      (`gone`), both kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000 each), also before the
+      historian lists either (the Core historian's store and forward); a note removed through the
+      gateway is never taken again as a replacement.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -710,26 +714,28 @@ Protocol:
   only writes the revision it checked. A delete names the revision the user confirmed and is
   a conflict once the chart was saved since; a star is inserted from the chart row only while
   that row is still the revision allowed and not deleted (else read and allowed again).
-- **Notes.** A note is changed or removed only after the note of that id is read from that
-  tag's historian at the note's time (a change names it as `noteTime`), the tag's historian
-  read again, and the user and rules checked. A notes read keeps the newest 1,000 over every
+- **Notes.** A note is changed or removed only in its turn over the gateway
+  (`overlays/NoteMoves`, by the tag's provider path and the note id, so every configuration and
+  session takes the same lock: a text edit, a move and a removal alike, each waiting for the one
+  before until its deadline at most). In its turn a move asked again stores no third note, before
+  anything is read: the replacement the gateway recorded for the same move (that note from the
+  same time, the same new times and text) within 5 minutes is taken by its id, also from another
+  session, before the historian lists it and after it stopped listing the note it moved, and only
+  the removal is made (none when it was made already). Any other change or removal reads its note
+  again from that tag's historian at the note's time (a change names it as `noteTime`), and is
+  refused as gone (`NOT_FOUND`) when a move or removal on this gateway took it away within those
+  5 minutes (the historian may still list it) or its historian does not have it there; so a text
+  edit never writes back a note a move took away (the TimescaleDB historian upserts by id). A note
+  the historian keeps at the new times with the same type and text is never taken as the
+  replacement: the move stores its own beside it. Then the tag's permissions and historian are
+  read again, then the grant and the deadline asked right before the write, nothing read in
+  between (for a move again before its removal). A notes read keeps the newest 1,000 over every
   tag as it reads (`truncated` says some were left out), those touching `focusStart` to
   `focusEnd` (optional, the range on screen; without them the whole range) first, the margin
   only with room to spare; it reads each tag in windows newest first,
   stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
   note is stored at its new time, its id is the answer, also when the request then runs out of
-  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`). Moves of
-  one note are made one at a time over the gateway (`overlays/NoteMoves`, by the tag's provider
-  path and the note id, so every configuration takes the same lock). In its turn a move asked
-  again stores no third note: the replacement the gateway recorded for the same move (that note,
-  the same new times, type and text) within 5 minutes is taken by its id, also from another
-  session and before the historian lists it, and only the removal is made (none when it was made
-  already). Any other move reads its note again first, and is refused as gone (`NOT_FOUND`) when
-  its historian no longer has it there or a move or removal on this gateway took it away within
-  those 5 minutes (the historian may still list it). A note the historian keeps at the new times
-  with the same type and text is never taken as the replacement: the move stores its own beside
-  it. Then the move reads its tag's permissions and historian again, then asks the grant and the
-  deadline right before its store, nothing read in between (and again before its removal).
+  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`).
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on

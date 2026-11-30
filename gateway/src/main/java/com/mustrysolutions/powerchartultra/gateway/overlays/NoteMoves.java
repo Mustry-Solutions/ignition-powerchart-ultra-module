@@ -12,21 +12,25 @@ import java.util.function.LongSupplier;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 
 /**
- * The moves of notes on the gateway, over every chart, session and configuration: one move of a
- * note at a time ({@link #enter}), the replacement each move stored, recorded against the note it
- * moves and where it moved it to ({@link #accepted}), and the notes a move or a removal on this
- * gateway took away ({@link #gone}), each kept for {@link #RETRY_WINDOW_MS}. A historian may not list
- * a note it has just been handed, nor stop listing one it was just told to remove (the Core
- * historian stores through store and forward), so these records, not the historian's list, say
- * what a move made: a move asked again soon after, from any session, takes the replacement it
- * stored before by its id instead of storing another, and a move of a note already taken away is
- * refused as gone. A note the historian keeps at the same place with the same text is never taken
- * for a replacement: only one this gateway recorded is.
+ * The changes of notes on the gateway, over every chart, session and configuration: one change or
+ * removal of a note at a time ({@link #enter}: a text edit, a move and a removal alike), the
+ * replacement each move stored, recorded against the note it moves, the time it moved it from and
+ * where it moved it to ({@link #accepted}), and the notes a move or a removal on this gateway took
+ * away ({@link #gone}), each kept for {@link #RETRY_WINDOW_MS}. A historian may not list a note it
+ * has just been handed, nor stop listing one it was just told to remove (the Core historian stores
+ * through store and forward), so these records, not the historian's list, say what a move made: a
+ * move asked again soon after, from any session, takes the replacement it stored before by its id
+ * instead of storing another (also once the historian no longer lists the note it moved), and a
+ * change or removal of a note already taken away is refused as gone. A note the historian keeps at
+ * the same place with the same text is never taken for a replacement: only one this gateway
+ * recorded is.
  *
  * <p>A note is known by its storage identity: its tag's path with the tag provider (lower case, as
  * {@code TagAccess.key}) and its id ({@link #key}). That is the same whichever configuration a chart
  * reads it under, with or without named historians, and needs no tag read, so moves of one note are
  * serialized over every configuration.
+ * The lock, the records and the retries are this class's and {@link HistorianNotes}'s; reading
+ * notes ({@link NoteReads}) takes no part in them.
  */
 final class NoteMoves {
 
@@ -42,11 +46,11 @@ final class NoteMoves {
     /** Most replacements, and most notes taken away, kept; past it the oldest go first. */
     static final int MAX_KEPT = 10_000;
 
-    /** A replacement stored for a move of a note: its id, and when it was recorded. */
-    record Accepted(String id, long at) {}
+    /** A replacement stored for a move of a note: its id and type, and when it was recorded. */
+    record Accepted(String id, String type, long at) {}
 
     private final LongSupplier clock;
-    /** The moves under way, by note, with how many wait for each. */
+    /** The changes under way, by note, with how many wait for each. */
     private final Map<String, Held> held = new HashMap<>();
     /** The replacements stored, by note and where it was moved to, the oldest first. */
     private final LinkedHashMap<String, Accepted> accepted = new LinkedHashMap<>();
@@ -67,13 +71,16 @@ final class NoteMoves {
         return tagKey + "\n" + id.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** Where a move takes a note: its times, its type and its text. */
-    private static String move(String key, long time, Long end, String type, String text) {
-        return key + "\n" + time + "\n" + end + "\n" + type.toLowerCase(Locale.ROOT) + "\n" + text;
+    /**
+     * A move of a note: the time it is stored at ({@code from}), and where it takes it, its times and
+     * its text (its type is the note's own, so one note's moves to the same place have the same).
+     */
+    private static String move(String key, long from, long time, Long end, String text) {
+        return key + "\n" + from + "\n" + time + "\n" + end + "\n" + text;
     }
 
     /**
-     * Waits until no other move of this note is under way, at most until {@code deadline} (past it
+     * Waits until no other change or removal of this note is under way, at most until {@code deadline} (past it
      * {@link HistoryService.TimedOut}); closing it lets the next one go.
      */
     AutoCloseable enter(String key, long deadline) throws Exception {
@@ -110,19 +117,19 @@ final class NoteMoves {
     }
 
     /**
-     * The replacement a move of this note to these times, with this type and text, stored within the
-     * window, else null.
+     * The replacement a move of this note from {@code from} to these times, with this text, stored
+     * within the window, else null.
      */
-    synchronized Accepted accepted(String key, long time, Long end, String type, String text) {
+    synchronized Accepted accepted(String key, long from, long time, Long end, String text) {
         expire();
-        return accepted.get(move(key, time, end, type, text));
+        return accepted.get(move(key, from, time, end, text));
     }
 
-    /** A replacement stored for a move of this note to these times, with this type and text. */
-    synchronized void accept(String key, String id, long time, Long end, String type, String text) {
-        String m = move(key, time, end, type, text);
+    /** A replacement {@code id} of {@code type} stored for a move of this note from {@code from} to these times, with this text. */
+    synchronized void accept(String key, long from, String id, String type, long time, Long end, String text) {
+        String m = move(key, from, time, end, text);
         accepted.remove(m);
-        accepted.put(m, new Accepted(id, clock.getAsLong()));
+        accepted.put(m, new Accepted(id, type, clock.getAsLong()));
         expire();
     }
 
@@ -133,8 +140,8 @@ final class NoteMoves {
     }
 
     /**
-     * The note {@code id} (its storage identity {@code key}) taken away by a move or a removal: a move
-     * of it is refused as gone from now on, and no move asked again takes it as its replacement.
+     * The note {@code id} (its storage identity {@code key}) taken away by a move or a removal: a change
+     * or removal of it is refused as gone from now on, and no move asked again takes it as its replacement.
      */
     synchronized void removed(String key, String id) {
         gone.remove(key);
@@ -156,7 +163,7 @@ final class NoteMoves {
         }
     }
 
-    /** How many moves are under way or waiting (tests). */
+    /** How many notes have a change under way or waiting (tests). */
     int underWay() {
         synchronized (held) {
             return held.size();
