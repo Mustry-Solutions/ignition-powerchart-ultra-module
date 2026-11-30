@@ -352,6 +352,17 @@ def pinned_page():
                      "children": [header("PowerChart Ultra: a tile beside a saved chart's page"), main, bar, tile]}}
 
 
+def late_page():
+    """A saved chart's page (/late/:chartId) whose chartId binding comes a few seconds after the chart
+    started (a script transform that waits): a link to a saved chart with changes on top keeps them."""
+    c = chart({"configuration": "default", "chartUrl": "/late/{chartId}", "newChartUrl": "/late",
+               "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "8h", "live": True,
+                           "stacked": False}})
+    c["propConfig"]["props.chartId"]["binding"]["transforms"] = [
+        {"type": "script", "code": "\timport time\n\ttime.sleep(4)\n\treturn value"}]
+    return view("PowerChart Ultra: a chartId binding that comes late", c, {"chartId": ""})
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -471,6 +482,7 @@ views = {
     "Pinned": pinned_page(),
     "Switch": switch_page(),
     "Pair": pair_page(),
+    "Late": late_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -510,6 +522,8 @@ pages = {"pages": {
     "/switch/:chartId": {"title": "Switching configuration", "viewPath": "Switch"},
     "/pair": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/pair/:chartId": {"title": "Two charts, two keys", "viewPath": "Pair"},
+    "/late": {"title": "Late chartId", "viewPath": "Late"},
+    "/late/:chartId": {"title": "Late chartId", "viewPath": "Late"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),

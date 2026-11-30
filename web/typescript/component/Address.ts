@@ -202,19 +202,21 @@ export class Address {
      * The saved chart the page asks for. Perspective keeps a page parameter when the chart
      * itself changed the address (after Delete or New the address says /trends while the
      * parameter still holds the old id): a parameter the address does not show is stale.
-     * An address on the saved-chart route (chartUrl) names its chart itself: for a chart that is
-     * given a saved chart and keeps the address, that id counts, also when a new page load first
-     * hands over an earlier page's parameter. For any other chart, the saved chart its entry names
-     * (`entryId`, from a link as the chart opens it) counts before its own chartId.
+     * An address on the saved-chart route (chartUrl) names its chart itself: for the chart that
+     * keeps the address, that id counts first, also when a new page load first hands over an
+     * earlier page's parameter, and while its chartId is still empty (a binding that arrives after
+     * the chart started), so a link to a saved chart opens on that chart with its state on top. For
+     * any other chart, the saved chart its entry names (`entryId`, from a link as the chart opens
+     * it) counts before its own chartId.
      */
     requestedChartId(entryId: string | null = null): string {
         const id = this.host.props().chartId;
         // (Only the chart that owns the path reads it: any other honours its entry, then its own chartId.)
         if (!this.ownsPath()) return entryId || id;
-        if (!id) return id;
         const pathname = this.host.location().pathname;
         const inPath = this.chartIdOfPath(pathname);
         if (inPath) return inPath;
+        if (!id) return id;
         const own = this.chartPath(id);
         const fresh = this.chartPath(null);
         return own && fresh && pathname !== own && pathname === fresh ? '' : id;
