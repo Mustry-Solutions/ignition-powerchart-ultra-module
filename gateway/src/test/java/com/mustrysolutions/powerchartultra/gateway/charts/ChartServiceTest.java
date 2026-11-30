@@ -280,4 +280,17 @@ class ChartServiceTest {
         assertEquals(statements.get(), timeouts.size());
         assertTrue(timeouts.stream().allMatch(t -> t == ChartStore.QUERY_TIMEOUT_S), timeouts.toString());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void theDatabaseCountsTheChartsThatAreNotDeleted(TestDb db) throws Exception {
+        ChartService s = open(db);
+        assertEquals(0, s.countLive());
+        ChartRecord a = s.create(ALICE, "A", "", Visibility.PRIVATE, List.of(), "{}");
+        s.create(BOB, "B", "", Visibility.EVERYONE, List.of(), "{}");
+        s.create(BOB, "C", "", Visibility.PRIVATE, List.of(), "{}");
+        assertEquals(3, s.countLive());
+        s.delete(ALICE, a.id());
+        assertEquals(2, s.countLive());
+    }
 }

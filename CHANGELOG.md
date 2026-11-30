@@ -22,6 +22,8 @@ All notable changes to PowerChart Ultra. The format follows
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
   90 s and the browser 150 s, so the chart says which pen did not answer.
+- The gateway page's status, Test Connection and a configuration's Save count the saved charts in
+  the database (`COUNT(*)`) instead of reading every chart.
 - With no tag browser roots, `[System]` (the gateway's own tags) is no longer readable by a typed
   path or link either: it was hidden in the tag tree but its history and live values could be read.
   Name a root under `[System]` to trend those tags.

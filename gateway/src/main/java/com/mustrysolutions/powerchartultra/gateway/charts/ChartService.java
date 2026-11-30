@@ -92,7 +92,7 @@ public final class ChartService {
 
     /** Number of saved charts that are not deleted. */
     public int countLive() throws Exception {
-        return store.listLive().size();
+        return store.countLive();
     }
 
     /** A random 16-character id (about 95 bits), safe in a URL. */
