@@ -214,6 +214,23 @@ export class SyncLink {
     }
 
     /**
+     * The Time Range a range prop's From and To came from: the one on the page that alone wrote
+     * them, else the one followed so far when it wrote them too (two that show the same range
+     * cannot be told apart). Null when none did: the range is the view's own (a fixed range, a
+     * start and end, another binding), and the chart writes its time back to no Time Range.
+     */
+    private sourceOf(from: string | undefined, to: string | undefined): RangeSource | null {
+        if (!from && !to) return null;
+        const scope = this.host.pageScope();
+        const found = rangeSources.find(scope, from, to);
+        if (found) return found;
+        const was = this.rangeSource;
+        if (!was || !rangeSources.has(scope, was)) return null;
+        const w = was.written();
+        return w.from === (from ?? '') && w.to === (to ?? '') ? was : null;
+    }
+
+    /**
      * A bound range (a Time Range component's value): each change moves the chart there. From and
      * To are kept as expressions, so a range such as now-8h to now follows the clock.
      */
@@ -229,7 +246,7 @@ export class SyncLink {
         this.staleRanges = [];
         this.followed = key;
         // (The Time Range this value came from: the one on the page that wrote this From and To.)
-        if (r.from || r.to) this.rangeSource = rangeSources.find(this.host.pageScope(), r.from, r.to) ?? this.rangeSource;
+        this.rangeSource = this.sourceOf(r.from, r.to);
         // The whole range, also one longer than this chart's maximum: the chart shows its newest
         // part and shares the whole with its group.
         const b = boundRange(r, this.host.tz(), this.host.now());

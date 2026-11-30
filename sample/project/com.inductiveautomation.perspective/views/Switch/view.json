@@ -2,8 +2,15 @@
   "custom": {
     "configuration": "default"
   },
-  "params": {},
-  "propConfig": {},
+  "params": {
+    "chartId": ""
+  },
+  "propConfig": {
+    "params.chartId": {
+      "paramDirection": "input",
+      "persistent": true
+    }
+  },
   "props": {
     "defaultSize": {
       "width": 1280,
@@ -451,6 +458,14 @@
           }
         },
         "propConfig": {
+          "props.chartId": {
+            "binding": {
+              "type": "property",
+              "config": {
+                "path": "view.params.chartId"
+              }
+            }
+          },
           "props.configuration": {
             "binding": {
               "type": "property",
