@@ -266,7 +266,8 @@ Perspective session.
       (`TagHistoryManager.queryAnnotations`/`storeAnnotations`, lists only, no paging in 8.3.6),
       read per tag in windows newest first sized to what they hold (`nextWindow`), a note in two
       windows kept once, a tag's older windows left unread once none could be kept, the read
-      stopped at `READ_BUDGET` notes handed over.
+      stopped at `READ_BUDGET` notes handed over; a changed note stored as an update of its id
+      when only its text or type changed, else under a new id with the old one removed (`save`).
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -609,6 +610,11 @@ Protocol:
 - `system.historian.storeAnnotations(paths, starts, ends, types, data)` returns
   one QualityCode, not a list. The Core historian stores annotations through
   store and forward, so a read right after the write can miss it for a moment.
+- `TagHistoryManager.storeAnnotations` stores an annotation as a new one, also one with the
+  storage id of a stored note, unless it is deleted or marked as updated (`Annotation.Builder
+  .lastUpdated`); the Core historian then lists both. Its update (by storage id) changes only the
+  type and the text, never the start or end; the TimescaleDB historian upserts by id either way
+  (8.3.6, read in the Historian module and the TimescaleDB historian's source).
 - `system.util.getModules()` reports a running module's State as `ACTIVE`.
 - A module install or upgrade (Modules page, or `/data/api/v1/modules/upload` then `install`) and
   a module's disable or enable (`toggle-state`) take effect only at the next gateway start: the

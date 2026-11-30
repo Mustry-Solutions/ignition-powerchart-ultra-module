@@ -164,7 +164,8 @@ activation, no fee per gateway.
   reads: notes written by scripts show on the chart, and notes made on the chart
   are seen by every chart and script. Any historian that keeps annotations works
   (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
-  from the Pens tab. Annotations you bind (batches, shifts, ...) show too. A chart
+  from the Pens tab (a note moved to another time is stored under a new id, the
+  one before removed). Annotations you bind (batches, shifts, ...) show too. A chart
   shows the newest 1,000 notes of its range over all its pens; since the historian
   hands over a range's notes as one list, the gateway reads each pen's notes back
   from the range's end in windows sized to how many they hold, and stops once it

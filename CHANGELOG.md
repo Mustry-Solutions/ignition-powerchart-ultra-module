@@ -19,6 +19,10 @@ All notable changes to PowerChart Ultra. The format follows
 - Tag info ends by its request's deadline: the permission, info, history and limits reads all wait
   only until then, a limits read cut short keeps nothing in the cache, and nothing is answered
   past it. A tag provider that does not answer is told as a timeout (browse and search too).
+- A historian note changed on the chart replaces the note before it on the Core historian too
+  (after a reload the note kept its first text there: the change was stored as a second note). A
+  change of its text keeps the note and its id; a change of its time or end stores it under a new
+  id and removes the one before.
 - The gateway page's status no longer shows the result of a database check made before the
   configuration was changed (another database while the check ran): a check's result is kept only
   for the configuration it checked, while that one still runs.
