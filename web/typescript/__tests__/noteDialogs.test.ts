@@ -1,0 +1,134 @@
+import { defaultState } from '../chart/state';
+import { isNoteDialog, NoteDialogs, NoteDialogState } from '../component/NoteDialogs';
+import { HistorianNote, NoteText } from '../component/OverlayLoader';
+
+const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
+
+interface Write {
+    op: 'save' | 'delete';
+    edit?: HistorianNote;
+    path?: string;
+    v?: NoteText;
+    resolve(incomplete?: string | null): void;
+    reject(e: unknown): void;
+}
+
+const note = (id: string, time = T0 - 60_000): HistorianNote => ({ id, path: '[default]Tank/Level', type: 'note', time, text: `note ${id}` });
+
+/**
+ * The note dialog as a chart drives it: its state, the historian writes asked, and a chart
+ * generation moved on by `show` (another chart on screen). Every state change is followed by
+ * `changed`, as the component's componentDidUpdate does.
+ */
+function harness(o: { canNote?: boolean } = {}) {
+    const state: NoteDialogState = { chart: defaultState(T0, 3_600_000), dialog: null, dialogBusy: false, dialogError: null, notice: null };
+    const writes: Write[] = [];
+    let gen = 0;
+    const canNote = o.canNote ?? true;
+    const dialogs: NoteDialogs = new NoteDialogs({
+        state: () => state,
+        update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
+        generation: () => gen,
+        mounted: () => true,
+        canNote: () => canNote,
+        notePens: () => [{ id: 'p1', name: 'Level', color: '#000', path: '[default]Tank/Level' }],
+        overlays: {
+            saveNote: (edit, path, v) => new Promise((resolve, reject) => writes.push({ op: 'save', edit, path, v,
+                resolve: (x) => resolve(x ?? null), reject })),
+            deleteNote: (n) => new Promise((resolve, reject) => writes.push({ op: 'delete', edit: n, resolve: () => resolve(), reject }))
+        }
+    });
+    return {
+        state, writes, dialogs,
+        /** Another chart on screen: the generation moves on, and the component's update follows. */
+        show: () => { gen++; dialogs.changed(); }
+    };
+}
+
+const values = (over: Partial<{ penId: string | null; text: string }> = {}) =>
+    ({ penId: 'p1', text: 'Filter changed', time: T0 - 30_000, endTime: null, color: '#d03b3b', ...over });
+
+const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+describe('the note dialog', () => {
+    test('a new note on a tag pen is stored in its historian; the dialog closes once it is', async () => {
+        const h = harness();
+        h.dialogs.openNew(T0 - 30_000, 'p1');
+        expect(isNoteDialog(h.state.dialog)).toBe(true);
+        const done = h.dialogs.submit(values());
+        expect(h.state.dialogBusy).toBe(true);
+        expect(h.writes).toHaveLength(1);
+        expect(h.writes[0]).toMatchObject({ op: 'save', path: '[default]Tank/Level', v: { text: 'Filter changed' } });
+        h.writes[0].resolve();
+        await done;
+        expect(h.state.dialog).toBeNull();
+        expect(h.state.dialogBusy).toBe(false);
+    });
+
+    test('without a tag pen, or for a user who may not store notes, it is kept with the chart', async () => {
+        const h = harness({ canNote: false });
+        h.dialogs.openNew(T0 - 30_000, 'p1');
+        await h.dialogs.submit(values());
+        expect(h.writes).toEqual([]);
+        expect(h.state.chart.notes.map((n) => n.text)).toEqual(['Filter changed']);
+        expect(h.state.dialog).toBeNull();
+        // Changing a historian note needs a user who may.
+        h.dialogs.openEdit(note('n1'));
+        expect(h.state.dialog).toBeNull();
+    });
+
+    test('opened on one chart and submitted after another is on screen: closed, and nothing is written to either', async () => {
+        const h = harness();
+        h.dialogs.openNew(T0 - 30_000, 'p1');
+        const d = h.state.dialog;
+        h.show();
+        expect(h.state.dialog).toBeNull();
+        // (A submit of that dialog, from a click already on its way.)
+        h.state.dialog = d;
+        await h.dialogs.submit(values({ penId: null }));
+        await h.dialogs.submit(values());
+        expect(h.writes).toEqual([]);
+        expect(h.state.chart.notes).toEqual([]);
+        await h.dialogs.remove(note('n1'));
+        expect(h.writes).toEqual([]);
+    });
+
+    test('a write answering after another chart is on screen, or another note dialog opened, closes or fails none of them', async () => {
+        const h = harness();
+        h.dialogs.openEdit(note('n1'));
+        const done = h.dialogs.submit(values({ text: 'moved' }));
+        h.show();
+        h.dialogs.openNew(T0 - 10_000);
+        const other = h.state.dialog;
+        h.writes[0].reject(new Error('The historian did not answer in time.'));
+        await done;
+        expect(h.state.dialog).toBe(other);
+        expect(h.state.dialogError).toBeNull();
+        // A move that is not complete says so on the chart, whichever chart is on screen.
+        const h2 = harness();
+        h2.dialogs.openEdit(note('n1'));
+        const moved = h2.dialogs.submit(values({ text: 'moved' }));
+        h2.writes[0].resolve('The note at its old time could not be removed.');
+        await moved;
+        expect(h2.state.notice).toEqual({ kind: 'error', text: 'The note at its old time could not be removed.' });
+        expect(h2.state.dialog).toBeNull();
+    });
+
+    test('a failed write keeps the dialog open with why; a removal closes it once done', async () => {
+        const h = harness();
+        h.dialogs.openEdit(note('n1'));
+        const failed = h.dialogs.submit(values());
+        h.writes[0].reject(new Error('Not allowed.'));
+        await failed;
+        expect(isNoteDialog(h.state.dialog)).toBe(true);
+        expect(h.state.dialogError).toBe('Not allowed.');
+        const removed = h.dialogs.remove(note('n1'));
+        expect(h.writes[1]).toMatchObject({ op: 'delete', edit: { id: 'n1' } });
+        h.writes[1].resolve();
+        await removed;
+        await settle();
+        expect(h.state.dialog).toBeNull();
+    });
+});

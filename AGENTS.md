@@ -457,6 +457,11 @@ Perspective session.
     chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
+  - `NoteDialogs.ts`: as `SavedChartDialogs`, for what the note dialog does on screen (open, submit
+    to a tag pen's historian or kept with the chart, remove); the dialog keeps the chart generation it
+    opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
+    write's answer closes or fails only the dialog that asked. The historian writes stay
+    `OverlayLoader`'s.
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.
