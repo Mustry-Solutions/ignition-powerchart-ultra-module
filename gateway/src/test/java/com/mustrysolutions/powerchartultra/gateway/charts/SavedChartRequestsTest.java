@@ -67,7 +67,7 @@ class SavedChartRequestsTest {
         };
         AtomicLong clock = new AtomicLong(1000);
         AtomicInteger ids = new AtomicInteger();
-        store = new ChartStore("pcu_", source, db);
+        store = Charts.store("pcu_", source, db);
         return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(), List.of()), clock::incrementAndGet,
             () -> "chart" + ids.incrementAndGet());
     }

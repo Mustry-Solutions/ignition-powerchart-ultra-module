@@ -55,6 +55,7 @@ public final class ChartStore {
     /** Rows from before a column existed hold NULL there: such a row is not deleted. */
     private static final String NOT_DELETED = "(deleted_at = 0 OR deleted_at IS NULL)";
 
+    private final String prefix;
     private final String table;
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
@@ -73,10 +74,6 @@ public final class ChartStore {
 
     /** How long a favourite table that could not be created waits before a use tries again. */
     static final long FAVOURITE_RETRY_MILLIS = 60_000;
-
-    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
-        this(tablePrefix, connections, installer, null, Owners.NONE);
-    }
 
     /**
      * The claim recorded in a chart table: the configuration it belongs to by its name as it was
@@ -114,44 +111,56 @@ public final class ChartStore {
     }
 
     /**
-     * Records {@code key} on the claim of a configuration from before keys in the chart table of
-     * {@code tablePrefix} on this connection, when it names {@code configName} (whatever the case):
-     * so a configuration that does not run (disabled) keeps its table once it is renamed. True
-     * when it was recorded.
+     * The one way to a chart table's claim, for a configuration that runs and one that does not
+     * alike, before any claim or key in it is read: the owner table brought up to the module's
+     * columns (by the installer, when the table is there already, or always with {@code create}),
+     * then a claim from before keys that names {@code configName} (whatever the case) given
+     * {@code key}, so the configuration keeps its table once it is renamed. Returns the claim as it
+     * is then; empty when there is none (no owner table, no row). A failure is thrown: nothing was
+     * read for sure.
      */
-    public static boolean recordKey(Connection c, String tablePrefix, String configName, String key) throws SQLException {
-        Optional<Claim> claim = claimOf(c, tablePrefix);
-        if (key == null || claim.isEmpty() || claim.get().key() != null
-                || !claim.get().config().equalsIgnoreCase(configName)) {
-            return false;
+    public static Optional<Claim> upgradedClaim(Connection c, SchemaInstaller installer, String tablePrefix,
+            String configName, String key, boolean create) throws Exception {
+        String ownerTable = StoreSchema.ownerTable(tablePrefix);
+        boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+        if (!create && !exists(c, StoreSchema.cased(ownerTable, upper))) {
+            return Optional.empty();
         }
-        try (PreparedStatement ps = prepare(c, "UPDATE " + StoreSchema.ownerTable(tablePrefix)
-                + " SET config_key = ? WHERE owner_slot = 1 AND config_name = ? AND config_key IS NULL")) {
-            ps.setString(1, key);
-            ps.setString(2, claim.get().config());
-            return ps.executeUpdate() == 1;
+        installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+        if (configName != null && key != null) {
+            Optional<Claim> claim = claimOf(c, tablePrefix);
+            if (claim.isPresent() && claim.get().key() == null && claim.get().config().equalsIgnoreCase(configName)) {
+                try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
+                        + " SET config_key = ? WHERE owner_slot = 1 AND config_name = ? AND config_key IS NULL")) {
+                    ps.setString(1, key);
+                    ps.setString(2, claim.get().config());
+                    ps.executeUpdate();
+                }
+            }
         }
+        return claimOf(c, tablePrefix);
     }
 
-    /**
-     * A store for a configuration: before first use its table is claimed for {@code owner}
-     * (see {@link #claim}), so it is never used while another configuration owns it.
-     */
-    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
-            Owners otherExists) {
-        this(tablePrefix, connections, installer, owner, null, otherExists);
+    /** Whether the database has a table of this name (as the database keeps it), by its metadata. */
+    private static boolean exists(Connection c, String table) throws SQLException {
+        try (ResultSet rs = c.getMetaData().getTables(null, null, table, null)) {
+            return rs.next();
+        }
     }
 
     /**
      * A store for the configuration {@code owner} whose key is {@code ownerKey} (its resource's
-     * {@code uuid}; null when it has none yet): its table is claimed for it under that key, so the
-     * claim stays its own when it is renamed.
+     * {@code uuid}; null when it has none yet): before first use, and on every use, its table is
+     * claimed for it under that key (see {@link #claim}), so it is never used while another
+     * configuration owns it, and the claim stays its own when it is renamed. (A store without an
+     * owner claims nothing.)
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
             String ownerKey, Owners otherExists) {
         this.owner = owner;
         this.ownerKey = ownerKey;
         this.otherExists = otherExists;
+        this.prefix = tablePrefix;
         this.table = StoreSchema.chartTable(tablePrefix);
         this.ownerTable = StoreSchema.ownerTable(tablePrefix);
         this.favouriteTable = StoreSchema.favouriteTable(tablePrefix);
@@ -176,7 +185,7 @@ public final class ChartStore {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
-            installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+            upgradedClaim(c, installer, prefix, owner, ownerKey, true);
             ensureFavourites(c, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
@@ -277,17 +286,8 @@ public final class ChartStore {
      * <p>A claim is this configuration's own when it records its key, or, from before keys, its
      * name (whatever the case); a claim of another key is never its own, whatever name it
      * records. Its own claim is brought up to date on use (its name after a rename, its key, an
-     * id for a claim from before ids). (The store claims on every use; tests claim directly.)
+     * id for a claim from before ids). (The store claims on every use.)
      */
-    void claim(String configName, Owners otherExists) throws Exception {
-        claim(configName, null, otherExists);
-    }
-
-    void claim(String configName, String configKey, Owners otherExists) throws Exception {
-        try (Connection c = open()) {
-            claim(c, configName, configKey, otherExists);
-        }
-    }
 
     /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
     public static boolean ownClaim(Claim current, String name, String key) {

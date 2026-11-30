@@ -1,22 +1,13 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 import com.codahale.metrics.health.HealthCheck;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
-import com.inductiveautomation.ignition.common.resourcecollection.ChangeOperation;
-import com.inductiveautomation.ignition.common.resourcecollection.LastModification;
-import com.inductiveautomation.ignition.common.resourcecollection.Resource;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceBuilder;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceId;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceSignature;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 import com.inductiveautomation.ignition.gateway.config.NamedResourceHandler;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
@@ -97,9 +88,13 @@ public final class Configurations {
     private final GatewayContext context;
     private final NamedResourceHandler<ChartConfiguration> handler;
     private final Map<String, Active> active = new ConcurrentHashMap<>();
+    private final Rewrites rewrites;
+    private final TableOwnership ownership;
 
     public Configurations(GatewayContext context) {
         this.context = context;
+        this.rewrites = new Rewrites(context);
+        this.ownership = new TableOwnership(db -> context.getDatasourceManager().getConnection(db), new SchemaSetup());
         this.handler = NamedResourceHandler.newBuilder(ChartConfiguration.META)
             .context(context)
             .onInitialOrUpdate(this::apply)
@@ -115,222 +110,23 @@ public final class Configurations {
         apply(handler.getResources());
         ConfigurationRules.existing(this::resources);
         ConfigurationRules.savedCharts(this::savedCharts);
+        ConfigurationRules.renameGuard(ownership::renameProblem);
         ConfigurationStatus.source(this::status);
         started = true;
-        executor().execute(this::moveLegacyDescriptions);
-        executor().execute(this::clearSwitchTicks);
+        executor().execute(() -> rewrites.moveLegacyDescriptions(resources()));
+        executor().execute(() -> rewrites.clearSwitchTicks(resources()));
         executor().execute(this::giveKeys);
     }
 
-    /**
-     * Gives every configuration record without a key ({@link Inventory#key}: one written by hand,
-     * or made before the platform gave one) a key of its own, once, written onto the latest
-     * revision only. Its chart table's claim by its name stays its own ({@link #keepsTable}), and
-     * takes the key at its next use; one that does not run has the key recorded on its claim here
-     * ({@link #recordKeys}).
-     */
+    /** Gives every record without a key one ({@link Rewrites#giveKeys}), then records keys on claims. */
     private void giveKeys() {
-        for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
-            if (Inventory.key(r) != null) {
-                continue;
-            }
-            try {
-                if (rewrite(writer(), r.getResourceName(), latest -> UPGRADE_ACTOR, Configurations::keyGiven)) {
-                    log.infof("Configuration '%s': given a key of its own, which keeps its chart table through a rename.",
-                        r.getResourceName());
-                }
-            } catch (Exception e) {
-                log.warnf("Configuration '%s': its key could not be written: %s", r.getResourceName(), e.getMessage());
-            }
-        }
+        rewrites.giveKeys();
         recordKeys();
     }
 
-    /** The resource with a key of its own ({@code uuid}, as the platform's create writes it); empty when it has one. */
-    static Optional<Resource> keyGiven(Resource r) {
-        if (Inventory.key(r) != null) {
-            return Optional.empty();
-        }
-        return Optional.of(r.toBuilder().putAttribute(com.inductiveautomation.ignition.common.util.ResourceUtil.UUID_KEY,
-            java.util.UUID.randomUUID().toString()).build());
-    }
-
-    /** Keys recorded on the claims of configurations that do not run, or found there already. */
-    private final java.util.Set<String> keysRecorded = ConcurrentHashMap.newKeySet();
-
-    /**
-     * Records the key of each configuration that saves charts but does not run (disabled) on its
-     * chart table's claim from before keys, when that claim names it: so it keeps its table once
-     * it is renamed, before it runs again. (One that runs records it on its next use.) A database
-     * that does not answer is tried again at the next change.
-     */
+    /** Records the keys of configurations that do not run on their claims ({@link TableOwnership#recordKeys}). */
     private void recordKeys() {
-        Inventory inv = inventory(handler.getResources());
-        java.util.Set<String> running = new java.util.HashSet<>(active.keySet());
-        for (Inventory.Entry e : inv.entries()) {
-            ChartConfiguration c = e.config();
-            if (e.key() == null || c == null || !c.savesCharts() || running.contains(e.name().toLowerCase(Locale.ROOT))
-                    || inv.ambiguous().containsKey(e.name().toLowerCase(Locale.ROOT)) || keysRecorded.contains(e.key())) {
-                continue;
-            }
-            try (java.sql.Connection conn = context.getDatasourceManager().getConnection(c.databaseConnection())) {
-                if (ChartStore.recordKey(conn, c.tablePrefix(), e.name(), e.key())) {
-                    log.infof("Configuration '%s': its chart table's claim now holds its key.", e.name());
-                }
-                keysRecorded.add(e.key());
-            } catch (Exception ex) {
-                log.debugf("Configuration '%s': its key could not be recorded on its chart table: %s", e.name(),
-                    ex.getMessage());
-            }
-        }
-    }
-
-    /** Who rewrote a configuration on upgrade, in its last-modification record. */
-    static final String UPGRADE_ACTOR = "PowerChart Ultra upgrade";
-
-    /**
-     * The description a configuration kept as a "description" attribute (written by the module's
-     * earlier gateway page, or by hand), when the resource has none of its own; else empty. The
-     * platform's resource pages and API read only the resource's own description.
-     */
-    static Optional<String> legacyDescription(Resource r) {
-        String own = r.getDocumentation();
-        if (own != null && !own.isBlank()) {
-            return Optional.empty();
-        }
-        return r.getAttribute("description")
-            .filter(e -> e.isJsonPrimitive() && e.getAsJsonPrimitive().isString())
-            .map(e -> e.getAsString().strip())
-            .filter(d -> !d.isEmpty());
-    }
-
-    /** Moves descriptions kept as an attribute to the resource's own description (once, on upgrade). */
-    private void moveLegacyDescriptions() {
-        for (DecodedResource<ChartConfiguration> r : resources()) {
-            if (legacyDescription(r.resource()).isEmpty()) {
-                continue;
-            }
-            try {
-                if (rewrite(writer(), r.name(), latest -> UPGRADE_ACTOR, Configurations::descriptionMoved)) {
-                    log.infof("Configuration '%s': its description now shows on the gateway page.", r.name());
-                }
-            } catch (Exception e) {
-                log.warnf("Configuration '%s': its description could not be moved: %s", r.name(), e.getMessage());
-            }
-        }
-    }
-
-    /** The resource with its description attribute moved to its own description; empty when there is none to move. */
-    static Optional<Resource> descriptionMoved(Resource r) {
-        return legacyDescription(r).map(d -> r.toBuilder().setDocumentation(d).removeAttribute("description").build());
-    }
-
-    /** Who cleared Switch Chart Storage when the one who saved is not known. */
-    static final String MODULE_ACTOR = "PowerChart Ultra";
-
-    /**
-     * Clears Switch Chart Storage on every configuration stored with it ticked, right after the Save
-     * that ticked it (see {@link ConfigurationRules#tableChange}): a tick confirms that one Save only,
-     * and never shows ticked in the next edit. The last modification keeps the one who saved.
-     */
-    private void clearSwitchTicks() {
-        for (DecodedResource<ChartConfiguration> r : resources()) {
-            if (!r.config().switchChartStorage()) {
-                continue;
-            }
-            try {
-                rewrite(writer(), r.name(), latest -> LastModification.of(latest).map(LastModification::actor)
-                    .filter(a -> !a.isBlank()).orElse(MODULE_ACTOR), Configurations::switchCleared);
-            } catch (Exception e) {
-                log.warnf("Configuration '%s': Switch Chart Storage could not be cleared: %s", r.name(), e.getMessage());
-            }
-        }
-    }
-
-    /** The resource with Switch Chart Storage cleared and every other setting as it is; empty when it is clear. */
-    static Optional<Resource> switchCleared(Resource r) throws Exception {
-        ChartConfiguration c = ChartConfiguration.META.getCodec().decode(r).config();
-        if (!c.switchChartStorage()) {
-            return Optional.empty();
-        }
-        ResourceBuilder b = r.toBuilder();
-        ChartConfiguration.META.getCodec().encode(c.settled(), b);
-        return Optional.of(b.build());
-    }
-
-    /** Where a configuration's own changes are written: the stored resource as it is now, and a push on top of one. */
-    interface Writer {
-        Optional<Resource> latest(String name);
-
-        /**
-         * Writes {@code changed} only if the stored resource is still at {@code base}. (The platform
-         * refuses a stale base with a PushException, "MODIFY illegal: signature mismatch", 8.3.6.)
-         */
-        CompletableFuture<Void> push(Resource changed, ResourceSignature base) throws Exception;
-    }
-
-    private Writer writer() {
-        return new Writer() {
-            @Override
-            public Optional<Resource> latest(String name) {
-                return context.getConfigurationManager().getNamedResource(ChartConfiguration.RESOURCE_TYPE, name);
-            }
-
-            @Override
-            public CompletableFuture<Void> push(Resource changed, ResourceSignature base) throws Exception {
-                return context.getConfigurationManager().push(List.of(ChangeOperation.newModifyOp(changed, base)));
-            }
-        };
-    }
-
-    /** Tries of a change that keeps meeting a newer edit. */
-    static final int REWRITE_TRIES = 3;
-
-    /**
-     * Applies one change of the module's own (a moved description, a cleared tick) to the stored
-     * configuration as it is at the moment of writing, never to an older copy: the change is made on
-     * the latest resource and written only onto that revision ({@code NamedResourceHandler.modify}
-     * takes the revision it finds when it writes, so an edit saved meanwhile would be overwritten
-     * with the older settings). If an edit comes in between, the latest is read again and only the
-     * change is applied to it. False when there was nothing (left) to change.
-     */
-    static boolean rewrite(Writer writer, String name, java.util.function.Function<Resource, String> actor,
-            Change change) throws Exception {
-        for (int attempt = 0; attempt < REWRITE_TRIES; attempt++) {
-            Optional<Resource> latest = writer.latest(name);
-            if (latest.isEmpty()) {
-                return false;
-            }
-            Resource base = latest.get();
-            Optional<Resource> changed = change.apply(base);
-            if (changed.isEmpty()) {
-                return false;
-            }
-            Resource out = LastModification.update(changed.get().toBuilder()
-                .setResourceCollectionName(base.getDefiningCollectionName()).build(), actor.apply(base));
-            try {
-                writer.push(out, signature(base)).get(30, TimeUnit.SECONDS);
-                return true;
-            } catch (Exception e) {
-                // Edited meanwhile (the stored revision is another now): read again and apply the
-                // change to that. Any other failure is said.
-                Optional<Resource> again = writer.latest(name);
-                if (again.isEmpty() || again.get().getContentDigest().equals(base.getContentDigest())) {
-                    throw e;
-                }
-            }
-        }
-        throw new IllegalStateException("The configuration kept changing while it was written; it is tried again on the next change.");
-    }
-
-    /** A change of the module's own to a stored configuration; empty when there is nothing to change. */
-    interface Change {
-        Optional<Resource> apply(Resource r) throws Exception;
-    }
-
-    /** The revision a resource is at, as the platform's own modify names it. */
-    static ResourceSignature signature(Resource r) {
-        return new ResourceSignature(new ResourceId(r.getDefiningCollectionName(), r.getResourcePath()), r.getContentDigest());
+        ownership.recordKeys(inventory(handler.getResources()), new java.util.HashSet<>(active.keySet()));
     }
 
     public void shutdown() {
@@ -338,6 +134,7 @@ public final class Configurations {
         ConfigurationStatus.source(null);
         ConfigurationRules.existing(null);
         ConfigurationRules.savedCharts(null);
+        ConfigurationRules.renameGuard(null);
         handler.shutdown();
         active.clear();
         probes.clear();
@@ -374,8 +171,13 @@ public final class Configurations {
      */
     public String notRunning(String name) {
         String why = name == null ? null : ambiguous.get(name.trim().toLowerCase(Locale.ROOT));
-        return why != null ? why : "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway "
-            + "under Services > PowerChart Ultra, or set the component's configuration prop.";
+        return why != null ? why : notFound(name);
+    }
+
+    /** Why no configuration of this name runs when none has it. */
+    public static String notFound(String name) {
+        return "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under Services > "
+            + "PowerChart Ultra, or set the component's configuration prop.";
     }
 
     /**
@@ -509,11 +311,11 @@ public final class Configurations {
         // (A resource copied in or restored from an older backup can still carry its description
         // as an attribute.)
         List<DecodedResource<ChartConfiguration>> all = inv.decoded();
-        if (started && all.stream().anyMatch(r -> legacyDescription(r.resource()).isPresent())) {
-            executor().execute(this::moveLegacyDescriptions);
+        if (started && all.stream().anyMatch(r -> Rewrites.legacyDescription(r.resource()).isPresent())) {
+            executor().execute(() -> rewrites.moveLegacyDescriptions(resources()));
         }
         if (started && all.stream().anyMatch(r -> r.config().switchChartStorage())) {
-            executor().execute(this::clearSwitchTicks);
+            executor().execute(() -> rewrites.clearSwitchTicks(resources()));
         }
         // (A record written by hand has no key yet; one disabled since has its claim to keep.)
         if (started && inv.entries().stream().anyMatch(e -> e.key() == null)) {
@@ -537,108 +339,7 @@ public final class Configurations {
      * Every configuration resource (enabled or not) with its name, key and settings (null when it
      * cannot be read), for chart table ownership ({@link Inventory#owners}).
      */
-    private volatile TableOwners existingTables = new TableOwners(List.of());
-
-    /**
-     * Every configuration record as chart table ownership sees it: its name, its key (null when it
-     * has none yet) and its settings (null when they cannot be read).
-     */
-    public record TableOwners(List<Owner> owners) {
-        public record Owner(String name, String key, ChartConfiguration config) {}
-
-        /** Records without keys, by name in lower case (null: one that cannot be read). */
-        public static TableOwners byName(Map<String, ChartConfiguration> records) {
-            return new TableOwners(records.entrySet().stream().map(e -> new Owner(e.getKey(), null, e.getValue())).toList());
-        }
-
-        List<Owner> named(String name) {
-            return owners.stream().filter(o -> o.name().equalsIgnoreCase(name)).toList();
-        }
-
-        List<Owner> withKey(String key) {
-            return owners.stream().filter(o -> key.equals(o.key())).toList();
-        }
-    }
-
-    /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
-    @FunctionalInterface
-    public interface Claims {
-        Optional<ChartStore.Claim> in(ChartConfiguration c);
-    }
-
-    /** As {@link #keepsTable(ChartStore.Claim, String, String, ChartConfiguration, TableOwners, Claims)}, for records without keys. */
-    public static boolean keepsTable(String owner, String claimId, String self, ChartConfiguration mine,
-            Map<String, ChartConfiguration> records, Claims claims) {
-        return keepsTable(new ChartStore.Claim(owner, claimId), self, null, mine, TableOwners.byName(records), claims);
-    }
-
-    /**
-     * Whether the configuration that {@code claim} names, recorded on the chart table that the
-     * configuration {@code self} (its key {@code selfKey}, its settings {@code mine}) wants to use,
-     * keeps that table. The claim names its owner by key, which a rename keeps (from before keys,
-     * by name): a renamed configuration, enabled or not, is still the owner. It is handed on only
-     * once the owner has verifiably left that table: no record has its key (it was deleted), it
-     * saves no charts, or the table it names is another one. A table of another prefix is another
-     * table; one of the same prefix through another connection name (which may reach the same
-     * database) only while that connection shows a claim of the owner with another id (claim ids
-     * are never used twice, so one table read through two connections shows one id). Anything
-     * that cannot be verified (a record that cannot be read, two records of the owner's key or
-     * name, a record of the owner's name without a key yet, a database that does not answer, a
-     * claim from before ids) keeps the table.
-     */
-    public static boolean keepsTable(ChartStore.Claim claim, String self, String selfKey, ChartConfiguration mine,
-            TableOwners records, Claims claims) {
-        if (ChartStore.ownClaim(claim, self, selfKey)) {
-            return false;
-        }
-        List<TableOwners.Owner> owner = claim.key() != null ? records.withKey(claim.key()) : List.of();
-        if (owner.isEmpty()) {
-            List<TableOwners.Owner> named = records.named(claim.config());
-            // (By key, a record of its name with another key is another configuration: the owner
-            // was deleted. One without a key yet may be it.)
-            owner = claim.key() == null ? named : named.stream().filter(o -> o.key() == null).toList();
-        }
-        if (owner.isEmpty()) {
-            return false;
-        }
-        if (owner.size() > 1) {
-            return true;
-        }
-        ChartConfiguration theirs = owner.get(0).config();
-        if (theirs == null) {
-            return true;
-        }
-        if (!theirs.savesCharts()) {
-            return false;
-        }
-        if (!theirs.tablePrefix().equalsIgnoreCase(mine.tablePrefix())) {
-            return false;
-        }
-        if (theirs.databaseConnection().equalsIgnoreCase(mine.databaseConnection())) {
-            return true;
-        }
-        Optional<ChartStore.Claim> there = claims.in(theirs);
-        boolean elsewhere = there.isPresent() && sameOwner(there.get(), claim)
-            && there.get().id() != null && !there.get().id().equals(claim.id());
-        return !elsewhere;
-    }
-
-    /** Whether two claims name one configuration: by key where both have one, else by name. */
-    private static boolean sameOwner(ChartStore.Claim a, ChartStore.Claim b) {
-        if (a.key() != null && b.key() != null) {
-            return a.key().equals(b.key());
-        }
-        return a.config().equalsIgnoreCase(b.config());
-    }
-
-    /** The claim in a configuration's own chart table, read through its own database connection. */
-    private Optional<ChartStore.Claim> claimIn(ChartConfiguration c) {
-        try (java.sql.Connection conn = context.getDatasourceManager().getConnection(c.databaseConnection())) {
-            return ChartStore.claimOf(conn, c.tablePrefix());
-        } catch (Exception e) {
-            return Optional.empty();
-        }
-    }
+    private volatile TableOwnership.TableOwners existingTables = new TableOwnership.TableOwners(List.of());
 
     private Active build(String name, String key, ChartConfiguration c) {
         try {
@@ -655,7 +356,7 @@ public final class Configurations {
         // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name, key,
-            claim -> keepsTable(claim, name, key, c, existingTables, this::claimIn));
+            claim -> TableOwnership.keepsTable(claim, name, key, c, existingTables, ownership::claimIn));
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }
@@ -669,6 +370,7 @@ public final class Configurations {
         String key = a.name().toLowerCase(Locale.ROOT);
         try {
             a.charts().ensureStorage();
+            ownership.recorded(builtKeys.get(key), a.config());
         } catch (Exception e) {
             log.warnf("Configuration '%s': %s", a.name(), e instanceof ChartStore.Owned ? e.getMessage()
                 : "tables could not be checked or created: " + e.getMessage());

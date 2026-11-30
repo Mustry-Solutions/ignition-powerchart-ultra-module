@@ -36,7 +36,7 @@ class FavouritesTest {
     static ChartService service(TestDb db, String prefix) {
         AtomicLong clock = new AtomicLong(1000);
         AtomicInteger ids = new AtomicInteger();
-        return new ChartService(new ChartStore(prefix, db, db), new ChartPermissions("Administrator", List.of(), List.of(), List.of()),
+        return new ChartService(Charts.store(prefix, db, db), new ChartPermissions("Administrator", List.of(), List.of(), List.of()),
             clock::incrementAndGet, () -> prefix + "chart" + ids.incrementAndGet());
     }
 
@@ -216,7 +216,7 @@ class FavouritesTest {
     @MethodSource("databases")
     void aUserKeepsAtMostSoManyFavourites(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartStore store = new ChartStore("pcu_", db, db);
+        ChartStore store = Charts.store("pcu_", db, db);
         for (int i = 0; i < ChartService.MAX_FAVOURITES; i++) {
             Charts.starRow(db, store, "default", "bob", "c" + i, i);
         }
@@ -238,7 +238,7 @@ class FavouritesTest {
     @ParameterizedTest
     @MethodSource("caseInsensitiveDatabases")
     void anotherSpellingOfAChartIdIsTheSameStar(TestDb db) throws Exception {
-        ChartService s = new ChartService(new ChartStore("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(), List.of()),
+        ChartService s = new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(), List.of()),
             new AtomicLong(1000)::incrementAndGet, () -> "AbCd123");
         ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
         // The database finds the chart by either spelling; the star is on the chart's own id.

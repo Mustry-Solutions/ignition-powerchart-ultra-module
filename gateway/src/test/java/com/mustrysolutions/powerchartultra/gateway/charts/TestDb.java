@@ -17,7 +17,7 @@ import com.inductiveautomation.ignition.common.sqltags.model.types.DataType;
  * A real in-memory database for the store tests, with a schema installer that does what
  * DBTableSchema does on a gateway: create the table, or add the columns it lacks.
  */
-final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInstaller {
+public final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInstaller {
 
     private final String url;
     private final Connection keepAlive;
@@ -34,11 +34,11 @@ final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInst
         this.keepAlive = DriverManager.getConnection(url);
     }
 
-    static TestDb h2(String name) throws SQLException {
+    public static TestDb h2(String name) throws SQLException {
         return new TestDb("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1", false, false);
     }
 
-    static TestDb sqlite(String name) throws SQLException {
+    public static TestDb sqlite(String name) throws SQLException {
         return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, false);
     }
 
@@ -67,7 +67,7 @@ final class TestDb implements ChartStore.ConnectionSource, ChartStore.SchemaInst
         return DriverManager.getConnection(url);
     }
 
-    void exec(String sql) throws SQLException {
+    public void exec(String sql) throws SQLException {
         try (Statement st = keepAlive.createStatement()) {
             st.execute(sql);
         }

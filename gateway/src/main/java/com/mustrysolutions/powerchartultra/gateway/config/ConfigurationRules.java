@@ -43,6 +43,21 @@ public final class ConfigurationRules {
     }
 
     /**
+     * Why a configuration may not be renamed now for its chart table's sake, by its name, key and
+     * settings as stored ({@link TableOwnership#renameProblem}), or empty.
+     */
+    @FunctionalInterface
+    interface RenameGuard {
+        Optional<String> problem(String name, String key, ChartConfiguration config);
+    }
+
+    private static volatile RenameGuard renameGuard = (name, key, config) -> Optional.empty();
+
+    static void renameGuard(RenameGuard guard) {
+        renameGuard = guard == null ? (name, key, config) -> Optional.empty() : guard;
+    }
+
+    /**
      * {@link #check(Collection, String, Collection)} against the stored configurations, then, for
      * a configuration whose charts would no longer show, {@link #tableChange}.
      */
@@ -176,12 +191,31 @@ public final class ConfigurationRules {
 
     /**
      * The first reason not to rename the configuration {@code oldName} to {@code r}'s name, or empty:
-     * a usable name that no other configuration has but for case. Its settings are not judged (a
-     * configuration with a mistake can still be renamed), and its chart table goes with it.
+     * a usable name that no other configuration has but for case, and a chart table whose claim
+     * holds the configuration's key (see {@link TableOwnership#renameProblem}). Its settings are not
+     * judged (a configuration with a mistake can still be renamed), and its chart table goes with it.
      */
     static Optional<ResourceAction.ValidationFailure> checkRename(DecodedResource<ChartConfiguration> r, String oldName) {
-        return checkRename(r.name(), oldName, existing.get().stream().map(DecodedResource::name).toList())
-            .map(ResourceAction.ValidationFailure::new);
+        return checkRename(r, oldName, existing.get(), renameGuard).map(ResourceAction.ValidationFailure::new);
+    }
+
+    /**
+     * {@link #checkRename(String, String, Collection)}, then whether its chart table keeps its claim
+     * through the rename ({@code guard}, with the stored configuration's key and settings).
+     */
+    static Optional<String> checkRename(DecodedResource<ChartConfiguration> r, String oldName,
+            Collection<DecodedResource<ChartConfiguration>> stored, RenameGuard guard) {
+        Optional<String> problem = checkRename(r.name(), oldName, stored.stream().map(DecodedResource::name).toList());
+        if (problem.isPresent()) {
+            return problem;
+        }
+        DecodedResource<ChartConfiguration> before = stored.stream().filter(s -> s.name().equals(oldName)).findFirst()
+            .orElse(null);
+        if (before == null) {
+            return Optional.empty();
+        }
+        String key = Inventory.key(before.resource());
+        return guard.problem(before.name(), key != null ? key : Inventory.key(r.resource()), before.config());
     }
 
     static Optional<String> checkRename(String name, String oldName, Collection<String> stored) {
