@@ -692,6 +692,11 @@ Protocol:
   as Perspective's own tag browse tree does. A tag's Read Permissions are stored as
   `{"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [{"name": "Roles",
   "children": [{"name": "Operator", "children": []}]}]}]}`.
+- The Designer saves a view from its browser: each component's props as they are there
+  (`DesignerComponentStore.exportPropertyTreeForSave`, every prop but one configured not persistent,
+  pruned against the defaults), so a prop a component writes as it shows (also in design mode, where
+  it is mounted too; preview mounts it again) is saved with the view (8.3.6, read in the
+  `PerspectiveDesigner` bundle).
 - Read a component's property tree only on the session's execution queue
   (`session.queue().runOrSubmit`). From other threads the read fails.
 - `system.tag.storeTagHistory` does not reach the 8.3 Core historian; use
