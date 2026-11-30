@@ -220,13 +220,16 @@ good by sample, else the stored values up to a counted limit, above it the aggre
   for exports, and `calc.penReads`, its split into history and bar reads), formats,
   time axis, axes and plot layouts, trace layout, the readings the x-trace and the
   phone readout both say (`readings.ts`, with the chart's facts handed in as a
-  `ReadingContext`), lanes, export and its size check, zip, the
+  `ReadingContext`, and the trace the readout shows), lanes, note flags (`flags.ts`), bars
+  per period in words and a refresh of the periods still open (`bars.ts`), export and its
+  size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
   `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
   `draw.ts`), what a chart knows of each pen beyond its settings (`penFacts.ts`: name,
   unit, format, lane, states and their colours, style, bars key, limits from its source,
   calculation references, from the tag info and bindings handed in), the data per pen and
-  per comparison with calculated pens and the cache that keeps them (`penData.ts`), plus
+  per comparison with calculated pens and the cache that keeps them (`penData.ts`; a
+  comparison's history and bars kept with the shift they were read for), plus
   small browser registries shared by the charts on a page (sync
   groups in `sync.ts`, URL keys and the page path's owner in `urlKeys.ts`).
   `web/typescript/component/`: the React class component and its parts;
@@ -235,13 +238,16 @@ good by sample, else the stored values up to a counted limit, above it the aggre
   Back and a pasted link), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
-  Range that wrote the From and To it follows now);
-  `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
-  and bars and keeps live values, with the request function and the chart's view
-  and state handed in (its races are Jest tested; a bar read names its stream,
-  `bars` or `compare0bars` to `compare3bars`, with the load's `loadId` and `seq`);
-  `OverlayLoader.ts`, the same for
-  alarm periods and historian notes (with the notes range rule, `notesRange`);
+  Range that wrote the From and To it follows now, worked out in that Time Range's zone);
+  `HistoryLoader.ts`, a plain class (no React) that reads history and comparisons
+  and keeps live values, with the request function and the chart's view
+  and state handed in (its races are Jest tested); `BarsLoader.ts`, the same for bars per
+  period and each comparison's bars (a bar read names its stream, `bars` or `compare0bars` to
+  `compare3bars`; while the newest period grows it reads only the periods still open and adds
+  them to the finished bars it keeps); both number their reads in one `LoadCount.ts` (the
+  load's `loadId` and `seq`); `OverlayLoader.ts`, the same for
+  alarm periods and historian notes (with the notes range rule, `notesRange`; a note stored
+  or removed, and the notes as the chart draws them, `historianNotes`);
   `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
   the order of their answers, star clicks kept across a reload; a clean display
   reads no list); `TagInfoLoader.ts`, the same for tag info and limits (what is not known
@@ -250,7 +256,10 @@ good by sample, else the stored values up to a counted limit, above it the aggre
   saved chart on screen and its list go (a chart the view asks for opens again), and
   `SidePanel` starts its tag tree and search again on the same generation; `errors.ts`, a failed request's text and code; `measure.ts`, text
   widths from a canvas for the label fitting in `chart/names.ts`; `exporter.ts`, an
-  export's reads (`readTags`, with its read and file budgets) and its file; and
+  export's wait for its bound pens (`waitForBound`, behind a small host), its input
+  (`exportRequest`), its reads (`readTags`, with its read and file budgets) and its file;
+  `LegendHead.tsx`, the legend's head with the comparison and alarm lists, plain components
+  the chart hands what they show; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a

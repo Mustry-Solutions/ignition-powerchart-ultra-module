@@ -1,13 +1,14 @@
 import { defaultState } from '../chart/state';
 import { FromTo, rangeSources, SharedTime } from '../chart/sync';
 import { emptyHistory, pickRange } from '../chart/timeModel';
+import { followClock } from '../chart/timeRange';
 import { SyncHost, SyncLink, SyncState } from '../component/SyncLink';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
 
 /** A chart on a page as its sync link sees it, with what the link did to its state. */
-function chart(page: object, over: { group?: string; range?: { from?: string; to?: string }; maxRange?: number } = {}) {
+function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string }; maxRange?: number } = {}) {
     const props = { syncGroup: over.group ?? 'plant', range: over.range ?? {} };
     const state: SyncState = { chart: defaultState(T0), history: emptyHistory(), hoverT: null, groupHoverT: null };
     const picks: string[] = [];
@@ -213,3 +214,46 @@ describe('a Time Range component', () => {
         expect(b.reflected).toEqual([]);
     });
 });
+
+describe('a Time Range in another zone than the chart', () => {
+    test('a UTC chart bound to a Brussels picker\'s Today so far reads Brussels\' today, also as the clock moves', () => {
+        const page = {};
+        // 30 November, 12:00 UTC: Brussels' day started at 29 November 23:00 UTC.
+        const c = chart(page, { group: '', range: { from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' } });
+        c.link.follow();
+        const midnight = Date.UTC(2026, 10, 29, 23);
+        expect([c.state.chart.start, c.state.chart.end, c.state.chart.live]).toEqual([midnight, T0, true]);
+        expect(c.link.exprZone()).toBe('Europe/Brussels');
+        // The chart's clock keeps the picker's zone: still from 23:00 UTC an hour later.
+        const later = followClock(c.state.chart, T0 + H, c.link.exprZone(), Infinity);
+        expect([later.start, later.end]).toEqual([midnight, T0 + H]);
+        // Without a zone in the value (a range typed in the view), the chart's own.
+        const own = chart({}, { group: '', range: { from: 'now/d', to: 'now' } });
+        own.link.follow();
+        expect(own.state.chart.start).toBe(Date.UTC(2026, 10, 30));
+        expect(own.link.exprZone()).toBe('UTC');
+        // A chart bound to no range: its own zone.
+        expect(chart({}, { group: '' }).link.exprZone()).toBe('UTC');
+    });
+
+    test('another zone with the same From and To moves the chart again; the value echoed back does not', () => {
+        const page = {};
+        const r = timeRange(page, 'now/d', 'now');
+        const c = chart(page, { group: '', range: { from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' } });
+        c.link.follow();
+        expect(c.picks).toHaveLength(1);
+        c.props.range = { from: 'now/d', to: 'now', timeZone: 'UTC' };
+        c.link.follow();
+        expect(c.picks).toHaveLength(2);
+        expect(c.state.chart.start).toBe(Date.UTC(2026, 10, 30));
+        // A zoom in the chart is written back; its echo (with the picker's zone) is no new pick.
+        const prev = c.state.chart;
+        c.state.chart = { ...prev, start: T0 - 2 * H, end: T0 - H, live: false, expr: undefined };
+        c.link.reflect(prev);
+        expect(r.reflected).toHaveLength(1);
+        c.props.range = { from: r.written.from, to: r.written.to, timeZone: 'UTC' };
+        c.link.follow();
+        expect(c.picks).toHaveLength(2);
+    });
+});
+

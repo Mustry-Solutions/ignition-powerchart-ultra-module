@@ -57,6 +57,23 @@ All notable changes to PowerChart Ultra. The format follows
   Every other bar is made from the stored values, bad ones left out. The Core historian weighs its
   share of good by time, so a bad sample held for a millisecond went into a bar's sum before.
 
+### Browser: bars refreshed by their open periods, a configuration switch while starting, zones
+
+- While the newest bar still grows (live, or a range ending later than now), the 30-second refresh
+  reads only the periods still open (and one that ended less than a minute before the last read)
+  and adds them to the finished bars, instead of reading the whole range again. Yesterday's bars
+  beside Today are read once.
+- A change of the chart's configuration while it starts, or after it could not start, starts it
+  again under the new one; the answer for the old one is not used.
+- A Time Range writes its time zone with its `value`, and a chart bound to it works From and To out
+  in that zone: a Brussels picker on "Today so far" and a chart in UTC read the same hours.
+- A change of the chart's `timeZone` reads bars and history again; before, bar pens stayed empty
+  until the chart changed.
+- A comparison's history is drawn only for the shift it was read for: panning across a change of
+  daylight saving time no longer shows the old curve an hour off until the new one comes.
+- An older Charts list answer (or failure) no longer replaces a newer one, and a star click waiting
+  behind another is not sent once the chart has switched configuration.
+
 ### Browser: a switch of configuration, the pen limit and saving twice
 
 - A chart whose configuration changes (a binding on its configuration prop) reads everything again
@@ -79,7 +96,7 @@ All notable changes to PowerChart Ultra. The format follows
 - A clean tile without its legend (`legend: false`) still says why its saved chart is not there:
   deleted, no access or not found.
 - The share dialog asks the gateway for the roles to share with when it opens
-  (`charts.shareRoles`); with an older gateway it uses the roles from init.
+  (`charts.shareRoles`).
 - A link or saved state with numbers too large for JSON (1e999) keeps no axis scale or note end
   of them, and a bar period the gateway refuses (48 hours, 1000 days) is not kept.
 

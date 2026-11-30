@@ -13,6 +13,7 @@ import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
     withoutWish, withWish
 } from '../chart/favourites';
+import { ReplyOrder } from '../chart/replyOrder';
 import { ChartState } from '../chart/state';
 import { codeOf, errorText } from './errors';
 
@@ -114,6 +115,8 @@ export class SavedCharts {
     /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
     private stars = this.starQueue();
     private checkedAt = 0;
+    /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
+    private lists = new ReplyOrder();
 
     private starQueue(): StarQueue {
         const generation = this.generation;
@@ -130,7 +133,10 @@ export class SavedCharts {
     reset(): void {
         this.generation++;
         this.starFrom = new Map();
+        // (The old queue sends nothing more: a click waiting there is not sent under the new configuration.)
+        this.stars.close();
         this.stars = this.starQueue();
+        this.lists.reset();
         this.checkedAt = 0;
         this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {} }));
     }
@@ -143,9 +149,11 @@ export class SavedCharts {
         // it is left out, and the list is read again once the change is answered.)
         const rev = this.stars.revision;
         const generation = this.generation;
+        const seq = this.lists.issue();
         try {
             const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string }>('charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.lists.accept('list', seq)) return;
             // The open chart's star follows the list, the gateway's word on it.
             const saved = this.host.state().saved;
             const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
@@ -158,7 +166,9 @@ export class SavedCharts {
                 else if (gone) this.host.lost(saved.id, gone, false);
             }
         } catch (e) {
-            if (this.host.mounted() && generation === this.generation) this.host.update(() => ({ charts: null, favourites: null, chartsError: errorText(e) }));
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
+                this.host.update(() => ({ charts: null, favourites: null, chartsError: errorText(e) }));
+            }
         }
     }
 
@@ -280,17 +290,14 @@ export class SavedCharts {
 
     // ----- sharing -----
 
-    /**
-     * The roles to share with, asked when a dialog that shares opens. `fallback`: what an older
-     * gateway, which does not know this request, sent with init.
-     */
-    async shareRoles(fallback: ShareRoles | null): Promise<ShareRoles> {
+    /** The roles to share with, asked when a dialog that shares opens. */
+    async shareRoles(): Promise<ShareRoles> {
         try {
             const r = await this.host.request<{ roles?: unknown; problem?: unknown }>('charts.shareRoles', {});
             const roles = Array.isArray(r?.roles) ? r.roles.filter((x): x is string => typeof x === 'string') : [];
             return typeof r?.problem === 'string' && r.problem ? { roles, problem: r.problem } : { roles };
         } catch (e) {
-            return fallback ?? { roles: [], problem: `The roles to share with could not be listed: ${errorText(e)}` };
+            return { roles: [], problem: `The roles to share with could not be listed: ${errorText(e)}` };
         }
     }
 

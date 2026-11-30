@@ -8,6 +8,7 @@
  * `update`. No React and no browser APIs beyond timers, so it is tested on its own.
  */
 import { AlarmEvent } from '../chart/options';
+import { Note, PenState } from '../chart/state';
 import { errorText } from './errors';
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
@@ -18,6 +19,26 @@ export interface HistorianNote {
     time: number;
     endTime?: number;
     text: string;
+}
+
+/** A note as the gateway is asked to store it: its text and time (and end, for a range). */
+export interface NoteText {
+    text: string;
+    time: number;
+    endTime: number | null;
+}
+
+/** The pen a historian note belongs to: the first tag pen of its tag. */
+export function notePen(n: Pick<HistorianNote, 'path'>, pens: PenState[]): PenState | undefined {
+    return pens.find((p) => p.kind === 'tag' && p.path && p.path.toLowerCase() === n.path.toLowerCase());
+}
+
+/** Historian notes as the chart draws them: on their tag's pen, in its colour. */
+export function historianNotes(notes: HistorianNote[], pens: PenState[]): Note[] {
+    return notes.map((n) => {
+        const pen = notePen(n, pens);
+        return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen?.color, penId: pen?.id };
+    });
 }
 
 /** What the chart shows now, as the overlay loader reads it. */
@@ -170,6 +191,25 @@ export class OverlayLoader {
         this.noteEdits.set(note.id, { note, until: Date.now() + NOTE_EDIT_MS });
         this.host.update((s) => ({ hnotes: this.withNoteEdits(s.hnotes) }));
         this.notesAgain();
+    }
+
+    /**
+     * Stores a note on a tag's historian: a new one, or a change of `edit` (on its own tag, found
+     * there at its stored time), then shows it at once (noteSaved). Fails as the gateway says.
+     */
+    async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<void> {
+        const p = edit?.path ?? path;
+        // (A change names the note's stored time: the gateway finds it there on its tag first.)
+        const r = await this.host.request<{ id: string }>('notes.save', { path: p, id: edit?.id ?? '', noteTime: edit?.time ?? 0,
+            time: v.time, endTime: v.endTime ?? 0, text: v.text });
+        if (!this.host.mounted()) return;
+        this.noteSaved({ id: r.id, path: p, type: v.endTime ? 'range' : 'note', time: v.time, endTime: v.endTime ?? undefined, text: v.text });
+    }
+
+    /** Removes a note from its tag's historian, then from the chart at once (noteDeleted). Fails as the gateway says. */
+    async deleteNote(n: HistorianNote): Promise<void> {
+        await this.host.request('notes.delete', { path: n.path, id: n.id, time: n.time });
+        if (this.host.mounted()) this.noteDeleted(n);
     }
 
     /** A note was deleted here: gone at once, and read again. */
