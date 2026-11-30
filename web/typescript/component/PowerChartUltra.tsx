@@ -1120,11 +1120,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A short message at the bottom of the chart; with an action (Undo), a button in it, and longer. */
     private toast(text: string, action?: ToastAction) {
+        // (The newest toast's own time: the same text shown again is not cleared by the first one's.)
+        const shown = ++this.toastCount;
         this.setState({ toast: text, toastAction: action ?? null });
         window.setTimeout(() => {
-            if (this.mounted && this.state.toast === text) this.setState({ toast: null, toastAction: null });
+            if (this.mounted && this.toastCount === shown) this.setState({ toast: null, toastAction: null });
         }, action ? 8000 : 3500);
     }
+    private toastCount = 0;
 
     /** Whether the chart has as many pens as the configuration allows (and says so). */
     private atPenLimit(): boolean {
