@@ -406,6 +406,53 @@ class BarReaderTest {
         org.junit.jupiter.api.Assertions.assertTrue(out.get("qualityMixed").getAsBoolean(), out.toString());
     }
 
+    /** A historian of five values in [T0, T0+H) whose one slice is this row, with these qualities. */
+    private TagHistoryManager oneSlice(Object[] row, QualityCode[] qualities) {
+        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
+            (proxy, method, args) -> {
+                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
+                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
+                if (count(p, w, 5)) {
+                    return null;
+                }
+                if (p.getAliases() == null || !p.getAliases().contains("sum")) {
+                    throw new AssertionError("Above the budget: no raw read.");
+                }
+                w.initialize(new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood"},
+                    new Class<?>[] {Date.class, Double.class, Long.class, Double.class, Double.class, Double.class}, true, 1);
+                w.write(row, qualities);
+                w.finish();
+                return null;
+            });
+    }
+
+    @Test
+    void aSinglePeriodAboveTheBudgetWithASumAndAnUncertainCountIsAnEmptyIncompleteAnswer() throws Exception {
+        // (One bar of an hour, five values over a budget of one; its Sum is there, its Count uncertain.)
+        QualityCode[] uncertainCount = {QualityCode.Good, QualityCode.Good, QualityCode.Uncertain, QualityCode.Good,
+            QualityCode.Good, QualityCode.Good};
+        for (PeriodBars.Value value : List.of(PeriodBars.Value.SUM, PeriodBars.Value.AVERAGE, PeriodBars.Value.COUNT)) {
+            JsonObject out = new BarReader(new HistoryService(oneSlice(new Object[] {new Date(T0), 50.0, 5L, 1.0, 19.0,
+                100.0}, uncertainCount)), BarReader.MEDIANS, HistorianType.UNKNOWN, 1)
+                .bars(TAG, new long[] {T0, T0 + H}, value);
+            // (Withheld, and said so: not "gives no sums".)
+            assertEquals(0, out.getAsJsonArray("v").size(), value + " " + out);
+            org.junit.jupiter.api.Assertions.assertTrue(out.get("incomplete").getAsBoolean(), value + " " + out);
+            org.junit.jupiter.api.Assertions.assertTrue(out.get("qualityMixed").getAsBoolean(), value + " " + out);
+        }
+    }
+
+    @Test
+    void aReadThatSucceedsWithoutAnyAggregateGivesNoSums() {
+        // (Its one row holds neither a count nor an aggregate: the historian gives none for these bars.)
+        QualityCode[] none = {QualityCode.Good, QualityCode.Bad_Failure, QualityCode.Bad_Failure, QualityCode.Bad_Failure,
+            QualityCode.Bad_Failure, QualityCode.Bad_Failure};
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
+            () -> new BarReader(new HistoryService(oneSlice(new Object[] {new Date(T0), null, null, null, null, null},
+                none)), BarReader.MEDIANS, HistorianType.UNKNOWN, 1).bars(TAG, new long[] {T0, T0 + H}, PeriodBars.Value.SUM));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("gives no sums"), e.getMessage());
+    }
+
     @Test
     void aSliceStartingAfterNowIsNoSliceMissed() throws Exception {
         // (Four hourly bars from two hours ago: the slice still to come has no row.)

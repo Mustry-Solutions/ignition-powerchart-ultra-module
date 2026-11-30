@@ -252,7 +252,9 @@ Perspective session.
       budget per pen, kept by the rows read too, no historian's count or share of good trusted;
       above it the aggregates marked `qualityMixed`, a period lacking an aggregate, with a zero
       count beside a number or with a planned slice the historian gave no row for (unless it
-      `omitsEmptySlices`; a slice starting after now is not missed) left out as `incomplete`.
+      `omitsEmptySlices`; a slice starting after now is not missed) left out as `incomplete`
+      (every period left out: the empty `incomplete` answer; "gives no sums" only when no row of
+      a read that succeeded held a count or an aggregate, `SliceWriter.supported`).
     - `HistorianType`: the one home of what is known of a historian's aggregates by its type: the
       scale of its share of good and when it falls short of the whole, by sample or past the
       rounding of a share weighed by time (`shareFallsShort`, `ROUNDING_MS`); whether its Count counts every sample, so that a zero count is

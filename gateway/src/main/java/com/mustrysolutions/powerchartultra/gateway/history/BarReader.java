@@ -1,5 +1,8 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 
@@ -268,22 +271,24 @@ public final class BarReader {
     }
 
     /**
-     * The historian's aggregates per slice into bars, bad values maybe in them; false when it gave
-     * none to use (no bar, and not because nothing was stored, nor because some were left out as
-     * values its aggregates cannot account for or for a slice it gave no row for: then the answer
-     * has fewer bars, or none, and says it is incomplete). No row at all from a historian that
-     * leaves out the slices with nothing stored ({@link HistorianType#omitsEmptySlices}) is a range
-     * with nothing stored: no bars.
+     * The historian's aggregates per slice into bars, bad values maybe in them; false only when it
+     * gives no aggregates for them: no slice fits (nothing read), or the read succeeded and none of
+     * its rows held a count or an aggregate it could give. A period withheld for what its slices
+     * say (a count not usable, a zero count beside a number, an aggregate missing) or for a slice
+     * it gave no row for is left out, so the answer has fewer bars, or none, and says it is
+     * incomplete. No row at all from a historian that leaves out the slices with nothing stored
+     * ({@link HistorianType#omitsEmptySlices}) is a range with nothing stored: no bars.
      */
     private boolean aggregated(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         SliceWriter w = sliceRead(tag, edges, out);
-        if (w != null && w.rows == 0) {
+        if (w == null) {
+            return false;
+        }
+        if (w.rows == 0) {
             return type.omitsEmptySlices();
         }
-        if (w != null) {
-            w.leaveOutMissing();
-        }
-        return w != null && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0 || w.missing > 0);
+        w.leaveOutMissing();
+        return out.shown() > 0 || w.empty == w.rows || w.missing > 0 || w.withheld > 0 && w.supported;
     }
 
     /**
@@ -301,16 +306,16 @@ public final class BarReader {
         }
         long slice = plan.slice();
         QualifiedPath p = HistoryService.qualified(tag);
-        List<Aggregate> modes = new java.util.ArrayList<>(List.of(AggregationMode.Sum, AggregationMode.Count,
+        List<Aggregate> modes = new ArrayList<>(List.of(AggregationMode.Sum, AggregationMode.Count,
             AggregationMode.Minimum, AggregationMode.Maximum));
-        List<String> aliases = new java.util.ArrayList<>(List.of("sum", "count", "min", "max"));
+        List<String> aliases = new ArrayList<>(List.of("sum", "count", "min", "max"));
         if (out.value() == PeriodBars.Value.AVERAGE && !type.countMatchesSum()) {
             // (Its Sum over its Count is no mean: its own plain mean of each slice.)
             modes.add(AggregationMode.SimpleAverage);
             aliases.add("avg");
         }
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(java.util.Collections.nCopies(modes.size(), p))
+            .paths(Collections.nCopies(modes.size(), p))
             .aliases(aliases)
             .aggregationModes(modes)
             .aggregationMode(AggregationMode.Sum)
@@ -404,18 +409,17 @@ public final class BarReader {
         /** Slices starting at or after this time are not missed: nothing is stored there yet. */
         private final long until;
         /** The planned slices a row came for. */
-        private final java.util.BitSet seen = new java.util.BitSet();
+        private final BitSet seen = new BitSet();
         private int avg = 5;
         int rows;
         /** Planned slices with no row, their periods left out. */
         int missing;
         /** Slices known to hold nothing. */
         int empty;
-        /**
-         * Slices left out for what their aggregates say, not for one missing: a zero count beside a
-         * number, or a mean that cannot be combined with another part of its period.
-         */
-        int unsure;
+        /** Slices left out for what their aggregates say, not for one missing (their periods withheld). */
+        int withheld;
+        /** Whether a row held a count or an aggregate at all: a historian that gives them for these bars. */
+        boolean supported;
 
         /** On a historian whose Count counts every sample (as the Core historian's). */
         SliceWriter(PeriodBars bars) {
@@ -476,6 +480,8 @@ public final class BarReader {
             double lo = number(row, 3, qualities);
             double hi = number(row, 4, qualities);
             double mean = number(row, avg, qualities);
+            supported |= c >= 0 || Double.isFinite(sum) || Double.isFinite(lo) || Double.isFinite(hi)
+                || Double.isFinite(mean);
             if (c == 0) {
                 if (type.zeroCountIsEmpty() || !(Double.isFinite(lo) || Double.isFinite(hi) || Double.isFinite(mean)
                         || Double.isFinite(sum) && sum != 0)) {
@@ -483,27 +489,31 @@ public final class BarReader {
                     return;
                 }
                 // (Values its Count left out, of a quality its aggregates cannot tell: no part of the period summed.)
-                unsure++;
-                bars.leaveOut(t);
+                withhold(t);
                 return;
             }
             if (c > 0 && bars.value() == PeriodBars.Value.AVERAGE && !type.countMatchesSum()) {
                 if (!Double.isFinite(mean)) {
                     // (No average of its own for the slice: no part of the period summed.)
-                    bars.leaveOut(t);
+                    withhold(t);
                 } else if (bars.isPeriod(t, slice)) {
                     bars.addMean(t, mean, c, lo, hi);
                 } else {
                     // (Its Sum over its Count is no mean, and its slices have no common denominator.)
-                    unsure++;
-                    bars.leaveOut(t);
+                    withhold(t);
                 }
             } else if (c < 0 || !usable(sum, lo, hi)) {
                 // (Values stored, or maybe, and nothing to count them by: no part of the period summed.)
-                bars.leaveOut(t);
+                withhold(t);
             } else {
                 bars.addSlice(t, sum, c, lo, hi);
             }
+        }
+
+        /** Leaves the period of the slice at {@code t} out for what the slice's aggregates say. */
+        private void withhold(long t) {
+            withheld++;
+            bars.leaveOut(t);
         }
 
         /** Whether the slice has the aggregate the bar's value is made of. */
