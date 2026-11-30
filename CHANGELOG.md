@@ -12,6 +12,10 @@ All notable changes to PowerChart Ultra. The format follows
   roles) while the list was read is not listed, and a star on it says only why it cannot be
   opened. The request's deadline and grant are checked before every statement after the first,
   the star counts included.
+- A text value of more than 256 characters is cut (its length and checksum kept) as a history
+  read, a step lane's slices or the live buffer takes it, not only as the answer is written: a
+  read of many long texts no longer holds them whole in the gateway's memory. Exports keep every
+  value whole.
 
 ### Gateway: review round 21
 

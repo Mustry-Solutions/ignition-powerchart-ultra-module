@@ -301,7 +301,7 @@ public final class HistoryService {
         if (p == null) {
             return data;
         }
-        Series out = new Series(data.mode());
+        Series out = new Series(data.mode(), data.texts());
         double d = Buckets.toDouble(p.v());
         Double band = Double.isNaN(d) ? null : d;
         out.add(p.t(), p.v(), band, band, p.q());
@@ -532,7 +532,7 @@ public final class HistoryService {
         if (told.isEmpty()) {
             return agg;
         }
-        Series out = new Series(agg.mode());
+        Series out = new Series(agg.mode(), agg.texts());
         java.util.Map<Integer, WideWriter.Unsure> byIndex = new java.util.HashMap<>();
         unsure.forEach(u -> byIndex.put(u.index(), u));
         for (int i = 0; i < agg.size(); i++) {

@@ -90,8 +90,9 @@ public final class Buckets {
         return Math.max(0, Math.min(n - 1, b));
     }
 
-    /** Points must come in time order. */
-    public void add(long t, Object value, int quality) {
+    /** Points must come in time order. A long text value is kept cut, as a chart is sent it ({@link Series#chartValue}). */
+    public void add(long t, Object v, int quality) {
+        Object value = Series.chartValue(v);
         long prev = prevT;
         boolean held = prevHolds;
         prevT = t;

@@ -241,8 +241,9 @@ Perspective session.
       (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
       budget (`settle`).
     - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
-      uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut for a chart with its length
-      and CRC-32 (`chartText`), whole for an export (`Text.WHOLE`).
+      uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut with its length and CRC-32
+      (`chartText`) as it enters a chart's series, a history read's, a lane's slices or the live
+      buffer (`chartValue`, once: `CutText`), kept whole only in an export's (`Text.WHOLE`).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
       `SliceCount`: the one reading of a slice's Count (known, empty, unusable: one marked bad or
