@@ -115,6 +115,23 @@ class TagInfoReaderTest {
     }
 
     @Test
+    void limitsAreKeyedAlikeOnAGatewayWithATurkishLocale() throws Exception {
+        java.util.Locale was = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"));
+        try {
+            TagRef fic = new TagRef("default", List.of("LINE1", "FIC101"));
+            tag("[default]LINE1/FIC101", "%");
+            alarms("[default]LINE1/FIC101", 2);
+            TagInfoReader r = new TagInfoReader(tags(null));
+            // (Lower-cased in Turkish, the I would be a dotless one, and no caller would find the tag.)
+            assertTrue(r.readLimits(List.of(fic), false).containsKey("[default]line1/fic101"));
+            assertEquals("%", r.read(fic).unit());
+        } finally {
+            java.util.Locale.setDefault(was);
+        }
+    }
+
+    @Test
     void theHistorianCheckReadsOneProperty() throws Exception {
         tag("[default]Tank/Level", "%");
         TagInfoReader r = new TagInfoReader(tags(null));

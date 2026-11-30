@@ -36,7 +36,11 @@ public final class Periods {
         MINUTE, HOUR, DAY, WEEK, MONTH;
 
         public static Unit parse(String s) {
-            return valueOf(s.trim().toUpperCase(Locale.ROOT));
+            try {
+                return valueOf(s.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                throw new Errors.Invalid("Unknown bar period: " + s);
+            }
         }
     }
 
