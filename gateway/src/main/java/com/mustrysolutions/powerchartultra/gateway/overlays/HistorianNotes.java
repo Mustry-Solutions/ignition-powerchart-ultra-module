@@ -213,6 +213,7 @@ public final class HistorianNotes {
             }
             PriorityQueue<Found> own = new PriorityQueue<>(OLDEST_FIRST);
             boolean cut = false;
+            // (The keys of the notes in own: a note in two windows is kept once.)
             java.util.Set<String> seen = new java.util.HashSet<>();
             long to = end;
             long length = FIRST_WINDOW_MS;
@@ -247,10 +248,25 @@ public final class HistorianNotes {
                     long t = a.getRangeStart().getTime();
                     Date endDate = a.getRangeEnd();
                     long e = endDate == null ? t : endDate.getTime();
-                    if (t > end || e < start || !seen.add(key(a, t, e))) {
+                    String k = key(a, t, e);
+                    if (t > end || e < start || seen.contains(k)) {
                         continue;
                     }
-                    cut |= !keep(own, new Found(t, seq++, tag, a, e));
+                    // (Only the notes this tag keeps are remembered, so a dense window holds no more
+                    // than those: one left out, or put out by a newer one, would be left out again.)
+                    Found n = new Found(t, seq++, tag, a, e);
+                    if (own.size() < MAX_NOTES) {
+                        own.add(n);
+                        seen.add(k);
+                    } else {
+                        cut = true;
+                        if (OLDEST_FIRST.compare(n, own.peek()) > 0) {
+                            Found out = own.poll();
+                            seen.remove(key(out.note(), out.time(), out.end()));
+                            own.add(n);
+                            seen.add(k);
+                        }
+                    }
                 }
                 if (from <= start) {
                     break;
