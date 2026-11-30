@@ -39,4 +39,15 @@ class ConfigSelectionTest {
         assertEquals("Lab", ConfigSelection.nameOf(new JsonPrimitive(" Lab ")));
         assertTrue(ConfigSelection.nameOf(new JsonArray()).startsWith("\u0000"));
     }
+
+    @Test
+    void aRequestOfAnEarlierSelectionIsRefusedWhenChecked() {
+        ConfigSelection s = new ConfigSelection();
+        s.select("broad");
+        ConfigSelection.Selection arrived = s.current();
+        s.check(arrived);
+        s.select("restricted");
+        org.junit.jupiter.api.Assertions.assertThrows(ConfigSelection.Changed.class, () -> s.check(arrived));
+        s.check(s.current());
+    }
 }

@@ -114,4 +114,24 @@ class SavedChartRequestsTest {
         assertTrue(o.get("damaged").getAsBoolean());
         assertEquals(0, o.getAsJsonObject("state").size());
     }
+
+    @Test
+    void aWriteThatMayNoLongerHappenWhenItsTurnComesWritesNothing() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(ALICE, "Mine", "", Visibility.EVERYONE, List.of(), "{}");
+        // (The chart switched to another configuration while these requests waited.)
+        SavedChartRequests late = new SavedChartRequests(s, ALICE, 5, new PathRules(List.of(), List.of()), () -> {
+            throw new IllegalStateException("configuration changed");
+        });
+        assertThrows(IllegalStateException.class, () -> late.handle("charts.create", json("{\"title\":\"New\"}")));
+        assertThrows(IllegalStateException.class, () -> late.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Renamed\"}}")));
+        assertThrows(IllegalStateException.class, () -> late.handle("charts.star", json("{\"id\":\"" + c.id() + "\"}")));
+        assertThrows(IllegalStateException.class, () -> late.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertEquals(1, s.list(ALICE).size());
+        assertEquals("Mine", s.list(ALICE).get(0).title());
+        assertFalse(s.isStarred(ALICE, c.id()));
+        // (Reading is not a write: the list still answers, and is checked as it goes out.)
+        assertEquals(1, late.handle("charts.list", new JsonObject()).getAsJsonArray("items").size());
+    }
 }

@@ -219,6 +219,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if ("history".equals(op) && h != null) {
             h.arrived(str(req, "loadId", ""), str(req, "stream", ""), lng(req, "seq", 0));
         }
+        // (Bars are numbered in streams of their own; a request without a load is never replaced.)
+        if ("bars".equals(op) && h != null && !str(req, "loadId", "").isEmpty()) {
+            h.barsArrived(str(req, "loadId", ""), str(req, "stream", ""), lng(req, "seq", 0));
+        }
         // (A live request of a newer load: the older load's requests still under way change nothing.)
         LiveFeed l = live;
         if ("live".equals(op) && l != null) {
@@ -240,8 +244,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         });
     }
 
+    /**
+     * One request, under the selection it arrived with: checked when it starts and again when
+     * its answer goes out, so nothing read or decided under a configuration the component has
+     * switched away from reaches the browser.
+     */
     private void run(String id, String op, JsonObject req, Selection sel, long search) {
         try {
+            selection.check(sel);
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
             CompletableFuture<JsonObject> later = dispatchLater(op, req, sel);
             if (later != null) {
@@ -249,21 +259,30 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                     if (error != null) {
                         replyFailure(id, op, error);
                     } else {
-                        replyOk(id, data);
+                        publish(id, sel, data);
                     }
                 });
                 return;
             }
-            replyOk(id, dispatch(op, req, sel, search));
+            publish(id, sel, dispatch(op, req, sel, search));
         } catch (Exception e) {
             replyFailure(id, op, e);
+        }
+    }
+
+    /** An answer goes out only while the component still selects what it did when the request arrived. */
+    private void publish(String id, Selection sel, JsonObject data) {
+        if (selection.isCurrent(sel)) {
+            replyOk(id, data);
+        } else {
+            replyFailure(id, "", new ConfigSelection.Changed());
         }
     }
 
     private JsonObject dispatch(String op, JsonObject req, Selection sel, long search) throws Exception {
         if (SavedChartRequests.handles(op)) {
             Configurations.Active act = configuration(sel);
-            JsonObject out = savedCharts(act).handle(op, req);
+            JsonObject out = savedCharts(act, sel).handle(op, req);
             if ("charts.list".equals(op)) {
                 services.configurations().markHealthy(act.name());
             }
@@ -332,7 +351,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             replyError(id, "busy", "The gateway is busy. Try again in a moment.");
         } else if (e instanceof HistoryService.TimedOut) {
             replyError(id, "timeout", e.getMessage());
-        } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced) {
+        } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
+                || e instanceof ConfigSelection.Changed) {
             replyError(id, "stale", e.getMessage());
         } else {
             log.debugf("Request %s failed: %s", op, e.toString());
@@ -379,13 +399,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         return act;
     }
 
-    private SavedChartRequests savedCharts(Configurations.Active a) throws ChartException {
+    private SavedChartRequests savedCharts(Configurations.Active a, Selection sel) throws ChartException {
         if (a.charts() == null) {
             throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.problem()
                 : "Configuration '" + a.name() + "' has no database connection, so charts cannot be saved.");
         }
         ChartConfiguration cfg = a.config();
-        return new SavedChartRequests(a.charts(), user(), cfg.penLimit(), cfg.pathRules());
+        return new SavedChartRequests(a.charts(), user(), cfg.penLimit(), cfg.pathRules(), () -> selection.check(sel));
     }
 
     /**
@@ -547,7 +567,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             pens.add(new HistoryRequests.BarPen(str(pen, "key", ""), str(pen, "path", ""), integer(pen, "every", 1),
                 str(pen, "unit", "hour"), str(pen, "value", "sum")));
         }
-        return history.bars(access(sel), lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens);
+        return history.bars(access(sel), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
+            lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens);
     }
 
     private void sendSeries(String loadId, long seq, String key, JsonObject series) {

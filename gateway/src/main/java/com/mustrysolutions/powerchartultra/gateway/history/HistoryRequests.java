@@ -118,27 +118,41 @@ public final class HistoryRequests {
         return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
     }
 
+    /** The stream of a bars request: its own, beside the history streams of the same name. */
+    static String barStream(String requested) {
+        return "bars:" + stream(requested);
+    }
+
     /**
      * A history request arrived (before it waits for anything): older ones of its stream are
      * given up, and their reads still waiting leave the queue. A request of another load of the
      * component ({@code loadId}) starts a new count, and every request of the load before is
-     * given up.
+     * given up, bars included.
      */
     public void arrived(String loadId, String stream, long seq) {
+        mark(loadId, stream(stream), seq);
+    }
+
+    /** A bars request arrived: as {@link #arrived} for history, on the bars stream of that name. */
+    public void barsArrived(String loadId, String stream, long seq) {
+        mark(loadId, barStream(stream), seq);
+    }
+
+    private void mark(String loadId, String key, long seq) {
         String load = loadId == null ? "" : loadId;
         synchronized (latest) {
             if (!load.equals(this.loadId)) {
                 this.loadId = load;
                 latest.values().forEach(m -> m.set(new Mark(load, 0)));
             }
-            newest(stream).accumulateAndGet(new Mark(load, seq),
+            newest(key).accumulateAndGet(new Mark(load, seq),
                 (a, b) -> !a.loadId().equals(b.loadId()) || b.seq() > a.seq() ? b : a);
         }
         reads.purge();
     }
 
-    private AtomicReference<Mark> newest(String stream) {
-        return latest.computeIfAbsent(stream(stream), k -> new AtomicReference<>(new Mark(loadId, 0)));
+    private AtomicReference<Mark> newest(String key) {
+        return latest.computeIfAbsent(key, k -> new AtomicReference<>(new Mark(loadId, 0)));
     }
 
     /** Whether a request of this load and number was replaced by a newer one of its stream. */
@@ -191,6 +205,28 @@ public final class HistoryRequests {
     }
 
     /**
+     * As a pen's data goes out (sent on its own, or put into an answer of several pens): the
+     * configuration the chart uses now (the same selection, still there) still allows its range
+     * and tag; else the error says why, and the data stays here. Its historian was checked right
+     * after its read. An error goes out as it is.
+     */
+    static JsonObject publishable(Access access, long start, long end, String path, JsonObject json) {
+        if (json.has("error")) {
+            return json;
+        }
+        try {
+            Rules now = access.rules();
+            checkRange(now, start, end);
+            if (now.paths().allowedTag(path).isEmpty()) {
+                throw new SecurityException("This tag is outside the tags this chart may use: " + path);
+            }
+            return json;
+        } catch (Exception e) {
+            return errorOf(e);
+        }
+    }
+
+    /**
      * The read of a bar pen, the whole periods at both ends included: at most one period beyond
      * each end of the range (a bar is never a part of its period), and the whole read no longer
      * than the configuration allows.
@@ -221,7 +257,7 @@ public final class HistoryRequests {
         checkRange(rules, start, until);
         int raw = Math.max(100, Math.min(MAX_RAW_LIMIT, rawLimit));
         int slices = Math.max(10, Math.min(MAX_BUCKETS, buckets));
-        AtomicReference<Mark> newest = newest(stream);
+        AtomicReference<Mark> newest = newest(stream(stream));
         // Given up once a newer read of this stream comes, or the chart shuts down: a read not
         // started leaves the queue, one under way drains and drops its rows.
         BooleanSupplier superseded = () -> stopped.getAsBoolean() || replaced(newest, loadId, seq);
@@ -232,7 +268,7 @@ public final class HistoryRequests {
         for (Pen pen : pens) {
             Answer a = new Answer(json -> {
                 if (!stopped.getAsBoolean()) {
-                    sink.series(loadId, seq, pen.key(), json);
+                    sink.series(loadId, seq, pen.key(), publishable(access, start, until, pen.path(), json));
                 }
             });
             answers.add(a);
@@ -284,9 +320,13 @@ public final class HistoryRequests {
 
     /**
      * Pens shown as one bar per period (see {@link Periods}, {@link PeriodBars}), on the chart's
-     * time zone. Checked as history is; answered together, the bars being few.
+     * time zone. Checked as history is; answered together, the bars being few, each pen checked
+     * again as the answer is put together. Numbered as history is ({@code loadId}, {@code seq}
+     * within a {@code stream} of bars): a newer request of the stream gives this one up, its reads
+     * still waiting leave the queue. A request without a {@code loadId} is never replaced.
      */
-    public CompletableFuture<JsonObject> bars(Access access, long start, long end, String timeZone, List<BarPen> pens) {
+    public CompletableFuture<JsonObject> bars(Access access, String loadId, long seq, String stream, long start,
+            long end, String timeZone, List<BarPen> pens) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         long until = Math.min(end, Math.max(start + 1, System.currentTimeMillis()));
@@ -297,33 +337,48 @@ public final class HistoryRequests {
         } catch (Exception e) {
             throw new IllegalArgumentException("Unknown time zone: " + timeZone);
         }
+        String load = loadId == null ? "" : loadId;
+        AtomicReference<Mark> newest = load.isEmpty() ? null : newest(barStream(stream));
+        BooleanSupplier superseded = () -> stopped.getAsBoolean() || (newest != null && replaced(newest, load, seq));
         long deadline = System.currentTimeMillis() + timeoutMs;
-        JsonObject series = new JsonObject();
+        Map<String, JsonObject> series = new java.util.LinkedHashMap<>();
         List<Answer> answers = new ArrayList<>();
         for (BarPen pen : pens) {
             Answer a = new Answer(json -> {
                 synchronized (series) {
-                    series.add(pen.key(), json);
+                    series.put(pen.key(), json);
                 }
             });
             answers.add(a);
-            reads.submit(() -> a.give(readBars(access, pen, start, until, zone, deadline)),
+            reads.submit(() -> a.give(readBars(access, pen, start, until, zone, superseded, deadline)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")),
-                () -> stopped.getAsBoolean() || System.currentTimeMillis() >= deadline,
-                () -> a.give(error("timeout", "The historian did not answer in time.")));
+                () -> superseded.getAsBoolean() || System.currentTimeMillis() >= deadline,
+                () -> a.give(superseded.getAsBoolean() ? error("stale", "A newer request replaced this one.")
+                    : error("timeout", "The historian did not answer in time.")));
         }
         return whenAnswered(answers, deadline, new AtomicInteger()).thenApply(v -> {
             JsonObject out = new JsonObject();
+            out.addProperty("loadId", load);
+            out.addProperty("seq", seq);
+            JsonObject all = new JsonObject();
             synchronized (series) {
-                out.add("pens", series.deepCopy());
+                // (A pen read early may wait here for the others while the configuration changes.)
+                for (BarPen pen : pens) {
+                    JsonObject json = series.get(pen.key());
+                    if (json != null) {
+                        all.add(pen.key(), publishable(access, start, until, pen.path(), json.deepCopy()));
+                    }
+                }
             }
+            out.add("pens", all);
             return out;
         });
     }
 
-    private JsonObject readBars(Access access, BarPen pen, long start, long end, ZoneId zone, long deadline) {
+    private JsonObject readBars(Access access, BarPen pen, long start, long end, ZoneId zone, BooleanSupplier superseded,
+            long deadline) {
         try {
-            if (stopped.getAsBoolean()) {
+            if (superseded.getAsBoolean()) {
                 throw new HistoryService.Superseded();
             }
             if (System.currentTimeMillis() >= deadline) {
@@ -342,7 +397,7 @@ public final class HistoryRequests {
             TagRef tag = checkedTag(access, now, pen.path());
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
-            JsonObject series = new BarReader(historians.reader(stopped, deadline)).bars(tag, edges, value);
+            JsonObject series = new BarReader(historians.reader(superseded, deadline)).bars(tag, edges, value);
             recheck(access, start, end, pen.path());
             checkBarRead(access.rules(), edges);
             return series;
