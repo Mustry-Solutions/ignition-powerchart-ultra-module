@@ -1,5 +1,5 @@
 import { encodeStateForTest } from './state';
-import { SESSION, chartAction, expect, openChart, plots, preset, sessionAs, signIn, test, toggleTag, unique } from './helpers';
+import { SESSION, chartAction, expect, expressionMode, fromText, openChart, plots, preset, sessionAs, setRange, signIn, test, toggleTag, unique } from './helpers';
 
 test('an unsaved chart travels as a link', async ({ page, browser }) => {
     await openChart(page);
@@ -153,4 +153,35 @@ test('a pinned x-trace on a saved chart left as saved goes in the address and it
     await chartAction(page, 'pcu-delete');
     await page.getByTestId('pcu-dialog-ok').click();
     await context.close();
+});
+
+test('a typed start to now (one-digit hour, month and day) keeps its fixed start through a reload and a link', async ({ page, browser }) => {
+    await openChart(page);
+    // Yesterday 8:00, typed as briefly as the picker takes it.
+    const [y, m, d] = (await fromText(page)).slice(0, 10).split('-').map(Number);
+    const day = new Date(Date.UTC(y, m - 1, d - 1));
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const typed = `${day.getUTCFullYear()}-${day.getUTCMonth() + 1}-${day.getUTCDate()} 8:00`;
+    const kept = `${day.getUTCFullYear()}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())} 08:00:00`;
+    await setRange(page, typed, 'now');
+    await expect.poll(() => fromText(page)).toBe(kept);
+    await page.waitForTimeout(800);
+    await expect(page).toHaveURL(/#pcu=1\./);
+    const link = page.url();
+    const check = async (p: typeof page) => {
+        await expect.poll(() => fromText(p)).toBe(kept);
+        await expect(p.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'true');
+        await p.getByTestId('pcu-range').click();
+        await expressionMode(p);
+        // (The picker writes a whole minute without its seconds.)
+        await expect(p.getByTestId('pcu-tp-from')).toHaveValue(kept.slice(0, 16));
+        await expect(p.getByTestId('pcu-tp-to')).toHaveValue('now');
+        await p.keyboard.press('Escape');
+    };
+    await page.reload();
+    await check(page);
+    const other = await sessionAs(browser, null, '/trends');
+    await other.page.goto(link);
+    await check(other.page);
+    await other.context.close();
 });
