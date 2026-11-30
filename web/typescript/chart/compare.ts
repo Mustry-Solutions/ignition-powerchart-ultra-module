@@ -10,6 +10,7 @@
 import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
 import { CompareOffset, MAX_COMPARISONS } from './state';
 import { GAP, PenData, Sample } from './series';
+import { EARLIEST } from './timeModel';
 
 export const COMPARE_LABEL: Record<CompareOffset, string> = {
     day: '1 day earlier',
@@ -157,6 +158,9 @@ export function shiftTo(t: number, start: number, tz: string): { ok: true; shift
     if (t >= start) {
         return { ok: false, error: `${compareTime(t, tz, start, true)} is not before the chart's start (${compareTime(start, tz, start, true)}): `
             + 'a comparison starts earlier than the chart.' };
+    }
+    if (t < EARLIEST) {
+        return { ok: false, error: `${compareTime(t, tz, start, true)} is before 1 February 1970, the earliest time a chart shows.` };
     }
     return { ok: true, shift: start - t };
 }
