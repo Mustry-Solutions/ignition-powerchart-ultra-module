@@ -55,6 +55,10 @@
     "/pinned/:chartId": {
       "title": "Pinned trend",
       "viewPath": "Pinned"
+    },
+    "/switch": {
+      "title": "Switching configuration",
+      "viewPath": "Switch"
     }
   },
   "sharedDocks": {}

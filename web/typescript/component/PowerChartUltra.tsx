@@ -500,11 +500,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             else if (this.state.saved) this.newChart(false);
         }
         if (prev.props.configuration !== p.configuration && this.state.phase === 'ready') {
-            // What was read about tags under the old configuration is dropped, replies on their way too:
-            // the new one may allow other tags and historians.
-            this.tagOrder.reset();
-            this.tagAsking.clear();
-            this.setState({ tagInfo: {}, tagLimits: {}, shareRoles: null }, () => this.start());
+            this.switchConfiguration();
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
@@ -562,6 +558,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
+    /** Counts the configurations the chart switched to: a reply for one before is dropped (see switchConfiguration). */
+    private configGen = 0;
+
+    /**
+     * The component's configuration changed. Nothing read from the gateway under the old one stays,
+     * replies on their way neither (the new one may allow other tags, historians and ranges, and
+     * have another chart database): tag info and limits, history, bars and the range they cover,
+     * comparisons, alarms and notes, the roles to share with. A new chart generation drops the
+     * replies; the chart on screen stays, and is read again under the new configuration once its
+     * init is in (start).
+     */
+    private switchConfiguration() {
+        this.configGen++;
+        this.chartGen++;
+        this.tagOrder.reset();
+        this.tagAsking.clear();
+        this.loader.reset();
+        this.overlays.reset();
+        this.setState({ tagInfo: {}, tagLimits: {}, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null },
+            () => this.start());
+    }
+
     private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
         if (!this.delegate) {
             return Promise.reject(new GatewayError('offline', 'This chart is not connected to the gateway.'));
@@ -617,9 +635,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private async start(): Promise<void> {
         let maxPens = penLimit(null);
+        // (A switch to another configuration while this one starts starts again: this start ends.)
+        const configGen = this.configGen;
+        const current = () => this.mounted && configGen === this.configGen;
         try {
             const init = await this.request<{ user: Me; configuration: ConfigInfo; penLimit?: number }>('init');
-            if (!this.mounted) return;
+            if (!current()) return;
             // (The gateway's pen limit, with the configuration or beside it; an older gateway sends none.)
             const config = { ...init.configuration, penLimit: init.configuration.penLimit ?? init.penLimit };
             maxPens = penLimit(config);
@@ -627,7 +648,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
             this.setState({ user: init.user, config, notice });
         } catch (e) {
-            if (!this.mounted) return;
+            if (!current()) return;
             this.setState({ phase: 'failed', failure: errorText(e) });
             return;
         }
@@ -655,7 +676,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             this.setState({ notice });
             await this.openChart(chartId, false, fromUrl);
-            if (!this.mounted) return;
+            if (!current()) return;
             this.setState({ phase: 'ready' });
         } else {
             this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
@@ -663,6 +684,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.applyCompareTo(chart);
             this.refreshTagInfo(chart);
             this.scheduleQuery(true);
+            // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.)
+            this.scheduleBars(true);
             this.syncLive();
             this.syncTicker();
             this.scheduleOutput();
@@ -2313,11 +2336,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const u = this.state.user;
         if (mode === 'rename' || !u.canShare) return;
         const ask = ++this.rolesAsked;
+        const gen = this.configGen;
         // (An older gateway sent them with init, and does not know the request.)
         const fallback = u.sourceRoles || u.sourceRolesProblem
             ? { roles: u.sourceRoles ?? [], ...(u.sourceRolesProblem ? { problem: u.sourceRolesProblem } : {}) } : null;
         void this.savedCharts.shareRoles(fallback).then((shareRoles) => {
-            if (this.mounted && ask === this.rolesAsked) this.setState({ shareRoles });
+            if (this.mounted && ask === this.rolesAsked && gen === this.configGen) this.setState({ shareRoles });
         });
     }
 
