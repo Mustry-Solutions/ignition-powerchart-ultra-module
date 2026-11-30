@@ -1,4 +1,4 @@
-import { expect, openChart, test } from './helpers';
+import { expect, openChart, setRange, test } from './helpers';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -233,4 +233,20 @@ test.describe('earlier batches on a phone', () => {
         await page.touchscreen.tap(box.x + box.width * 0.5, box.y + 60);
         await expect(list).toHaveCount(0);
     });
+});
+
+test('a comparison less than a second before the chart\'s start is refused, as a link would not keep it', async ({ page }) => {
+    const root = await openChart(page);
+    const day = earlier((await root.getAttribute('data-start'))!, 1, 6, 0);
+    await setRange(page, day.text, day.text.replace(' 06:00', ' 14:00'));
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-other').click();
+    const dialog = page.getByTestId('pcu-compare-dialog');
+    await dialog.getByTestId('pcu-compare-time').fill(day.text.replace(' 06:00', ' 05:59:59.500'));
+    await dialog.getByTestId('pcu-compare-add').click();
+    await expect(dialog.getByTestId('pcu-compare-error')).toContainText("is less than a second before the chart's start");
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(0);
+    await dialog.getByTestId('pcu-compare-time').fill(day.text.replace(' 06:00', ' 05:59:59'));
+    await dialog.getByTestId('pcu-compare-add').click();
+    await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(1);
 });

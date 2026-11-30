@@ -1,9 +1,9 @@
 import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries } from '../chart/exportData';
-import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, waitForBound } from '../component/exporter';
+import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
-import { boundCovers, parseBoundPens } from '../chart/boundPens';
+import { boundAnswers, parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
 import { penDependencies } from '../chart/calc';
 import { CalcOptions, CalcTooLarge, evaluateCalcs } from '../chart/penData';
@@ -327,11 +327,26 @@ describe('an export waits for its bound pens', () => {
     test('the export needs the range covered exactly: a binding that ended 900 ms early is behind, though the chart draws it', async () => {
         const early = { ...host(Infinity), bound: () => def({ start: START, end: T0 - 900 }) };
         await expect(waitForBound([lab], new Set(['p1']), R, early)).rejects.toThrow(/lab: the binding has not delivered rows/);
-        expect(boundCovers(early.bound()[0], START, T0)).toBe(true);
+        expect(boundAnswers(early.bound()[0], R)).toBe(false);
         const late = { ...host(Infinity), bound: () => def({ start: START + 1, end: T0 }) };
         await expect(waitForBound([lab], new Set(['p1']), R, late)).rejects.toThrow(/the binding has not delivered rows/);
         const exact = { ...host(Infinity), bound: () => def({ start: START, end: T0 }) };
         expect(await waitForBound([lab], new Set(['p1']), R, exact)).toBe(true);
+    });
+
+    test('after a zoom in, the rows of an earlier, wider read are not the answer: waited for until the binding gives the range asked', async () => {
+        // The chart showed a day; zoomed into its last hour, the binding still holds the day's rows.
+        let waited = 0;
+        const zoomed = { ...host(Infinity), sleep: async (ms: number) => { waited += ms; },
+            bound: () => def(waited >= 750 ? { start: START, end: T0 } : { start: T0 - 86_400_000, end: T0 }) };
+        expect(await waitForBound([lab], new Set(['p1']), R, zoomed)).toBe(true);
+        expect(waited).toBe(750);
+        // With a comparison the binding is asked from dataStart, and must give that.
+        const compared = { ...R, dataStart: START - 86_400_000 };
+        const behind = { ...host(Infinity), bound: () => def({ start: START, end: T0 }) };
+        await expect(waitForBound([lab], new Set(['p1']), compared, behind)).rejects.toThrow(/the binding has not delivered rows/);
+        const answered = { ...host(Infinity), bound: () => def({ start: START - 86_400_000, end: T0 }) };
+        expect(await waitForBound([lab], new Set(['p1']), compared, answered)).toBe(true);
     });
 
     test('a binding that gives part of a range or one that is not a range is waited for, then refused with why; one with neither is complete', async () => {
@@ -518,35 +533,48 @@ describe('an export from start to file', () => {
     const words = pen('p3', { kind: 'calc', expr: 'scale({#p1}, 2)' });
     const page = (t: number[], v: Array<number | string>) => ({ t, v, done: true });
 
-    function setup(o: { pens: PenState[]; behindFor?: number; range?: { start: number; end: number; dataStart: number }; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object }) {
+    function setup(o: { pens: PenState[]; behindFor?: number; range?: { start: number; end: number; dataStart: number }; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object;
+        names?: Record<string, string>; answer?: (op: string) => Promise<unknown> | undefined; slept?: (waited: number) => void }) {
         const said: string[] = [];
         const saved: Array<{ name: string; file: Blob }> = [];
         let waited = 0;
         const behindFor = o.behindFor ?? 0;
+        const range = o.range ?? { start: START, end: T0, dataStart: START };
+        const stops = new Set<() => void>();
         const host: ExportHost = {
             output: { hold: (r) => said.push(`hold ${r.start - START} ${r.end - T0} ${r.dataStart - START}`), release: () => said.push('release') },
             bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 4 }],
-                ...(waited >= behindFor ? { start: START, end: T0 } : { start: START - 7_200_000, end: START }) }]),
+                ...(waited >= behindFor ? { start: range.dataStart, end: range.end } : { start: START - 7_200_000, end: START }) }]),
             mounted: () => true,
+            onSwitch: (stop) => {
+                stops.add(stop);
+                return () => stops.delete(stop);
+            },
             waiting: () => said.push('waiting'),
-            sleep: async (ms) => { waited += ms; },
-            name: (p) => p.ref ?? p.id,
+            sleep: async (ms) => {
+                waited += ms;
+                o.slept?.(waited);
+            },
             progress: () => undefined,
             save: (file, name) => saved.push({ file, name })
         };
         const run = () => exportChart({
             kind: 'csv', pens: o.pens, visible: o.pens, needed: new Set(o.pens.map((p) => p.id)),
             tags: o.pens.filter((p) => p.kind === 'tag').map((p) => ({ id: p.id, path: p.path! })),
-            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            column: (p) => ({ name: o.names?.[p.id] ?? p.id, unit: '', source: p.kind }),
             calculate: (_pens, inputs) => (o.calc ? o.calc(inputs) : {}) as any,
-            range: o.range ?? { start: START, end: T0, dataStart: START },
+            range,
             info: { title: 'T', timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
             request: async <T>(op: string): Promise<T> => {
                 said.push(op);
+                const custom = o.answer?.(op);
+                if (custom) return custom as Promise<T>;
                 return (op === 'export.start' ? { token: 'x' } : o.tagPage ?? page([T0 - 500], [3])) as unknown as T;
             }
         }, host);
-        return { said, saved, run };
+        /** The chart switches to another configuration. */
+        const switchConfiguration = () => [...stops].forEach((stop) => stop());
+        return { said, saved, run, switchConfiguration, stops };
     }
 
     test('with a bound pen: output written and held at once, released once the binding covers the range, then read and saved', async () => {
@@ -560,7 +588,8 @@ describe('an export from start to file', () => {
 
     test('a binding still behind: released, refused with its name, nothing read or saved', async () => {
         const x = setup({ pens: [flow, lab], behindFor: Infinity });
-        await expect(x.run()).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
+        // (Named by its column, p2 here.)
+        await expect(x.run()).rejects.toThrow(/^p2: the binding has not delivered rows for this range yet/);
         expect(x.said.filter((s) => s !== 'waiting')).toEqual(['hold 0 0 0', 'release']);
         expect(x.saved).toEqual([]);
     });
@@ -579,6 +608,55 @@ describe('an export from start to file', () => {
         await expect(x.run()).rejects.toThrow(/nothing is stored for it yet/);
         expect(x.said).toEqual([]);
         expect(x.saved).toEqual([]);
+    });
+
+    test('another chart opened while the export waits for a bound pen names no column: the file is the chart as it started', async () => {
+        // Chart A has Flow (p1) and Lab (p2); chart B, opened during the wait, reuses p1 for Pressure.
+        const names: Record<string, string> = { p1: 'Flow', p2: 'Lab A' };
+        const x = setup({ pens: [flow, lab], behindFor: 2 * BOUND_POLL_MS, names,
+            slept: () => Object.assign(names, { p1: 'Pressure', p2: 'Lab B' }) });
+        await x.run();
+        const csv = await x.saved[0].file.text();
+        expect(csv.split('\n')[0]).toContain('Flow');
+        expect(csv.split('\n')[0]).toContain('Lab A');
+        expect(csv).not.toMatch(/Pressure|Lab B/);
+    });
+
+    test('a bound pen still behind is named as the export started', async () => {
+        const names: Record<string, string> = { p2: 'Lab A' };
+        const x = setup({ pens: [flow, lab], behindFor: Infinity, names, slept: () => { names.p2 = 'Lab B'; } });
+        await expect(x.run()).rejects.toThrow(/^Lab A: the binding has not delivered rows/);
+    });
+
+    test('a switch of configuration while it waits for a bound pen stops it: nothing asked, the output released', async () => {
+        let x: ReturnType<typeof setup>;
+        x = setup({ pens: [flow, lab], behindFor: Infinity, slept: (w) => { if (w === BOUND_POLL_MS) x.switchConfiguration(); } });
+        const e = await x.run().catch((e) => e);
+        expect(e).toBeInstanceOf(ExportCancelled);
+        expect(e.message).toBe('Export stopped: the chart switched to another configuration.');
+        expect(x.said).toEqual(['hold 0 0 0', 'waiting', 'release']);
+        expect(x.saved).toEqual([]);
+        expect(x.stops.size).toBe(0);
+    });
+
+    test('a switch of configuration during a gateway request stops it at once: no answer waited for, nothing more asked or saved', async () => {
+        let x: ReturnType<typeof setup>;
+        x = setup({ pens: [flow], answer: (op) => {
+            if (op !== 'export.start') return undefined;
+            x.switchConfiguration();
+            return new Promise(() => undefined); // never answers
+        } });
+        await expect(x.run()).rejects.toBeInstanceOf(ExportCancelled);
+        expect(x.said).toEqual(['export.start']);
+        expect(x.saved).toEqual([]);
+        // An answer that comes after the switch is not used either.
+        x = setup({ pens: [flow], answer: (op) => {
+            if (op !== 'export.start') return undefined;
+            return Promise.resolve().then(() => { x.switchConfiguration(); return { token: 'x' }; });
+        } });
+        await expect(x.run()).rejects.toBeInstanceOf(ExportCancelled);
+        expect(x.said).toEqual(['export.start']);
+        expect(x.stops.size).toBe(0);
     });
 
     test('without bound pens nothing is held', async () => {

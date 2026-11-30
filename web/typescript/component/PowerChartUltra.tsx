@@ -31,7 +31,7 @@ import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newPenId, nextColor, normalizeState, penDash,
     penLimit, PenLimitSource, PenState, sameChart, tagPath
 } from '../chart/state';
 import {
@@ -46,9 +46,10 @@ import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/rea
 import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
-import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog } from './Dialogs';
+import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog } from './Dialogs';
+import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
 import { ChartOutput } from './ChartOutput';
-import { download, exportChart, ExportTooLarge, NothingStored } from './exporter';
+import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { inDesigner, PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
@@ -108,7 +109,8 @@ type Dialog =
     | Editor
     // (Save, Save a copy, Rename, Share, Revert and Delete, each with the chart it was opened on.)
     | SavedDialog
-    | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
+    // (The note dialog, with the chart it was opened on.)
+    | NoteDialog;
 
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
 const isEditor = (d: Dialog | null): d is Editor => !!d && EDITORS.has(d.kind);
@@ -424,6 +426,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (A dialog about the chart as a saved chart, once another chart is on screen or it was
         // saved again, closes: what it asked about is no longer what is there.)
         this.savedDialogs.changed();
+        // (The note dialog likewise, once another chart is on screen.)
+        this.noteDialogs.changed();
         // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
         const pd = this.state.dialog;
         const qd = prevState.dialog;
@@ -483,6 +487,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Counts the configurations the chart switched to: a reply for one before is dropped (see switchConfiguration). */
     private configGen = 0;
+    /** What stops each export running (exportChart's onSwitch). */
+    private exportStops = new Set<() => void>();
 
     /**
      * The component's configuration changed. Nothing read from the gateway under the old one stays,
@@ -498,6 +504,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private switchConfiguration() {
         this.configGen++;
+        // (An export running stops: nothing more is asked or saved under the old configuration.)
+        [...this.exportStops].forEach((stop) => stop());
         this.chartGen++;
         this.tags.reset();
         this.loader.reset();
@@ -961,44 +969,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             .map((p) => ({ id: p.id, name: fullLabel(this.labelOf(p.id)), color: p.color, path: p.path! }));
     }
 
-    private saveNote = async (v: { penId: string | null; text: string; time: number; endTime: number | null; color: string }) => {
-        const d = this.state.dialog;
-        if (!d || d.kind !== 'note') return;
-        // (Only a user who may store notes puts one in the historian.)
-        const pen = v.penId && this.canNote() ? this.notePens().find((p) => p.id === v.penId) : undefined;
-        if (!pen) {
-            // No tag pen to put it on: the note stays with this chart.
-            const c = this.state.chart;
-            const id = newNoteId(c.notes, Date.now());
-            this.setState({ dialog: null, chart: { ...c, notes: [...c.notes, { id, t: v.time, t2: v.endTime ?? undefined, text: v.text, color: v.color }] } });
-            return;
-        }
-        this.setState({ dialogBusy: true, dialogError: null });
-        await this.noteWrite(d, () => this.overlays.saveNote(d.edit, pen.path, v));
-    };
-
-    private deleteNote = async (n: HistorianNote) => {
-        const d = this.state.dialog;
-        if (!d || d.kind !== 'note') return;
-        this.setState({ dialogBusy: true, dialogError: null });
-        await this.noteWrite(d, () => this.overlays.deleteNote(n));
-    };
-
-    /**
-     * A note's save or delete, done or failed: only the dialog that asked closes or says why (not one
-     * opened since). A write that is done but not complete (a move whose note at its old time is still
-     * there) says why on the chart.
-     */
-    private async noteWrite(asked: Dialog, write: () => Promise<string | null | void>) {
-        const still = () => this.mounted && this.state.dialog === asked;
-        try {
-            const incomplete = await write();
-            if (incomplete && this.mounted) this.setState({ notice: { kind: 'error', text: incomplete } });
-            if (still()) this.setState({ dialog: null, dialogBusy: false });
-        } catch (e) {
-            if (still()) this.setState({ dialogBusy: false, dialogError: errorText(e) });
-        }
-    }
+    /** The note dialog's submit and removal (NoteDialogs.ts). */
+    private noteDialogs = new NoteDialogs({
+        state: () => this.state,
+        update: (patch) => this.setState(patch as Pick<State, keyof NoteDialogState>),
+        generation: () => this.chartGen,
+        mounted: () => this.mounted,
+        canNote: () => this.canNote(),
+        notePens: () => this.notePens(),
+        overlays: this.overlays
+    });
 
     private syncTicker() {
         const chart = this.state.chart;
@@ -1440,7 +1420,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ? layout.axes.filter((a) => a.plot === rect).flatMap((a) => a.penIds) : [layout.lanes[rect - plots]];
             const penId = this.canNote() ? this.notePens().find((np) => ids.includes(np.id))?.id : undefined;
             // (A new note at the second clicked: the dialog shows a time off a whole second to the millisecond.)
-            this.setState({ noteMode: false, dialog: { kind: 'note', t: Math.floor(t / 1000) * 1000, penId } });
+            this.setState({ noteMode: false });
+            this.noteDialogs.openNew(Math.floor(t / 1000) * 1000, penId);
             return;
         }
         const c = this.state.chart;
@@ -1678,6 +1659,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (The one dependency set the export reads, waits and calculates for.)
         const needed = this.neededPens(chart);
         const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
+        // (The chart's facts as the export starts: its columns are named and its calculations made
+        // over these, whatever chart is opened meanwhile.)
+        const facts = this.facts();
         this.setState({ exporting: 'Exporting…' });
         try {
             const msg = await exportChart({
@@ -1687,9 +1671,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 needed,
                 tags,
                 // (Columns named by the tag's whole path, or the name set on the chart.)
-                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
+                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: facts.unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, this.facts(), opts),
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, opts),
                 range,
                 info: { title, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
@@ -1699,9 +1683,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 output: this.output,
                 bound: () => this.boundPens(),
                 mounted: () => this.mounted,
+                onSwitch: (stop) => {
+                    this.exportStops.add(stop);
+                    return () => this.exportStops.delete(stop);
+                },
                 waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
                 sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
-                name: (p) => this.facts().name(p),
                 progress: (text) => this.mounted && this.setState({ exporting: text }),
                 save: download
             });
@@ -1710,7 +1697,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.toast(`Exported ${msg}`);
             }
         } catch (e) {
-            if (this.mounted && e instanceof NothingStored) {
+            if (this.mounted && (e instanceof NothingStored || e instanceof ExportCancelled)) {
                 this.setState({ exporting: null });
                 this.toast(e.message);
             } else if (this.mounted) {
@@ -1809,7 +1796,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private openNoteById = (id: string) => {
         const n = this.state.hnotes.find((x) => `h:${x.id}` === id);
-        if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
+        if (n) this.noteDialogs.openEdit(n);
     };
 
     /** Zooms to a period with some room on both sides; one still going stays live to now. */
@@ -2236,7 +2223,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const r = shiftTo(t, chart.start, this.tz);
         if (!r.ok) return r.error;
         const list = this.comparisons();
-        if (list.some((c) => Math.abs(c.shift - r.shift) < 1000)) return 'The chart is compared with that period already.';
+        if (list.some((c) => Math.abs(c.shift - r.shift) < MIN_COMPARE_SHIFT)) return 'The chart is compared with that period already.';
         if (list.length >= MAX_COMPARISONS) return `At most ${MAX_COMPARISONS} comparisons at once: remove one first.`;
         this.setState({ chart: { ...chart, compareShifts: [...(chart.compareShifts ?? []), r.shift].sort((a, b) => a - b) } });
         return null;
@@ -2247,7 +2234,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (c.source === 'preset') {
             this.setState({ chart: { ...chart, compare: null } });
         } else if (c.source === 'custom') {
-            const rest = (chart.compareShifts ?? []).filter((x) => Math.abs(x - c.shift) >= 1000);
+            const rest = (chart.compareShifts ?? []).filter((x) => Math.abs(x - c.shift) >= MIN_COMPARE_SHIFT);
             this.setState({ chart: { ...chart, compareShifts: rest.length ? rest : undefined } });
         }
     };
@@ -2325,12 +2312,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const notePens = this.canNote() ? this.notePens() : [];
         const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;
-        return <NoteDialog t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
+        return <NoteDialogView t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
             hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}
             pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)}
-            editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={this.saveNote}
-            onDelete={d.edit ? () => this.deleteNote(d.edit!) : undefined} />;
+            editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={(v) => void this.noteDialogs.submit(v)}
+            onDelete={d.edit ? () => void this.noteDialogs.remove(d.edit!) : undefined} />;
     }
 }
 

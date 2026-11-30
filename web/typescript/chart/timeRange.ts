@@ -180,9 +180,21 @@ export function isRelative(text: string): boolean {
     return /^now\b/i.test(text.trim());
 }
 
-// (A relative expression loses its spaces, "now - 6h" is "now-6h"; an absolute time keeps the one
-// between its date and time, "2026-11-26 08:38", or it would no longer read as a time.)
-const compact = (x: string) => (isRelative(x) ? x.trim().replace(/\s+/g, '') : x.trim().replace(/\s+/g, ' '));
+/**
+ * An absolute edge as a kept expression holds it: a date, or a date and time to the minute,
+ * second or millisecond, with the zone's offset where the time happens twice (formatInput's
+ * form). A link, a reload and a saved chart keep only this form of an absolute edge.
+ */
+export const KEPT_ABSOLUTE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{3})?)?(?: [+-]\d{2}:\d{2})?)?$/;
+
+// (A relative expression loses its spaces, "now - 6h" is "now-6h". An absolute time is kept as
+// typed when it is in the kept form, else written as the instant it read as, t: "2026-11-5 8:00"
+// is "2026-11-05 08:00:00", a fraction, a Z or an offset the same instant in the zone.)
+const compact = (x: string, t: number, tz: string) => {
+    if (isRelative(x)) return x.trim().replace(/\s+/g, '');
+    const typed = x.trim().replace(/\s+/g, ' ');
+    return KEPT_ABSOLUTE.test(typed) ? typed : formatInput(t, tz, true);
+};
 
 /** From and To typed in the picker, checked: a To of "now" follows the clock. */
 export function resolveRange(from: string, to: string, tz: string, now: number, maxRange = Infinity): Resolved {
@@ -207,7 +219,7 @@ export function resolveRange(from: string, to: string, tz: string, now: number, 
     // Picked relative to now ("now-6h", "Yesterday"): kept as expressions, as in Grafana, so a
     // link or saved chart opened later means the same thing relative to then.
     return isRelative(from) || isRelative(to)
-        ? { ok: true, start, end, live, expr: { from: compact(from), to: compact(to) } } : { ok: true, start, end, live };
+        ? { ok: true, start, end, live, expr: { from: compact(from, start, tz), to: compact(to, end, tz) } } : { ok: true, start, end, live };
 }
 
 /** A bound range: a Time Range component's value, or start and end in epoch milliseconds. */

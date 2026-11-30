@@ -1,5 +1,5 @@
 import { COMPARE_DASHES, compareChip, compareColor, comparisonsOf, compareShift, laneStrips, parseCompareTimes, shiftTo } from '../chart/compare';
-import { canonical, compareShiftsOf, defaultState, DAY, HOUR, MAX_COMPARISONS, normalizeState } from '../chart/state';
+import { canonical, compareShiftOk, compareShiftsOf, defaultState, DAY, HOUR, MAX_COMPARE_SHIFT, MAX_COMPARISONS, MIN_COMPARE_SHIFT, normalizeState } from '../chart/state';
 import { base64urlEncode, decodeState, encodeState } from '../chart/urlState';
 import { layoutAxes } from '../chart/axes';
 import { geometry } from '../chart/layout';
@@ -23,6 +23,29 @@ describe('comparisons from other times', () => {
         // (Before the earliest time a chart shows, the gateway reads nothing: refused here with why.)
         const old = shiftTo(Date.UTC(1969, 11, 31), START, BXL);
         expect(!old.ok && old.error).toMatch(/before 1 February 1970/);
+    });
+
+    test('one rule for the shortest and longest offset: the editor refuses none a link would keep, and keeps none a link drops', () => {
+        // Half a second before the chart's start: refused here, as a link drops it.
+        const near = shiftTo(START - 500, START, BXL);
+        expect(!near.ok && near.error).toMatch(/is less than a second before the chart's start/);
+        expect(compareShiftsOf([500], 4)).toEqual([]);
+        expect(shiftTo(START - MIN_COMPARE_SHIFT, START, BXL)).toEqual({ ok: true, shift: MIN_COMPARE_SHIFT });
+        expect(compareShiftsOf([MIN_COMPARE_SHIFT], 4)).toEqual([MIN_COMPARE_SHIFT]);
+        // A century or more before (a chart far in the future compared with 1975).
+        const far = Date.UTC(2090, 0, 1);
+        const old = shiftTo(Date.UTC(1975, 0, 1), far, BXL);
+        expect(!old.ok && old.error).toMatch(/less than 100 years before the chart/);
+        expect(compareShiftsOf([far - Date.UTC(1975, 0, 1)], 4)).toEqual([]);
+        expect(shiftTo(far - MAX_COMPARE_SHIFT + 1, far, BXL)).toEqual({ ok: true, shift: MAX_COMPARE_SHIFT - 1 });
+        expect(shiftTo(far - MAX_COMPARE_SHIFT, far, BXL).ok).toBe(false);
+        // Every offset the editor gives survives a link, and a binding's the same rule.
+        for (const shift of [999, 1000, 1001, 1500, DAY]) {
+            const r = shiftTo(START - shift, START, BXL);
+            expect(r.ok).toBe(compareShiftOk(shift));
+            if (r.ok) expect(normalizeState({ start: START, end: END, compareShifts: [r.shift] }, END).compareShifts).toEqual([r.shift]);
+            expect(comparisonsOf({ start: START, compare: null }, BXL, [shift]).length).toBe(compareShiftOk(shift) ? 1 : 0);
+        }
     });
 
     test('the preset first, then the times typed nearest first, then the view\'s; labels and tags', () => {

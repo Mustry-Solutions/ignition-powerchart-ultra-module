@@ -24,6 +24,27 @@ All notable changes to PowerChart Ultra. The format follows
 - Internal: the chart table's claim (its owner row) is a class of its own, `TableClaims`; no
   constructor or overload kept for tests alone in `SavedChartRequests` and `LiveFeed`.
 
+### Browser: review round 20
+
+- A typed time beside a relative one (From `2026-11-5 8:00` To now, or with a fraction, a `Z` or
+  an offset) is kept in the form links and saved charts keep, so the start stays fixed after a
+  link, a reload or reopening instead of becoming a sliding window.
+- An export takes a bound pen's rows only once the range it gives is exactly the one asked
+  (`dataStart` to `end`): after a zoom in, the rows of an earlier, wider read are no longer
+  exported. Its columns and calculations are as they were when it started, also when another
+  chart is opened while it waits, and a switch of the chart's configuration stops it with a
+  toast, asking the gateway nothing more.
+- Pens of a history read that answered `busy` or `timeout` (or not at all) are read again after
+  the backoff of a failed read, live or not, instead of counting as loaded.
+- Skipped live values lose their mark only when a raw read again has stored values from before
+  them to after them; otherwise the chart says the history does not show that all were stored.
+- A notes read names the visible range (`focusStart`, `focusEnd`), whose notes the gateway
+  keeps first.
+- A comparison less than a second (or a century or more) before the chart's start is refused in
+  the editor, as a link would drop it.
+- The note dialog closes once another chart is on screen, and a submit of it is refused.
+- A state named like an object property (`constructor`) no longer breaks its colour.
+
 ### Gateway: provider-checked tag permissions, a request kept to who sent it, review round 19
 
 - A tag's read permissions are granted only when its tag provider verifiably answered under the

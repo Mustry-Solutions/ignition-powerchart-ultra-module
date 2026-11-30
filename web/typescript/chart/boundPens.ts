@@ -307,13 +307,14 @@ export function coverWords(b: Pick<BoundPenDef, 'id' | 'coverProblem'>, named = 
 }
 
 /**
- * Whether a bound pen's rows cover [start, end]: always when it gives no range, never when the
- * range it gives is not one (`coverProblem`). The chart on screen allows `slack` (a second) either
- * side; an export none (`slack` 0): it writes rows only for a range the binding says it read whole.
+ * Whether a bound pen's rows are the answer to the range props.output asked its binding for
+ * (`dataStart` to `end`, as an export holds it): always when it gives no range, never when the
+ * range it gives is not one (`coverProblem`), else only when it gives exactly that range. An
+ * earlier answer for a wider range is not one: after a zoom in, those rows are of a read before.
  */
-export function boundCovers(def: BoundPenDef, start: number, end: number, slack = 1000): boolean {
+export function boundAnswers(def: BoundPenDef, asked: { dataStart: number; end: number }): boolean {
     if (def.coverProblem) return false;
-    return !def.covers || (def.covers.start <= start + slack && def.covers.end >= end - slack);
+    return !def.covers || (def.covers.start === asked.dataStart && def.covers.end === asked.end);
 }
 
 /** props.boundPens to pen definitions; entries without an id get one from their position. */
