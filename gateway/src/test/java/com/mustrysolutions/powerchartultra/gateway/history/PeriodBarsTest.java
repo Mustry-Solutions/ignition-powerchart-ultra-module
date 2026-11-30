@@ -13,6 +13,8 @@ import java.time.ZonedDateTime;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
+
 class PeriodBarsTest {
 
     private static final ZoneId BRUSSELS = ZoneId.of("Europe/Brussels");
@@ -186,16 +188,16 @@ class PeriodBarsTest {
 
     @Test
     void aPeriodOutsideWhatTheEditorOffersIsRefused() {
-        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(0, Periods.Unit.DAY));
-        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(25, Periods.Unit.HOUR));
-        assertThrows(IllegalArgumentException.class, () -> Periods.requireEvery(1000, Periods.Unit.MONTH));
+        assertThrows(Errors.Invalid.class, () -> Periods.requireEvery(0, Periods.Unit.DAY));
+        assertThrows(Errors.Invalid.class, () -> Periods.requireEvery(25, Periods.Unit.HOUR));
+        assertThrows(Errors.Invalid.class, () -> Periods.requireEvery(1000, Periods.Unit.MONTH));
         Periods.requireEvery(24, Periods.Unit.HOUR);
         Periods.requireEvery(999, Periods.Unit.WEEK);
     }
 
     @Test
     void tooManyBarsIsRefusedSayingWhatToDo() {
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        Errors.Invalid e = assertThrows(Errors.Invalid.class,
             () -> Periods.edges(0, 10_000 * 60_000L, BRUSSELS, 1, Periods.Unit.MINUTE, 5000));
         assertTrue(e.getMessage().contains("more than 5000 bars"));
     }

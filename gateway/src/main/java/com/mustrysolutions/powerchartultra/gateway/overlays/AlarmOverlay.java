@@ -19,6 +19,7 @@ import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.gateway.alarming.AlarmManager;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -47,7 +48,7 @@ public final class AlarmOverlay {
             return out;
         }
         if (end - start > MAX_RANGE_MS) {
-            throw new IllegalArgumentException("Alarms are shown for ranges up to 31 days: zoom in to see them.");
+            throw new Errors.Invalid("Alarms are shown for ranges up to 31 days: zoom in to see them.");
         }
         // Only the pens' own alarms are read, not every event of the range.
         PathCondition<QualifiedPath> sources = new PathCondition<>();

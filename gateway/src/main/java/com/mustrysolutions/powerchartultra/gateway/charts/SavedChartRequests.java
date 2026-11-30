@@ -82,7 +82,7 @@ public final class SavedChartRequests {
             case "charts.update" -> update(req);
             case "charts.delete" -> delete(req);
             case "charts.star" -> star(req);
-            default -> throw new IllegalArgumentException("Unknown request: " + op);
+            default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
 
@@ -191,7 +191,7 @@ public final class SavedChartRequests {
     JsonObject update(JsonObject req) throws Exception {
         JsonObject p = obj(req, "patch");
         if (p == null) {
-            throw new IllegalArgumentException("Nothing to change.");
+            throw new Errors.Invalid("Nothing to change.");
         }
         JsonObject state = obj(p, "state");
         Grant g = authority.now();

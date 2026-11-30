@@ -18,6 +18,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annot
 
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 class HistorianNotesTest {
@@ -104,10 +105,10 @@ class HistorianNotesTest {
     @Test
     void badNotesAreRefused() {
         HistorianNotes notes = new HistorianNotes(new FakeStore());
-        assertThrows(IllegalArgumentException.class, () -> notes.save(FLOW, "", 1000, null, "  "));
-        assertThrows(IllegalArgumentException.class, () -> notes.save(FLOW, "", 1000, 900L, "x"));
-        assertThrows(IllegalArgumentException.class, () -> notes.save(FLOW, "nope", 1000, null, "x"));
-        assertThrows(IllegalArgumentException.class, () -> notes.save(FLOW, "", 1000, null, "x".repeat(1001)));
+        assertThrows(Errors.Invalid.class, () -> notes.save(FLOW, "", 1000, null, "  "));
+        assertThrows(Errors.Invalid.class, () -> notes.save(FLOW, "", 1000, 900L, "x"));
+        assertThrows(Errors.Invalid.class, () -> notes.save(FLOW, "nope", 1000, null, "x"));
+        assertThrows(Errors.Invalid.class, () -> notes.save(FLOW, "", 1000, null, "x".repeat(1001)));
         assertEquals(36, notes.save(FLOW, UUID.randomUUID().toString(), 1000, null, "ok").length());
     }
 

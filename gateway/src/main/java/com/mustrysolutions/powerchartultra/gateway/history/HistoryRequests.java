@@ -200,18 +200,18 @@ public final class HistoryRequests {
 
     public static void checkRange(Rules rules, long start, long end) {
         if (start <= 0 || end <= start) {
-            throw new IllegalArgumentException("The time range is not valid.");
+            throw new Errors.Invalid("The time range is not valid.");
         }
         // (Subtracted, not added: with no limit the maximum is Long.MAX_VALUE, which would wrap.)
         if (end - start - 60_000 > rules.maxRangeMillis()) {
-            throw new IllegalArgumentException("The time range is longer than the " + rules.maxRangeDays()
+            throw new Errors.Invalid("The time range is longer than the " + rules.maxRangeDays()
                 + " days this chart allows.");
         }
     }
 
     public static void checkPens(Rules rules, int pens) {
         if (pens > rules.maxPens()) {
-            throw new IllegalArgumentException("A chart here has at most " + rules.maxPens() + " pens.");
+            throw new Errors.Invalid("A chart here has at most " + rules.maxPens() + " pens.");
         }
     }
 
@@ -342,7 +342,7 @@ public final class HistoryRequests {
         long from = edges[0];
         long to = edges[edges.length - 1];
         if (to - from - 60_000 > rules.maxRangeMillis()) {
-            throw new IllegalArgumentException("Bars read whole periods, here from "
+            throw new Errors.Invalid("Bars read whole periods, here from "
                 + java.time.Instant.ofEpochMilli(from) + " to " + java.time.Instant.ofEpochMilli(to)
                 + ": longer than the " + rules.maxRangeDays() + " days this chart allows. Pick a shorter period per bar.");
         }
@@ -441,7 +441,7 @@ public final class HistoryRequests {
         try {
             zone = ZoneId.of(timeZone);
         } catch (Exception e) {
-            throw new IllegalArgumentException("Unknown time zone: " + timeZone);
+            throw new Errors.Invalid("Unknown time zone: " + timeZone);
         }
         String load = loadId == null ? "" : loadId;
         AtomicReference<Mark> newest = load.isEmpty() ? null : newest(barStream(stream));
@@ -496,8 +496,8 @@ public final class HistoryRequests {
             try {
                 unit = Periods.Unit.parse(pen.unit());
                 value = PeriodBars.Value.parse(pen.value());
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("Unknown bar period or value: " + pen.unit() + ", " + pen.value());
+            } catch (Errors.Invalid e) {
+                throw new Errors.Invalid("Unknown bar period or value: " + pen.unit() + ", " + pen.value());
             }
             Rules now = access.rules();
             checkRange(now, start, end);
@@ -508,7 +508,7 @@ public final class HistoryRequests {
             Allowed after = afterRead(access, start, end, pen.path());
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);
-        } catch (IllegalArgumentException e) {
+        } catch (Errors.Invalid e) {
             return Result.of(error("bars", e.getMessage()));
         } catch (Exception e) {
             return Result.of(errorOf(e));
@@ -636,7 +636,7 @@ public final class HistoryRequests {
         if (e instanceof HistoryService.Busy) {
             return error("busy", e.getMessage());
         }
-        if (e instanceof Errors.Told || e instanceof IllegalArgumentException) {
+        if (e instanceof Errors.Told) {
             return error("error", Errors.messageOf(e));
         }
         return error("error", Errors.logged(log, "The historian read failed", e));

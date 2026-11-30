@@ -13,6 +13,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFlags;
 import com.inductiveautomation.ignition.common.util.Flags;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -66,7 +67,7 @@ public final class BarReader {
         if (value == PeriodBars.Value.MEDIAN) {
             long count = history.countPoints(tag, from, until);
             if (count > PeriodBars.MEDIAN_LIMIT) {
-                throw new IllegalArgumentException("A median reads every stored value, and this range holds " + count
+                throw new Errors.Invalid("A median reads every stored value, and this range holds " + count
                     + ": pick a shorter range or another value per bar.");
             }
         }

@@ -13,6 +13,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
@@ -120,7 +121,7 @@ class ExportPagerTest {
         String token = start(x, access, START + 30 * DAY);
         x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
         rules.set(rules(1_000));
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+        Errors.Invalid e = assertThrows(Errors.Invalid.class,
             () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
         assertTrue(e.getMessage().contains("More than 1000 points"), e.getMessage());
         assertEquals(0, x.size());
@@ -152,7 +153,7 @@ class ExportPagerTest {
         TestHistorian h = new TestHistorian().every(START, START + 2_000 * 60_000L, 60_000);
         ExportPager x = new ExportPager();
         String token = start(x, access, START + DAY * 2);
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> exportAll(x, token, access, h));
+        Errors.Invalid e = assertThrows(Errors.Invalid.class, () -> exportAll(x, token, access, h));
         assertTrue(e.getMessage().startsWith("More than 1000 points stored for [default]Line1/Flow"), e.getMessage());
         assertEquals(0, x.size());
     }
@@ -164,7 +165,7 @@ class ExportPagerTest {
         String token = start(x, access, START + DAY);
         rules.set(new Rules(new PathRules(List.of("[default]Line2"), List.of()), 400 * DAY, 400, 20, 1_000_000));
         assertThrows(SecurityException.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(Errors.Invalid.class,
             () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
     }
 
@@ -211,7 +212,7 @@ class ExportPagerTest {
         // again for the second.)
         ExportPager x = new ExportPager(System::currentTimeMillis, 100_000);
         String token = start(x, access, START + DAY);
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> exportAll(x, token, access, h));
+        Errors.Invalid e = assertThrows(Errors.Invalid.class, () -> exportAll(x, token, access, h));
         assertTrue(e.getMessage().contains("too many points share one timestamp"), e.getMessage());
         assertEquals(0, x.size());
     }

@@ -166,13 +166,13 @@ public final class HistorianNotes {
     public String save(TagRef tag, String id, long time, Long endTime, String text) {
         String clean = text == null ? "" : text.strip();
         if (clean.isEmpty()) {
-            throw new IllegalArgumentException("A note needs text.");
+            throw new Errors.Invalid("A note needs text.");
         }
         if (clean.length() > MAX_TEXT) {
-            throw new IllegalArgumentException("A note is at most " + MAX_TEXT + " characters.");
+            throw new Errors.Invalid("A note is at most " + MAX_TEXT + " characters.");
         }
         if (endTime != null && endTime <= time) {
-            throw new IllegalArgumentException("A note's end comes after its start.");
+            throw new Errors.Invalid("A note's end comes after its start.");
         }
         UUID storageId = id == null || id.isBlank() ? UUID.randomUUID() : parseId(id);
         Annotation.Builder b = Annotation.newBuilder()
@@ -205,7 +205,8 @@ public final class HistorianNotes {
         try {
             return UUID.fromString(id.trim());
         } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Not a note id: " + id);
+            // (The JDK's refusal of the text, said as the module's own.)
+            throw new Errors.Invalid("Not a note id: " + id);
         }
     }
 

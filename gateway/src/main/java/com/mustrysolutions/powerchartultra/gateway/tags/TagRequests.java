@@ -92,7 +92,7 @@ public final class TagRequests {
      */
     public JsonObject search(Rules rules, String query, long number) throws Exception {
         if (query.length() > 200) {
-            throw new IllegalArgumentException("Search text is too long.");
+            throw new Errors.Invalid("Search text is too long.");
         }
         TagBrowser.Found found;
         try {
@@ -115,7 +115,7 @@ public final class TagRequests {
             throws Exception {
         PathRules rules = rulesNow.now();
         if (paths.size() > (long) maxPens * 2 + 10 || limitPaths.size() > (long) maxPens + 10) {
-            throw new IllegalArgumentException("Too many tags.");
+            throw new Errors.Invalid("Too many tags.");
         }
         JsonObject items = new JsonObject();
         List<TagRef> ok = new ArrayList<>();
