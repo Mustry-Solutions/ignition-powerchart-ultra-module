@@ -60,6 +60,8 @@ export interface SavedState {
     chartsError: string | null;
     favourites: Favourite<ChartSummary>[] | null;
     favouritesProblem: string | null;
+    /** The gateway listed fewer charts than there are (the list's `truncated`). */
+    chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
     saved: SavedChart | null;
@@ -138,7 +140,7 @@ export class SavedCharts {
         this.stars = this.starQueue();
         this.lists.reset();
         this.checkedAt = 0;
-        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {} }));
+        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {} }));
     }
 
     // ----- the list -----
@@ -151,14 +153,15 @@ export class SavedCharts {
         const generation = this.generation;
         const seq = this.lists.issue();
         try {
-            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string }>('charts.list', {});
+            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; truncated?: boolean }>(
+                'charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
             // The open chart's star follows the list, the gateway's word on it.
             const saved = this.host.state().saved;
             const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                chartsError: null, saved: s.saved && item && s.saved.id === item.id ? { ...s.saved, starred: !!item.starred, stars: item.stars ?? null } : s.saved }));
+                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? { ...s.saved, starred: !!item.starred, stars: item.stars ?? null } : s.saved }));
             // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
             if (saved && this.host.state().saved?.id === saved.id) {
                 const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
@@ -167,7 +170,7 @@ export class SavedCharts {
             }
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
-                this.host.update(() => ({ charts: null, favourites: null, chartsError: errorText(e) }));
+                this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
             }
         }
     }

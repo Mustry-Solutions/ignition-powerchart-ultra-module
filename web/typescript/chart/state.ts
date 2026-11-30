@@ -180,6 +180,13 @@ export function newNoteId(notes: Note[], seed: number): string {
 }
 
 /**
+ * The form of a pen id, as newPenId makes them: a lower-case prefix and a number. Records keyed by
+ * pen id (data, live values, labels) take no other, so an id such as "__proto__" or "constructor"
+ * from a link never reaches one.
+ */
+export const PEN_ID = /^[a-z]{1,8}\d{1,30}$/;
+
+/**
  * A pen id with the prefix of its kind (p for tags, c for calculations) that no pen has, and
  * none a calculation still refers to: a removed pen's id is never given to another, so a
  * calculation that used it reports the missing input instead of quietly using a different tag.
@@ -307,14 +314,21 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const pens: PenState[] = [];
     const seen = new Set<string>();
     const rawPens = Array.isArray(raw.pens) ? raw.pens.slice(0, MAX_PENS_IN_STATE) : [];
+    // (Ids of newPenId's form only. A pen with another id gets a new one no pen here has, and a
+    // calculation that referred to its old id refers to the new one.)
+    const kept = new Set(rawPens.map((p) => (isObj(p) && typeof p.id === 'string' && PEN_ID.test(p.id) ? p.id : '')).filter((x) => x));
+    const renamed = new Map<string, string>();
     for (const p of rawPens) {
         if (!isObj(p)) {
             continue;
         }
         const kind: PenKind = p.kind === 'bound' || p.kind === 'calc' ? p.kind : 'tag';
-        let id = str(p.id, 40) ?? '';
-        if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) {
-            id = newPenId(pens);
+        const given = typeof p.id === 'string' ? p.id : '';
+        let id = given;
+        if (!PEN_ID.test(id) || seen.has(id)) {
+            id = newPenId([...pens, ...[...kept].map((k) => ({ id: k }) as PenState)], kind === 'calc' ? 'c' : 'p');
+            kept.add(id);
+            if (given && !PEN_ID.test(given) && !renamed.has(given)) renamed.set(given, id);
         }
         const pen: PenState = {
             id,
@@ -414,7 +428,11 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const ids = new Set(pens.map((p) => p.id));
     for (const p of pens) {
         if (p.kind === 'calc' && p.expr) {
-            p.expr = p.expr.replace(/\{\s*([A-Za-z0-9_-]+)\s*\}/g, (all, r: string) => (ids.has(r) ? `{#${r}}` : all));
+            p.expr = p.expr.replace(/\{\s*(#?)([A-Za-z0-9_-]+)\s*\}/g, (all, _hash: string, r: string) => {
+                const to = renamed.get(r);
+                if (to !== undefined && ids.has(to)) return `{#${to}}`;
+                return ids.has(r) ? `{#${r}}` : all;
+            });
         }
     }
     const compare: CompareOffset | null = raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null;

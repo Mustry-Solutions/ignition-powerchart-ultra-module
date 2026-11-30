@@ -122,3 +122,35 @@ test('a saved chart\'s link with changes keeps them when the page\'s chartId bin
     await other.getByTestId('pcu-dialog-ok').click();
     await context.close();
 });
+
+test('a pinned x-trace on a saved chart left as saved goes in the address and its link, without the Changed mark', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page);
+    await signIn(page, 'alice');
+    await openChart(page);
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(unique('E2E traced link'));
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    await page.waitForTimeout(800);
+    expect(new URL(page.url()).hash).not.toMatch(/pcu=1\./);
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.4);
+    await page.mouse.move(1, 1);
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').first()).toBeVisible();
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/^#pcu=1\./);
+    await expect(page.getByTestId('pcu-changed')).toHaveCount(0);
+    const link = page.url();
+
+    const other = await context.newPage();
+    await other.goto(link);
+    await expect(other.getByTestId('pcu-legend')).toContainText('Line1/Flow', { timeout: 60_000 });
+    await expect(other.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').first()).toBeVisible();
+    await expect(other.getByTestId('pcu-changed')).toHaveCount(0);
+
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await context.close();
+});

@@ -78,6 +78,12 @@ export interface LoaderHost {
  */
 export const LIVE_LATE_MS = 20_000;
 
+/**
+ * How long after the gateway skipped live values (more came between two batches than it buffers)
+ * the history of the range is read again for them: time for the historian to store them.
+ */
+export const LIVE_SKIPPED_READ_MS = 5_000;
+
 /** The gateway's answer to a live subscription (perspective/LiveRequests). */
 interface LiveAnswer {
     gen?: number;
@@ -175,6 +181,17 @@ export class HistoryLoader {
     private frozenEnd = -Infinity;
     /** Counts chart changes (reset), part of the live subscription's key. */
     private resets = 0;
+    /**
+     * Per pen, the live values the gateway skipped (a `truncated` batch): after its last value
+     * (`from`) and before the first value of a later batch (`to`, null until one came); `seq`, the
+     * history read that is to bring them back (see skippedRead).
+     */
+    private skipped: Record<string, { from: number; to: number | null; seq?: number }> = {};
+    /** The one read for skipped values on its way (coalesced: one for any number of truncated batches). */
+    private skippedTimer: ReturnType<typeof setTimeout> | null = null;
+    private skippedAsked = false;
+    /** The start of the current history read. */
+    private queryStart = 0;
 
     /** Another chart is on screen: series still streaming for the one before are dropped from here on. */
     reset(): void {
@@ -193,11 +210,17 @@ export class HistoryLoader {
         this.liveSubs = {};
         this.failure = null;
         this.failures = 0;
+        this.skipped = {};
+        this.skippedAsked = false;
+        if (this.skippedTimer) clearTimeout(this.skippedTimer);
+        this.skippedTimer = null;
     }
 
     /** The component goes away: timers stop, and the live subscription ends. */
     dispose(): void {
         clearTimeout(this.queryTimer);
+        if (this.skippedTimer) clearTimeout(this.skippedTimer);
+        this.skippedTimer = null;
         if (this.liveRetry) clearTimeout(this.liveRetry);
         this.liveRetry = null;
         this.watchLive(false);
@@ -313,7 +336,13 @@ export class HistoryLoader {
         // (the historian's own read boundary, not the range shown, which a pause extends).
         this.prevQueryEnd = this.lastReadEnd;
         this.queryLive = chart.live;
+        this.queryStart = start;
         this.queryEnd = end;
+        // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
+        if (this.skippedAsked) {
+            this.skippedAsked = false;
+            for (const g of Object.values(this.skipped)) if (g.seq === undefined) g.seq = seq;
+        }
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.host.update((s) => ({ data, loading: s.loading + 1 }));
         try {
@@ -335,6 +364,7 @@ export class HistoryLoader {
                 return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
                     live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined } };
             });
+            this.skippedRead(seq);
             this.queryCompare();
             this.host.afterRead();
         } catch (e) {
@@ -474,7 +504,11 @@ export class HistoryLoader {
         const buffered = this.liveBuffer[key];
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
+        const readStart = this.queryStart;
         const liveFrom = this.prevQueryEnd;
+        const gap = this.skipped[key];
+        // (Decided here, not in the update: the gap is brought back or not by this read's history.)
+        if (gap && r.data && this.holdsGap(r.data, gap, readStart, readEnd)) delete this.skipped[key];
         // (What the update finds of the live values the historian does not hold yet, kept aside
         // once it applied: the update itself changes nothing here.)
         let archive: { data: PenData | undefined } | null = null;
@@ -513,6 +547,11 @@ export class HistoryLoader {
                     // (All of them came in live, for this read: no earlier read is a cutoff.)
                     d = appendLive(withLiveTail(d, buf, readEnd, -Infinity), emptyData(), keepFrom);
                 }
+                // Live values the gateway skipped are back once this read holds their whole time.
+                if (d.overrun && gap && this.holdsGap(r.data, gap, readStart, readEnd)) {
+                    d = { ...d };
+                    delete d.overrun;
+                }
                 result = { data: d };
             } else if (!r.data && buffered && (s.chart.live || this.queryLive)) {
                 // History refused, live values allowed: show those with the error.
@@ -542,6 +581,52 @@ export class HistoryLoader {
         this.liveAt = now;
         this.liveLate = false;
         if ((skipped || late) && this.liveExpect && this.host.state().chart.live) this.schedule(true);
+    }
+
+    /**
+     * The values the gateway skipped in a batch (`truncated`: more came than it buffers between two
+     * batches) are read again with the history of the range, once, LIVE_SKIPPED_READ_MS later (as
+     * many truncated batches as come meanwhile, one read). Their time runs from the batch's last
+     * value to the first value of a later one.
+     */
+    private noteSkipped(incoming: Record<string, PenData>): void {
+        let cut = false;
+        for (const [key, d] of Object.entries(incoming)) {
+            const g = this.skipped[key];
+            if (g && g.to === null && d.t.length) g.to = d.t[0];
+            if (!d.truncated || !d.t.length) continue;
+            cut = true;
+            this.skipped[key] = { from: Math.min(g?.from ?? Infinity, d.t[d.t.length - 1]), to: null };
+        }
+        if (!cut || this.skippedTimer) return;
+        this.skippedTimer = setTimeout(() => {
+            this.skippedTimer = null;
+            if (!this.host.mounted() || !this.host.state().chart.live) return;
+            this.skippedAsked = true;
+            this.schedule(true);
+        }, LIVE_SKIPPED_READ_MS);
+    }
+
+    /** Whether a history read holds the whole time of skipped live values: it starts before them and what it stored reaches past them. */
+    private holdsGap(h: PenData, gap: { from: number; to: number | null }, readStart: number, readEnd: number): boolean {
+        if (gap.to === null || readStart > gap.from) return false;
+        let stored = h.storedUntil ?? -Infinity;
+        if (h.storedUntil === undefined) {
+            for (let i = h.t.length - 1; i >= 0; i--) if (h.t[i] <= readEnd) { stored = h.t[i]; break; }
+        }
+        return stored >= gap.to;
+    }
+
+    /**
+     * A history read answered: skipped live values it was to bring back and did not (the historian
+     * does not hold them, or not yet) are said once; the pen keeps its mark in the Pens tab.
+     */
+    private skippedRead(seq: number): void {
+        const lost = Object.entries(this.skipped).filter(([, g]) => g.seq !== undefined && g.seq <= seq).map(([k]) => k);
+        if (!lost.length) return;
+        lost.forEach((k) => delete this.skipped[k]);
+        this.host.toast(`Live values of ${lost.map((k) => this.host.penName(k)).join(', ')} came faster than the chart can take: `
+            + 'some were skipped, and the history read again does not hold them.');
     }
 
     /** While pens are subscribed, checks every few seconds that live messages still come. */
@@ -593,6 +678,7 @@ export class HistoryLoader {
             const r = readSeries(raw);
             if (r.data) incoming[key] = r.data;
         }
+        this.noteSkipped(incoming);
         // A long live window folds new values into slices of about a pixel once a pen holds
         // more than it can draw raw, so the points on screen stay bounded.
         const pens = view.pens;

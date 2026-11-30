@@ -23,6 +23,28 @@ All notable changes to PowerChart Ultra. The format follows
   stores an empty owner source as NULL (Oracle).
 - A note's time and end lie within the times a chart shows (1 February 1970 to 31 December 9999).
 
+### Browser: one output range for exports and bindings, skipped live values, traces in links
+
+- Output sampling, the export holds and the range bindings read are one part of the chart
+  (`ChartOutput`), which an export shares: props.output is held at exactly the range the export
+  reads and checks its bound pens against. A bound pen that gives part of a range (a `start`
+  with a null `end`), an end before its start or a value that is no time is no longer taken as
+  complete: the chart shows none of its rows and says why, and an export waits for it, then
+  refuses with why. Only a pen that gives neither `start` nor `end` is taken as complete.
+- An export of a range that starts after now says nothing is stored yet, without asking the
+  gateway.
+- A live batch the gateway truncated (more values than it buffers between two batches) reads the
+  history of the range again, once for any number of them, five seconds later; a read that holds
+  the skipped values takes the pen's mark away, else the chart says they are not in the history.
+- A copied link and the address keep pinned x-traces that differ from the saved chart; the
+  Changed mark still leaves traces out.
+- A range prop in words without a zone of its own (From and To) moves when the chart's
+  `timeZone` changes.
+- A pen id from a link or a saved chart is taken only in the form the chart makes them (`p3`,
+  `c1`): another, such as `__proto__`, gets a new id, and calculations follow it.
+- The Charts tab says when the gateway listed fewer charts than there are, and how to reach
+  another.
+
 ### Gateway: owner table upgrades, moved notes, range bounds, queues, chart list
 
 - A configuration's chart table is brought up to date (the owner table's new columns added) and the

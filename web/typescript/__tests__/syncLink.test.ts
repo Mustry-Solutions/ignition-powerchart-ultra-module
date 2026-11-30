@@ -127,6 +127,26 @@ describe('a Time Range component', () => {
         expect(tr.reflected).toEqual([]);
     });
 
+    test('a range in words without a zone of its own moves when the chart\'s zone changes; one with its own zone does not', () => {
+        const page = {};
+        const o = { group: '', tz: 'UTC', range: { from: '2026-11-30 08:00:00', to: '2026-11-30 10:00:00' } };
+        const c = chart(page, o);
+        c.link.follow();
+        expect([c.state.chart.start, c.state.chart.end]).toEqual([Date.UTC(2026, 10, 30, 8), Date.UTC(2026, 10, 30, 10)]);
+        o.tz = 'Europe/Brussels';
+        c.link.follow();
+        expect([c.state.chart.start, c.state.chart.end]).toEqual([Date.UTC(2026, 10, 30, 7), Date.UTC(2026, 10, 30, 9)]);
+        c.link.follow();
+        expect(c.picks).toHaveLength(2);
+        const own = { group: '', tz: 'UTC', range: { from: '2026-11-30 08:00:00', to: '2026-11-30 10:00:00', timeZone: 'Asia/Tokyo' } };
+        const d = chart(page, own);
+        d.link.follow();
+        own.tz = 'Europe/Brussels';
+        d.link.follow();
+        expect(d.picks).toHaveLength(1);
+        expect(d.state.chart.start).toBe(Date.UTC(2026, 10, 29, 23));
+    });
+
     test('a zoom in the chart is written back; the range prop coming back with it (or a late older one) is no new pick', () => {
         const page = {};
         const tr = timeRange(page, 'now-8h', 'now');

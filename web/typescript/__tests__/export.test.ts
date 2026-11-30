@@ -1,5 +1,5 @@
 import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries } from '../chart/exportData';
-import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, exportChart, ExportHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
+import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
@@ -280,6 +280,7 @@ describe('export reads', () => {
 
 describe('an export waits for its bound pens', () => {
     const START = T0 - 3_600_000;
+    const R = { start: START, end: T0, dataStart: START };
     const pen = (id: string, over: Partial<PenState>): PenState => ({ id, kind: 'bound', color: '#000', visible: true, axis: 'auto', line: 'linear', ...over });
     const lab = pen('p1', { ref: 'lab' });
     const def = (covers: { start: number; end: number } | undefined) =>
@@ -302,44 +303,67 @@ describe('an export waits for its bound pens', () => {
 
     test('a binding that covers the range already: no wait', async () => {
         const h = host(0);
-        expect(await waitForBound([lab], new Set(['p1']), START, T0, h)).toBe(true);
+        expect(await waitForBound([lab], new Set(['p1']), R, h)).toBe(true);
         expect(h.said).toEqual([]);
         expect(h.waited()).toBe(0);
     });
 
     test('a binding that answers within the wait: said once, then ready', async () => {
         const h = host(2000);
-        expect(await waitForBound([lab], new Set(['p1']), START, T0, h)).toBe(true);
+        expect(await waitForBound([lab], new Set(['p1']), R, h)).toBe(true);
         expect(h.said).toEqual(['waiting']);
         expect(h.waited()).toBe(2000);
     });
 
     test('a binding still behind after the wait is refused with the pen\'s name; a pen not used is not waited for', async () => {
         const h = host(Infinity);
-        await expect(waitForBound([lab], new Set(['p1']), START, T0, h)).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
+        await expect(waitForBound([lab], new Set(['p1']), R, h)).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
         expect(h.waited()).toBe(BOUND_WAIT_MS);
         const idle = host(Infinity);
-        expect(await waitForBound([lab], new Set(), START, T0, idle)).toBe(true);
+        expect(await waitForBound([lab], new Set(), R, idle)).toBe(true);
         expect(idle.waited()).toBe(0);
     });
 
     test('the export needs the range covered exactly: a binding that ended 900 ms early is behind, though the chart draws it', async () => {
         const early = { ...host(Infinity), bound: () => def({ start: START, end: T0 - 900 }) };
-        await expect(waitForBound([lab], new Set(['p1']), START, T0, early)).rejects.toThrow(/lab: the binding has not delivered rows/);
+        await expect(waitForBound([lab], new Set(['p1']), R, early)).rejects.toThrow(/lab: the binding has not delivered rows/);
         expect(boundCovers(early.bound()[0], START, T0)).toBe(true);
         const late = { ...host(Infinity), bound: () => def({ start: START + 1, end: T0 }) };
-        await expect(waitForBound([lab], new Set(['p1']), START, T0, late)).rejects.toThrow(/the binding has not delivered rows/);
+        await expect(waitForBound([lab], new Set(['p1']), R, late)).rejects.toThrow(/the binding has not delivered rows/);
         const exact = { ...host(Infinity), bound: () => def({ start: START, end: T0 }) };
-        expect(await waitForBound([lab], new Set(['p1']), START, T0, exact)).toBe(true);
+        expect(await waitForBound([lab], new Set(['p1']), R, exact)).toBe(true);
+    });
+
+    test('a binding that gives part of a range or one that is not a range is waited for, then refused with why; one with neither is complete', async () => {
+        const given = (o: object) => ({ ...host(Infinity), bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 1 }], ...o }]) });
+        // (A start with a null end, and the rows of an earlier query: not "no range".)
+        const open = given({ start: START, end: null });
+        await expect(waitForBound([lab], new Set(['p1']), R, open)).rejects.toThrow(/^lab: it gives a start but no end for its rows, so the range its rows cover is not known\. Give both start and end, or neither\.$/);
+        expect(open.waited()).toBe(BOUND_WAIT_MS);
+        await expect(waitForBound([lab], new Set(['p1']), R, given({ end: T0 }))).rejects.toThrow(/an end but no start/);
+        await expect(waitForBound([lab], new Set(['p1']), R, given({ start: T0, end: START }))).rejects.toThrow(/its end is before its start/);
+        await expect(waitForBound([lab], new Set(['p1']), R, given({ start: 'soon', end: T0 }))).rejects.toThrow(/its start is not a time/);
+        await expect(waitForBound([lab], new Set(['p1']), R, given({ start: START, end: {} }))).rejects.toThrow(/its end is not a time/);
+        const none = given({ start: null, end: undefined });
+        expect(await waitForBound([lab], new Set(['p1']), R, none)).toBe(true);
+        expect(none.waited()).toBe(0);
+    });
+
+    test('a binding whose range becomes whole within the wait is exported', async () => {
+        let waited = 0;
+        const h = { ...host(Infinity), sleep: async (ms: number) => { waited += ms; },
+            bound: () => parseBoundPens([{ id: 'lab', data: [], start: START, end: waited >= 500 ? T0 : null }]) };
+        expect(await waitForBound([lab], new Set(['p1']), R, h)).toBe(true);
+        expect(waited).toBe(500);
     });
 
     test('a bound pen not in props.boundPens says so; a chart that went away stops waiting', async () => {
         const h = host(0);
-        await expect(waitForBound([pen('p2', { ref: 'gone' })], new Set(['p2']), START, T0, h)).rejects.toThrow(/gone \(no bound pen 'gone' in props.boundPens\)/);
+        await expect(waitForBound([pen('p2', { ref: 'gone' })], new Set(['p2']), R, h)).rejects.toThrow(/gone \(no bound pen 'gone' in props.boundPens\)/);
         const away = host(Infinity);
         const sleep = away.sleep;
         away.sleep = async (ms) => { await sleep(ms); away.leave(); };
-        expect(await waitForBound([lab], new Set(['p1']), START, T0, away)).toBe(false);
+        expect(await waitForBound([lab], new Set(['p1']), R, away)).toBe(false);
     });
 
     test('the export\'s input: the visible pens as columns, bound rows as bound, calculations over raw and bound rows', () => {
@@ -494,14 +518,13 @@ describe('an export from start to file', () => {
     const words = pen('p3', { kind: 'calc', expr: 'scale({#p1}, 2)' });
     const page = (t: number[], v: Array<number | string>) => ({ t, v, done: true });
 
-    function setup(o: { pens: PenState[]; behindFor?: number; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object }) {
+    function setup(o: { pens: PenState[]; behindFor?: number; range?: { start: number; end: number; dataStart: number }; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object }) {
         const said: string[] = [];
         const saved: Array<{ name: string; file: Blob }> = [];
         let waited = 0;
         const behindFor = o.behindFor ?? 0;
         const host: ExportHost = {
-            holdOutput: (end) => said.push(`hold ${end - T0}`),
-            releaseOutput: () => said.push('release'),
+            output: { hold: (r) => said.push(`hold ${r.start - START} ${r.end - T0} ${r.dataStart - START}`), release: () => said.push('release') },
             bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 4 }],
                 ...(waited >= behindFor ? { start: START, end: T0 } : { start: START - 7_200_000, end: START }) }]),
             mounted: () => true,
@@ -516,7 +539,8 @@ describe('an export from start to file', () => {
             tags: o.pens.filter((p) => p.kind === 'tag').map((p) => ({ id: p.id, path: p.path! })),
             column: (p) => ({ name: p.id, unit: '', source: p.kind }),
             calculate: (_pens, inputs) => (o.calc ? o.calc(inputs) : {}) as any,
-            info: { title: 'T', start: START, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            range: o.range ?? { start: START, end: T0, dataStart: START },
+            info: { title: 'T', timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
             request: async <T>(op: string): Promise<T> => {
                 said.push(op);
                 return (op === 'export.start' ? { token: 'x' } : o.tagPage ?? page([T0 - 500], [3])) as unknown as T;
@@ -529,7 +553,7 @@ describe('an export from start to file', () => {
         const x = setup({ pens: [flow, lab], behindFor: 2 * BOUND_POLL_MS });
         const msg = await x.run();
         expect(msg).toBe(`${x.saved[0].name}: 2 row(s)`);
-        expect(x.said).toEqual(['hold 0', 'waiting', 'release', 'export.start', 'export.page']);
+        expect(x.said).toEqual(['hold 0 0 0', 'waiting', 'release', 'export.start', 'export.page']);
         const csv = await x.saved[0].file.text();
         expect(csv.split('\n').filter((l) => l.trim()).length).toBe(3);
     });
@@ -537,7 +561,23 @@ describe('an export from start to file', () => {
     test('a binding still behind: released, refused with its name, nothing read or saved', async () => {
         const x = setup({ pens: [flow, lab], behindFor: Infinity });
         await expect(x.run()).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
-        expect(x.said.filter((s) => s !== 'waiting')).toEqual(['hold 0', 'release']);
+        expect(x.said.filter((s) => s !== 'waiting')).toEqual(['hold 0 0 0', 'release']);
+        expect(x.saved).toEqual([]);
+    });
+
+    test('the output held and the bound pens checked are the one captured range, comparisons\' reach included', async () => {
+        const range = { start: START, end: T0, dataStart: START - 86_400_000 };
+        const x = setup({ pens: [flow, lab], range });
+        await x.run();
+        expect(x.said[0]).toBe('hold 0 0 -86400000');
+        expect(x.said).toContain('release');
+    });
+
+    test('a range that starts after now asks nothing and says nothing is stored yet', async () => {
+        const x = setup({ pens: [flow, lab], range: { start: T0 + 60_000, end: T0, dataStart: T0 + 60_000 } });
+        await expect(x.run()).rejects.toBeInstanceOf(NothingStored);
+        await expect(x.run()).rejects.toThrow(/nothing is stored for it yet/);
+        expect(x.said).toEqual([]);
         expect(x.saved).toEqual([]);
     });
 
@@ -560,7 +600,7 @@ describe('an export from start to file', () => {
         const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
         const x = setup({ pens: [flow, lab], tagPage: page(Array.from({ length: n }, (_, i) => START + i), Array.from({ length: n }, () => 'y'.repeat(4096))) });
         await expect(x.run()).rejects.toBeInstanceOf(ExportTooLarge);
-        expect(x.said).toEqual(['hold 0', 'release', 'export.start', 'export.page']);
+        expect(x.said).toEqual(['hold 0 0 0', 'release', 'export.start', 'export.page']);
         expect(x.saved).toEqual([]);
     });
 });
