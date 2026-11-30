@@ -18,6 +18,29 @@ test('an unsaved chart travels as a link', async ({ page, browser }) => {
     await other.context.close();
 });
 
+test('an unsaved chart without pens keeps its range in the address and in a copied link', async ({ browser }) => {
+    const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await context.newPage();
+    await openChart(page);
+    await preset(page, '1d');
+    // The view's own pens removed: the range picked is still more than the view's empty chart.
+    await toggleTag(page, '[default]PowerChartDemo/Line1/Flow');
+    await toggleTag(page, '[default]PowerChartDemo/Line1/Pressure');
+    await expect(page.getByTestId('pcu-legend')).toHaveCount(0);
+    await page.waitForTimeout(800);
+    await expect(page).toHaveURL(/#pcu=1\./);
+    await page.getByTestId('pcu-chart-menu').click();
+    await page.getByTestId('pcu-copy-link').click();
+    await expect(page.getByTestId('pcu-toast').first()).toContainText('Link copied');
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(link).hash).toMatch(/^#pcu=1\./);
+    const other = await sessionAs(browser, null, '/trends');
+    await other.page.goto(link);
+    await expect(other.page.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
+    await other.context.close();
+    await context.close();
+});
+
 test('a damaged link says so instead of guessing', async ({ page }) => {
     await page.goto('/data/perspective/client/powerchart/trends#pcu=1.notbase64!!');
     await expect(page.getByTestId('pcu-notice')).toContainText('could not be read');
