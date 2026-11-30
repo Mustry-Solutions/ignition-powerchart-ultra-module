@@ -122,14 +122,7 @@ public final class TableClaims {
         String ownerTable = StoreSchema.ownerTable(tablePrefix);
         String table = StoreSchema.chartTable(tablePrefix);
         for (int attempt = 0; attempt < 2; attempt++) {
-            Claim current = null;
-            try (PreparedStatement ps = ChartStore.prepare(c, "SELECT config_name, claim_id, config_key FROM " + ownerTable
-                    + " WHERE owner_slot = 1");
-                 ResultSet rs = ps.executeQuery()) {
-                if (rs.next() && rs.getString(1) != null) {
-                    current = new Claim(rs.getString(1), rs.getString(2), rs.getString(3));
-                }
-            }
+            Claim current = claimOf(c, tablePrefix).orElse(null);
             if (current != null && ownClaim(current, configName, configKey)) {
                 boolean stale = current.id() == null || !current.config().equals(configName)
                     || (configKey != null && current.key() == null);
