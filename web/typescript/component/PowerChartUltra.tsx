@@ -433,6 +433,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.address.claim();
         this.sync.follow();
         if (this.state.phase !== 'ready') return;
+        // (Browser Back or Forward while it started: taken up now.)
+        if (prevState.phase !== 'ready') this.address.started();
         if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.sync.join();
         else this.sync.share();
         if (prevState.phase === 'ready') this.sync.reflect(prevState.chart);
