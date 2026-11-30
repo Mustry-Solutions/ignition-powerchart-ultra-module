@@ -45,6 +45,16 @@ class ChartStateRulesTest {
     }
 
     @Test
+    void aPenOfAnyOtherKindIsATagPenAndItsPathIsChecked() {
+        // (The browser opens every pen that is neither bound nor calculated as a tag pen.)
+        refused(5, "{\"pens\":[{\"kind\":\"x\",\"path\":\"[default]Line2/Flow\"}]}");
+        refused(5, "{\"pens\":[{\"kind\":5,\"path\":\"[default]Line2/Flow\"}]}");
+        refused(5, "{\"pens\":[{\"kind\":\"Bound\",\"path\":\"[default]Line2/Flow\"}]}");
+        assertDoesNotThrow(() -> ChartStateRules.validate(3, LINE1, state(
+            "{\"pens\":[{\"kind\":\"x\",\"path\":\"[default]Line1/Flow\"}]}")));
+    }
+
+    @Test
     void morePensThanTheConfigurationAllowsAreRefused() {
         ChartException e = refused(1, "{\"pens\":[{\"path\":\"[default]Line1/A\"},{\"path\":\"[default]Line1/B\"}]}");
         assertTrue(e.getMessage().contains("at most 1 pens"), e.getMessage());
