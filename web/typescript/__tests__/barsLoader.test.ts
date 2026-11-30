@@ -1,4 +1,5 @@
 import { Comparison } from '../chart/compare';
+import { finalReadDue } from '../chart/timeModel';
 import { BarPen, BarsHost, BarsLoader, BarsState } from '../component/BarsLoader';
 import { HistoryLoader, LoaderHost, LoaderState } from '../component/HistoryLoader';
 import { LoadCount } from '../component/LoadCount';
@@ -29,7 +30,7 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
     const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC' });
-    const update = (fn: (s: any) => any) => { const p = fn(state); if (p) Object.assign(state, p); };
+    const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
     const barsHost: BarsHost = { request, view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
@@ -145,6 +146,54 @@ describe('bars per period', () => {
         // Then one read for the time that passed meanwhile.
         jest.advanceTimersByTime(200);
         expect(h.ops('bars')).toHaveLength(2);
+    });
+
+    test('the final read of a fixed range is not swallowed by a slow read that started before its end settled', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.state.chart = { start: T0 - 3 * H, end: T0, live: false };
+        // A read starts at 12:00:05 for a range ending at 12:00, and is still on its way at 12:01.
+        jest.setSystemTime(T0 + 5_000);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        jest.setSystemTime(T0 + MIN + 1_000);
+        expect(finalReadDue(h.state.chart, h.bars.at, Date.now(), null)).toBe(true);
+        h.bars.schedule(true, true);
+        jest.advanceTimersByTime(0);
+        // (Waited for: no second read while the first is on its way.)
+        expect(h.ops('bars')).toHaveLength(1);
+        // Its answer shows: the last hour as it was at 12:00:05.
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H, T0 - 2 * H, T0 - H], [5, 6, 7]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5, 6, 7]);
+        // Then the final read starts, from the bar that had not settled then, and its word counts.
+        jest.advanceTimersByTime(200);
+        expect(h.ops('bars')).toHaveLength(2);
+        expect(h.ops('bars')[1].payload.start).toBe(T0 - H);
+        h.ops('bars')[1].resolve({ pens: { p1: bars([T0 - H], [8]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5, 6, 8]);
+        // Owed no more: the range is covered.
+        h.bars.schedule(false);
+        jest.advanceTimersByTime(1_000);
+        expect(h.ops('bars')).toHaveLength(2);
+    });
+
+    test('a final read owed with nothing on its way starts at once; one whose bars all settled reads nothing', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.state.chart = { start: T0 - 3 * H, end: T0, live: false };
+        jest.setSystemTime(T0 + 2 * MIN);
+        h.bars.schedule(true, true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H, T0 - 2 * H, T0 - H], [5, 6, 7]) } });
+        await settle();
+        h.bars.schedule(true, true);
+        jest.advanceTimersByTime(1_000);
+        expect(h.ops('bars')).toHaveLength(1);
+        h.bars.schedule(false);
+        jest.advanceTimersByTime(1_000);
+        expect(h.ops('bars')).toHaveLength(1);
     });
 
     test('a read whose setting changed is given up; one whose inputs did not, is kept', async () => {

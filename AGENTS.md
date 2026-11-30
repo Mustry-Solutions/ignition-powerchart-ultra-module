@@ -231,7 +231,8 @@ Perspective session.
   PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
-  the pen limit (`withinPenLimit`) and chart note ids of their own form, used once (`newNoteId`), URL state (the state the address and a copied link keep, by
+  the pen limit (`withinPenLimit`) and chart note ids of their own form, used once (`newNoteId`), a tag path as the gateway's
+  `PathRules` reads it, held so from where a chart state is built (`tagPath`), URL state (the state the address and a copied link keep, by
   one rule, `keptState`; an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`), time model (with a fixed range's final read after its end,
   `finalReadDue`, a view's empty chart as of the time the chart on screen was made from it, for
   the address, `viewBlank`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
@@ -263,8 +264,9 @@ Perspective session.
   `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
   Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
-  not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`), with a
-  host handed in; a state it reads from the address goes on screen through the component's one
+  not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`; for
+  such a chart, an entry it applied or wrote that browser Back takes away brings back its own
+  `chartId` or the view's chart), with a host handed in; a state it reads from the address goes on screen through the component's one
   path for it (`showLinked`: within the limits now, reads reset, the notice), at the start, for a
   pasted link and for browser Back and Forward alike; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
@@ -273,10 +275,13 @@ Perspective session.
   expression taken from the group moves on in the zone of the chart that shared it);
   `HistoryLoader.ts`, a plain class (no React) that reads history and comparisons
   and keeps live values, with the request function and the chart's view
-  and state handed in (its races are Jest tested); `BarsLoader.ts`, the same for bars per
+  and state handed in (its races are Jest tested; its state updates have no effects of their
+  own, what it keeps changes once one applied; a live chart whose read failed waits 10 s and
+  up to a minute before it reads the same again); `BarsLoader.ts`, the same for bars per
   period and each comparison's bars (a bar read names its stream, `bars` or `compare0bars` to
   `compare3bars`; while the newest period grows it reads only the periods still open and adds
-  them to the finished bars it keeps); both number their reads in one `LoadCount.ts` (the
+  them to the finished bars it keeps; a fixed range's final read is owed until a read starts
+  after it was asked, also past a read on its way); both number their reads in one `LoadCount.ts` (the
   load's `loadId` and `seq`); `OverlayLoader.ts`, the same for
   alarm periods and historian notes (with the notes range rule, `notesRange`; a note stored
   or removed, shown only on the chart and configuration it was asked for, and the notes as the

@@ -1,5 +1,5 @@
 import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart,
-    withinPenLimit } from '../chart/state';
+    tagPath, withinPenLimit } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -150,5 +150,26 @@ describe('chart note ids from a link or a saved state', () => {
         const notes = [{ id: 'n1', t: 0, text: '' }, { id: 'n2', t: 0, text: '' }];
         expect(newNoteId(notes, 1)).toBe('n3');
         expect(newNoteId(notes, 36)).toBe('n10');
+    });
+});
+
+describe('tag paths as the gateway reads them', () => {
+    test('trimmed, with the provider and each part trimmed (PathRules.parse)', () => {
+        expect(tagPath('[default]Plant/Flow ')).toBe('[default]Plant/Flow');
+        expect(tagPath(' [default] Plant / Flow')).toBe('[default]Plant/Flow');
+        expect(tagPath('[ default ]Plant/Flow')).toBe('[default]Plant/Flow');
+        expect(tagPath('[default]')).toBe('[default]');
+        expect(tagPath('[default]Plant/Flow')).toBe('[default]Plant/Flow');
+        // (Inner spaces of a name stay.)
+        expect(tagPath('[default]Line 1/Flow rate ')).toBe('[default]Line 1/Flow rate');
+        // A path the gateway refuses is only trimmed.
+        expect(tagPath(' Plant/Flow ')).toBe('Plant/Flow');
+        expect(tagPath('[default]Plant//Flow ')).toBe('[default]Plant//Flow');
+        expect(tagPath('[ ]Plant')).toBe('[ ]Plant');
+    });
+
+    test('a chart from a link or a saved chart holds its tag paths as the gateway reads them', () => {
+        const s = normalizeState({ pens: [{ id: 'p1', path: '[default] Plant/Flow ' }, { id: 'p2', path: '  ' }] }, NOW);
+        expect(s.pens.map((p) => p.path)).toEqual(['[default]Plant/Flow']);
     });
 });
