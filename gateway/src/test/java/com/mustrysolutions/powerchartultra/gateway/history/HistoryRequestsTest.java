@@ -359,4 +359,15 @@ class HistoryRequestsTest {
         JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
         assertEquals("forbidden", out.getAsJsonObject("b0").get("error").getAsString(), out.toString());
     }
+
+    @Test
+    void aHistoriansOwnFailureIsSentPlainlyAndTheModulesOwnRefusalsAsTheyAre() {
+        JsonObject raw = HistoryRequests.errorOf(new RuntimeException("ERROR: relation sqlth_partitions on db01 does not exist"));
+        assertEquals("error", raw.get("error").getAsString());
+        assertFalse(raw.get("message").getAsString().contains("db01"), raw.toString());
+        assertTrue(raw.get("message").getAsString().contains("reference"), raw.toString());
+        assertEquals("The time range is not valid.",
+            HistoryRequests.errorOf(new IllegalArgumentException("The time range is not valid.")).get("message").getAsString());
+        assertEquals("busy", HistoryRequests.errorOf(new HistoryService.Busy("not answering")).get("error").getAsString());
+    }
 }

@@ -22,6 +22,7 @@ import com.inductiveautomation.ignition.gateway.config.NamedResourceHandler;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
@@ -533,13 +534,14 @@ public final class Configurations {
     static TestResult tablesResult(int charts, String favouritesProblem) {
         String count = charts + (charts == 1 ? " saved chart." : " saved charts.");
         return favouritesProblem == null ? new TestResult(true, "Tables are in place. " + count, charts)
-            : new TestResult(false, "Favourites are unavailable: " + favouritesProblem + ". Saved charts work ("
+            : new TestResult(false, "Favourites are unavailable: " + favouritesProblem
+                + (favouritesProblem.endsWith(".") ? "" : ".") + " Saved charts work ("
                 + count.substring(0, count.length() - 1) + ").", charts);
     }
 
     /** What went wrong with a database connection, naming it once. */
     static String databaseProblem(String db, Exception e) {
-        String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        String m = Errors.messageOf(e);
         return m.contains("'" + db + "'") ? m : "Database connection '" + db + "': " + m;
     }
 

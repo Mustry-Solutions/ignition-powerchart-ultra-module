@@ -18,6 +18,7 @@ import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
@@ -100,7 +101,7 @@ public final class TagBrowser {
         Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE)
             .get(Math.max(1, waitMs), TimeUnit.MILLISECONDS);
         if (res.getResultQuality() != null && res.getResultQuality().isNotGood()) {
-            throw new IllegalStateException("Browse failed: " + res.getResultQuality());
+            throw new Errors.Told("Browse failed: " + res.getResultQuality());
         }
         List<Node> folders = new ArrayList<>();
         List<NodeDescription> leaves = new ArrayList<>();
@@ -157,10 +158,6 @@ public final class TagBrowser {
      * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
      * stops at once, answered with nothing.
      */
-    public JsonObject search(String query) throws Exception {
-        return search(query, () -> false, System.currentTimeMillis() + SEARCH_TIMEOUT_MS);
-    }
-
     public JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
         String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
         JsonObject out = new JsonObject();

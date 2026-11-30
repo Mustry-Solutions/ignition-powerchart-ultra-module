@@ -17,6 +17,7 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.Json;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 
@@ -257,7 +258,8 @@ public final class SavedChartRequests {
         return o;
     }
 
+    /** What the browser is told of a failure: a refusal or storage failure of ours as it is, any other plainly. */
     private static String messageOf(Exception e) {
-        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        return e instanceof ChartException ? e.getMessage() : Errors.logged(log, "The favourites could not be read", e);
     }
 }

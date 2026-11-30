@@ -35,6 +35,7 @@ import com.inductiveautomation.perspective.gateway.api.WebAuthStatus;
 import com.inductiveautomation.perspective.gateway.messages.EventFiredMsg;
 import com.inductiveautomation.perspective.gateway.property.PropertyTree;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.Json;
 import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay;
 import com.mustrysolutions.powerchartultra.gateway.annotations.HistorianNotes;
@@ -392,9 +393,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
                 || e instanceof ConfigSelection.Changed) {
             replyError(id, "stale", e.getMessage());
+        } else if (e instanceof Errors.Told) {
+            replyError(id, "error", e.getMessage());
         } else {
-            log.debugf("Request %s failed: %s", op, e.toString());
-            replyError(id, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            // (Its own text, which can name hosts and tables, stays in the gateway log.)
+            replyError(id, "error", Errors.logged(log, "The request " + op + " failed", e));
         }
     }
 
@@ -522,7 +525,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             ChartPermissions p = cfg.permissions();
             c.addProperty("savesCharts", a.charts() != null);
             if (a.problem() != null) {
-                c.addProperty("problem", a.problem());
+                // (A database's own text is for the gateway page, where it is shown; the chart says where to look.)
+                c.addProperty("problem", a.charts() == null ? a.problem() : "The chart database of configuration '"
+                    + a.name() + "' cannot be used just now: the gateway page (Services > PowerChart Ultra) says why.");
             }
             // (Unset limits go as null: no limit.)
             c.addProperty("maxPens", cfg.maxPens());

@@ -285,14 +285,17 @@ class FavouritesTest {
         assertEquals(1, s.list(ALICE).size());
         assertEquals(1, s.countLive());
         // Favourites say why they are unavailable, every way they are reached.
-        assertTrue(s.favouritesProblem().contains("permission denied"), s.favouritesProblem());
+        // (The database's own text stays in the gateway log, under the reference given.)
+        assertTrue(s.favouritesProblem().contains("could not be created"), s.favouritesProblem());
+        assertTrue(s.favouritesProblem().contains("reference"), s.favouritesProblem());
+        assertFalse(s.favouritesProblem().contains("permission denied"), s.favouritesProblem());
         for (org.junit.jupiter.api.function.Executable use : List.<org.junit.jupiter.api.function.Executable>of(
                 () -> s.star(ALICE, c.id(), true), () -> s.star(ALICE, c.id(), false), () -> s.favourites(ALICE),
                 () -> s.starredIds(ALICE), () -> s.starCounts())) {
             ChartException e = assertThrows(ChartException.class, use);
             assertEquals(Code.STORAGE, e.code());
             assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage());
-            assertTrue(e.getMessage().contains("permission denied"), e.getMessage());
+            assertTrue(e.getMessage().contains("could not be created") && !e.getMessage().contains("permission denied"), e.getMessage());
         }
         // Once the database account may create it, the next check makes it, without a restart.
         db.allow("pcu_favourite");

@@ -11,6 +11,10 @@ import java.util.Optional;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 
 /**
  * Saved charts in one configuration's database, through plain JDBC with bound parameters.
@@ -18,6 +22,8 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
  * a {@link TablePrefix validated prefix}. Tables are created or extended on first use.
  */
 public final class ChartStore {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
     /** Opens a JDBC connection to the configuration's database. */
     @FunctionalInterface
@@ -108,8 +114,7 @@ public final class ChartStore {
             installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
             favouriteProblem = null;
         } catch (Exception e) {
-            String m = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            favouriteProblem = "the table " + favouriteTable + " could not be created: " + m;
+            favouriteProblem = Errors.logged(log, "the table " + favouriteTable + " could not be created", e);
         }
         favouriteCheckedAt = System.currentTimeMillis();
     }
@@ -237,7 +242,7 @@ public final class ChartStore {
                 // Another configuration claimed it at the same moment: read again.
                 if (attempt == 1) {
                     throw new ChartException(ChartException.Code.STORAGE,
-                        "The chart table's owner could not be recorded: " + e.getMessage());
+                        Errors.logged(log, "The chart table's owner could not be recorded", e));
                 }
                 continue;
             }

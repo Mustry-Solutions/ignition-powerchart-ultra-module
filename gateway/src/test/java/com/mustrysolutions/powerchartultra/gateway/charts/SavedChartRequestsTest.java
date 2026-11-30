@@ -74,7 +74,9 @@ class SavedChartRequestsTest {
         JsonObject out = requests(s, ALICE).handle("charts.star", json("{\"id\":\"" + c.id() + "\",\"on\":true}"));
         assertTrue(out.get("starred").getAsBoolean());
         assertTrue(out.get("stars").isJsonNull(), out.toString());
-        assertTrue(out.get("countProblem").getAsString().contains("Connection refused"), out.toString());
+        // (Said plainly, with a reference to the gateway log, never the database's own text.)
+        assertTrue(out.get("countProblem").getAsString().contains("reference"), out.toString());
+        assertFalse(out.get("countProblem").getAsString().contains("Connection refused"), out.toString());
         // (The star was stored.)
         down.set(false);
         failAfterStar.set(false);
