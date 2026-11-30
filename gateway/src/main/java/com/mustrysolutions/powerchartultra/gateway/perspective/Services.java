@@ -18,9 +18,10 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
  * request waiting on its reads never starves them), and {@code work} each
  * session's share of the threads for work that can block on something else (saved charts on the
  * chart database, share roles on the user source, browse, search, tag info and export starts on
- * the tag providers). {@code queryThreads} keeps
- * a historian that stops answering from taking every query thread.
+ * the tag providers), each answered at its deadline at the latest. {@code lookups} runs the user
+ * source's role lookups, waited for a bounded time, so one that hangs never keeps a work thread.
+ * {@code queryThreads} keeps a historian that stops answering from taking every query thread.
  */
 public record Services(GatewayContext context, Configurations configurations, ExecutorService requests,
         ScheduledExecutorService scheduler, ReadQueue.Sessions reads,
-        ReadQueue.Sessions work, QueryThreads queryThreads) {}
+        ReadQueue.Sessions work, ExecutorService lookups, QueryThreads queryThreads) {}

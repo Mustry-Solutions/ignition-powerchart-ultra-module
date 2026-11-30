@@ -23,6 +23,15 @@ All notable changes to PowerChart Ultra. The format follows
 - An export page charges every value's text before it keeps it, the first page's earlier value
   too, so no page holds more than its 8 MiB; a single value longer than a page is refused with
   why, naming its time and the export's range.
+- Saved charts, share roles, browse, search, tag info and export starts are answered at their
+  request's deadline at the latest (a timeout) even while their call still runs, and give their
+  place on the session's work queue back then: a user source that never answers no longer holds
+  a session's three places, so its later requests start. A role lookup is waited for 10 s at
+  most on threads of its own, so it frees its work thread.
+- A place on a session's queue that its deadline gave back while the threads refused its read is
+  given back once only (before, the session could run one read too many).
+- A request that arrives before the chart has started is answered "not started yet".
+- Internal: `java.util` names imported, not written out inline.
 
 ### Gateway: review round 21
 
