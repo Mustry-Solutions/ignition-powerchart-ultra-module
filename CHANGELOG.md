@@ -5,6 +5,28 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: renamed configurations keep their charts, note moves, export text, Core quality
+
+- A chart table's owner is recorded by the configuration's key (the `uuid` in its `resource.json`,
+  which a rename keeps and the gateway page's copy makes new), not by its name: a configuration
+  disabled and renamed keeps its table and its private charts, also from another configuration that
+  reaches the same database through a second connection. A claim from before keys stays its owner's
+  by name and takes the key at its next use (a disabled one's at the gateway's start). A
+  configuration written by hand without a key is given one. Two records with one key (a folder
+  copied by hand) do not run, and the gateway page says why.
+- A note moved to another time is stored there first; the removal of the note at its old time is
+  checked again (the user, the rules, the tag and its historian, the configuration, the deadline)
+  right before it is written. Refused, or failed, the old note stays, and the answer keeps the new
+  note's id and says the move is not complete (`incomplete`).
+- An export page also ends by the text of its values (about 8 MiB, a text value by its length), and
+  an export holds at most 512 MiB of value text: past it the gateway refuses it, naming the range.
+- On the Core historian, a slice with a bad value for a second of an hour is drawn uncertain: its
+  share of good (0.99972) was read as rounding. Only a shortfall worth less than 2 ms of the slice
+  is rounding (a whole good hour gives 0.99999972).
+- Notes are read from a first window of a day (was an hour): a range of a day or less is one read
+  per pen.
+- A configuration whose settings did not validate no longer offers notes in the chart.
+
 ### Gateway: aggregate bars without a slice, notes in windows, tag info deadline, status checks
 
 - Bars made from the historian's aggregates (above the 2,000,000 stored values read one by one)
