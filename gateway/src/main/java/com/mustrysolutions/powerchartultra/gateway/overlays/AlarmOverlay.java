@@ -55,52 +55,25 @@ public final class AlarmOverlay {
         for (TagRef t : tags) {
             sources.addPath(QualifiedPath.parseSafe("prov:" + t.provider() + ":/tag:" + t.path() + ":/alm:*"));
         }
-        // An alarm that went active before the range and is still active (or cleared inside
-        // it) belongs on the chart too: the journal is read from a while before the start,
-        // and the alarms active now come from the live alarm status.
-        // From a week before the range (alarms still active at its start) to a week after
-        // it (the clears of alarms still active at its end), never past now.
-        long until = Math.min(System.currentTimeMillis(), end + LOOKBACK_MS);
         // The journal can hold an event's transitions (active, acknowledged, cleared) as
         // separate rows: they are grouped by event id first, and only the assembled period
         // is tested against the range.
-        JournalRead read = newest((from, to) -> {
+        Gathered g = gather((from, to) -> {
             AlarmFilter journalFilter = new AlarmFilter();
             journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(from), new Date(to)));
             journalFilter.and(AlarmFilter.SOURCE, sources);
             List<Row> found = new ArrayList<>();
-            Map<String, QualifiedPath> sources0 = new LinkedHashMap<>();
-            boolean cut = rows(alarms.queryJournal(journal, journalFilter), tags, found, null, sources0);
-            return new JournalRead(from, found, sources0, cut);
-        }, start - LOOKBACK_MS, Math.max(end, until));
-        List<Row> rows = new ArrayList<>(read.rows());
-        Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>(read.sourceOf());
-        boolean truncated = read.truncated();
-        AlarmFilter statusFilter = new AlarmFilter();
-        statusFilter.and(AlarmFilter.SOURCE, sources);
-        Set<String> activeNow = null;
-        try {
+            Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>();
+            boolean cut = rows(alarms.queryJournal(journal, journalFilter), tags, found, null, sourceOf);
+            return new JournalRead(from, found, sourceOf, cut);
+        }, sourceOf -> {
+            AlarmFilter statusFilter = new AlarmFilter();
+            statusFilter.and(AlarmFilter.SOURCE, sources);
             List<Row> status = new ArrayList<>();
-            truncated |= rows(alarms.queryStatus(statusFilter), tags, status, null, sourceOf);
-            activeNow = new HashSet<>();
-            for (Row r : status) {
-                if (r.clear() <= 0) {
-                    activeNow.add(r.id());
-                }
-            }
-            rows.addAll(status);
-        } catch (RuntimeException e) {
-            // The journal alone still answers; the status adds only long-running alarms.
-        }
-        // An event read without its clear that is no longer active cleared after the window
-        // read (an alarm active across the range that cleared more than a week after it):
-        // its later transitions are read for those alarms only, up to now.
-        // (Not when the window already reached now, as on a live chart; and at most a
-        // quarter of a year on, so an event a gateway restart left without a clear does not
-        // make every read scan months of journal.)
-        long now = System.currentTimeMillis();
-        Set<String> open = unclosed(rows, activeNow, end);
-        if (!open.isEmpty() && now - until > 60_000) {
+            boolean cut = rows(alarms.queryStatus(statusFilter), tags, status, null, sourceOf);
+            return new JournalRead(0, status, sourceOf, cut);
+        }, (open, sourceOf, from, to) -> {
+            // (Only the sources of the events still open, only their rows kept.)
             PathCondition<QualifiedPath> later = new PathCondition<>();
             Set<QualifiedPath> added = new HashSet<>();
             for (String id : open) {
@@ -109,15 +82,18 @@ public final class AlarmOverlay {
                     later.addPath(src);
                 }
             }
-            if (!added.isEmpty()) {
-                AlarmFilter laterFilter = new AlarmFilter();
-                laterFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(until),
-                    new Date(Math.min(now, until + LATER_MS))));
-                laterFilter.and(AlarmFilter.SOURCE, later);
-                truncated |= rows(alarms.queryJournal(journal, laterFilter), tags, rows, open, sourceOf);
+            List<Row> found = new ArrayList<>();
+            if (added.isEmpty()) {
+                return new JournalRead(from, found, sourceOf, false);
             }
-        }
-        List<Period> periods = assemble(rows, activeNow, start, end, read.from());
+            AlarmFilter laterFilter = new AlarmFilter();
+            laterFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(from), new Date(to)));
+            laterFilter.and(AlarmFilter.SOURCE, later);
+            boolean cut = rows(alarms.queryJournal(journal, laterFilter), tags, found, open, new LinkedHashMap<>());
+            return new JournalRead(from, found, sourceOf, cut);
+        }, start, end, System.currentTimeMillis());
+        boolean truncated = g.truncated();
+        List<Period> periods = assemble(g.rows(), g.activeNow(), start, end, g.from());
         if (periods.size() > MAX_EVENTS) {
             periods = newest(periods);
             truncated = true;
@@ -147,11 +123,21 @@ public final class AlarmOverlay {
     /** How far before the range the journal is read for alarms still active at its start. */
     public static final long LOOKBACK_MS = 7 * 86_400_000L;
 
-    /** How far after the window the journal is read for the clears of alarms spanning it. */
+    /** How far after the range's end the journal is read for the clears of alarms spanning it. */
     static final long LATER_MS = 92 * 86_400_000L;
 
-    /** Most journal and status rows read for one overlay. */
+    /**
+     * Most journal and status rows taken from one read of the platform. This bounds the work done
+     * here and the rows kept, not what the platform allocates: {@code queryJournal} and
+     * {@code queryStatus} return their whole result as a list before the first row is looked at,
+     * so a read that holds more than this was already fully read and held in memory by the
+     * platform. That is why a cut read is narrowed and read again ({@link #newest},
+     * {@link #clearsAfter}) instead of read whole in pieces of its own.
+     */
     static final int MAX_ROWS = 50_000;
+
+    /** Most reads of the journal for the later clears of one overlay's events. */
+    static final int MAX_LATER_READS = 16;
 
     /** Shortest later part of a window read again when the window was cut at {@link #MAX_ROWS}. */
     static final long MIN_PART_MS = 60_000;
@@ -162,6 +148,100 @@ public final class AlarmOverlay {
     /** Reads the journal over [from, to]. */
     interface Journal {
         JournalRead read(long from, long to);
+    }
+
+    /** Reads the live alarm status, noting each event's source in {@code sourceOf}. */
+    interface Status {
+        JournalRead read(Map<String, QualifiedPath> sourceOf);
+    }
+
+    /** Reads the journal over [from, to] for the rows of these events only (by their sources in {@code sourceOf}). */
+    interface Clears {
+        JournalRead read(Set<String> events, Map<String, QualifiedPath> sourceOf, long from, long to);
+    }
+
+    /** What an overlay read: the rows, from where the journal was read, which events are active now (null: unknown), whether anything was cut. */
+    record Gathered(List<Row> rows, long from, Set<String> activeNow, boolean truncated) {}
+
+    /**
+     * The rows of an overlay of [start, end] at {@code now}. The journal from a week before the
+     * range (alarms still active at its start) through the range's visible end, read newest first
+     * when it holds too many rows ({@link #newest}), so what happens after the range, however much,
+     * never takes the range's place. An alarm that went active before the range and is still
+     * active comes from the live status. Then, for the events kept that went active by the end and
+     * have no clear in the rows read and are not active now, their later transitions are read, from
+     * the end on, earliest first ({@link #clearsAfter}): at most a quarter of a year on, so an event
+     * a gateway restart left without a clear does not make every read scan months of journal.
+     */
+    static Gathered gather(Journal window, Status status, Clears clears, long start, long end, long now) {
+        JournalRead read = newest(window, start - LOOKBACK_MS, end);
+        List<Row> rows = new ArrayList<>(read.rows());
+        Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>(read.sourceOf());
+        boolean truncated = read.truncated();
+        Set<String> activeNow = null;
+        try {
+            JournalRead st = status.read(sourceOf);
+            truncated |= st.truncated();
+            activeNow = new HashSet<>();
+            for (Row r : st.rows()) {
+                if (r.clear() <= 0) {
+                    activeNow.add(r.id());
+                }
+            }
+            rows.addAll(st.rows());
+        } catch (RuntimeException e) {
+            // The journal alone still answers; the status adds only long-running alarms.
+        }
+        Set<String> open = unclosed(rows, activeNow, end);
+        if (!open.isEmpty() && now > end) {
+            JournalRead later = clearsAfter(clears, open, sourceOf, end, Math.min(now, end + LATER_MS));
+            rows.addAll(later.rows());
+            truncated |= later.truncated();
+        }
+        return new Gathered(rows, read.from(), activeNow, truncated);
+    }
+
+    /**
+     * The later rows of these open events over [from, to], earliest first: a read cut at
+     * {@link #MAX_ROWS} is narrowed to its earlier half until it is whole (the clear an event looks
+     * for is its first after {@code from}), then the read carries on after it while events are still
+     * open, at most {@link #MAX_LATER_READS} reads. Cut ({@code truncated}) when a part of a minute
+     * still held too many rows, or the reads ran out before {@code to} with events still open.
+     */
+    static JournalRead clearsAfter(Clears clears, Set<String> open, Map<String, QualifiedPath> sourceOf, long from,
+            long to) {
+        List<Row> rows = new ArrayList<>();
+        Set<String> left = new java.util.LinkedHashSet<>(open);
+        boolean cut = false;
+        int reads = 0;
+        long f = from;
+        while (f < to && !left.isEmpty() && reads < MAX_LATER_READS) {
+            long t = to;
+            JournalRead r = clears.read(Set.copyOf(left), sourceOf, f, t);
+            reads++;
+            while (r.truncated() && t - f > MIN_PART_MS && reads < MAX_LATER_READS) {
+                t = f + (t - f) / 2;
+                r = clears.read(Set.copyOf(left), sourceOf, f, t);
+                reads++;
+            }
+            rows.addAll(r.rows());
+            for (Row x : r.rows()) {
+                if (x.clear() > 0) {
+                    left.remove(x.id());
+                }
+            }
+            if (r.truncated()) {
+                cut = true;
+                if (t - f > MIN_PART_MS) {
+                    break; // (the reads ran out)
+                }
+            }
+            f = t;
+        }
+        if (!left.isEmpty() && f < to) {
+            cut = true;
+        }
+        return new JournalRead(from, rows, sourceOf, cut);
     }
 
     /**
