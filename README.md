@@ -95,7 +95,9 @@ activation, no fee per gateway.
   of the values stored in it.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
-  one is uncertain, however few of its samples are good); uncertain values are
+  one is uncertain, however few of its samples are good or bad: a second of a bad
+  value in an hour's slice is, while the Core historian's rounding of a whole good
+  hour, about a millisecond short, is not); uncertain values are
   marked in the x-trace.
   (A historian whose Count aggregate leaves samples out, as the TimescaleDB
   historian's leaves out bad ones and Good codes below 192, gives such a slice a

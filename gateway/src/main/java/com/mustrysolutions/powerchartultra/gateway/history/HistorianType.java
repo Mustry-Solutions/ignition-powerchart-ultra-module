@@ -56,6 +56,16 @@ public final class HistorianType {
     /** The Core historian ({@code CoreHistorian}). */
     static final HistorianType CORE = new HistorianType(false, true, false, 0, 0);
 
+    /**
+     * The least shortfall in a share of good weighed by time, in ms of its slice, that is time with
+     * no good value rather than the historian's rounding: the Core historian gives an hour of only
+     * good values 0.99999972, about 1 ms of it short (8.3.6, measured).
+     */
+    static final double ROUNDING_MS = 2;
+
+    /** The least shortfall in a share of good by sample that is a sample not good, past a double's rounding. */
+    static final double SAMPLE_ROUNDING = 1e-9;
+
     private final boolean percent;
     /** Its Count counts every stored sample, as its Sum, Minimum and Maximum take them. */
     private final boolean countsEvery;
@@ -152,6 +162,21 @@ public final class HistorianType {
     /** Its share of good as a fraction from 0 to 1; NaN stays NaN. */
     double fraction(double share) {
         return percent ? share / 100 : HistoryService.fraction(share);
+    }
+
+    /**
+     * Whether a slice of {@code slice} ms whose share of good is {@code fraction} ({@link #fraction})
+     * held values that were not good: a share by sample (the TimescaleDB historian's) whenever it
+     * falls short of the whole; a share weighed by time (the Core historian's, and any other's)
+     * once its shortfall is worth {@link #ROUNDING_MS} of the slice or more, less being rounding.
+     * A slice of no known length is judged as by sample.
+     */
+    boolean shareFallsShort(double fraction, long slice) {
+        double shortfall = 1 - fraction;
+        if (!(shortfall > SAMPLE_ROUNDING)) {
+            return false;
+        }
+        return percent || slice <= 1 || shortfall * slice >= ROUNDING_MS;
     }
 
     /**
