@@ -38,6 +38,22 @@ All notable changes to PowerChart Ultra. The format follows
   revision 0, a chart stored before revisions were kept, is compared like any other: a second tab
   saving its old copy of such a chart after the first saved is refused as a conflict instead of
   overwriting it.
+- What a historian's Count, a zero count and its average mean lives in one place
+  (`HistorianType`). The Core historian's Count counts every sample, bad ones too; the TimescaleDB
+  historian's leaves out bad samples and Good codes below 192 while its Sum and Average take every
+  number (measured on 8.3.6). On a zoomed-out line, a slice such a Count gives as 0 beside a mean is
+  no longer dropped as empty: its stored values are read to tell (up to 200,000 per pen), so a slice
+  of good values shows, one of only bad values is a gap (not its bad numbers), and one that could
+  not be told is drawn uncertain.
+- Bars above the raw budget on the TimescaleDB historian no longer divide a Sum of every value by
+  a Count of some (two readings of 10, one counted, gave an average of 20): an average is the
+  historian's own average of a period read as one slice, and a period of several slices has none.
+  A zero count beside a sum leaves its period out (`incomplete`) instead of a partial total.
+- The raw bar budget is kept by the rows a read actually gets, whatever their quality: a read that
+  gets more than 2,000,000 (a Count that left values out) keeps none, drains quietly, and the bars
+  come from the aggregates.
+- A failed aggregate read for bars is answered as the failure it is, with a reference to the
+  gateway log, not as "it gives no sums per period, pick a shorter range".
 
 ### Gateway: historians read as the tags say now, bars read value by value on every historian
 

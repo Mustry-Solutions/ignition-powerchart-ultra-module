@@ -28,12 +28,27 @@ class HistorianTypeTest {
     @Test
     void anyOtherHistoriansShareIsAFractionOrAPercentageAboveOne() {
         HistorianType core = HistorianType.of("CoreHistorian");
-        assertSame(HistorianType.UNKNOWN, core);
+        assertSame(HistorianType.CORE, core);
         // (The Core historian, measured on 8.3.6: a fraction, 0.0099997 for one good sample of a hundred.)
         assertEquals(0.0099997, core.fraction(0.0099997), 1e-12);
         assertEquals(1.0, core.fraction(1.0), 1e-12);
         assertEquals(0.5, core.fraction(50.0), 1e-12);
         assertSame(HistorianType.UNKNOWN, HistorianType.of(null));
+        assertSame(HistorianType.UNKNOWN, HistorianType.of("SqlHistorian"));
+        assertEquals(0.5, HistorianType.UNKNOWN.fraction(50.0), 1e-12);
+    }
+
+    @Test
+    void onlyTheCoreHistoriansCountCountsWhatItsSumAdds() {
+        // (Measured on 8.3.6: ten bad samples of 1000 give the Core historian Count 10 and Sum 10000,
+        // the TimescaleDB historian Count 0 and Sum 10000; an empty slice gives the Core historian
+        // Count 0 beside a Sum of 5075.)
+        assertTrue(HistorianType.CORE.zeroCountIsEmpty());
+        assertTrue(HistorianType.CORE.countMatchesSum());
+        for (HistorianType t : new HistorianType[] {HistorianType.TIMESCALEDB, HistorianType.UNKNOWN}) {
+            assertFalse(t.zeroCountIsEmpty());
+            assertFalse(t.countMatchesSum());
+        }
     }
 
     @Test

@@ -44,6 +44,8 @@ public final class PeriodBars {
     private final double[] hi;
     private final double[][] values;
     private final int[] filled;
+    /** The historian's own mean of a period read as one slice (NaN: none, see {@link #addMean}). */
+    private final double[] mean;
     /** Periods with a part whose values could not be added: no bar for them, not a part of one. */
     private final boolean[] partial;
     private long kept;
@@ -72,6 +74,8 @@ public final class PeriodBars {
         this.values = value == Value.MEDIAN ? new double[n][] : null;
         this.filled = value == Value.MEDIAN ? new int[n] : null;
         this.partial = new boolean[n];
+        this.mean = new double[n];
+        Arrays.fill(mean, Double.NaN);
     }
 
     public Value value() {
@@ -135,6 +139,10 @@ public final class PeriodBars {
         if (k < 0 || n <= 0) {
             return;
         }
+        if (!Double.isNaN(mean[k])) {
+            partial[k] = true;
+            return;
+        }
         sum[k] += s;
         count[k] += n;
         if (Double.isFinite(min)) {
@@ -142,6 +150,36 @@ public final class PeriodBars {
         }
         if (Double.isFinite(max)) {
             hi[k] = Math.max(hi[k], max);
+        }
+    }
+
+    /** Whether the slice of {@code length} from {@code t} is a whole period, no more and no less. */
+    boolean isPeriod(long t, long length) {
+        int k = barOf(t);
+        return k >= 0 && edges[k] == t && edges[k + 1] - t == length;
+    }
+
+    /**
+     * The historian's own mean of a whole period (see {@link #isPeriod}), with how many values it
+     * counted there and their minimum and maximum: the period's average, never combined with
+     * another part (a second part leaves the period out).
+     */
+    public void addMean(long t, double m, long n, double min, double max) {
+        int k = barOf(t);
+        if (k < 0 || n <= 0) {
+            return;
+        }
+        if (count[k] > 0 || !Double.isNaN(mean[k])) {
+            partial[k] = true;
+            return;
+        }
+        mean[k] = m;
+        count[k] = n;
+        if (Double.isFinite(min)) {
+            lo[k] = min;
+        }
+        if (Double.isFinite(max)) {
+            hi[k] = max;
         }
     }
 
@@ -163,7 +201,7 @@ public final class PeriodBars {
         }
         double v = switch (value) {
             case SUM -> sum[k];
-            case AVERAGE -> sum[k] / count[k];
+            case AVERAGE -> Double.isNaN(mean[k]) ? sum[k] / count[k] : mean[k];
             case MINIMUM -> lo[k];
             case MAXIMUM -> hi[k];
             case COUNT -> (double) count[k];

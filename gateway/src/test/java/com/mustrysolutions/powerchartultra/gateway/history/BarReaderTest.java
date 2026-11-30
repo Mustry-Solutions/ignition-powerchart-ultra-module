@@ -320,12 +320,14 @@ class BarReaderTest {
     }
 
     @Test
-    void aboveTheRawLimitWithoutAggregatesTheBarsAreRefusedWithWhy() {
+    void aboveTheRawLimitAHistorianWithoutAggregatesFailsWithItsOwnError() {
+        // (Its aggregate read fails: that failure goes out as it is, under a reference, never taken
+        // for a historian that gives no sums.)
         TestHistorian h = twoHoursEverySecond();
-        var e = org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
+        var e = org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
             () -> new BarReader(new HistoryService(h.manager()), BarReader.MEDIANS, HistorianType.UNKNOWN, 1_000)
                 .bars(TAG, TWO_HOURS, PeriodBars.Value.SUM));
-        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("7201"), e.getMessage());
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("No aggregates"), e.getMessage());
         assertEquals(0, h.reads.get());
     }
 }

@@ -4,48 +4,92 @@ import java.util.Locale;
 
 /**
  * What is known of a historian's aggregates, by its type (its profile type, as its configuration
- * names it). Only the TimescaleDB historian is known (read in its source, and checked on 8.3.6):
+ * names it): the one place the gateway keeps what a historian's Count, a zero count, its share of
+ * good and its average mean, and the slices its aggregates fit. Two are known (read in their
+ * source or measured, 8.3.6):
  *
  * <ul>
- *   <li>its share of good per slice (PctGood) is a percentage from 0 to 100, by sample: one good
- *       sample of a hundred gives 1.0;</li>
- *   <li>its Sum, Minimum, Maximum and Average of a slice of 5 minutes or more come from its
- *       rollups: whole 5-minute buckets (a slice under an hour) or whole hours, on UTC, each counted
- *       in the slice its start falls in, its slices starting at the read's start.</li>
+ *   <li>The Mustry TimescaleDB historian ({@code timescaledb-historian}). Its Count and share of
+ *       good (PctGood, a percentage from 0 to 100, by sample: one good sample of a hundred gives
+ *       1.0) take a sample as good by its full quality code, {@code dataintegrity >= 192}: they
+ *       leave out Good_Unspecified (code 0) and the other Good codes below 192 as well as every bad
+ *       sample, and count an uncertain one. Its Sum, Minimum, Maximum and Average take every stored
+ *       number, whatever its quality. So a zero count with a number beside it is values its Count
+ *       left out, of a quality the aggregates cannot tell, and its Sum divided by its Count is no
+ *       mean (two readings of 10, one counted, would give 20). Its Sum, Minimum, Maximum and
+ *       Average of a slice of 5 minutes or more come from its rollups: whole 5-minute buckets (a
+ *       slice under an hour) or whole hours, on UTC, each counted in the slice its start falls in,
+ *       its slices starting at the read's start.</li>
+ *   <li>The Core historian ({@code CoreHistorian}). Its Count counts every stored sample, bad
+ *       ones too, as its Sum, Minimum and Maximum take them: a zero count is a slice with nothing
+ *       stored (its other aggregates then are numbers of no meaning), and Sum over Count is the
+ *       mean of what was summed. Its share of good is a fraction weighed by time (0.0099997 for one
+ *       good sample of a hundred stored evenly). It takes an analog tag's Sum, Minimum, Maximum and
+ *       SimpleAverage in windows on whole multiples of the slice's length since 1970 (UTC),
+ *       whatever the read's start (its Count, and a discrete tag's aggregates, in the read's own
+ *       slices): a slice so placed is the same window either way.</li>
  * </ul>
  *
- * <p>Any other historian: its share is read as a fraction, or as a percentage when above 1 (the
- * Core historian gives a fraction, weighed by time: 0.0099997 for one good sample of a hundred
- * stored evenly, checked on 8.3.6), and its aggregates are read only in slices that start on a
- * whole multiple of their length since 1970 (UTC). The Core historian takes an analog tag's Sum,
- * Minimum, Maximum and SimpleAverage in such windows whatever the read's start (its Count, and a
- * discrete tag's aggregates, in the read's own slices, 8.3.6, measured): a slice so placed is the
- * same window either way. No historian's count or share of good decides which values a bar reads (see
- * {@link BarReader}).
+ * <p>Any other historian is taken as cautiously as the TimescaleDB historian: its share is read as
+ * a fraction, or as a percentage when above 1; a zero count beside a number is not taken for an
+ * empty slice, nor its Sum over its Count for a mean; and its aggregates are read only in slices
+ * that start on a whole multiple of their length since 1970 (UTC). No historian's count or share
+ * of good decides which values a bar reads (see {@link BarReader}).
  */
 public final class HistorianType {
 
-    /** A historian nothing is known of: a share as a fraction or a percentage, slices on multiples of their length. */
-    public static final HistorianType UNKNOWN = new HistorianType(false, 0, 0);
+    /**
+     * A historian nothing is known of: a share as a fraction or a percentage, its Count not taken
+     * to count every sample, slices on multiples of their length.
+     */
+    public static final HistorianType UNKNOWN = new HistorianType(false, false, 0, 0);
 
     /** The Mustry TimescaleDB historian ({@code timescaledb-historian}). */
-    static final HistorianType TIMESCALEDB = new HistorianType(true, 300_000, 3_600_000);
+    static final HistorianType TIMESCALEDB = new HistorianType(true, false, 300_000, 3_600_000);
+
+    /** The Core historian ({@code CoreHistorian}). */
+    static final HistorianType CORE = new HistorianType(false, true, 0, 0);
 
     private final boolean percent;
+    /** Its Count counts every stored sample, as its Sum, Minimum and Maximum take them. */
+    private final boolean countsEvery;
     /** The rollups its aggregates of slices this long or longer come from (0: none). */
     private final long fine;
     private final long coarse;
 
-    private HistorianType(boolean percent, long fine, long coarse) {
+    private HistorianType(boolean percent, boolean countsEvery, long fine, long coarse) {
         this.percent = percent;
+        this.countsEvery = countsEvery;
         this.fine = fine;
         this.coarse = coarse;
     }
 
     /** The type known by this name, else {@link #UNKNOWN}. */
     public static HistorianType of(String type) {
-        return type != null && type.trim().toLowerCase(Locale.ROOT).equals("timescaledb-historian") ? TIMESCALEDB
-            : UNKNOWN;
+        String t = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
+        return switch (t) {
+            case "timescaledb-historian" -> TIMESCALEDB;
+            case "corehistorian" -> CORE;
+            default -> UNKNOWN;
+        };
+    }
+
+    /**
+     * Whether a slice its Count gives as 0 held nothing stored, whatever numbers its other
+     * aggregates give (the Core historian's). Else a zero count beside a number is values the
+     * Count left out, of a quality its aggregates cannot tell.
+     */
+    boolean zeroCountIsEmpty() {
+        return countsEvery;
+    }
+
+    /**
+     * Whether its Count of a slice is the number of values its Sum added: then Sum over Count is
+     * their mean, and slices are combined by adding both. Else a mean comes only from its own
+     * average of one slice.
+     */
+    boolean countMatchesSum() {
+        return countsEvery;
     }
 
     /** Its share of good as a fraction from 0 to 1; NaN stays NaN. */
