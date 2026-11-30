@@ -344,6 +344,19 @@ describe('the address changed', () => {
         h.address.release();
     });
 
+    test('a link that cannot be read, pasted into the tab (popstate, then hashchange as browsers send them), keeps the chart and says so once', () => {
+        for (const path of ['/trends', '/trends/c1']) {
+            const h = harness();
+            h.loc.pathname = `${BASE}${path}`;
+            if (path !== '/trends') h.address.routeId = 'c1';
+            h.loc.hash = withStateInHash('', 'not a state', 'pcu');
+            h.address.onPopState();
+            h.address.onHashChange();
+            expect(h.asked).toEqual(['notice The chart in this link could not be read.']);
+            h.address.release();
+        }
+    });
+
     test('nothing is done before the chart has started', () => {
         const h = harness();
         h.setReady(false);

@@ -390,6 +390,13 @@ export class Address {
         // Nothing to do when the address shows what is on screen already.
         if (id === shown && (encoded ?? null) === this.lastHash) return;
         const d = encoded ? decodeEntry(encoded, Date.now()) : null;
+        if (d && !d.ok) {
+            // (A link that cannot be read, pasted into this tab: the browser says popstate before
+            // hashchange. The chart on screen stays, and the notice says why, once.)
+            this.lastHash = encoded ?? null;
+            this.host.notice(linkRefused(d.reason));
+            return;
+        }
         const state = d && d.ok ? d.entry.state : null;
         this.lastHash = encoded ?? null;
         if (id) {
