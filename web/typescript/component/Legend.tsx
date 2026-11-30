@@ -3,6 +3,7 @@ import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } 
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { COMPARE_DASHES } from '../chart/compare';
+import { ReadoutReading } from '../chart/readings';
 
 /** How a pen is drawn, for its swatch. */
 export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
@@ -528,28 +529,9 @@ export class Legend extends React.Component<Props, State> {
     }
 }
 
-/** One pen's row in the phone readout. */
-export interface ReadoutRow {
+/** A pen's row in the phone's readout: its legend entry and what it reads at the trace's time. */
+export interface ReadoutRow extends ReadoutReading {
     pen: LegendPen;
-    /** Its reading at the trace's time, in its unit and format. */
-    value: string;
-    /**
-     * A second line under the value, for what a touch screen cannot show in a tooltip: a bar's
-     * aggregation and period, and whether the period reaches beyond the view.
-     */
-    detail?: string;
-    /** No reading there ("no data", bad quality): said lighter. */
-    noReading: boolean;
-    /** A step lane's state colour. */
-    state?: string;
-    title?: string;
-    /** Beyond a limit: ▲ or ▼, the level and its colour, after the value. */
-    limit?: { mark: string; name: string; color: string };
-    /**
-     * The earlier periods it is compared with, each on a row under it: the time its value is
-     * from ("Fri 27 Nov 13:27") and the value, in its dash and shade (a step lane's with its state's colour).
-     */
-    compare?: Array<{ id: string; index: number; when: string; value: string; noReading: boolean; title: string; color: string; state?: string }>;
 }
 
 interface ReadoutProps {
