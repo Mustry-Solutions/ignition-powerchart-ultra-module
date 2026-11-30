@@ -58,7 +58,7 @@ import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
 import { editorBox, stepPen } from '../chart/editor';
-import { errorText } from './errors';
+import { errorText, startAgain } from './errors';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
 export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
@@ -388,6 +388,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.ticker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
+        window.clearTimeout(this.startTimer);
         this.areaObserver?.disconnect();
         this.loader.dispose();
         this.bars.dispose();
@@ -503,6 +504,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private switchConfiguration() {
         this.configGen++;
+        // (A start made again after a failure is this start now.)
+        window.clearTimeout(this.startTimer);
+        this.startFailures = 0;
         // (An export running stops: nothing more is asked or saved under the old configuration.)
         [...this.exportStops].forEach((stop) => stop());
         this.chartGen++;
@@ -603,6 +607,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.afterChartChange(chart, url);
     }
 
+    /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
+    private startFailures = 0;
+    private startTimer = 0;
+
     private async start(): Promise<void> {
         let config: ConfigInfo | null = null;
         let configNotice: Notice | null = null;
@@ -618,9 +626,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ user: init.user, config, notice: configNotice });
         } catch (e) {
             if (!current()) return;
-            this.setState({ phase: 'failed', failure: errorText(e) });
+            // (A start that did not come through this time is made again after the backoff, and says so.)
+            const retry = startAgain(e, this.startFailures);
+            this.setState({ phase: 'failed', failure: retry ? retry.text : errorText(e) });
+            if (retry) {
+                this.startFailures++;
+                window.clearTimeout(this.startTimer);
+                this.startTimer = window.setTimeout(() => {
+                    if (current()) this.setState({ phase: 'starting', failure: null }, () => this.start());
+                }, retry.wait);
+            }
             return;
         }
+        this.startFailures = 0;
         const now = Date.now();
         // The page's own chart again, now that the pen limit is known (on the first start
         // only: a later configuration change keeps the chart on screen, within its limit).
