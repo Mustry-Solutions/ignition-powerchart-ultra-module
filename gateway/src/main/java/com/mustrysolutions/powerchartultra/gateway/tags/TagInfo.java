@@ -42,10 +42,15 @@ public record TagInfo(String path, String name, String friendlyName, String desc
             exists, engLow, engHigh, limits, limitsTruncated);
     }
 
+    /** Whether its data type is text: a String, Text or Document tag. */
+    public boolean text() {
+        return dataType != null && (dataType.startsWith("String") || dataType.equals("Text")
+            || dataType.equals("Document"));
+    }
+
     /** Whether values are booleans, text or other discrete states rather than numbers. */
     public boolean discrete() {
-        return dataType != null && (dataType.startsWith("Boolean") || dataType.startsWith("String")
-            || dataType.equals("Text") || dataType.equals("Document"));
+        return dataType != null && (dataType.startsWith("Boolean") || text());
     }
 
     public JsonObject toJson() {

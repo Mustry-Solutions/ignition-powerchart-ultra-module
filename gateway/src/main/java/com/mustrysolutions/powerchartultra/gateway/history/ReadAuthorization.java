@@ -112,6 +112,11 @@ public final class ReadAuthorization {
         /** Whether the tag's own data type is discrete (never averaged); false when not read by {@code deadline}. */
         boolean discrete(TagRef tag, long deadline);
 
+        /** Whether the tag's own data type is text (a String, Text or Document tag); false when not read by {@code deadline}. */
+        default boolean text(TagRef tag, long deadline) {
+            return false;
+        }
+
         /**
          * What is known of this historian's aggregates, by its type (see {@link HistorianType}):
          * {@link HistorianType#UNKNOWN} when that is not known.

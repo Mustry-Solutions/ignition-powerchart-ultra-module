@@ -20,6 +20,11 @@ public final class PeriodBars {
     public enum Value {
         SUM, AVERAGE, MEDIAN, MINIMUM, MAXIMUM, COUNT;
 
+        /** Whether it is made of numbers (all but a count): not a value a text tag has. */
+        public boolean numeric() {
+            return this != COUNT;
+        }
+
         public static Value parse(String s) {
             return switch (s.trim().toLowerCase(Locale.ROOT)) {
                 case "sum" -> SUM;
@@ -82,7 +87,10 @@ public final class PeriodBars {
         return k >= 0 ? k : -k - 2;
     }
 
-    /** One stored value; bad ones and text do not count. */
+    /**
+     * One stored value; bad ones do not count. Text counts only in a count of values (a count needs
+     * no number); the other values take numbers and booleans (1 and 0) only.
+     */
     public void add(long t, Object v, int quality) {
         if (quality == Series.BAD) {
             return;
@@ -93,6 +101,12 @@ public final class PeriodBars {
         } else if (v instanceof Boolean b) {
             d = b ? 1 : 0;
         } else {
+            if (value == Value.COUNT && v != null) {
+                int k = barOf(t);
+                if (k >= 0) {
+                    count[k]++;
+                }
+            }
             return;
         }
         if (!Double.isFinite(d)) {

@@ -413,6 +413,10 @@ public final class HistoryRequests {
             TagRef tag = before.tag();
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
+            if (value.numeric() && access.text(tag, deadline)) {
+                throw new Errors.Invalid("This tag holds text, so its bars can only count its values: pick Count as "
+                    + "the value per bar.");
+            }
             // (Above the budget its aggregates, in slices its rollups fit.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
