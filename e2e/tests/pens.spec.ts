@@ -314,6 +314,9 @@ for (const [route, historian] of [['/trends', 'Core'], ['/timescale', 'Timescale
         await page.getByTestId('pcu-note-text').fill(`${base} moved`);
         await page.getByTestId('pcu-dialog-ok').click();
         await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+        // At once, before the historian has it: the moved note in place of the one it was, never both.
+        await expect(ours.filter({ hasText: `${base} moved` })).toHaveCount(1);
+        expect(await ours.count()).toBe(1);
         await reread();
         await expect(ours).toHaveCount(1, { timeout: 30_000 });
         await expect(ours).toContainText(`${base} moved`);

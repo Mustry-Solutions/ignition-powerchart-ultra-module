@@ -160,7 +160,7 @@ describe('notes', () => {
     });
 
     test('a note is stored on its tag (a change on the tag it is on, at its stored time), then shown at once', async () => {
-        const h = harness();
+        const h = harness({ notePaths: ['[default]Tank/Level', '[default]Other/Tag'] });
         const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Valve', time: T0 - MIN, endTime: null });
         const [save] = h.ops('notes.save');
         expect(save.payload).toEqual({ path: '[default]Tank/Level', id: '', noteTime: 0, time: T0 - MIN, endTime: 0, text: 'Valve' });
@@ -240,10 +240,72 @@ describe('notes', () => {
     test('historian notes are drawn on their tag\'s pen, in its colour', () => {
         const pen = (id: string, path: string, color: string): PenState => ({ id, kind: 'tag', path, color, visible: true, axis: 'auto', line: 'linear' });
         const pens = [pen('p1', '[default]Tank/Level', '#111'), pen('p2', '[default]TANK/LEVEL', '#222')];
+        // (A note on no tag pen of the chart, one read for the chart before, is not drawn: it would land on the first plot.)
         expect(historianNotes([{ ...note('a', T0), endTime: T0 + MIN }, { ...note('b', T0), path: '[x]Gone' }], pens)).toEqual([
-            { id: 'h:a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' },
-            { id: 'h:b', t: T0, t2: undefined, text: 'b', color: undefined, penId: undefined }
+            { id: 'h:a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' }
         ]);
+        const shown = shownNotes(true, { historian: [note('a', T0), { ...note('b', T0), path: '[x]Gone' }], own: [], bound: [] }, pens);
+        expect(shown.historian.map((n) => n.id)).toEqual(['a']);
+    });
+
+    test('a move (stored under a new id) replaces the note it was made from at once, whatever the read still holds', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('n1', T0 - 5 * MIN, 'Valve')], failed: [] });
+        await settle();
+        const moved = h.loader.saveNote(h.state.hnotes[0], '[default]Tank/Level', { text: 'Valve', time: T0 - 2 * MIN, endTime: null });
+        const seen: string[][] = [];
+        const update = (h.loader as any).host.update;
+        (h.loader as any).host.update = (fn: any) => { update(fn); seen.push(h.state.hnotes.map((n) => n.id)); };
+        h.ops('notes.save')[0].resolve({ id: 'n2', type: 'note' });
+        expect(await moved).toBeNull();
+        // (Never both on screen, not for one update.)
+        expect(seen.every((ids) => !(ids.includes('n1') && ids.includes('n2')))).toBe(true);
+        expect(h.state.hnotes.map((n) => [n.id, n.time])).toEqual([['n2', T0 - 2 * MIN]]);
+        // The read still has the old one and not yet the new one (store and forward): the move stands.
+        h.ops('notes').at(-1)!.resolve({ items: [note('n1', T0 - 5 * MIN, 'Valve')], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
+        // Caught up: the historian's answer counts.
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n2', T0 - 2 * MIN, 'Valve')], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
+    });
+
+    test('a move the gateway says is not complete shows both notes, as both are stored, and says why', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('n1', T0 - 5 * MIN, 'Valve')], failed: [] });
+        await settle();
+        const moved = h.loader.saveNote(h.state.hnotes[0], '[default]Tank/Level', { text: 'Valve', time: T0 - 2 * MIN, endTime: null });
+        const why = 'The note was stored at its new time, but the move is not complete: the note at its old time was not removed: no access.';
+        h.ops('notes.save')[0].resolve({ id: 'n2', type: 'note', incomplete: why });
+        expect(await moved).toBe(why);
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n1', 'n2']);
+    });
+
+    test('another chart\'s notes and edits go as soon as its tags are no longer read', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('a', T0 - 5 * MIN)], failed: [] });
+        await settle();
+        h.loader.noteSaved(note('mine', T0 - 2 * MIN));
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['a', 'mine']);
+        // Another chart opens, with other tags: before its read answers, nothing of the first is kept.
+        h.view.notePaths = ['[default]Line2/Flow'];
+        h.loader.notesAgain();
+        expect(h.state.hnotes).toEqual([]);
+        const flow = (id: string) => ({ ...note(id, T0 - 3 * MIN), path: '[default]Line2/Flow' });
+        h.ops('notes').at(-1)!.resolve({ items: [flow('f1')], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['f1']);
+        // Back on the first chart: the edit made there is not laid over it any more (the historian's answer counts).
+        h.view.notePaths = ['[default]Tank/Level'];
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('a', T0 - 5 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['a']);
     });
 
     test('Notes off hides the historians\' notes, the chart\'s own and a binding\'s, from the plot, the flags and the list alike', () => {

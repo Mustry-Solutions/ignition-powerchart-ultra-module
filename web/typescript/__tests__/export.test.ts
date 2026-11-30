@@ -1,5 +1,5 @@
-import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, xlsxEntries } from '../chart/exportData';
-import { BOUND_WAIT_MS, BoundWaitHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
+import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries } from '../chart/exportData';
+import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, exportChart, ExportHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
@@ -431,3 +431,126 @@ describe('an export waits for its bound pens', () => {
     });
 });
 
+
+describe('an export\'s text budget', () => {
+    const info = { title: '', start: 0, end: 1e12, timeZone: 'UTC', exportedAt: 0, exportedBy: '' };
+    const KIB4 = 'x'.repeat(4096);
+
+    test('text values are counted as characters, the exact digits of a number too', () => {
+        expect(textSize({ mode: 'raw', t: [1, 2, 3], v: ['ab', 5, null], exact: { 1: '12345678901234567890' } })).toBe(22);
+        expect(textTooLarge()).toBe('More than 100 MB of text values for this export: choose a shorter range or fewer pens.');
+    });
+
+    test('pages of long text stop the reads once their text passes the budget, whatever the point count', async () => {
+        let pages = 0;
+        const request = async <T>(op: string): Promise<T> => {
+            if (op === 'export.start') return { token: 'x', maxPoints: null } as unknown as T;
+            pages++;
+            const from = (pages - 1) * 20_000;
+            return { t: Array.from({ length: 20_000 }, (_, i) => from + i), v: Array.from({ length: 20_000 }, () => KIB4), done: false } as unknown as T;
+        };
+        const pens = [{ id: 'a', name: 'a', unit: '', source: '', kind: 'tag' }];
+        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens, info, maxPoints: null, request, progress: () => undefined }))
+            .rejects.toThrow(new ExportTooLarge(textTooLarge()));
+        // (20,000 points of 4 KiB are 82 MB: the second page passes 100 MB.)
+        expect(pages).toBe(Math.ceil(MAX_EXPORT_TEXT / (20_000 * 4096)));
+    });
+
+    test('a bound pen\'s text in the file counts first: nothing is read past the budget', async () => {
+        const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
+        const rows = { mode: 'raw' as const, t: Array.from({ length: n }, (_, i) => i), v: Array.from({ length: n }, () => KIB4) };
+        const asked: string[] = [];
+        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens: [{ id: 'b', name: 'Lab', unit: '', source: '', kind: 'bound', data: rows }],
+            info, maxPoints: null, request: async (op) => { asked.push(op); throw new Error('not asked'); }, progress: () => undefined }))
+            .rejects.toThrow(new ExportTooLarge(textTooLarge()));
+        expect(asked).toEqual([]);
+    });
+
+    test('the gateway\'s refusal of a page\'s size says so as one too', async () => {
+        const request = async <T>(op: string): Promise<T> => {
+            if (op === 'export.start') return { token: 'x' } as unknown as T;
+            throw new Error('More than 16,000,000 bytes in one page for [default]a: choose a shorter range.');
+        };
+        await expect(readTags({ tags: [{ id: 'a', path: '[default]a' }], pens: [], info, maxPoints: null, request, progress: () => undefined }))
+            .rejects.toBeInstanceOf(ExportTooLarge);
+    });
+});
+
+describe('an export from start to file', () => {
+    const START = T0 - 3_600_000;
+    const pen = (id: string, over: Partial<PenState>): PenState => ({ id, kind: 'tag', color: '#000', visible: true, axis: 'auto', line: 'linear', ...over });
+    const flow = pen('p1', { path: '[default]Line1/Flow' });
+    const lab = pen('p2', { kind: 'bound', ref: 'lab' });
+    const words = pen('p3', { kind: 'calc', expr: 'scale({#p1}, 2)' });
+    const page = (t: number[], v: Array<number | string>) => ({ t, v, done: true });
+
+    function setup(o: { pens: PenState[]; behindFor?: number; calc?: (inputs: Record<string, unknown>) => Record<string, { data?: any }>; tagPage?: object }) {
+        const said: string[] = [];
+        const saved: Array<{ name: string; file: Blob }> = [];
+        let waited = 0;
+        const behindFor = o.behindFor ?? 0;
+        const host: ExportHost = {
+            holdOutput: (end) => said.push(`hold ${end - T0}`),
+            releaseOutput: () => said.push('release'),
+            bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 4 }],
+                ...(waited >= behindFor ? { start: START, end: T0 } : { start: START - 7_200_000, end: START }) }]),
+            mounted: () => true,
+            waiting: () => said.push('waiting'),
+            sleep: async (ms) => { waited += ms; },
+            name: (p) => p.ref ?? p.id,
+            progress: () => undefined,
+            save: (file, name) => saved.push({ file, name })
+        };
+        const run = () => exportChart({
+            kind: 'csv', pens: o.pens, visible: o.pens, needed: new Set(o.pens.map((p) => p.id)),
+            tags: o.pens.filter((p) => p.kind === 'tag').map((p) => ({ id: p.id, path: p.path! })),
+            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: (_pens, inputs) => (o.calc ? o.calc(inputs) : {}) as any,
+            info: { title: 'T', start: START, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: async <T>(op: string): Promise<T> => {
+                said.push(op);
+                return (op === 'export.start' ? { token: 'x' } : o.tagPage ?? page([T0 - 500], [3])) as unknown as T;
+            }
+        }, host);
+        return { said, saved, run };
+    }
+
+    test('with a bound pen: output written and held at once, released once the binding covers the range, then read and saved', async () => {
+        const x = setup({ pens: [flow, lab], behindFor: 2 * BOUND_POLL_MS });
+        const msg = await x.run();
+        expect(msg).toBe(`${x.saved[0].name}: 2 row(s)`);
+        expect(x.said).toEqual(['hold 0', 'waiting', 'release', 'export.start', 'export.page']);
+        const csv = await x.saved[0].file.text();
+        expect(csv.split('\n').filter((l) => l.trim()).length).toBe(3);
+    });
+
+    test('a binding still behind: released, refused with its name, nothing read or saved', async () => {
+        const x = setup({ pens: [flow, lab], behindFor: Infinity });
+        await expect(x.run()).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
+        expect(x.said.filter((s) => s !== 'waiting')).toEqual(['hold 0', 'release']);
+        expect(x.saved).toEqual([]);
+    });
+
+    test('without bound pens nothing is held', async () => {
+        const x = setup({ pens: [flow] });
+        await x.run();
+        expect(x.said).toEqual(['export.start', 'export.page']);
+        expect(x.saved).toHaveLength(1);
+    });
+
+    test('calculated results count against the text budget before the file is built', async () => {
+        const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
+        const big = { mode: 'raw', t: Array.from({ length: n }, (_, i) => START + i), v: Array.from({ length: n }, () => 'x'.repeat(4096)) };
+        const x = setup({ pens: [flow, words], calc: () => ({ p3: { data: big } }) });
+        await expect(x.run()).rejects.toThrow(new ExportTooLarge(textTooLarge()));
+        expect(x.saved).toEqual([]);
+    });
+
+    test('a page whose text passes the budget fails the export as too large, the hold released', async () => {
+        const n = Math.ceil(MAX_EXPORT_TEXT / 4096) + 1;
+        const x = setup({ pens: [flow, lab], tagPage: page(Array.from({ length: n }, (_, i) => START + i), Array.from({ length: n }, () => 'y'.repeat(4096))) });
+        await expect(x.run()).rejects.toBeInstanceOf(ExportTooLarge);
+        expect(x.said).toEqual(['hold 0', 'release', 'export.start', 'export.page']);
+        expect(x.saved).toEqual([]);
+    });
+});

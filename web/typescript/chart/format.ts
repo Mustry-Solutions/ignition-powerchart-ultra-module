@@ -51,17 +51,21 @@ function group(int: string): string {
     return int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** Default when a pen has no format: enough digits for the value's size, no noise. */
+/**
+ * Default when a pen has no format: enough digits for the value's size, no noise. From 1 up, three
+ * decimals at most (fewer as it grows); below 1, four significant digits (0.000139, 0.00015); below
+ * 0.0001 and from a billion on, four significant digits as a power of ten (1.39e-5). Trailing
+ * zeros are dropped.
+ */
 export function autoFormat(v: number): string {
     if (!Number.isFinite(v)) {
         return '';
     }
     const a = Math.abs(v);
     if (a !== 0 && (a >= 1e9 || a < 1e-4)) {
-        return v.toExponential(3);
+        return v.toExponential(3).replace(/\.?0+e/, 'e');
     }
-    const digits = a >= 1000 ? 1 : a >= 100 ? 2 : a >= 1 ? 3 : 4;
-    const s = v.toFixed(digits).replace(/\.?0+$/, '');
+    const s = (a < 1 ? v.toPrecision(4) : v.toFixed(a >= 1000 ? 1 : a >= 100 ? 2 : 3)).replace(/\.?0+$/, '');
     const [i, f] = s.split('.');
     const neg = i.startsWith('-');
     const body = group(neg ? i.slice(1) : i);

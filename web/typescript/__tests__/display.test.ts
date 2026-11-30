@@ -37,7 +37,19 @@ describe('number formats', () => {
         expect(autoFormat(0.1 + 0.2)).toBe('0.3');
         expect(autoFormat(1234567.891)).toBe('1,234,567.9');
         expect(autoFormat(12.3456)).toBe('12.346');
-        expect(autoFormat(0.000012)).toBe('1.200e-5');
+        expect(autoFormat(0.000012)).toBe('1.2e-5');
+        expect(autoFormat(0.0000139)).toBe('1.39e-5');
+        expect(autoFormat(2e9)).toBe('2e+9');
+        expect(autoFormat(1234567891)).toBe('1.235e+9');
+        // Below 1: four significant digits, trailing zeros dropped.
+        expect(autoFormat(0.000139)).toBe('0.000139');
+        expect(autoFormat(0.00015)).toBe('0.00015');
+        expect(autoFormat(0.00096)).toBe('0.00096');
+        expect(autoFormat(-0.000139)).toBe('-0.000139');
+        expect(autoFormat(0.123456)).toBe('0.1235');
+        expect(autoFormat(0.5)).toBe('0.5');
+        expect(autoFormat(0.99996)).toBe('1');
+        expect(autoFormat(0)).toBe('0');
     });
 
     test('values with units and state texts', () => {

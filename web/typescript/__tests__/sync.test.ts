@@ -1,7 +1,7 @@
 import { defaultState, HOUR } from '../chart/state';
-import { clipOf, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
+import { clipOf, followsProps, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
 import { emptyHistory, followClock, pickRange, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
-import { boundRange } from '../chart/timeRange';
+import { boundRange, resolveRange } from '../chart/timeRange';
 import { routesCharts, UrlKeys } from '../chart/urlKeys';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -358,5 +358,40 @@ describe('the chart that owns the page path', () => {
         expect(routesCharts({ display: 'full', readOnly: true, chartUrl: '/trends/{chartId}' })).toBe(false);
         expect(routesCharts({ display: 'full', readOnly: false, chartUrl: '' })).toBe(false);
         expect(routesCharts({ display: 'full', readOnly: false, chartUrl: '/trends' })).toBe(false);
+    });
+});
+
+describe('a Time Range whose From, To or zone change from outside', () => {
+    const fixed = { from: '2026-11-20 08:00:00', to: '2026-11-20 16:00:00' };
+    const shownFixed = { start: Date.UTC(2026, 10, 20, 8), end: Date.UTC(2026, 10, 20, 16), live: false };
+
+    test('a zone-only change of a fixed range reads its times again in the new zone, also right after its own write', () => {
+        const prev = { ...fixed, timeZone: 'UTC' };
+        const next = { ...fixed, timeZone: 'Europe/Brussels' };
+        // (What it shows written as times in the new zone differs; within the echo window, or not, it follows.)
+        expect(followsProps(prev, next, fixed, true, shownFixed)).toBe(true);
+        expect(followsProps(prev, next, fixed, false, shownFixed)).toBe(true);
+        const r = resolveRange(next.from, next.to, next.timeZone, NOW);
+        // (08:00 in Brussels in November is 07:00 UTC: the range moved by the zone's offset.)
+        expect(r.ok && [r.start, r.end]).toEqual([Date.UTC(2026, 10, 20, 7), Date.UTC(2026, 10, 20, 15)]);
+    });
+
+    test('an expression a chart in another zone wrote back keeps that zone', () => {
+        const expr = { from: 'now/d', to: 'now' };
+        const shown = { start: 0, end: 1, live: true, expr, zone: 'UTC' };
+        expect(followsProps({ ...expr, timeZone: 'Asia/Kolkata' }, { ...expr, timeZone: 'Europe/Brussels' }, expr, false, shown)).toBe(false);
+        // (Its own expression is worked out in the new zone.)
+        expect(followsProps({ ...expr, timeZone: 'Asia/Kolkata' }, { ...expr, timeZone: 'Europe/Brussels' }, expr, false,
+            { ...shown, zone: undefined })).toBe(true);
+    });
+
+    test('From and To: followed when set from outside, not when they echo its own write or say what it shows', () => {
+        const prev = { from: 'now-8h', to: 'now', timeZone: 'UTC' };
+        const next = { from: 'now-1h', to: 'now', timeZone: 'UTC' };
+        const shown = { start: 0, end: 1, live: true, expr: { from: 'now-8h', to: 'now' } };
+        expect(followsProps(prev, next, { from: 'now-8h', to: 'now' }, false, shown)).toBe(true);
+        expect(followsProps(prev, next, { from: 'now-8h', to: 'now' }, true, shown)).toBe(false);
+        expect(followsProps(prev, next, { from: 'now-1h', to: 'now' }, false, shown)).toBe(false);
+        expect(followsProps(prev, prev, { from: 'now-8h', to: 'now' }, false, shown)).toBe(false);
     });
 });
