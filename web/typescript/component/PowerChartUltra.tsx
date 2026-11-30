@@ -30,7 +30,7 @@ import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from '.
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, Note, penDash,
     penLimit, PenLimitSource, PenState, sameChart
 } from '../chart/state';
 import {
@@ -38,7 +38,6 @@ import {
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
-import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
@@ -312,16 +311,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         history: () => window.history,
         openChart: (id, state) => this.openChart(id, false, state),
         newChart: () => this.newChart(false, false),
-        backTo: (state) => {
-            this.setState({ chart: state, history: emptyHistory(state) });
-            this.afterChartChange(state, false);
-        },
-        linked: (state) => {
-            this.chartGen++;
-            const { chart: linked, notice } = this.adapted(state, 'link');
-            this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice });
-            this.afterChartChange(linked);
-        },
+        linked: (state, history) => this.showLinked(state, !history),
         notice: (text) => this.setState({ notice: { kind: 'error', text } }),
         redraw: () => this.forceUpdate()
     });
@@ -594,6 +584,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { chart: a.state, notice: text ? { kind: 'info', text } : null };
     }
 
+    /**
+     * A chart's state from the address put on screen as an unsaved chart: a link the page opens
+     * with, one pasted into the tab, or browser Back or Forward to a new chart's address. Every one
+     * opens as a link does under the configuration now (adapted: its pen limit and maximum range,
+     * the notice of what was cut), and what was read for the chart before is dropped. `url` false
+     * leaves the address as it is. At the start, the configuration just read and a notice of its
+     * own (said before the link's) come along.
+     */
+    private showLinked(state: ChartState, url: boolean, start: { config: ConfigInfo | null; notice: Notice | null } | null = null): void {
+        const { chart, notice } = this.adapted(state, 'link', start ? start.config : this.state.config);
+        this.chartGen++;
+        this.address.fromLink = true;
+        this.setState({ phase: 'ready', saved: null, chart, history: emptyHistory(chart), notice: start?.notice ?? notice,
+            data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [], alarmError: null, alarmsTruncated: false });
+        this.afterChartChange(chart, url);
+    }
+
     private async start(): Promise<void> {
         let config: ConfigInfo | null = null;
         let configNotice: Notice | null = null;
@@ -617,50 +624,38 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen, within its limit).
         // (Its notice, and a link's, say when pens were left out for the limit; a problem of the
         // configuration or a link refused is said before that.)
-        if (this.state.phase === 'starting') this.viewAt = now;
-        const first = this.state.phase === 'starting' ? this.adapted(this.viewChart(now), 'view', config)
+        const again = this.state.phase !== 'starting';
+        if (!again) this.viewAt = now;
+        const first = !again ? this.adapted(this.viewChart(now), 'view', config)
             : this.adapted(this.state.chart, 'chart', config);
-        let chart = first.chart;
+        const link = this.address.linkedEntry(now);
+        const linked = link?.ok ? link.entry : null;
         let notice = configNotice ?? first.notice;
-        const hash = this.address.linkedState();
-        let fromUrl: ChartState | null = null;
-        let linked: ChartState | null = null;
-        if (hash) {
-            const d = decodeState(hash, now);
-            if (d.ok) {
-                linked = d.state;
-                const cut = this.adapted(linked, 'link', config);
-                fromUrl = cut.chart;
-                notice = configNotice ?? cut.notice;
-                this.address.fromLink = true;
-            } else {
-                notice = { kind: 'error', text: linkRefused(d.reason) };
-            }
-        }
-        const chartId = this.address.requestedChartId();
+        if (link && !link.ok) notice = { kind: 'error', text: linkRefused(link.reason) };
+        // (A chart that does not own the path may name its saved chart in its entry.)
+        const entryId = linked?.chartId ?? null;
+        const chartId = this.address.requestedChartId(entryId);
         this.address.routeId = chartId || null;
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             // (openChart cuts the link's state to the pen limit and says so.)
-            this.setState({ notice });
-            await this.openChart(chartId, false, linked);
+            if (linked?.state) this.address.fromLink = true;
+            this.setState({ notice: linked?.state ? configNotice : notice });
+            await this.openChart(chartId, false, linked?.state ?? null);
             if (!current()) return;
             this.setState({ phase: 'ready' });
+        } else if (linked?.state) {
+            this.showLinked(linked.state, false, { config, notice: configNotice });
         } else {
-            this.setState({ phase: 'ready', chart: fromUrl ?? chart, notice, history: emptyHistory(fromUrl ?? chart) });
-            chart = fromUrl ?? chart;
-            this.applyCompareTo(chart);
-            this.refreshTagInfo(chart);
-            this.scheduleQuery(true);
-            // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.)
-            this.scheduleBars(true);
-            this.syncLive();
-            this.syncTicker();
-            this.scheduleOutput();
+            this.setState({ phase: 'ready', chart: first.chart, notice, history: emptyHistory(first.chart) });
+            // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.
+            // That chart, cut to the new configuration's limits maybe, goes to the address then: what is
+            // there is no longer what is on screen.)
+            this.afterChartChange(first.chart, again);
         }
         // The page asked for another chart while this one started (its chartId changed then,
         // which componentDidUpdate leaves to here): that one opens instead.
-        const asked = this.address.requestedChartId();
+        const asked = this.address.requestedChartId(entryId);
         if (asked !== chartId) {
             if (asked) this.openChart(asked, false);
             else this.newChart(false);
@@ -985,7 +980,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!pen) {
             // No tag pen to put it on: the note stays with this chart.
             const c = this.state.chart;
-            const id = `n${Date.now().toString(36)}`;
+            const id = newNoteId(c.notes, Date.now());
             this.setState({ dialog: null, chart: { ...c, notes: [...c.notes, { id, t: v.time, t2: v.endTime ?? undefined, text: v.text, color: v.color }] } });
             return;
         }

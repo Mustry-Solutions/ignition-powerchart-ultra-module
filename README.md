@@ -321,6 +321,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   notes travel in the link itself, so sharing a link shares that, also for a
   private chart. The recipient's every read is still checked against their own
   access. A link holds only that chart's state, not another chart's on the page.
+  A second chart on a saved chart's page (one that does not own the page's path)
+  keeps that page in its link and its own saved chart in its own entry
+  (`#side=...`); the recipient's chart opens it, with its access checked.
 
 ### Favourites
 
@@ -1033,7 +1036,8 @@ historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
 `/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
 `/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
 Range longer than it allows), `/pinned` (a tile beside a saved chart's page), `/switch`
-(a chart whose configuration two buttons switch) and the gateway page at
+(a chart whose configuration two buttons switch), `/pair` (two editable charts, each with its
+own `urlKey`, on one saved chart's page) and the gateway page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

@@ -67,6 +67,14 @@
     "/switch/:chartId": {
       "title": "Switching configuration",
       "viewPath": "Switch"
+    },
+    "/pair": {
+      "title": "Two charts, two keys",
+      "viewPath": "Pair"
+    },
+    "/pair/:chartId": {
+      "title": "Two charts, two keys",
+      "viewPath": "Pair"
     }
   },
   "sharedDocks": {}

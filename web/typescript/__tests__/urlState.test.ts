@@ -1,4 +1,4 @@
-import { base64urlDecode, base64urlEncode, decodeState, encodeState, keptState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
+import { base64urlDecode, base64urlEncode, decodeEntry, decodeState, encodeEntry, encodeState, keptState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
 import { defaultState, normalizeState } from '../chart/state';
 import { adaptChart, emptyChart, viewBlank } from '../chart/timeModel';
 
@@ -136,5 +136,28 @@ describe('the state a chart keeps in the address', () => {
         const notes = { ...blank, notes: [{ id: 'n1', t: NOW - 1000, text: 'x' }] };
         expect(keptState(notes, blank, blank)).toBe(notes);
         expect(keptState(blank, notes, blank)).toBe(blank);
+    });
+});
+
+describe('an entry with a saved chart in it (a chart that does not own the page\'s path)', () => {
+    test('its id alone, or with the state on top; without one, the state as before', () => {
+        const state = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A', color: '#2a78d6' }], live: true, span: 3_600_000 }, NOW);
+        expect(encodeEntry(null, null)).toBeNull();
+        expect(encodeEntry(state, null)).toBe(encodeState(state));
+        expect(decodeEntry(encodeEntry(state, null)!, NOW)).toEqual({ ok: true, entry: { chartId: null, state } });
+        expect(decodeEntry(encodeEntry(null, 'abc')!, NOW)).toEqual({ ok: true, entry: { chartId: 'abc', state: null } });
+        const both = decodeEntry(encodeEntry(state, 'abc')!, NOW);
+        expect(both).toEqual({ ok: true, entry: { chartId: 'abc', state } });
+        // (An older reader takes it for the state alone.)
+        const plain = decodeState(encodeEntry(state, 'abc')!, NOW);
+        expect(plain.ok && plain.state).toEqual(state);
+    });
+
+    test('a chart id that is no text, empty or too long: the entry cannot be read', () => {
+        const raw = (o: unknown) => `1.${Buffer.from(JSON.stringify(o)).toString('base64url')}`;
+        for (const chart of [5, '', 'x'.repeat(201), null]) {
+            expect(decodeEntry(raw({ chart }), NOW)).toEqual({ ok: false, reason: 'invalid' });
+        }
+        expect(decodeEntry('2.e30', NOW)).toEqual({ ok: false, reason: 'newer' });
     });
 });

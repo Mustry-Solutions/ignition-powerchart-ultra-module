@@ -29,6 +29,20 @@ All notable changes to PowerChart Ultra. The format follows
 - State colours are taken layer by layer, the binding's, then the chart's, then the
   configuration's, each by the state's value or label: a configuration's `Cleaning` no longer wins
   over the chart's `cleaning`, nor one keyed by 2 over the chart's keyed by the label of 2.
+- Browser Back or Forward to a new chart's address opens its state as a link does: within the
+  configuration's limits now (after a switch to one with fewer pens or a shorter range), with the
+  notice of what was cut. One path in the chart puts a state from the address on screen: at the
+  start, a pasted link, and browser history.
+- After a switch of configuration the chart on screen is no longer read back from the address as a
+  link (its notice said "This link has ..."), and the address follows the chart as cut to the new
+  limits, so browser Back still finds the earlier chart there.
+- A copied link from a chart that does not own the page's path (a second editable chart with its
+  own `urlKey` on `/trends/A`) keeps the page's path and carries its saved chart in its own entry;
+  the recipient's chart opens that one, with its access checked. Before, its link put its saved
+  chart in the path, so the page's main chart opened it too. The sample project has `/pair` for it.
+- A chart note's id from a link or a saved state is kept only when it has a chart note's own form
+  and no other note has it; any other gets a new one. A crafted id such as `h:x` no longer shows a
+  chart note as one from the historian, and two notes with one id are no longer removed together.
 - A CSV export is built in parts of 50,000 rows: a file within the export's budgets (up to
   20,000,000 points) no longer fails for being longer than a browser allows one string to be.
 
