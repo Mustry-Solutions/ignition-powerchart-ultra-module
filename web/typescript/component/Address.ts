@@ -77,6 +77,8 @@ export class Address {
     private urlHold: ChartState | null = null;
 
     private urlTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Browser Back or Forward came while the chart was starting: taken up once it has started (started). */
+    private popWaiting = false;
     private urlPending = false;
     private urlAt = 0;
     private urlClaim: { scope: object; key: string } | null = null;
@@ -352,13 +354,29 @@ export class Address {
 
     // ----- the address changed -----
 
+    /** The chart has started: a Back or Forward that came meanwhile is taken up now. */
+    started(): void {
+        if (this.popWaiting) this.onPopState();
+    }
+
     /**
      * Browser Back or Forward to an address this chart made (New, Open, Save): the chart of that
      * address comes back on screen, its access checked again.
      */
     onPopState = (): void => {
+        // (A write still waiting was for the entry left behind: it never lands on this one.)
+        if (this.urlPending) {
+            clearTimeout(this.urlTimer);
+            this.urlPending = false;
+        }
         // (A chart out of the URL never changed the address, so going back through it is not its own.)
-        if (!this.host.mounted() || !this.host.ready() || !this.ownsPath()) return;
+        if (!this.host.mounted() || !this.ownsPath()) return;
+        // (Back while the chart starts, a switch of configuration for one: done once it has started.)
+        if (!this.host.ready()) {
+            this.popWaiting = true;
+            return;
+        }
+        this.popWaiting = false;
         const loc = this.host.location();
         const id = this.chartIdOfPath(loc.pathname);
         if (id === undefined) return; // not an address of this project

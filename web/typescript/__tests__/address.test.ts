@@ -290,6 +290,43 @@ describe('the address changed', () => {
         h.address.release();
     });
 
+    test('a write still waiting when Back comes never lands on the entry gone back to', () => {
+        const h = harness();
+        h.loc.pathname = `${BASE}/trends/c1`;
+        h.shown.chart = withPen(defaultState(T0));
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        h.shown.chart = withPen(defaultState(T0, 3_600_000));
+        h.address.scheduleUrl();
+        // Back to the new-chart page with its own state, before the 400 ms are up.
+        const back = withStateInHash('', encodeState(withPen(defaultState(T0, 7_200_000))), 'pcu');
+        h.loc.pathname = `${BASE}/trends`;
+        h.loc.hash = back;
+        h.address.onPopState();
+        const writes = h.entries.length;
+        jest.advanceTimersByTime(1_000);
+        expect(h.entries).toHaveLength(writes);
+        expect(h.loc.hash).toBe(back);
+        expect(h.asked).toEqual(['linked from history']);
+        h.address.release();
+    });
+
+    test('Back while the chart starts is taken up once it has started', () => {
+        const h = harness();
+        h.setReady(false);
+        h.loc.pathname = `${BASE}/trends`;
+        h.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'pcu');
+        h.address.onPopState();
+        expect(h.asked).toEqual([]);
+        h.setReady(true);
+        h.address.started();
+        expect(h.asked).toEqual(['linked from history']);
+        // (Taken up once.)
+        h.address.started();
+        expect(h.asked).toHaveLength(1);
+        h.address.release();
+    });
+
     test('nothing is done before the chart has started', () => {
         const h = harness();
         h.setReady(false);
