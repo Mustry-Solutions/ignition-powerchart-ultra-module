@@ -7,7 +7,6 @@ import static com.mustrysolutions.powerchartultra.gateway.Json.objects;
 import static com.mustrysolutions.powerchartultra.gateway.Json.str;
 import static com.mustrysolutions.powerchartultra.gateway.Json.strings;
 
-import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -23,7 +22,6 @@ import com.inductiveautomation.ignition.common.auth.web.WebAuthUser;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
-import com.inductiveautomation.ignition.common.resourcecollection.ResourceType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.perspective.common.api.PropertyType;
 import com.inductiveautomation.perspective.common.property.Origin;
@@ -91,12 +89,6 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  */
 public final class PowerChartDelegate extends ComponentModelDelegate {
 
-    /** The platform's identity provider resources (8.3: {@code ignition/identity-provider/<name>}). */
-    private static final ResourceType IDENTITY_PROVIDER = new ResourceType("ignition", "identity-provider");
-    /** The platform's historian resources (8.3: {@code com.inductiveautomation.historian/historian-provider/<name>}). */
-    private static final ResourceType HISTORIAN_PROVIDER = new ResourceType("com.inductiveautomation.historian",
-        "historian-provider");
-
     private final Services services;
     private final ExportPager exports = new ExportPager();
     private volatile HistoryRequests history;
@@ -108,10 +100,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private volatile String sessionId;
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;
+    /** The platform's historian and identity provider resources, as the chart reads them. */
+    private final PlatformResources platform;
 
     public PowerChartDelegate(Component component, Services services) {
         super(component);
         this.services = services;
+        this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
+            .getNamedResource(type, name));
         this.authorization = new Authorization(selection, name -> services.configurations().find(name), this::user,
             this::noticeActive);
     }
@@ -222,6 +218,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             if (r != null) {
                 r.clear();
             }
+            platform.clear();
         }
     }
 
@@ -500,17 +497,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** A historian's type as its configuration names it ({@code profile.type}), null when it cannot be read. */
     private String historianType(String historian) {
-        try {
-            return services.context().getConfigurationManager().getNamedResource(HISTORIAN_PROVIDER, historian)
-                .flatMap(r -> r.getDataReader("config.json")).map(PowerChartDelegate::readAll)
-                .map(text -> {
-                    JsonObject o = com.inductiveautomation.ignition.common.gson.JsonParser.parseString(text).getAsJsonObject();
-                    JsonObject profile = o.has("profile") && o.get("profile").isJsonObject() ? o.getAsJsonObject("profile") : null;
-                    return profile == null ? null : str(profile, "type", null);
-                }).orElse(null);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return platform.historianType(historian);
     }
 
     /**
@@ -624,21 +611,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             var profile = services.context().getUserSourceManager().getProfile(source);
             return profile == null ? Optional.empty()
                 : Optional.<Collection<String>>of(profile.getRoles().stream().map(r -> r.getName()).toList());
-        }, idp -> services.context().getConfigurationManager().getNamedResource(IDENTITY_PROVIDER, idp)
-            .flatMap(r -> r.getDataReader("config.json")).map(PowerChartDelegate::readAll));
-    }
-
-    private static String readAll(Reader r) {
-        try (r) {
-            StringBuilder b = new StringBuilder();
-            char[] buf = new char[4096];
-            for (int n; (n = r.read(buf)) > 0;) {
-                b.append(buf, 0, n);
-            }
-            return b.toString();
-        } catch (java.io.IOException e) {
-            return "";
-        }
+        }, platform::identityProvider);
     }
 
     // ----- history, bars, export -----
