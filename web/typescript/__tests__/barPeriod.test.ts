@@ -1,4 +1,4 @@
-import { BAR_SETTLE_MS, barsRefreshFrom, everyFor, MAX_EVERY, mergeBars } from '../chart/bars';
+import { BAR_SETTLE_MS, barPeriodEnd, barsEnd, barsRefreshFrom, everyFor, MAX_EVERY, mergeBars } from '../chart/bars';
 import { PenData } from '../chart/series';
 
 describe('how many units a bar covers', () => {
@@ -13,6 +13,42 @@ describe('how many units a bar covers', () => {
         expect(everyFor('day', 0)).toBe(1);
         expect(everyFor('month', 2.6)).toBe(3);
         expect(everyFor('week', 5000)).toBe(999);
+    });
+});
+
+describe('where the latest bar period ends (the gateway\'s Periods)', () => {
+    const at = (y: number, mo: number, d: number, h = 0, mi = 0) => Date.UTC(y, mo - 1, d, h, mi);
+    const BXL = 'Europe/Brussels';
+
+    it('minutes and hours from every midnight in the zone, a period that does not divide the day ending there', () => {
+        expect(barPeriodEnd(at(2026, 11, 30, 12, 35), 1, 'hour', 'UTC')).toBe(at(2026, 11, 30, 13));
+        expect(barPeriodEnd(at(2026, 11, 30, 12, 35), 15, 'minute', 'UTC')).toBe(at(2026, 11, 30, 12, 45));
+        // 7-hour bars: 0, 7, 14, 21, and the last cut at midnight.
+        expect(barPeriodEnd(at(2026, 11, 30, 22), 7, 'hour', 'UTC')).toBe(at(2026, 12, 1));
+        // Brussels (UTC+1 in winter): hourly bars on its hours, 4-hour bars from its midnight.
+        expect(barPeriodEnd(at(2026, 11, 30, 11, 35), 4, 'hour', BXL)).toBe(at(2026, 11, 30, 15));
+    });
+
+    it('days, weeks from Monday and months on the calendar since 1970, in the zone', () => {
+        expect(barPeriodEnd(at(2026, 11, 30, 12), 1, 'day', BXL)).toBe(at(2026, 11, 30, 23));
+        // The day the clocks go forward has 23 hours: it ends at its own midnight.
+        expect(barPeriodEnd(at(2026, 3, 29, 12), 1, 'day', BXL)).toBe(at(2026, 3, 29, 22));
+        // Monday 30 November 2026: its week runs to Monday 7 December.
+        expect(barPeriodEnd(at(2026, 11, 30, 12), 1, 'week', 'UTC')).toBe(at(2026, 12, 7));
+        // Every 2 weeks counted from 5 January 1970: 23 November to 7 December 2026.
+        expect(barPeriodEnd(at(2026, 11, 24), 2, 'week', 'UTC')).toBe(at(2026, 12, 7));
+        // Quarters: January, April, July, October.
+        expect(barPeriodEnd(at(2026, 11, 30), 3, 'month', 'UTC')).toBe(at(2027, 1, 1));
+        expect(barPeriodEnd(at(2026, 11, 30), 1, 'month', BXL)).toBe(at(2026, 11, 30, 23));
+        expect(barPeriodEnd(at(2026, 11, 30), 1, 'fortnight', 'UTC')).toBeNull();
+    });
+
+    it('a range ending 12:30 with hourly bars has its bars end at 13:00; one ending on a period\'s edge, there', () => {
+        const hourly = { every: 1, unit: 'hour' };
+        expect(barsEnd(at(2026, 11, 30, 12, 30), [hourly], 'UTC')).toBe(at(2026, 11, 30, 13));
+        expect(barsEnd(at(2026, 11, 30, 12), [hourly], 'UTC')).toBe(at(2026, 11, 30, 12));
+        expect(barsEnd(at(2026, 11, 30, 12, 30), [hourly, { every: 1, unit: 'day' }], 'UTC')).toBe(at(2026, 12, 1));
+        expect(barsEnd(at(2026, 11, 30, 12, 30), [], 'UTC')).toBe(at(2026, 11, 30, 12, 30));
     });
 });
 
