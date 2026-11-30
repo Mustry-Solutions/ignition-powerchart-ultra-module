@@ -25,6 +25,12 @@ public record TagInfo(String path, String name, String friendlyName, String desc
             exists, l.engLow(), l.engHigh(), l.limits(), l.truncated());
     }
 
+    /** This info with the tag's history settings as just read from it (see {@link TagInfoReader#histories}). */
+    public TagInfo withHistory(TagInfoReader.History h) {
+        return new TagInfo(path, name, friendlyName, description, unit, format, dataType, h.enabled(), h.provider(),
+            exists, engLow, engHigh, limits, limitsTruncated);
+    }
+
     /** Whether values are booleans, text or other discrete states rather than numbers. */
     public boolean discrete() {
         return dataType != null && (dataType.startsWith("Boolean") || dataType.startsWith("String")

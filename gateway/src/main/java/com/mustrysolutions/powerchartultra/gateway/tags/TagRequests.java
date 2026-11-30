@@ -104,11 +104,20 @@ public final class TagRequests {
         return found.shownBy(rules.now()).toJson();
     }
 
+    /** Longest wait for the history settings a tag info answer checks, each time they are read. */
+    static final long HISTORY_WAIT_MS = 30_000;
+
     /**
      * Info for pens that came from a saved chart or URL; refused paths say so per path. Only the
      * tags in {@code limitPaths} (pens that show limits from their tag) have their alarms read for
      * their limits; with {@code fresh}, those are read from the tags rather than the cache (at
      * most every 5 seconds per chart): the chart asks so every 15 seconds while such a pen is shown.
+     *
+     * <p>The historian decides from the tags now, never from the cache: a tag's history settings
+     * are read before its limits are (no limits read of a tag whose historian is not allowed) and
+     * again once everything was read, right before the answer is put together; a tag whose historian
+     * the rules in force then do not allow is refused, and its limits go out only when both reads
+     * name the same historian. The info sent carries the settings of that last read.
      */
     public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
             throws Exception {
@@ -132,11 +141,19 @@ public final class TagRequests {
         for (String p : limitPaths) {
             rules.allowedTag(p).ifPresent(t -> wanted.add(key(t)));
         }
-        List<TagRef> withLimits = new ArrayList<>();
+        List<TagRef> candidates = new ArrayList<>();
         for (TagRef t : ok) {
             TagInfo i = info.get(key(t));
-            if (i != null && i.exists() && (!i.historyEnabled() || rules.allowsHistorian(i.historyProvider()))
-                && wanted.remove(key(t))) {
+            if (i != null && i.exists() && wanted.remove(key(t))) {
+                candidates.add(t);
+            }
+        }
+        Map<String, TagInfoReader.History> before = infos.histories(candidates,
+            System.currentTimeMillis() + HISTORY_WAIT_MS);
+        List<TagRef> withLimits = new ArrayList<>();
+        for (TagRef t : candidates) {
+            TagInfoReader.History h = before.get(key(t));
+            if (h != null && h.allowedBy(rules)) {
                 withLimits.add(t);
             }
         }
@@ -147,20 +164,30 @@ public final class TagRequests {
             boolean readFresh = fresh && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
             limits = infos.readLimits(withLimits, readFresh);
         }
-        // (What was read, against the rules in force now.)
+        // (What was read, against the tags' historians and the rules in force now.)
+        List<TagRef> existing = new ArrayList<>();
+        for (TagRef t : ok) {
+            TagInfo i = info.get(key(t));
+            if (i != null && i.exists()) {
+                existing.add(t);
+            }
+        }
+        Map<String, TagInfoReader.History> after = infos.histories(existing, System.currentTimeMillis() + HISTORY_WAIT_MS);
         PathRules now = rulesNow.now();
         for (TagRef t : ok) {
             String k = key(t);
             TagInfo i = info.get(k);
+            TagInfoReader.History h = after.get(k);
             if (!now.allowsTag(t)) {
                 items.add(t.full(), Errors.error("forbidden", "This tag is outside the tags this chart may use."));
             } else if (i == null || !i.exists()) {
                 items.add(t.full(), Errors.error("notFound", "This tag does not exist."));
-            } else if (i.historyEnabled() && !now.allowsHistorian(i.historyProvider())) {
+            } else if (h == null || !h.allowedBy(now)) {
                 items.add(t.full(), Errors.error("forbidden", "This tag's historian is not allowed here."));
             } else {
-                TagInfoReader.LimitInfo l = limits.get(k);
-                items.add(t.full(), (l == null ? i : i.withLimits(l)).toJson());
+                TagInfoReader.LimitInfo l = h.same(before.get(k)) ? limits.get(k) : null;
+                TagInfo shown = i.withHistory(h);
+                items.add(t.full(), (l == null ? shown : shown.withLimits(l)).toJson());
             }
         }
         JsonObject out = new JsonObject();

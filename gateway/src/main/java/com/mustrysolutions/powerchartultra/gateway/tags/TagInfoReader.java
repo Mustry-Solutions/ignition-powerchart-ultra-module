@@ -26,7 +26,8 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * <ul>
  *   <li>{@link #readAll}: what browsing and pens show (name, unit, format, data type, history,
  *       engineering range), one batch for the tags, kept for a minute;</li>
- *   <li>{@link #historyProvider}: the one property an authorization check needs, always from the tag;</li>
+ *   <li>{@link #historyProvider} and {@link #histories}: what an authorization check needs, always
+ *       from the tag;</li>
  *   <li>{@link #readLimits}: the limits of tags whose pens show them, only when asked: the tags'
  *       alarms, then the mode, enabled and setpoints of every alarm
  *       ({@code <tag>/Alarms/<alarm>.setpointA}, the value in force, also when the setpoint is
@@ -270,6 +271,43 @@ public final class TagInfoReader {
         List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
+        }
+        return out;
+    }
+
+    /** A tag's history settings as read from the tag now: whether it stores history, and on which historian. */
+    public record History(boolean enabled, String provider) {
+        /** Whether the rules show a tag of these settings: one that stores no history, or stores it on an allowed historian. */
+        public boolean allowedBy(PathRules rules) {
+            return !enabled || rules.allowsHistorian(provider);
+        }
+
+        /** Whether two reads of the settings name the same historian (or both no history). */
+        public boolean same(History other) {
+            return other != null && enabled == other.enabled && provider.equalsIgnoreCase(other.provider);
+        }
+    }
+
+    /**
+     * The history settings of these tags ({@code historyEnabled}, {@code historyProvider}), read
+     * from the tags now (never the cache), in one read, waited for at most until {@code deadline};
+     * by lower-case full path. A setting that cannot be read counts as no history and no provider.
+     */
+    public Map<String, History> histories(List<TagRef> refs, long deadline) throws Exception {
+        Map<String, History> out = new LinkedHashMap<>();
+        if (refs.isEmpty()) {
+            return out;
+        }
+        List<TagPath> paths = new ArrayList<>();
+        for (TagRef r : refs) {
+            paths.add(TagPathParser.parse(r.full() + ".historyEnabled"));
+            paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
+        }
+        long wait = Math.max(1, Math.min(30_000, deadline - System.currentTimeMillis()));
+        List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
+        for (int i = 0; i < refs.size(); i++) {
+            int b = 2 * i;
+            out.put(key(refs.get(i)), new History(b < v.size() && bool(v.get(b)), b + 1 < v.size() ? str(v.get(b + 1)) : ""));
         }
         return out;
     }
