@@ -72,18 +72,12 @@ public final class SavedChartRequests {
     private final java.util.function.LongSupplier clock;
     private final int maxListed;
 
-    /** For one request, under what {@code authority} grants each time it is asked. */
-    public SavedChartRequests(Authority authority) {
-        this(authority, Long.MAX_VALUE);
-    }
-
-    /** As {@link #SavedChartRequests(Authority)}, for a request that writes nothing after {@code deadline}. */
+    /**
+     * For one request, under what {@code authority} grants each time it is asked, which writes
+     * nothing after {@code deadline}.
+     */
     public SavedChartRequests(Authority authority, long deadline) {
-        this(authority, deadline, System::currentTimeMillis);
-    }
-
-    SavedChartRequests(Authority authority, long deadline, java.util.function.LongSupplier clock) {
-        this(authority, deadline, clock, MAX_LISTED);
+        this(authority, deadline, System::currentTimeMillis, MAX_LISTED);
     }
 
     SavedChartRequests(Authority authority, long deadline, java.util.function.LongSupplier clock, int maxListed) {

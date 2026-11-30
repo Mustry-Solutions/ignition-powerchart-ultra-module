@@ -122,6 +122,6 @@ final class Charts {
 
     /** Saved-chart requests that never change what they may do. */
     static SavedChartRequests requests(ChartService s, ChartUser user, int maxPens, PathRules rules) {
-        return new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", user, maxPens, rules));
+        return new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", user, maxPens, rules), Long.MAX_VALUE);
     }
 }

@@ -149,7 +149,7 @@ class SavedChartRequestsTest {
         // (The chart switched to another configuration while these requests waited.)
         SavedChartRequests late = new SavedChartRequests(() -> {
             throw new ChartException(ChartException.Code.STALE, "configuration changed");
-        });
+        }, Long.MAX_VALUE);
         assertThrows(ChartException.class, () -> late.handle("charts.create", json("{\"title\":\"New\"}")));
         assertThrows(ChartException.class, () -> late.handle("charts.update",
             json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Renamed\"}}")));
@@ -171,7 +171,7 @@ class SavedChartRequestsTest {
 
     private SavedChartRequests granted(ChartService s, ChartUser u) {
         grant.set(new SavedChartRequests.Grant(s, "db|pcu_", u, 5, RULES));
-        return new SavedChartRequests(grant::get);
+        return new SavedChartRequests(grant::get, Long.MAX_VALUE);
     }
 
     /** The admin role becomes another one: Carol (Administrator) is no admin any more. */
@@ -323,7 +323,7 @@ class SavedChartRequestsTest {
                 }
             }
             return new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES);
-        });
+        }, Long.MAX_VALUE);
         var e = assertThrows(ChartException.class, () -> r.handle("charts.delete", json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + "}")));
         assertEquals(ChartException.Code.CONFLICT, e.code(), e.getMessage());
         assertEquals(3, asked.get());
@@ -336,7 +336,7 @@ class SavedChartRequestsTest {
         ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
         AtomicLong now = new AtomicLong(1_000);
         SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "db|pcu_", ALICE, 5, RULES),
-            5_000, now::get);
+            5_000, now::get, SavedChartRequests.MAX_LISTED);
         // (The chart database is slow: the deadline passes while the chart is looked up.)
         onRead.set(() -> now.set(5_000));
         var e = assertThrows(ChartException.class, () -> r.handle("charts.update",
