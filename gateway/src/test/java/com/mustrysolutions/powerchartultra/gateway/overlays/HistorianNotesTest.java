@@ -521,7 +521,7 @@ class HistorianNotesTest {
     @Test
     void theReadStopsOnceTheHistoriansHandedOverItsBudget() throws Exception {
         // (Flow's every second over a day: more in one window than the read takes. Level never read.)
-        Dense store = new Dense(FLOW, 50, 24 * 60 * MIN) {
+        Dense store = new Dense(FLOW, 1_000, 24 * 60 * MIN) {
             @Override
             public List<Annotation> query(QualifiedPath path, Date start, Date end) {
                 assertFalse(path.equals(HistoryService.qualified(LEVEL)), "Level is not read past the budget");
