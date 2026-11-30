@@ -10,6 +10,13 @@ import com.inductiveautomation.ignition.common.gson.JsonElement;
  */
 final class ConfigSelection {
 
+    /** The component switched to another configuration since the request arrived: nothing of it goes out or is written. */
+    static final class Changed extends RuntimeException {
+        Changed() {
+            super("The chart's configuration changed while this request waited.", null, false, false);
+        }
+    }
+
     /** One selection: the configuration's name and its generation. */
     record Selection(String name, long generation) {}
 
@@ -34,6 +41,13 @@ final class ConfigSelection {
     boolean isCurrent(Selection s) {
         Selection now = current;
         return now != null && s != null && now.generation() == s.generation();
+    }
+
+    /** As {@link #isCurrent}, else {@link Changed}. */
+    void check(Selection s) {
+        if (!isCurrent(s)) {
+            throw new Changed();
+        }
     }
 
     /** A configuration name from a prop value; anything but text names nothing usable. */

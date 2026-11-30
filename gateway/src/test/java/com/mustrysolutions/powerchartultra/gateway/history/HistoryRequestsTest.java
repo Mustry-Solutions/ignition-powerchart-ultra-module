@@ -274,7 +274,7 @@ class HistoryRequestsTest {
     @Test
     void barsWhoseWholePeriodsReadMoreThanTheRangeAllowsAreRefused() throws Exception {
         // (A seven-day configuration, a one-day view, bars of a month: a month would be read.)
-        JsonObject out = requests(3, 10_000).bars(access, at("2026-11-10T00:00"), at("2026-11-11T00:00"),
+        JsonObject out = requests(3, 10_000).bars(access, "", 0, "", at("2026-11-10T00:00"), at("2026-11-11T00:00"),
             "Europe/Brussels", List.of(new HistoryRequests.BarPen("b", "[default]Line1/Flow", 1, "month", "sum")))
             .get(10, TimeUnit.SECONDS);
         JsonObject b = out.getAsJsonObject("pens").getAsJsonObject("b");
@@ -285,7 +285,7 @@ class HistoryRequestsTest {
 
     @Test
     void aBarPeriodTheEditorDoesNotOfferIsRefused() throws Exception {
-        JsonObject out = requests(3, 10_000).bars(access, at("2026-11-10T00:00"), at("2026-11-11T00:00"),
+        JsonObject out = requests(3, 10_000).bars(access, "", 0, "", at("2026-11-10T00:00"), at("2026-11-11T00:00"),
             "Europe/Brussels", List.of(new HistoryRequests.BarPen("b", "[default]Line1/Flow", 48, "hour", "sum")))
             .get(10, TimeUnit.SECONDS);
         assertEquals("bars", out.getAsJsonObject("pens").getAsJsonObject("b").get("error").getAsString());
@@ -300,5 +300,63 @@ class HistoryRequestsTest {
         long[] month = Periods.edges(at("2026-11-10T10:00"), at("2026-11-11T10:00"), java.time.ZoneId.of("Europe/Brussels"),
             1, Periods.Unit.MONTH, 100);
         assertThrows(IllegalArgumentException.class, () -> HistoryRequests.checkBarRead(seven, month));
+    }
+
+    @Test
+    void aNewerBarsRequestOfTheStreamReplacesAnOlderOneAndItsWaitingReadsLeaveTheQueue() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        ReadQueue q = new ReadQueue(pool, 1);
+        HistoryRequests r = requests(q, 10_000);
+        List<HistoryRequests.BarPen> pens = List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b2", "[default]Line1/Flow2", 1, "hour", "sum"));
+        r.barsArrived("load-a", "chart", 1);
+        var first = r.bars(access, "load-a", 1, "chart", START, NOW, "Europe/Brussels", pens);
+        r.barsArrived("load-a", "compare0", 1);
+        var compare = r.bars(access, "load-a", 1, "compare0", START, NOW, "Europe/Brussels", pens.subList(0, 1));
+        assertEquals(3, q.load()[1]);
+        // A pan: the chart's bars again. The two older pens waiting leave the queue unread; the
+        // comparison's bars are a stream of their own and stay.
+        r.barsArrived("load-a", "chart", 2);
+        assertEquals(1, q.load()[1]);
+        // (History of the same stream name does not replace bars.)
+        r.arrived("load-a", "chart", 5);
+        assertEquals(1, q.load()[1]);
+        historian.hold.countDown();
+        JsonObject old = first.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        // (All three: the one reading drains and drops its rows.)
+        for (int i = 0; i < 3; i++) {
+            assertEquals("stale", old.getAsJsonObject("b" + i).get("error").getAsString(), old.toString());
+        }
+        JsonObject c = compare.get(10, TimeUnit.SECONDS);
+        assertFalse(c.getAsJsonObject("pens").getAsJsonObject("b0").has("error"), c.toString());
+        assertEquals(1, c.get("seq").getAsLong());
+    }
+
+    @Test
+    void aBarPenReadEarlyIsNotSentOnceTheConfigurationNoLongerAllowsItWhenTheAnswerIsPutTogether()
+            throws Exception {
+        // (One pen read, the second waiting for the only place, the configuration narrowed meanwhile.)
+        CountDownLatch second = new CountDownLatch(1);
+        ReadQueue q = new ReadQueue(pool, 1);
+        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled,
+            deadline), q, timer, () -> false, (load, seq, key, series) -> { }, 10_000);
+        List<HistoryRequests.BarPen> pens = List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"));
+        q.submit(() -> {
+            try {
+                second.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, () -> { });
+        var answer = r.bars(access, "", 0, "", START, NOW, "Europe/Brussels", pens);
+        Thread.sleep(100);
+        rules.set(rules(List.of("[default]Line1/Flow1"), 7));
+        second.countDown();
+        JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        assertEquals("forbidden", out.getAsJsonObject("b0").get("error").getAsString(), out.toString());
     }
 }

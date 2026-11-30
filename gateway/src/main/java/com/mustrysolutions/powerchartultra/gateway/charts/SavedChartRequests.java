@@ -36,13 +36,24 @@ public final class SavedChartRequests {
     private final ChartUser user;
     private final int maxPens;
     private final PathRules rules;
+    private final Runnable beforeWrite;
 
     /** For one request: the configuration's charts, the session's user, and the configuration's pen limit and tag rules. */
     public SavedChartRequests(ChartService charts, ChartUser user, int maxPens, PathRules rules) {
+        this(charts, user, maxPens, rules, () -> { });
+    }
+
+    /**
+     * As above, with {@code beforeWrite} run just before a chart or star is written: it throws
+     * when the write may no longer happen (the chart switched to another configuration while the
+     * request waited).
+     */
+    public SavedChartRequests(ChartService charts, ChartUser user, int maxPens, PathRules rules, Runnable beforeWrite) {
         this.charts = charts;
         this.user = user;
         this.maxPens = maxPens;
         this.rules = rules;
+        this.beforeWrite = beforeWrite;
     }
 
     /** Whether the request is one of these. */
@@ -124,6 +135,7 @@ public final class SavedChartRequests {
     JsonObject create(JsonObject req) throws Exception {
         JsonObject state = obj(req, "state");
         ChartStateRules.validate(maxPens, rules, state);
+        beforeWrite.run();
         ChartRecord r = charts.create(user, str(req, "title", ""), str(req, "folder", ""),
             Visibility.parse(str(req, "visibility", "private")), strings(req, "roles"),
             state == null ? "{}" : state.toString());
@@ -144,6 +156,7 @@ public final class SavedChartRequests {
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,
             p.has("roles") ? strings(p, "roles") : null,
             state == null ? null : state.toString());
+        beforeWrite.run();
         ChartRecord r = charts.update(user, str(req, "id", ""), patch, lng(req, "revision", 0));
         JsonObject out = new JsonObject();
         out.add("chart", stars(full(r, charts.access(user, r)), r));
@@ -152,6 +165,7 @@ public final class SavedChartRequests {
 
     JsonObject delete(JsonObject req) throws Exception {
         String id = str(req, "id", "");
+        beforeWrite.run();
         charts.delete(user, id);
         JsonObject out = new JsonObject();
         out.addProperty("id", id);
@@ -166,6 +180,7 @@ public final class SavedChartRequests {
     JsonObject star(JsonObject req) throws Exception {
         String id = str(req, "id", "").trim();
         boolean on = bool(req, "on", true);
+        beforeWrite.run();
         String own = charts.star(user, id, on);
         JsonObject out = new JsonObject();
         out.addProperty("id", own);
