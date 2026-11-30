@@ -5,7 +5,7 @@
  */
 import { AxisLayout } from './axes';
 import { COMPARE_DASHES, compareColor, CompareCurve, laneStrips } from './compare';
-import { segments, STATE_PALETTE, stateColor } from './discrete';
+import { segments, STATE_PALETTE, stateColor, StateColors } from './discrete';
 import { Geometry } from './layout';
 import { LIMIT_FLAG_ROOM, limitExcursions, limitPieces, layoutLimitLabels, ResolvedLimits } from './limits';
 import { barOverflows } from './bars';
@@ -33,8 +33,8 @@ export interface RenderPen {
     /** Its comparison curves, one per comparison that has data for it. */
     compare?: CompareCurve[];
     states?: Record<string, string>;
-    /** Colours set for its states (the binding, the chart and the configuration, merged). */
-    stateColors?: Record<string, string>;
+    /** Colours set for its states, by layer: the binding's, the chart's, the configuration's (PenFacts.stateColors). */
+    stateColors?: StateColors;
     /**
      * A step lane's header: its label fitted to the lane, and the colour key of the states in its
      * data (up to five, then how many more).
