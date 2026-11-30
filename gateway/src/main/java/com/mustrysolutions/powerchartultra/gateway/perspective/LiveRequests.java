@@ -51,7 +51,11 @@ final class LiveRequests {
 
     /**
      * Subscribes these pens (key to tag path) for one generation of one load, answered as
-     * {@code {gen, applied, subscribed, refused}} by {@code deadline}.
+     * {@code {gen, applied, subscribed, refused}} by {@code deadline}: {@code applied} false when a
+     * newer generation or load was applied already, {@code subscribed} how many pens are, and
+     * {@code refused} the keys of the pens not subscribed (outside the roots, or not readable under
+     * the session's levels). A pen refused here never appears in a batch: this answer is the only
+     * place that says so.
      */
     CompletableFuture<JsonObject> subscribe(Selection sel, Map<String, String> pens, long gen, long intervalMs,
             String loadId, long deadline) throws Exception {
