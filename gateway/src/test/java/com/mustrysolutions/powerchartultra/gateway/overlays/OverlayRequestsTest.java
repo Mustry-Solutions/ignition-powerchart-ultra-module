@@ -417,10 +417,15 @@ class OverlayRequestsTest {
         assertEquals("Level probe cleaned", store.stored.get(0).getData());
         // (A change without the note's time is refused before anything is queued.)
         assertThrows(ChartException.class, () -> o.saveNote(access, "[default]Line1/Level", id, 0, NOW, 0, "x"));
-        assertEquals(id, o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Cleaned twice")
+        assertEquals(id, o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Cleaned once")
             .get(5, TimeUnit.SECONDS).get("id").getAsString());
+        assertEquals("Cleaned once", store.stored.get(0).getData());
+        // (Moved: the note under an id of its own, the one before removed.)
+        String moved = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Cleaned twice")
+            .get(5, TimeUnit.SECONDS).get("id").getAsString();
+        assertEquals(1, store.stored.size());
         assertEquals("Cleaned twice", store.stored.get(0).getData());
-        o.deleteNote(access, "[default]Line1/Level", id, NOW + 1_000).get(5, TimeUnit.SECONDS);
+        o.deleteNote(access, "[default]Line1/Level", moved, NOW + 1_000).get(5, TimeUnit.SECONDS);
         assertEquals(0, store.stored.size());
     }
 
@@ -440,8 +445,11 @@ class OverlayRequestsTest {
         String note = levelNote(store);
         out = o.saveNote(access, "[default]Line1/Level", note, NOW, NOW, NOW + 60_000, "Cleaning").get(5, TimeUnit.SECONDS);
         assertEquals(AnnotationType.RANGE.getType(), out.get("type").getAsString());
+        // (Made a range, so moved: stored under the id the answer names, the note before removed.)
+        String range = out.get("id").getAsString();
         assertEquals(AnnotationType.RANGE.getType(), store.stored.stream()
-            .filter(a -> a.getStorageId().toString().equals(note)).findFirst().orElseThrow().getType());
+            .filter(a -> a.getStorageId().toString().equals(range)).findFirst().orElseThrow().getType());
+        assertTrue(store.stored.stream().noneMatch(a -> a.getStorageId().toString().equals(note)));
     }
 
     @Test

@@ -319,12 +319,21 @@ public final class HistorianNotes {
 
     /**
      * Stores a note on a tag ({@code target}: the tag and the historian it was allowed on): a point
-     * note at {@code time}, or a range note to {@code endTime}. With an {@code id} the existing note
-     * is replaced, keeping the type it has ({@code type}, see {@link #typeKept}; null for a new
-     * one): a script's own type (say "batch") stays that, a note or range is stored as what it is
-     * now. {@code guard} is asked right before the write (see {@link #written}). Returns the note's id.
+     * note at {@code time}, or a range note to {@code endTime}. {@code was} is the note it changes,
+     * as its historian has it now (see {@link #found}); null for a new one. A change keeps the type
+     * the note has ({@code type}, see {@link #typeKept}): a script's own type (say "batch") stays
+     * that, a note or range is stored as what it is now. {@code guard} is asked right before the
+     * write (see {@link #written}). Returns the note's id.
+     *
+     * <p>A historian stores an annotation it is handed as a new one, also one with the id of a note
+     * it keeps (the Core historian then lists both, 8.3.6); only one marked as updated replaces the
+     * note of its id, and the Core historian's update changes its type and text, never its times. So
+     * a change of the text keeps the note and its id, marked as updated; a change of its time or end
+     * stores the note as a new one, with an id of its own, then removes the one it replaces, in one
+     * place on the query threads after the one check (should the removal fail, the note is there
+     * twice, never lost).
      */
-    public String save(Allowed target, String id, String type, long time, Long endTime, String text, Guard guard)
+    public String save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard)
             throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
@@ -337,7 +346,11 @@ public final class HistorianNotes {
         if (endTime != null && endTime <= time) {
             throw new Errors.Invalid("A note's end comes after its start.");
         }
-        UUID storageId = id == null || id.isBlank() ? UUID.randomUUID() : parseId(id);
+        if (was != null && (!was.hasStorageId() || was.getRangeStart() == null)) {
+            throw new Errors.Invalid("This note has no id to change it by.");
+        }
+        boolean inPlace = was != null && sameTimes(was, time, endTime);
+        UUID storageId = inPlace ? was.getStorageId() : UUID.randomUUID();
         Annotation.Builder b = Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
             .type(typeKept(type, endTime != null))
@@ -347,9 +360,35 @@ public final class HistorianNotes {
         if (endTime != null) {
             b.end(new Date(endTime));
         }
+        if (inPlace) {
+            b.lastUpdated(new Date());
+        }
         Annotation note = b.build();
-        check(written(target, guard, () -> store.store(List.of(note))));
+        if (was == null || inPlace) {
+            check(written(target, guard, () -> store.store(List.of(note))));
+            return storageId.toString();
+        }
+        Annotation old = removal(tag, was.getStorageId(), was.getRangeStart().getTime());
+        written(target, guard, () -> {
+            check(store.store(List.of(note)));
+            List<QualifiedValue> removed = store.store(List.of(old));
+            try {
+                check(removed);
+            } catch (Errors.Told e) {
+                throw new Errors.Told("The note was stored at its new time, but the one at its old time could not "
+                    + "be removed: " + e.getMessage());
+            }
+            return removed;
+        });
         return storageId.toString();
+    }
+
+    /** Whether the note keeps its start and its end (or stays a point note). */
+    static boolean sameTimes(Annotation was, long time, Long endTime) {
+        long start = was.getRangeStart().getTime();
+        Date e = was.getRangeEnd();
+        boolean point = e == null || e.getTime() <= start;
+        return start == time && (endTime == null ? point : !point && e.getTime() == endTime);
     }
 
     /**
@@ -387,15 +426,19 @@ public final class HistorianNotes {
 
     /** Removes a note from a tag, {@code guard} asked right before the write as {@link #save} does. */
     public void delete(Allowed target, String id, long time, Guard guard) throws Exception {
-        TagRef tag = target.tag();
-        Annotation a = Annotation.newBuilder()
+        Annotation a = removal(target.tag(), parseId(id), time);
+        check(written(target, guard, () -> store.store(List.of(a))));
+    }
+
+    /** The removal of the note of this id on this tag, starting at {@code time}. */
+    private static Annotation removal(TagRef tag, UUID id, long time) {
+        return Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
             .type(AnnotationType.NOTE)
             .start(new Date(time))
-            .storageId(parseId(id))
+            .storageId(id)
             .delete()
             .build();
-        check(written(target, guard, () -> store.store(List.of(a))));
     }
 
     private static UUID parseId(String id) {
