@@ -152,7 +152,7 @@ public final class ConfigurationForm {
             JsonArray v = new JsonArray();
             v.add(validation("trim"));
             v.add(matches("^(?:" + rangePattern(min, max) + ")?$", String.format(Locale.ROOT,
-                "%s must be a whole number from %,d to %,d, or empty for no limit.", label, min, max)));
+                "%s must be a whole number from %,d to %,d, or empty.", label, min, max)));
             y.add("validations", v);
         } else {
             y = yup("string", !list && p.has("default") ? p.get("default").getAsString() : "");
