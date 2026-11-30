@@ -71,6 +71,29 @@ class WideRowsTest {
         assertEquals(Series.GOOD, out.quality(0));
     }
 
+    @Test
+    void aRangeEndingInAHeldFaultStartsItsGapAtTheFaultAlsoWhenAnEmptySliceAfterItStartedOne() {
+        // (Core historian, 8.3.6 as measured: the slice holding the fault is partly good, the
+        // whole edge slice after it empty with a share of 0; the bad value was stored at 1,300.)
+        Series out = new Series(Series.Mode.AGGREGATED);
+        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 1000,
+            Long.MAX_VALUE);
+        w.write(row(0, 3.5, 23, 1.0), new QualityCode[] {G, G, G, G, G, G});
+        w.write(row(1000, 3.6, 22, 0.92), new QualityCode[] {G, G, G, G, G, G});
+        w.write(row(2000, 3.6, 0, 0.0), new QualityCode[] {G, G, G, G, G, G});
+        assertEquals(2000, out.time(2));
+        HistoryService.endOnBad(0, out, new HistoryService.Point(1_300, null, Series.BAD));
+        assertEquals(3, out.size());
+        assertEquals(1_300, out.time(2));
+        assertEquals(Series.BAD, out.quality(2));
+        // (A last stored value that is good leaves the gap where the slices put it.)
+        Series again = new Series(Series.Mode.AGGREGATED);
+        again.add(0, 3.5, Series.GOOD);
+        again.add(2000, null, Series.BAD);
+        HistoryService.endOnBad(0, again, new HistoryService.Point(1_300, 4.0, Series.GOOD));
+        assertEquals(2000, again.time(1));
+    }
+
     // ----- bars from slices -----
 
     /** A slice row: start, sum, count, minimum, maximum, share of good. */
