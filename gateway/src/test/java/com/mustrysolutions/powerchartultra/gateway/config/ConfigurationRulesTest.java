@@ -76,15 +76,15 @@ class ConfigurationRulesTest {
             .resource().toBuilder().putAttribute("uuid", key).build());
         DecodedResource<ChartConfiguration> site = resource("Site", DEFAULT);
         java.util.List<String> asked = new java.util.ArrayList<>();
-        ConfigurationRules.RenameGuard guard = (name, k, c) -> {
-            asked.add(name + " " + k + " " + c.tablePrefix());
+        ConfigurationRules.RenameGuard guard = (name, to, k, c) -> {
+            asked.add(name + " " + to + " " + k + " " + c.tablePrefix());
             return Optional.of("Not renamed: why");
         };
-        // (Asked with the stored configuration's name, key and settings.)
+        // (Asked with the stored configuration's name, the new name, its key and settings.)
         assertEquals(Optional.of("Not renamed: why"), ConfigurationRules.checkRename(site, "Plant", List.of(plant), guard));
-        assertEquals(List.of("Plant " + key + " pcu_"), asked);
+        assertEquals(List.of("Plant Site " + key + " pcu_"), asked);
         assertEquals(Optional.empty(), ConfigurationRules.checkRename(site, "Plant", List.of(plant),
-            (name, k, c) -> Optional.empty()));
+            (name, to, k, c) -> Optional.empty()));
         // (A name refused as it is never reaches its table.)
         asked.clear();
         assertTrue(ConfigurationRules.checkRename(resource("-x", DEFAULT), "Plant", List.of(plant), guard).isPresent());

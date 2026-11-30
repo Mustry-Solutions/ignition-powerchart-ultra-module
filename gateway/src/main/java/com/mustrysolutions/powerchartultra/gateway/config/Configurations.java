@@ -109,7 +109,9 @@ public final class Configurations {
     public Configurations(GatewayContext context) {
         this.context = context;
         this.rewrites = new Rewrites(context);
-        this.ownership = new TableOwnership(db -> context.getDatasourceManager().getConnection(db), new SchemaSetup());
+        this.ownership = new TableOwnership(db -> context.getDatasourceManager().getConnection(db), new SchemaSetup(),
+            () -> Inventory.of(context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE), List.of())
+                .owners());
         this.handler = NamedResourceHandler.newBuilder(ChartConfiguration.META)
             .context(context)
             .onInitialOrUpdate(this::apply)
@@ -393,10 +395,11 @@ public final class Configurations {
         }
         String db = c.databaseConnection();
         // The table is claimed for this configuration whenever its schema is checked; another
-        // enabled configuration (looked up at that moment) that owns it keeps it.
+        // configuration (looked up at that moment) that owns it keeps it, and a claim from before
+        // keys takes this one's key only when it names exactly this record, whose name no other shares.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name, key,
-            claim -> TableOwnership.keepsTable(claim, name, key, c, existingTables, ownership::claimIn));
+            TableOwnership.owners(name, key, c, () -> existingTables, ownership::claimIn));
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }

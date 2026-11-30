@@ -304,8 +304,8 @@ class ChartServiceTest {
     static ChartStore keyed(String name, String key, ChartConfiguration c, java.util.List<TableOwnership.TableOwners.Owner> records,
             java.util.Map<String, TestDb> dbs) {
         TestDb db = dbs.get(c.databaseConnection());
-        return new ChartStore(c.tablePrefix(), db, db, name, key, cl -> TableOwnership.keepsTable(cl, name, key, c,
-            new TableOwnership.TableOwners(records), theirs -> {
+        return new ChartStore(c.tablePrefix(), db, db, name, key, TableOwnership.owners(name, key, c,
+            () -> new TableOwnership.TableOwners(records), theirs -> {
                 try (java.sql.Connection conn = dbs.get(theirs.databaseConnection()).open()) {
                     return TableClaims.claimOf(conn, theirs.tablePrefix());
                 } catch (Exception e) {
@@ -382,10 +382,15 @@ class ChartServiceTest {
         // (A configuration that does not run has its key recorded on its claim from before keys.)
         db.exec("UPDATE pcu_owner SET config_key = NULL WHERE owner_slot = 1");
         try (java.sql.Connection conn = db.open()) {
-            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "plant", key, false).orElseThrow().key());
+            // (Only by the exact name it stores: another case is not whose it is for sure.)
+            assertEquals(null, TableClaims.upgradedClaim(conn, db, "pcu_", "plant", key, TableClaims.Names.EXACT, false)
+                .orElseThrow().key());
+            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "Plant", key, TableClaims.Names.EXACT, false)
+                .orElseThrow().key());
             assertEquals(key, TableClaims.claimOf(conn, "pcu_").orElseThrow().key());
             // (Another configuration's key is never recorded on it.)
-            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "Plant", "other", false).orElseThrow().key());
+            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "Plant", "other", TableClaims.Names.EXACT,
+                false).orElseThrow().key());
         }
     }
 

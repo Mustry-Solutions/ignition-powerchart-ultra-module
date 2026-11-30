@@ -122,7 +122,7 @@ public final class ChartStore {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
-            TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, true);
+            TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
             ensureFavourites(c, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
