@@ -40,7 +40,7 @@ class LiveRequestsTest {
     private final AtomicReference<Configurations.Active> active = new AtomicReference<>();
     private final AtomicReference<Clearance> levels = new AtomicReference<>(OPERATOR);
     private final Authorization auth = new Authorization(selection,
-        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)),
+        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), Configurations::notFound,
         () -> ChartUser.of("default", "alice", List.of("Operator")), levels::get, a -> { });
 
     /** The permission reads asked, in order: each answered by the test. */

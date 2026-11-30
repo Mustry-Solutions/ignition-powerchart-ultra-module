@@ -36,7 +36,8 @@ class AuthorizationTest {
     private final AtomicReference<Configurations.Active> active = new AtomicReference<>();
     private final AtomicReference<ChartUser> user = new AtomicReference<>(CAROL);
     private final Authorization auth = new Authorization(selection,
-        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), user::get,
+        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), Configurations::notFound,
+        user::get,
         () -> Clearance.NONE, a -> { });
 
     private static Configurations.Active config(String admin, List<String> roots, List<String> historians, String journal,
