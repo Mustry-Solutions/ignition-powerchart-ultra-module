@@ -94,6 +94,9 @@ class OverlayRequestsTest {
     /** The session's user now; the requests here were sent by Alice. */
     private final AtomicReference<ChartUser> signedIn = new AtomicReference<>(ALICE);
 
+    /** How long a read of a tag's historian takes. */
+    private final java.util.concurrent.atomic.AtomicLong historianWait = new java.util.concurrent.atomic.AtomicLong();
+
     /** Tags the session may not read, by lower-case path. */
     private final java.util.Set<String> denied = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -130,6 +133,14 @@ class OverlayRequestsTest {
 
         @Override
         public String historian(TagRef tag, long deadline) {
+            long wait = historianWait.get();
+            if (wait > 0) {
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return historian.get();
         }
 
@@ -443,7 +454,7 @@ class OverlayRequestsTest {
     private static String levelNote(Notes store) throws Exception {
         return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
             null, NOW, null, "Level probe cleaned",
-            HistorianNotesTest.ANY, HistorianNotesTest.ANY).id();
+            HistorianNotesTest.ANY, HistorianNotesTest.ANY, HistorianNotesTest.NO_ONE).id();
     }
 
     @Test
@@ -548,6 +559,45 @@ class OverlayRequestsTest {
             out.toString());
         assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
         assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
+    }
+
+    @Test
+    void aMoveWhoseRequestRunsOutOfTimeOnceItsNewNoteIsStoredIsAnsweredWithItsId() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        // (The tag's historian, read again before the removal, answers only after the deadline.)
+        store.onStore = () -> historianWait.set(1_500);
+        Timed o = overlays(new ReadQueue(pool, 1), 500, store);
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        // (Not a timeout: the success with the new note's id, the move said to be not known complete.)
+        String moved = out.get("id").getAsString();
+        assertFalse(moved.equals(id));
+        assertTrue(out.get("incomplete").getAsString().contains("may not be complete"), out.toString());
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(moved)));
+    }
+
+    @Test
+    void aMoveAskedAgainWhileItsOldNoteIsStillThereStoresNoThirdNote() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        // (The first time, the removal is refused: the move is not complete, both notes there.)
+        store.onStore = () -> permissions.set(new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of("Engineer")));
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject first = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertTrue(first.has("incomplete"), first.toString());
+        assertEquals(2, store.stored.size());
+        // Asked again once allowed: the note stored the first time is the one kept, the old one removed.
+        permissions.set(ANYONE_NOTES);
+        JsonObject again = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertFalse(again.has("incomplete"), again.toString());
+        assertEquals(first.get("id").getAsString(), again.get("id").getAsString());
+        assertEquals(1, store.stored.size());
+        assertEquals(first.get("id").getAsString(), store.stored.get(0).getStorageId().toString());
     }
 
     @Test

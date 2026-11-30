@@ -439,13 +439,34 @@ public final class HistoryRequests {
     }
 
     /**
+     * One write on the queue, as a {@link Read}, that can pass a point after which its request has
+     * an answer whatever comes next: it hands that answer to {@code done} there (a moved note once
+     * stored at its new time), and returns the final one when it ends.
+     */
+    public interface Write {
+        JsonObject write(BooleanSupplier cancelled, long deadline, java.util.function.Consumer<JsonObject> done)
+            throws Exception;
+    }
+
+    /**
      * A read on the session's queue, answered when read or at its request's {@code deadline}
      * (stamped when it arrived) as timed out, whichever comes first: never later. One still
      * waiting at the deadline leaves the queue unread. What it read goes out only while the
      * configuration still allows the chart to read ({@link Access#rules}, asked again at the end).
      */
     public CompletableFuture<JsonObject> queued(Access access, long deadline, Read read) {
+        return queued(access, deadline, (Write) (cancelled, until, done) -> read.read(cancelled, until));
+    }
+
+    /**
+     * As {@link #queued(Access, long, Read)} for a write: once it has handed an answer to its
+     * {@code done}, that answer goes out, not a failure, should it fail or its deadline pass before
+     * it ends (its final answer when it ends in time); the configuration is not asked again for it,
+     * since it carries only what the write did.
+     */
+    public CompletableFuture<JsonObject> queued(Access access, long deadline, Write write) {
         CompletableFuture<JsonObject> out = new CompletableFuture<>();
+        java.util.concurrent.atomic.AtomicReference<JsonObject> done = new java.util.concurrent.atomic.AtomicReference<>();
         BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
         reads.submit(() -> {
             if (cancelled.getAsBoolean()) {
@@ -455,22 +476,33 @@ public final class HistoryRequests {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
                 }
-                JsonObject o = read.read(cancelled, deadline);
-                access.rules();
+                JsonObject o = write.write(cancelled, deadline, done::set);
+                if (done.get() == null) {
+                    access.rules();
+                }
                 out.complete(o);
             } catch (Exception e) {
-                out.completeExceptionally(e);
+                failed(out, done.get(), e);
             }
         }, () -> out.completeExceptionally(new java.util.concurrent.RejectedExecutionException("busy")),
             () -> cancelled.getAsBoolean() || System.currentTimeMillis() >= deadline,
             () -> out.completeExceptionally(stopped.getAsBoolean() ? new HistoryService.Superseded()
                 : new HistoryService.TimedOut()), deadline);
         ScheduledFuture<?> at = timer.schedule(() -> {
-            out.completeExceptionally(new HistoryService.TimedOut());
+            failed(out, done.get(), new HistoryService.TimedOut());
             reads.purge();
         }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         out.whenComplete((v, e) -> at.cancel(false));
         return out;
+    }
+
+    /** A queued read or write that failed: the answer a write gave already, else the failure. */
+    private static void failed(CompletableFuture<JsonObject> out, JsonObject done, Exception e) {
+        if (done != null) {
+            out.complete(done);
+        } else {
+            out.completeExceptionally(e);
+        }
     }
 
     // ----- answers -----
