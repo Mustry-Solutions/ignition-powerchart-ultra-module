@@ -300,23 +300,6 @@ public final class Configurations {
      */
     private volatile Map<String, String> ambiguous = Map.of();
 
-    /** The names that two or more of {@code names} share but for case, in lower case, with why they do not run. */
-    static Map<String, String> ambiguous(java.util.Collection<String> names) {
-        Map<String, java.util.TreeSet<String>> byLower = new java.util.HashMap<>();
-        for (String n : names) {
-            byLower.computeIfAbsent(n.toLowerCase(Locale.ROOT), k -> new java.util.TreeSet<>()).add(n);
-        }
-        Map<String, String> out = new java.util.HashMap<>();
-        byLower.forEach((lower, same) -> {
-            if (same.size() > 1) {
-                out.put(lower, "The configurations " + same.stream().map(n -> "'" + n + "'")
-                    .collect(java.util.stream.Collectors.joining(", ")) + " differ only in case, so none of them runs: "
-                    + "a chart finds its configuration by name whatever the case. Rename or delete all but one.");
-            }
-        });
-        return out;
-    }
-
     /**
      * Every configuration resource, enabled or not. (The handler hands over only the enabled
      * ones, but a disabled configuration still owns its chart table.) One that cannot be read
@@ -324,29 +307,25 @@ public final class Configurations {
      * as a warning once per reason, and shown as faulted with why ({@link #status}).
      */
     public List<DecodedResource<ChartConfiguration>> resources() {
-        List<DecodedResource<ChartConfiguration>> out = new ArrayList<>();
-        Map<String, String> notRead = new java.util.HashMap<>();
-        List<String> names = new ArrayList<>();
-        for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
-            names.add(r.getResourceName());
-            try {
-                out.add(ChartConfiguration.META.getCodec().decode(r));
-            } catch (Exception e) {
-                String why = unreadableWhy(e);
-                String key = r.getResourceName().toLowerCase(Locale.ROOT);
-                notRead.put(key, why);
-                if (!why.equals(unreadable.get(key))) {
-                    log.warnf("Configuration '%s' could not be read, so it does not run: %s", r.getResourceName(), why);
-                }
-            }
-        }
-        unreadable = notRead;
-        recordNames = names;
-        return out;
+        return inventory(List.of()).decoded();
     }
 
-    /** The names of every configuration record, enabled or not, read or not. */
-    private volatile List<String> recordNames = List.of();
+    /**
+     * Every configuration record as the platform keeps it now, with {@code update} applied over
+     * them: one snapshot for every decision of {@link #apply}. A record that cannot be read is
+     * logged as a warning once per reason.
+     */
+    private Inventory inventory(List<DecodedResource<ChartConfiguration>> update) {
+        Inventory inv = Inventory.of(context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE),
+            update);
+        for (Inventory.Entry e : inv.unread()) {
+            if (!e.unreadable().equals(unreadable.get(e.name().toLowerCase(Locale.ROOT)))) {
+                log.warnf("Configuration '%s' could not be read, so it does not run: %s", e.name(), e.unreadable());
+            }
+        }
+        unreadable = inv.unreadable();
+        return inv;
+    }
 
     /** Configuration resources that could not be read, by name in lower case, with why. */
     private volatile Map<String, String> unreadable = Map.of();
@@ -367,10 +346,10 @@ public final class Configurations {
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
-        this.existingTables = records(resources(), resources, unreadable.keySet());
-        List<String> recorded = new ArrayList<>(recordNames);
-        resources.forEach(r -> recorded.add(r.name()));
-        Map<String, String> twice = ambiguous(recorded);
+        // (Which run, the names shared but for case and who owns which chart table, all from one snapshot.)
+        Inventory inv = inventory(resources);
+        this.existingTables = inv.owners();
+        Map<String, String> twice = inv.ambiguous();
         twice.forEach((lower, why) -> {
             if (!why.equals(ambiguous.get(lower))) {
                 log.warnf("%s", why);
@@ -378,14 +357,8 @@ public final class Configurations {
         });
         this.ambiguous = twice;
         java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for (DecodedResource<ChartConfiguration> r : resources) {
-            if (!r.enabled()) {
-                continue;
-            }
+        for (DecodedResource<ChartConfiguration> r : inv.runnable()) {
             String name = r.name();
-            if (twice.containsKey(name.toLowerCase(Locale.ROOT))) {
-                continue;
-            }
             // (Switch Chart Storage is no setting: see clearSwitchTicks.)
             ChartConfiguration c = r.config().settled();
             Active previous = active.get(name.toLowerCase(Locale.ROOT));
@@ -434,7 +407,7 @@ public final class Configurations {
         }
         // (A resource copied in or restored from an older backup can still carry its description
         // as an attribute.)
-        List<DecodedResource<ChartConfiguration>> all = resources();
+        List<DecodedResource<ChartConfiguration>> all = inv.decoded();
         if (started && all.stream().anyMatch(r -> legacyDescription(r.resource()).isPresent())) {
             executor().execute(this::moveLegacyDescriptions);
         }
@@ -453,35 +426,9 @@ public final class Configurations {
     /**
      * Every configuration resource (enabled or not) by name in lower case, with its settings
      * (null when it cannot be read, or when two records share the name but for case), for chart
-     * table ownership.
+     * table ownership ({@link Inventory#owners}).
      */
     private volatile Map<String, ChartConfiguration> existingTables = Map.of();
-
-    /**
-     * The configuration records by name in lower case: every record the platform keeps (disabled
-     * ones too: one disabled for maintenance keeps its chart table; a renamed or deleted one hands
-     * it on), the update being applied over them (it can be newer). One that cannot be read, or a
-     * name two records share but for case, maps to null: it may name any table and keeps what it owns.
-     */
-    static Map<String, ChartConfiguration> records(List<DecodedResource<ChartConfiguration>> all,
-            List<DecodedResource<ChartConfiguration>> update, java.util.Collection<String> unreadable) {
-        Map<String, ChartConfiguration> out = new java.util.HashMap<>();
-        java.util.Set<String> ambiguous = new java.util.HashSet<>();
-        for (List<DecodedResource<ChartConfiguration>> list : List.of(all, update)) {
-            Map<String, String> seen = new java.util.HashMap<>();
-            for (DecodedResource<ChartConfiguration> r : list) {
-                String lower = r.name().toLowerCase(Locale.ROOT);
-                String other = seen.put(lower, r.name());
-                if (other != null && !other.equals(r.name())) {
-                    ambiguous.add(lower);
-                }
-                out.put(lower, r.config());
-            }
-        }
-        ambiguous.forEach(n -> out.put(n, null));
-        unreadable.forEach(n -> out.putIfAbsent(n.toLowerCase(Locale.ROOT), null));
-        return out;
-    }
 
     /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
     @FunctionalInterface

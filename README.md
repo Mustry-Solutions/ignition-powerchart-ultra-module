@@ -259,7 +259,8 @@ the platform's REST API at
 stored with a mistake shows as faulted with the reason, with a warning in the
 gateway log: one whose settings break a rule still loads (and saves nothing until
 corrected), one whose `config.json` cannot be read at all (a limit that is no
-whole number, say) does not run. A renamed configuration keeps its chart table,
+whole number, say) does not run, and keeps the chart table it owns until it can be read again
+(also when another configuration has its name but for case). A renamed configuration keeps its chart table,
 also when its old name is given to a new configuration on another table.
 An upgrade keeps every configuration; a description that the earlier page
 kept as an attribute moves to the resource's own description on start.
