@@ -20,6 +20,11 @@ export const BAR_UNITS: BarUnit[] = ['minute', 'hour', 'day', 'week', 'month'];
 /** What one bar is, of the values stored in its period. */
 export type BarValue = 'sum' | 'avg' | 'median' | 'min' | 'max' | 'count';
 export const BAR_VALUES: BarValue[] = ['sum', 'avg', 'median', 'min', 'max', 'count'];
+/**
+ * The most units one bar covers, as the gateway allows (Periods.maxEvery): minutes and hours start
+ * again at every midnight, so a bar of them is at most a day.
+ */
+export const MAX_EVERY: Record<BarUnit, number> = { minute: 1440, hour: 24, day: 999, week: 999, month: 999 };
 /** One bar per so many minutes, hours, days, weeks or months, and what it is of their values. */
 export interface BarSpec {
     every: number;
@@ -310,7 +315,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const axes: Record<string, AxisScale> = {};
     if (isObj(raw.axes)) {
         for (const [k, v] of Object.entries(raw.axes).slice(0, 50)) {
-            if (isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && v.max > v.min) {
+            // (JSON reads 1e999 as Infinity: only finite scales.)
+            if (isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && Number.isFinite(v.min)
+                && Number.isFinite(v.max) && v.max > v.min) {
                 axes[k] = { min: v.min, max: v.max };
             }
         }
@@ -318,9 +325,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const notes: Note[] = [];
     if (Array.isArray(raw.notes)) {
         for (const n of raw.notes.slice(0, MAX_NOTES)) {
-            if (isObj(n) && typeof n.t === 'number' && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
+            if (isObj(n) && typeof n.t === 'number' && Number.isFinite(n.t) && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
                 const note: Note = { id: str(n.id, 40) ?? `n${notes.length + 1}`, t: n.t, text: n.text.slice(0, 1000) };
-                if (typeof n.t2 === 'number' && n.t2 > n.t) {
+                if (typeof n.t2 === 'number' && Number.isFinite(n.t2) && n.t2 > n.t && n.t2 < MAX_TIME) {
                     note.t2 = n.t2;
                 }
                 if (typeof n.color === 'string') {
@@ -415,6 +422,7 @@ export function barSpecOf(raw: unknown): BarSpec | undefined {
     const unit = BAR_UNITS.find((u) => u === o.unit);
     const value = BAR_VALUES.find((v) => v === o.value);
     const every = typeof o.every === 'number' && Number.isFinite(o.every) ? Math.round(o.every) : 1;
-    if (!unit || !value || every < 1 || every > 1000) return undefined;
+    // (Within the gateway's bounds per unit: a period it refuses would fail every read.)
+    if (!unit || !value || every < 1 || every > MAX_EVERY[unit]) return undefined;
     return { every, unit, value };
 }
