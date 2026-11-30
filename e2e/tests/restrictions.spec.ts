@@ -18,6 +18,18 @@ test('a typed path outside the root is refused by the gateway', async ({ page })
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
 });
 
+test('a link with more pens than the configuration allows opens with the first ones and says so', async ({ page }) => {
+    const paths = ['Flow', 'Pressure', 'Temperature', 'Mode', 'PumpRunning'].map((x) => `[default]PowerChartDemo/Line1/${x}`);
+    await openChart(page, `/restricted#pcu=${encodeStateForTest(paths)}`);
+    await expect(page.getByTestId('pcu-notice')).toContainText('This link has 5 pens and a chart here has at most 3: the first 3 are shown.');
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen')).toHaveCount(3);
+    // (Read, not refused whole.)
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Temperature' })).toContainText(/points?/);
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' })).toHaveCount(0);
+});
+
 test('the pen limit and range limit come from the configuration', async ({ page }) => {
     await openChart(page, '/restricted');
     await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Pressure"]').click();

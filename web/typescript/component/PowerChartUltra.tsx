@@ -31,7 +31,7 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
-    penLimit, PenState, sameChart
+    penLimit, PenLimitSource, penLimitNotice, PenState, sameChart, withinPenLimit
 } from '../chart/state';
 import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
@@ -300,8 +300,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         },
         linked: (state) => {
             this.chartGen++;
-            const linked = this.withExpr(state, Date.now());
-            this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice: null });
+            const { chart: linked, notice } = this.withinLimit(this.withExpr(state, Date.now()), 'link');
+            this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice });
             this.afterChartChange(linked);
         },
         notice: (text) => this.setState({ notice: { kind: 'error', text } }),
@@ -531,26 +531,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
-    /** The chart from props.initial: tag pens and span. */
+    /** The chart from props.initial: tag pens and span, within the pen limit (as every pen added later: the gateway reads no more). */
     private initialChart(now: number, maxPens = penLimit(this.state?.config)): ChartState {
+        return withinPenLimit(this.viewChart(now), maxPens).state;
+    }
+
+    /** The chart props.initial asks for, with every pen it names (see initialChart). */
+    private viewChart(now: number): ChartState {
         const init = this.props.props.initial;
         const spanMs = parseSpan(init.span);
         const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
         const pens: PenState[] = [];
         for (const ip of init.pens) {
-            // (Within the pen limit, as every pen added later: the gateway reads no more.)
-            if (pens.length >= maxPens) break;
             if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
             const limits = limitsOf(ip.limits);
             pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
                 format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear',
                 ...(limits && !limits.off ? { limits } : {}) });
         }
-        // Bound pens marked visible start on the chart, within the pen limit (and ones whose
-        // binding answers later join it then, see componentDidUpdate).
+        // Bound pens marked visible start on the chart (and ones whose binding answers later
+        // join it then, see componentDidUpdate).
         for (const b of this.boundPens()) {
             this.knownBound.add(b.id);
-            if (b.visible && pens.length < maxPens) {
+            if (b.visible) {
                 pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
@@ -558,8 +561,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { ...base, pens, live: init.live, stacked: init.stacked };
     }
 
+    /** A chart cut to the configuration's pen limit, and the notice that says so when pens were left out. */
+    private withinLimit(c: ChartState, source: PenLimitSource, max = penLimit(this.state.config)): { chart: ChartState; notice: Notice | null } {
+        const r = withinPenLimit(c, max);
+        return { chart: r.state, notice: r.leftOut ? { kind: 'info', text: penLimitNotice(source, c.pens.length, max) } : null };
+    }
+
     private async start(): Promise<void> {
         let maxPens = penLimit(null);
+        let configNotice: Notice | null = null;
         // (A switch to another configuration while this one starts starts again: this start ends.)
         const configGen = this.configGen;
         const current = () => this.mounted && configGen === this.configGen;
@@ -568,9 +578,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (!current()) return;
             const config = init.configuration;
             maxPens = penLimit(config);
-            const notice: Notice | null = !config.exists || config.problem
+            configNotice = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
-            this.setState({ user: init.user, config, notice });
+            this.setState({ user: init.user, config, notice: configNotice });
         } catch (e) {
             if (!current()) return;
             this.setState({ phase: 'failed', failure: errorText(e) });
@@ -578,15 +588,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const now = Date.now();
         // The page's own chart again, now that the pen limit is known (on the first start
-        // only: a later configuration change keeps the chart on screen).
-        let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
-        let notice = this.state.notice;
+        // only: a later configuration change keeps the chart on screen, within its limit).
+        // (Its notice, and a link's, say when pens were left out for the limit; a problem of the
+        // configuration or a link refused is said before that.)
+        const first = this.state.phase === 'starting' ? this.withinLimit(this.viewChart(now), 'view', maxPens)
+            : this.withinLimit(this.state.chart, 'chart', maxPens);
+        let chart = first.chart;
+        let notice = configNotice ?? first.notice;
         const hash = this.address.linkedState();
         let fromUrl: ChartState | null = null;
+        let linked: ChartState | null = null;
         if (hash) {
             const d = decodeState(hash, now);
             if (d.ok) {
-                fromUrl = this.withExpr(d.state, now);
+                linked = this.withExpr(d.state, now);
+                const cut = this.withinLimit(linked, 'link', maxPens);
+                fromUrl = cut.chart;
+                notice = configNotice ?? cut.notice;
                 this.address.fromLink = true;
             } else {
                 notice = { kind: 'error', text: linkRefused(d.reason) };
@@ -596,8 +614,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.address.routeId = chartId || null;
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
+            // (openChart cuts the link's state to the pen limit and says so.)
             this.setState({ notice });
-            await this.openChart(chartId, false, fromUrl);
+            await this.openChart(chartId, false, linked);
             if (!current()) return;
             this.setState({ phase: 'ready' });
         } else {
@@ -1576,9 +1595,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const saved = r.chart;
-        const chart = override ? this.withExpr(override, now) : saved.state;
+        // (A link's state, or the saved chart's, cut to the pens the configuration allows now.)
+        const cut = this.withinLimit(override ? this.withExpr(override, now) : saved.state, override ? 'link' : 'saved');
+        const chart = cut.chart;
         const notice: Notice | null = r.damaged
-            ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
+            ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : cut.notice;
         this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
             alarms: [] });
         this.address.navigate(saved.id, push);
