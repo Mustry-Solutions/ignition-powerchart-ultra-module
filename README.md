@@ -1050,13 +1050,15 @@ page and covered buttons on a phone. In a project of your own that keeps it, the
 component lifts its editors' buttons and the last rows of its lists clear of it
 (and of the device's safe area).
 
-Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
-historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
+The sample project's pages on the local dev stack that `ops/setup.sh` starts (port 9188 on
+your own machine, not a public site):
+<http://localhost:9188/data/perspective/client/powerchart/trends> (Core historian, with the
+bound pens Lab pH, Lab turbidity and Batch yield), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
 `/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
 `/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
 Range longer than it allows), `/pinned` (a tile beside a saved chart's page), `/switch`
 (a chart whose configuration two buttons switch), `/pair` (two editable charts, each with its
-own `urlKey`, on one saved chart's page) and the gateway page at
+own `urlKey`, on one saved chart's page) and the dev gateway's PowerChart Ultra page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence
