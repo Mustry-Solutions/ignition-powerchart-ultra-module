@@ -8,7 +8,7 @@
  * address, a toast) stays with the chart. No React and no browser APIs beyond session storage
  * (handed in), so its races are tested on their own.
  */
-import { DeleteTarget, LOST_STATUSES, openChartGone } from '../chart/actions';
+import { LOST_STATUSES, openChartGone, SavedTarget } from '../chart/actions';
 import {
     applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
     withoutWish, withWish
@@ -283,7 +283,7 @@ export class SavedCharts {
      * showed it when it opened, not the chart on screen now): the gateway refuses it as a conflict
      * when the chart was saved since.
      */
-    remove(target: DeleteTarget): Promise<Outcome<void>> {
+    remove(target: SavedTarget): Promise<Outcome<void>> {
         return this.about(target.id, async () => {
             await this.host.request('charts.delete', { id: target.id, revision: target.revision });
         });
