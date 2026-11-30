@@ -960,25 +960,26 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         this.setState({ dialogBusy: true, dialogError: null });
-        try {
-            await this.overlays.saveNote(d.edit, pen.path, v);
-            if (!this.mounted) return;
-            this.setState({ dialog: null, dialogBusy: false });
-        } catch (e) {
-            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
-        }
+        await this.noteWrite(d, () => this.overlays.saveNote(d.edit, pen.path, v));
     };
 
     private deleteNote = async (n: HistorianNote) => {
+        const d = this.state.dialog;
+        if (!d || d.kind !== 'note') return;
         this.setState({ dialogBusy: true, dialogError: null });
-        try {
-            await this.overlays.deleteNote(n);
-            if (!this.mounted) return;
-            this.setState({ dialog: null, dialogBusy: false });
-        } catch (e) {
-            if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
-        }
+        await this.noteWrite(d, () => this.overlays.deleteNote(n));
     };
+
+    /** A note's save or delete, done or failed: only the dialog that asked closes or says why (not one opened since). */
+    private async noteWrite(asked: Dialog, write: () => Promise<void>) {
+        const still = () => this.mounted && this.state.dialog === asked;
+        try {
+            await write();
+            if (still()) this.setState({ dialog: null, dialogBusy: false });
+        } catch (e) {
+            if (still()) this.setState({ dialogBusy: false, dialogError: errorText(e) });
+        }
+    }
 
     private syncTicker() {
         const chart = this.state.chart;
