@@ -248,7 +248,7 @@ class ExportPagerTest {
     @Test
     void anExportPageReadsThroughThePointsSentBeforeWithoutKeepingThem() {
         Series out = new Series(Series.Mode.RAW);
-        HistoryService.ExportWriter w = new HistoryService.ExportWriter(out, 5, 15_000, ExportPager.PAGE);
+        ExportPager.ExportWriter w = new ExportPager.ExportWriter(out, 5, 15_000, ExportPager.PAGE);
         QualityCode[] good = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
         for (int i = 0; i < 40_000; i++) {
             w.write(new Object[] {"p", (double) i, 192, new java.util.Date(5)}, good);
@@ -400,5 +400,13 @@ class ExportPagerTest {
         t.start();
         assertThrows(HistoryRequests.Moved.class, () -> x.page(again, 0, access, c -> new HistoryService(moving.manager(), c)));
         t.join(5_000);
+    }
+
+    @Test
+    void anUncountedExportPageSpansWhatHeldAPage() {
+        // (Cut off: the time that held a page. Under half a page: twice as long.)
+        assertEquals(5_000, ExportPager.nextWindow(60_000, 10_000, 15_000, false, 100, 100));
+        assertEquals(120_000, ExportPager.nextWindow(60_000, 0, 0, true, 10, 100));
+        assertEquals(60_000, ExportPager.nextWindow(60_000, 0, 0, true, 80, 100));
     }
 }
