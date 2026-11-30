@@ -349,9 +349,10 @@ export class HistoryLoader {
     }
 
     /**
-     * History of the visible range, then the comparison and alarms for it. `only`: a read again of
+     * History of the visible range, with each comparison's beside it (each on its own range, read
+     * whether or not this read succeeds), then alarms and notes for it. `only`: a read again of
      * these pens alone (see retry), the others' history kept as it is; no comparison, alarm or
-     * notes read follows it.
+     * notes read goes with it.
      */
     private async query(key: string, only?: Set<string>): Promise<void> {
         const { chart, pens: all, width } = this.host.view();
@@ -361,6 +362,9 @@ export class HistoryLoader {
         const now = Date.now();
         const start = chart.start;
         const end = chart.live ? now : Math.min(chart.end, now);
+        // A range wholly after now (14:00 to 16:00 at noon) has nothing stored yet: empty, read once
+        // it has started (the chart reads a range ending later than now every 30 seconds).
+        const future = !chart.live && end <= start;
         const seq = this.nextSeq();
         // Data on screen stays only for the same pen on the same tag (a removed pen's id can be
         // given to a new pen for another tag).
@@ -377,9 +381,10 @@ export class HistoryLoader {
         this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
-        if (!pens.length) {
+        if (!pens.length || future) {
             this.inFlight = null;
-            this.host.update(() => ({ data, loaded: { start, end, asOf: now, aggregated: false, width } }));
+            if (future) for (const p of pens) data[p.id] = { data: emptyData() };
+            this.host.update(() => ({ data, loaded: { start, end: Math.max(start, end), asOf: now, aggregated: false, width } }));
             this.host.afterRead();
             this.queryCompare();
             return;
@@ -401,10 +406,14 @@ export class HistoryLoader {
         this.inFlight = { start, end, aggregated: true, width, live: chart.live };
         this.host.update((s) => ({ data, loading: s.loading + 1 }));
         try {
-            await this.host.request('history', {
+            const reply = this.host.request('history', {
                 loadId: this.loadId, seq, start, end, rawLimit: plan.rawLimit, buckets: plan.buckets,
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
+            // (The comparisons are read beside it, each on its own range: one this read leaves
+            // without history, a failure or a refusal, still shows.)
+            if (!only) this.queryCompare();
+            await reply;
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
             this.lastReadEnd = end;
             // A pen the gateway sent nothing for is an error, not an empty curve.
@@ -438,7 +447,6 @@ export class HistoryLoader {
             });
             this.skippedRead(seq);
             if (only) return;
-            this.queryCompare();
             this.host.afterRead();
         } catch (e) {
             if (this.host.mounted() && seq === this.querySeq) {
@@ -514,7 +522,9 @@ export class HistoryLoader {
                 rawLimit: plan.rawLimit, buckets: plan.buckets };
         }
         const read: CompareRead = { key: cmp.key, seq: -1, shift, cover, only: !!again, buffer: {}, errors: [], transient: new Set() };
-        if (!pens.length) {
+        // (An earlier period that has not started yet either, such as the hour before 14:00 to 16:00
+        // at noon, has nothing stored: empty, read once it has.)
+        if (!pens.length || cover.end <= cover.start) {
             s.reading = null;
             s.cover = cover;
             s.owed = [];

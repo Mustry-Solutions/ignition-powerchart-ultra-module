@@ -666,3 +666,60 @@ describe('bars per period', () => {
         });
     });
 });
+
+describe('a range wholly after now', () => {
+    const flow: BarPen = { id: 'p1', path: '[default]Line1/Flow', spec: 'hourly sum', every: 1, unit: 'h', value: 'sum' };
+    const hour: Comparison = { key: 'hour', index: 1, shift: H, label: 'Previous hour', tag: '-1h', source: 'preset' };
+
+    /** At noon, 14:00 to 16:00 today with the previous day (and the previous hour) to compare. */
+    function future(comparisons: Comparison[]) {
+        const h = harness({ bars: [flow], comparisons });
+        h.state.chart = { start: T0 + 2 * H, end: T0 + 4 * H, live: false };
+        h.history.schedule(true);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        return h;
+    }
+
+    test('is empty until it starts: no history or bars request with its start after its end', async () => {
+        const h = future([day]);
+        for (const s of h.sent) expect(s.payload.start).toBeLessThan(s.payload.end);
+        expect(h.ops('history').filter((s) => !s.payload.stream)).toHaveLength(0);
+        expect(h.ops('bars').filter((s) => s.payload.stream === 'bars')).toHaveLength(0);
+        expect(h.state.data.h1).toEqual({ data: { mode: 'raw', t: [], v: [] } });
+        expect(h.state.barData.p1.data).toEqual({ mode: 'raw', t: [], v: [] });
+        expect(h.state.loaded).toMatchObject({ start: T0 + 2 * H, end: T0 + 2 * H });
+    });
+
+    test("yesterday's comparison is read on its own range, 14:00 to 16:00 yesterday, lines and bars", async () => {
+        const h = future([day]);
+        const lines = h.ops('history').filter((s) => s.payload.stream === 'compare0');
+        const bars = h.ops('bars').filter((s) => s.payload.stream === 'compare0bars');
+        expect(lines.map((s) => [s.payload.start, s.payload.end])).toEqual([[T0 + 2 * H - day.shift, T0 + 4 * H - day.shift]]);
+        expect(bars.map((s) => [s.payload.start, s.payload.end])).toEqual([[T0 + 2 * H - day.shift, T0 + 4 * H - day.shift]]);
+        lines[0].resolve({});
+        bars[0].resolve({ pens: { p1: { mode: 'raw', t: [T0 + 2 * H - day.shift], v: [4], ends: [T0 + 3 * H - day.shift] } } });
+        await settle();
+        expect(h.state.compare.day.shift).toBe(day.shift);
+        expect(h.state.compareBars.day.p1.data!.t).toEqual([T0 + 2 * H]);
+    });
+
+    test('a comparison whose earlier range has not started either is empty and reads nothing', () => {
+        const h = future([hour]);
+        expect(h.sent).toHaveLength(0);
+        expect(h.state.compare.hour?.pens ?? {}).toEqual({});
+        expect(h.state.compareBars.hour.p1).toEqual({ data: { mode: 'raw', t: [], v: [] }, spec: 'hourly sum', shift: H });
+    });
+
+    test('is read once it has started', async () => {
+        const h = future([]);
+        expect(h.sent).toHaveLength(0);
+        jest.setSystemTime(T0 + 2 * H + 30_000);
+        h.history.schedule(true);
+        h.bars.tick();
+        jest.advanceTimersByTime(0);
+        const own = h.ops('history').filter((s) => !s.payload.stream);
+        expect(own.map((s) => [s.payload.start, s.payload.end])).toEqual([[T0 + 2 * H, T0 + 2 * H + 30_000]]);
+        expect(h.ops('bars').map((s) => s.payload.start)).toEqual([T0 + 2 * H]);
+    });
+});

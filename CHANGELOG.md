@@ -5,6 +5,16 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: review round 24
+
+- A Time Range writes a live range to its `value`, `from` and `to` to the second (a 90 s range
+  is `now-90s`, before `now-2m`), and a fixed range with its milliseconds and, in the hour that
+  comes twice in autumn, its offset, so a chart bound to it reads the very instants.
+- A fixed range wholly after now (14:00 to 16:00 at noon) is empty until it starts: no history,
+  bars or alarms are asked for it (before, a read with its start after its end failed), and it
+  is read once it has started. Each comparison is read on its own earlier range beside the
+  chart's own read, whether or not that read succeeds, so yesterday's 14:00 to 16:00 shows.
+
 ### Gateway: review round 23
 
 - The chart list reads its star counts and the rows of the charts it answers with in statements
