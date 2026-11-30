@@ -2250,7 +2250,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
                     canNote={this.canNote()} noteHint={this.noteHint()} canBack={s.history.stack.length > 0}
-                    tz={this.tz} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
+                    tz={this.tz} exprTz={this.sync.exprZone()} maxRange={this.maxRange} loading={s.loading > 0} panelOpen={s.panelOpen}
                     // (The toolbar spans the component: its width, not the chart's, which an open editor narrows.)
                     exporting={!!s.exporting} narrow={(s.rootSize.w || s.size.w) < 640} medium={(s.rootSize.w || s.size.w) < 1000}
                     tight={(s.rootSize.w || s.size.w) < 760}
@@ -2348,7 +2348,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             {/* A tile says its range, fixed; one that follows a Time Range component leaves that to it. */}
                             {clean && !followsRange && chart.pens.length > 0 && (
                                 <span className="pcu-range-tag" data-testid="pcu-range-tag">
-                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges)}
+                                    {rangeLabel(chart.start, chart.end, chart.live, this.tz, Date.now(), limited ? undefined : chart.expr, p.quickRanges,
+                                        this.sync.exprZone())}
                                     {limited ? ', limited by configuration' : ''}</span>
                             )}
                             {chart.pens.length === 0 && s.phase === 'ready' && (
