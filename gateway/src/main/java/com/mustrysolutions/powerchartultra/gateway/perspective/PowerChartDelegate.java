@@ -124,9 +124,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         sessionId = String.valueOf(session().getSessionId());
         reads = services.reads().acquire(sessionId);
         work = services.work().acquire(sessionId);
-        history = new HistoryRequests((cancelled, deadline) -> new HistoryService(session().getTagHistoryManager(),
-            () -> stopped || cancelled.getAsBoolean(), deadline), reads, services.scheduler(), () -> stopped,
-            this::sendSeries);
+        history = new HistoryRequests((cancelled, deadline) -> reader(cancelled, deadline), reads, services.scheduler(),
+            () -> stopped, this::sendSeries);
         overlays = new OverlayRequests(history, () -> new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager())),
             () -> new AlarmOverlay(services.context().getAlarmManager()));
         session().queue().runOrSubmit(() -> {
@@ -386,6 +385,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             replyError(id, "invalid", e.getMessage());
         } else if (e instanceof RejectedExecutionException) {
             replyError(id, "busy", "The gateway is busy. Try again in a moment.");
+        } else if (e instanceof HistoryService.Busy) {
+            replyError(id, "busy", e.getMessage());
         } else if (e instanceof HistoryService.TimedOut) {
             replyError(id, "timeout", e.getMessage());
         } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
@@ -635,8 +636,27 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         int pen = integer(req, "pen", -1);
         HistoryRequests.Access a = access(sel);
         return history.queued(a, (cancelled, deadline) -> exports.page(token, pen, a,
-            dropped -> new HistoryService(session().getTagHistoryManager(),
-                () -> stopped || cancelled.getAsBoolean() || dropped.getAsBoolean(), deadline)));
+            dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), deadline)));
+    }
+
+    /**
+     * Reads through the session's tag history manager, given up once {@code cancelled} says so or
+     * the chart shut down, each read taking its place on the query threads by its tag's historian.
+     */
+    private HistoryService reader(java.util.function.BooleanSupplier cancelled, long deadline) {
+        return new HistoryService(session().getTagHistoryManager(), () -> stopped || cancelled.getAsBoolean(), deadline,
+            (tag, until) -> services.queryThreads().enter(historianOf(tag), until));
+    }
+
+    /** The tag's historian as last read from it (for sharing the query threads, not for any check). */
+    private String historianOf(TagRef tag) {
+        TagInfoReader r = infos;
+        try {
+            TagInfo i = r == null ? null : r.read(tag);
+            return i == null || i.historyProvider() == null ? "" : i.historyProvider();
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     // ----- live -----

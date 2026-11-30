@@ -51,6 +51,17 @@ public final class HistoryService {
     private final BooleanSupplier cancelled;
     /** No platform read starts after this time (ms); a running one gives up its rows. */
     private final long deadline;
+    private final Threads threads;
+
+    /**
+     * Where a platform read takes its place on the query threads (see {@link QueryThreads}): by
+     * the historian of its tag. It may refuse the read with {@link Busy}.
+     */
+    public interface Threads {
+        Threads NONE = (tag, deadline) -> () -> { };
+
+        AutoCloseable enter(TagRef tag, long deadline);
+    }
 
     public HistoryService(TagHistoryManager history) {
         this(history, () -> false);
@@ -67,15 +78,38 @@ public final class HistoryService {
 
     /** With a {@code deadline} (ms since the epoch) checked before every platform read and for every row. */
     public HistoryService(TagHistoryManager history, BooleanSupplier cancelled, long deadline) {
+        this(history, cancelled, deadline, Threads.NONE);
+    }
+
+    /** With each platform read taking its place on the query threads through {@code threads}. */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled, long deadline, Threads threads) {
         this.history = history;
         this.cancelled = cancelled;
         this.deadline = deadline;
+        this.threads = threads;
+    }
+
+    /**
+     * A read that ended for a reason of its own, not a historian's error: passed on as it is,
+     * never taken for a historian that cannot do something (and then read another way).
+     */
+    public abstract static class Stop extends RuntimeException {
+        Stop(String message) {
+            super(message, null, false, false);
+        }
     }
 
     /** The request's deadline passed: the read was not started or its rows were dropped, nothing logged. */
-    public static final class TimedOut extends RuntimeException {
+    public static final class TimedOut extends Stop {
         TimedOut() {
-            super("The historian did not answer in time.", null, false, false);
+            super("The historian did not answer in time.");
+        }
+    }
+
+    /** The read was not started: its historian holds too many reads that never ended (see {@link QueryThreads}). */
+    public static final class Busy extends Stop {
+        public Busy(String message) {
+            super(message);
         }
     }
 
@@ -84,9 +118,9 @@ public final class HistoryService {
     }
 
     /** The read was given up (a newer range, the chart closed): nothing to answer, nothing logged. */
-    public static final class Superseded extends RuntimeException {
+    public static final class Superseded extends Stop {
         Superseded() {
-            super("A newer request replaced this one.", null, false, false);
+            super("A newer request replaced this one.");
         }
     }
 
@@ -144,7 +178,7 @@ public final class HistoryService {
                     agg.storedUntil(storedAt);
                     return new Read(withPrior(tag, start, agg), false, storedAt);
                 }
-            } catch (Superseded | TimedOut e) {
+            } catch (Stop e) {
                 throw e;
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
@@ -157,7 +191,7 @@ public final class HistoryService {
             slices.add(prior.t(), prior.v(), prior.q());
         }
         BucketWriter w = new BucketWriter(slices);
-        run(rawParams(tag, start, end, false), w);
+        run(tag, rawParams(tag, start, end, false), w);
         Series out = slices.result();
         out.storedUntil(storedAt);
         return new Read(out, true, storedAt);
@@ -197,9 +231,9 @@ public final class HistoryService {
                 .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
                 .build();
             CountWriter w = new CountWriter();
-            run(params, w);
+            run(tag, params, w);
             return w.rows == 0 || w.unknown ? -1 : w.total;
-        } catch (Superseded | TimedOut e) {
+        } catch (Stop e) {
             throw e;
         } catch (Exception e) {
             return -1;
@@ -325,7 +359,7 @@ public final class HistoryService {
         }
         // At most LAST_READ points: read through, keeping only the last.
         LastWriter w = new LastWriter();
-        run(rawParams(tag, from, to, false), w);
+        run(tag, rawParams(tag, from, to, false), w);
         return w.last;
     }
 
@@ -344,7 +378,7 @@ public final class HistoryService {
         for (long end = to; end >= from;) {
             long begin = Math.max(from, end - part + 1);
             LastWriter w = new LastWriter();
-            run(rawParams(tag, begin, end, false), w);
+            run(tag, rawParams(tag, begin, end, false), w);
             if (w.last != null) {
                 return w.last;
             }
@@ -385,7 +419,7 @@ public final class HistoryService {
      */
     public boolean readRaw(TagRef tag, long start, long end, int limit, Series out) throws Exception {
         TallWriter w = new TallWriter(out, limit);
-        run(rawParams(tag, start, end, true), w);
+        run(tag, rawParams(tag, start, end, true), w);
         return !w.limited;
     }
 
@@ -417,7 +451,7 @@ public final class HistoryService {
      */
     public ExportRead readExport(TagRef tag, long start, long end, int skip, int limit, Series out) throws Exception {
         ExportWriter w = new ExportWriter(out, start, skip, limit);
-        run(rawParams(tag, start, end, false), w);
+        run(tag, rawParams(tag, start, end, false), w);
         return new ExportRead(!w.limited, w.rows);
     }
 
@@ -478,7 +512,7 @@ public final class HistoryService {
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
         try {
             return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
-        } catch (Superseded | TimedOut e) {
+        } catch (Stop e) {
             throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
@@ -516,7 +550,7 @@ public final class HistoryService {
         // past range's last slice is judged like any other.
         long now = System.currentTimeMillis();
         boolean open = end > now - width;
-        run(params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE));
+        run(tag, params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE));
         return out;
     }
 
@@ -524,7 +558,7 @@ public final class HistoryService {
      * One platform read, not started when the read was given up already; the writer drains it and
      * drops the rows once it is given up, so it ends quietly with {@link Superseded}.
      */
-    void run(BasicTagHistoryQueryParams params, Writer w) throws Exception {
+    void run(TagRef tag, BasicTagHistoryQueryParams params, Writer w) throws Exception {
         if (cancelled.getAsBoolean()) {
             throw new Superseded();
         }
@@ -532,9 +566,10 @@ public final class HistoryService {
             throw new TimedOut();
         }
         w.cancelled = deadline == Long.MAX_VALUE ? cancelled : () -> cancelled.getAsBoolean() || pastDeadline();
-        history.queryHistory(params, w);
         boolean finished;
-        try {
+        // (Its place on the query threads for as long as the historian has it, past the deadline too.)
+        try (AutoCloseable place = threads.enter(tag, deadline)) {
+            history.queryHistory(params, w);
             long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
             if (deadline != Long.MAX_VALUE) {
                 wait = Math.max(1, Math.min(wait, deadline - System.currentTimeMillis()));

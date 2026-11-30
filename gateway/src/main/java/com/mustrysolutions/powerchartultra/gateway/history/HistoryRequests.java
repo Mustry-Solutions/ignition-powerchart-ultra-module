@@ -517,6 +517,9 @@ public final class HistoryRequests {
         if (e instanceof SecurityException) {
             return error("forbidden", e.getMessage());
         }
+        if (e instanceof HistoryService.Busy) {
+            return error("busy", e.getMessage());
+        }
         return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
     }
 }
