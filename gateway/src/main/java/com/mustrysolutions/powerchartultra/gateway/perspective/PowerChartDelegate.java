@@ -348,7 +348,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             return shareRolesAnswer(sel);
         }
         if (SavedChartRequests.handles(op)) {
-            JsonObject out = new SavedChartRequests(authorization.charts(sel)).handle(op, req);
+            JsonObject out = new SavedChartRequests(authorization.charts(sel), deadline).handle(op, req);
             if ("charts.list".equals(op)) {
                 services.configurations().markHealthy(sel.name());
             }

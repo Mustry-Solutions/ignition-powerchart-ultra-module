@@ -47,6 +47,12 @@ class SavedChartRequestsTest {
                         throw e.getCause();
                     }
                     if (m.getName().equals("prepareStatement") && String.valueOf(args[0]).startsWith("SELECT")) {
+                        if (String.valueOf(args[0]).contains("pcu_favourite")) {
+                            Runnable f = onFavouriteRead.getAndSet(null);
+                            if (f != null) {
+                                f.run();
+                            }
+                        }
                         Runnable r = onRead.getAndSet(null);
                         if (r != null) {
                             r.run();
@@ -68,6 +74,13 @@ class SavedChartRequestsTest {
 
     /** Run once at the next read of the chart database (a change made while a request reads). */
     private final AtomicReference<Runnable> onRead = new AtomicReference<>();
+    /** Run once at the next read of the favourites. */
+    private final AtomicReference<Runnable> onFavouriteRead = new AtomicReference<>();
+
+    /** Runs {@code r} at the {@code k}-th read of the chart database from now (1: the next). */
+    private void atRead(int k, Runnable r) {
+        onRead.set(k <= 1 ? r : () -> atRead(k - 1, r));
+    }
     private ChartStore store;
 
     private static SavedChartRequests requests(ChartService s, ChartUser u) {
@@ -230,5 +243,109 @@ class SavedChartRequestsTest {
         onRead.set(() -> adminRoleChanged("otherdb|pcu_"));
         var e = assertThrows(ChartException.class, () -> r.handle("charts.open", json("{\"id\":\"" + c.id() + "\"}")));
         assertEquals(ChartException.Code.STALE, e.code());
+    }
+
+    // ----- one row per answer, and writes allowed right before they write -----
+
+    @Test
+    void aListSaysOneThingOfAChartMadePrivateWhileItIsRead() throws Exception {
+        // (Made private at each read of the list in turn: before the chart rows are read, the list
+        // and the favourites both leave it out; after, both show it as it was.)
+        for (int k = 1; k <= 6; k++) {
+            ChartService s = service();
+            ChartRecord c = s.create(BOB, "Bob's plans", "", Visibility.EVERYONE, List.of(), "{}");
+            s.star(ALICE, c.id(), true);
+            atRead(k, () -> {
+                try {
+                    s.update(BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+                } catch (ChartException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            JsonObject out = requests(s, ALICE).handle("charts.list", new JsonObject());
+            onRead.set(null);
+            boolean listed = out.getAsJsonArray("items").size() == 1;
+            JsonObject fav = out.getAsJsonArray("favourites").get(0).getAsJsonObject();
+            assertEquals(listed, fav.has("chart"), "read " + k + ": " + out);
+            assertEquals(listed ? "ok" : "noAccess", fav.get("status").getAsString(), "read " + k + ": " + out);
+        }
+    }
+
+    @Test
+    void aChartMadePrivateWhileItsStarIsReadIsNotSent() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Bob's secret", "", Visibility.EVERYONE, List.of(), "{\"pens\":[]}");
+        s.star(ALICE, c.id(), true);
+        onFavouriteRead.set(() -> {
+            try {
+                s.update(BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+            } catch (ChartException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        JsonObject out = requests(s, ALICE).handle("charts.open", json("{\"id\":\"" + c.id() + "\"}"));
+        assertEquals("noAccess", out.get("status").getAsString(), out.toString());
+        assertFalse(out.toString().contains("secret"), out.toString());
+    }
+
+    @Test
+    void anAdminRoleRemovedWhileAnUpdateLooksTheChartUpChangesNothing() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Bob's", "", Visibility.PRIVATE, List.of(), "{}");
+        SavedChartRequests r = granted(s, CAROL);
+        // (Carol is admin when the update starts; the role goes while the chart is looked up.)
+        onRead.set(() -> adminRoleChanged("db|pcu_"));
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Carol's\"}}")));
+        assertEquals(ChartException.Code.NO_ACCESS, e.code(), e.getMessage());
+        assertEquals("Bob's", s.open(BOB, c.id()).chart().title());
+        assertEquals(c.revision(), s.open(BOB, c.id()).chart().revision());
+        // (A delete the same.)
+        granted(s, CAROL);
+        onRead.set(() -> adminRoleChanged("db|pcu_"));
+        assertThrows(ChartException.class, () -> r.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status());
+    }
+
+    @Test
+    void aChartChangedBetweenItsLookUpAndItsWriteIsNotDeleted() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Bob's", "", Visibility.EVERYONE, List.of(), "{}");
+        AtomicInteger asked = new AtomicInteger();
+        // (Asked when the request starts, when the delete starts, and right before its statement:
+        // Bob renames the chart just then.)
+        SavedChartRequests r = new SavedChartRequests(() -> {
+            if (asked.incrementAndGet() == 3) {
+                try {
+                    s.update(BOB, c.id(), new ChartService.Patch("Bob's, again", null, null, null, null), 0);
+                } catch (ChartException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES);
+        });
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertEquals(ChartException.Code.CONFLICT, e.code(), e.getMessage());
+        assertEquals(3, asked.get());
+        assertEquals("Bob's, again", s.open(BOB, c.id()).chart().title());
+    }
+
+    @Test
+    void aSaveThatReachesItsWritePastTheRequestsDeadlineWritesNothing() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        AtomicLong now = new AtomicLong(1_000);
+        SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "db|pcu_", ALICE, 5, RULES),
+            5_000, now::get);
+        // (The chart database is slow: the deadline passes while the chart is looked up.)
+        onRead.set(() -> now.set(5_000));
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Renamed\"}}")));
+        assertEquals(ChartException.Code.TIMEOUT, e.code());
+        assertEquals("Mine", s.open(ALICE, c.id()).chart().title());
+        // (A new chart the same: none is created after the deadline, so a retry makes no second one.)
+        assertEquals(ChartException.Code.TIMEOUT, assertThrows(ChartException.class,
+            () -> r.handle("charts.create", json("{\"title\":\"Copy\"}"))).code());
+        assertEquals(1, s.list(ALICE).size());
     }
 }
