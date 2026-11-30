@@ -24,7 +24,7 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
  *       below 192 are left out, an uncertain one counted); Sum, Minimum, Maximum and Average of
  *       every stored number, from UTC rollups for a slice of 5 minutes or more (each rollup in the
  *       slice its start falls in, a late value not in its rollup yet); a slice with nothing stored
- *       has no row (8.3.6, measured).</li>
+ *       has no row, its Count's too, so a range with nothing stored has none (8.3.6, measured).</li>
  *   <li>{@link Kind#CORE}, measured on 8.3.6: Count counts every sample, bad ones too, as Sum,
  *       Minimum, Maximum and SimpleAverage take them; PctGood a fraction, weighed by time; a slice
  *       with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075, Minimum 505, ...)
@@ -93,10 +93,7 @@ final class AggregatingHistorian {
                 if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && p.getAliases().size() > 1) {
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
-                    // (A count of the range.)
-                    w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
-                    long n = samples.stream().filter(s -> s.t() >= from && s.t() <= to && counted(s)).count();
-                    w.write(new Object[] {new Date(from), n}, new QualityCode[] {QualityCode.Good, QualityCode.Good});
+                    counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});
                     w.initialize(new String[] {"path", "value", "quality", "timestamp"},
@@ -112,6 +109,25 @@ final class AggregatingHistorian {
                 w.finish();
                 return null;
             });
+    }
+
+    /**
+     * A count of the range in {@code n} slices, the last one through {@code to}: on the TimescaleDB
+     * historian a slice with nothing stored has no row, so a range with nothing stored none at all.
+     */
+    private void counts(int n, long from, long to, StreamingDatasetWriter w) throws Exception {
+        long slice = Math.max(1, (to - from) / n);
+        w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, n);
+        for (int k = 0; k < n; k++) {
+            long b = from + k * slice;
+            long end = k == n - 1 ? to + 1 : b + slice;
+            long all = samples.stream().filter(s -> s.t() >= b && s.t() < end).count();
+            long ok = samples.stream().filter(s -> s.t() >= b && s.t() < end && counted(s)).count();
+            if (all == 0 && kind == Kind.TIMESCALEDB) {
+                continue;
+            }
+            w.write(new Object[] {new Date(b), ok}, new QualityCode[] {QualityCode.Good, QualityCode.Good});
+        }
     }
 
     private void aggregates(List<String> aliases, int n, long from, long to, StreamingDatasetWriter w) throws Exception {

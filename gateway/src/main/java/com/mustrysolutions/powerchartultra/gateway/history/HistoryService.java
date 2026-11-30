@@ -180,7 +180,7 @@ public final class HistoryService {
         // browser keeps its live copy rather than losing it.
         Point lastStored = lastBefore(tag, end + 1);
         long storedAt = lastStored == null ? 0L : lastStored.t();
-        long count = countPoints(tag, start, end);
+        long count = countPoints(tag, start, end, type);
         if (count < 0 || count <= rawLimit) {
             Series raw = new Series(Series.Mode.RAW);
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
@@ -247,6 +247,15 @@ public final class HistoryService {
 
     /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
     public long countPoints(TagRef tag, long start, long end) {
+        return countPoints(tag, start, end, HistorianType.UNKNOWN);
+    }
+
+    /**
+     * As {@link #countPoints(TagRef, long, long)} on a historian of this type: one that leaves out
+     * a slice with nothing stored ({@link HistorianType#omitsEmptySlices}) and answers no row has
+     * nothing stored in the range, 0.
+     */
+    public long countPoints(TagRef tag, long start, long end, HistorianType type) {
         int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
         try {
             BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
@@ -260,7 +269,10 @@ public final class HistoryService {
                 .build();
             CountWriter w = new CountWriter();
             run(tag, params, w);
-            return w.rows == 0 || w.unknown ? -1 : w.total;
+            if (w.unknown) {
+                return -1;
+            }
+            return w.rows > 0 ? w.total : type.omitsEmptySlices() ? 0 : -1;
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
