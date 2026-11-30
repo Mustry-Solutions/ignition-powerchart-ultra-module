@@ -330,10 +330,11 @@ public final class HistorianNotes {
      * note of its id, and the Core historian's update changes its type and text, never its times. So
      * a change of the text keeps the note and its id, marked as updated; a change of its time or end
      * stores the note as a new one, with an id of its own, then removes the one it replaces, in one
-     * place on the query threads after the one check (should the removal fail, the note is there
-     * twice, never lost).
+     * place on the query threads: {@code guard} and the deadline are asked before each of the two
+     * writes. Should the removal be refused or fail, the note is there twice, never lost, and the
+     * answer says the move is not complete ({@link Saved#incomplete}).
      */
-    public String save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard)
+    public Saved save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard)
             throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
@@ -366,21 +367,50 @@ public final class HistorianNotes {
         Annotation note = b.build();
         if (was == null || inPlace) {
             check(written(target, guard, () -> store.store(List.of(note))));
-            return storageId.toString();
+            return new Saved(storageId.toString(), null);
         }
         Annotation old = removal(tag, was.getStorageId(), was.getRangeStart().getTime());
+        String[] incomplete = {null};
         written(target, guard, () -> {
             check(store.store(List.of(note)));
+            // (The new note is stored; the removal is a write of its own, so the grant and the
+            // deadline are asked again right before it. Refused, the note stays at its old time too.)
+            try {
+                guard.check();
+                if (pastDeadline()) {
+                    throw new HistoryService.TimedOut();
+                }
+            } catch (Exception e) {
+                incomplete[0] = NOT_MOVED + "was not removed: " + why(e);
+                return List.of();
+            }
             List<QualifiedValue> removed = store.store(List.of(old));
             try {
                 check(removed);
             } catch (Errors.Told e) {
-                throw new Errors.Told("The note was stored at its new time, but the one at its old time could not "
-                    + "be removed: " + e.getMessage());
+                incomplete[0] = NOT_MOVED + "could not be removed: " + e.getMessage();
             }
             return removed;
         });
-        return storageId.toString();
+        return new Saved(storageId.toString(), incomplete[0]);
+    }
+
+    /**
+     * A note stored: its id, and for a move whose removal of the note at its old time did not
+     * happen, why ({@code incomplete}, null when the note is where it was asked to be and only there).
+     */
+    public record Saved(String id, String incomplete) {}
+
+    private static final String NOT_MOVED = "The note was stored at its new time, but the move is not complete: "
+        + "the note at its old time ";
+
+    /** Why the removal of a moved note's old one did not happen, as the person at the chart is told. */
+    private static String why(Exception e) {
+        if (e instanceof Errors.Told || e instanceof SecurityException || e instanceof HistoryService.TimedOut
+                || e instanceof com.mustrysolutions.powerchartultra.gateway.charts.ChartException) {
+            return Errors.messageOf(e);
+        }
+        return Errors.logged(log, "The check before the removal failed", e);
     }
 
     /** Whether the note keeps its start and its end (or stays a point note). */
