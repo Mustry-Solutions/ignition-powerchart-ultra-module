@@ -11,6 +11,29 @@ All notable changes to PowerChart Ultra. The format follows
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
+### Gateway: writes checked where they write, bounded notes and bars
+
+- A note write takes its place on the query threads first, by the historian its tag was allowed
+  on, and only then checks the user, their permissions, the rules and the request's deadline, right
+  before it writes: a note role taken away or a historian no longer allowed while the write waited
+  for its place (a slow tag read, a historian that holds its reads) writes nothing, and a write
+  whose request has answered never starts.
+- A star is stored only while its chart is still the revision it was allowed on and not deleted
+  (the insert is made from the chart row itself); a chart made private while the star waited is
+  read again and the star refused, so it no longer counts once the chart is shared again.
+- A delete names the revision the confirmation was about: when someone saved the chart after the
+  dialog opened, the delete is refused as a conflict and says so.
+- A notes read keeps only the newest 1,000 notes over every tag while it reads (it says when some
+  were left out) and starts no tag's read once its deadline has passed.
+- Bars on a historian that does not say per sample whether a slice holds a bad value (the Core
+  historian) count the stored values first. Up to 2,000,000 they are read one by one as before;
+  above that, or on a historian that cannot count them, the bars are the historian's own sums,
+  counts, minimums and maximums per period, and the pen's legend tooltip and the bar's x-trace say
+  "These bars may include bad-quality values". Before, such bars read every stored value of the
+  range, without a bound.
+- A historian's type (which decides how bars are read) is parsed once and kept while its settings
+  stay the same, instead of for every bar pen.
+
 ### Gateway: notes on their own tag, reads pinned to their historian, chart writes checked at the write
 
 - A note is changed or removed only on the tag it is on: the gateway first reads the note of that
