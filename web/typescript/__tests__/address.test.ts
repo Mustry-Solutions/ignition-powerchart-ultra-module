@@ -29,6 +29,7 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
         mounted: () => true,
         ready: () => ready,
         shown: () => shown,
+        blank: () => defaultState(Date.now()),
         location: () => loc,
         history: () => ({
             state: null,
@@ -193,6 +194,38 @@ describe('writing the address', () => {
         expect(behind.address.urlShared()).toBe(true);
         expect(behind.address.link()).toBe(`http://gw${BASE}/trends`);
         for (const h of [first, keeper, behind]) h.address.release();
+    });
+});
+
+describe('an unsaved chart without pens', () => {
+    test('left as the view opened it, the address and its link keep no state', () => {
+        const h = harness();
+        h.shown.chart = defaultState(T0);
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        expect(stateOf(h.loc.hash, 'pcu')).toBeUndefined();
+        expect(h.address.link()).toBe(`http://gw${BASE}/trends`);
+        h.address.release();
+    });
+
+    test('with a chart note, or a range picked, after its last pen went: the address and Copy link both carry it', () => {
+        const h = harness();
+        h.shown.chart = withPen(defaultState(T0));
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        // A chart note, then the last pen removed.
+        h.shown.chart = { ...defaultState(T0), notes: [{ id: 'n1', t: T0 - 3_600_000, text: 'Valve opened' }] };
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(400);
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        // A fixed range picked, no pens and no notes.
+        h.shown.chart = { ...defaultState(T0), start: T0 - 7_200_000, end: T0 - 3_600_000, live: false };
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(400);
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        h.address.release();
     });
 });
 
