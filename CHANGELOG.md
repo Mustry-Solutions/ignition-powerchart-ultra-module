@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: review round 23
+
+- A bound pen's text value of more than 256 characters is cut on the chart as the gateway cuts a
+  tag's (its length and the CRC-32 of the whole value after it), so two long values that differ
+  only further on stay two states; an export writes it whole.
+- A calculation names only its own functions: `constructor(...)` or `__proto__(...)` is an
+  unknown function, not a call of something every object has.
+
 ### Gateway: review round 22
 
 - The chart list reads the rows of the charts its answer may tell again after the star counts,

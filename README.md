@@ -87,7 +87,7 @@ activation, no fee per gateway.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
-  place. A text value of more than 256 characters reaches the chart cut, with its
+  place. A text value of more than 256 characters (a tag's or a binding's) reaches the chart cut, with its
   length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
   long values that differ only further on stay two states; an export writes it whole.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
