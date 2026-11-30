@@ -23,9 +23,11 @@ import { Address, linkRefused } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
-import { evaluateCalcs, PenDataCache } from '../chart/penData';
+import { CompareBars, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
-import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { BarsLoader, BarsState, BarsView } from './BarsLoader';
+import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { LoadCount } from './LoadCount';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
@@ -256,7 +258,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.futureTicker = window.setInterval(() => {
             const c = this.state.chart;
             // Bars per period: the newest period grows, read again every 30 seconds while it does.
-            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.loader.barsAt >= 30_000) this.scheduleBars(true);
+            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.bars.at >= 30_000) this.scheduleBars(true);
             if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
             if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
         }, 5_000);
@@ -383,6 +385,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.limitsTicker);
         this.areaObserver?.disconnect();
         this.loader.dispose();
+        this.bars.dispose();
         this.overlays.dispose();
     }
 
@@ -477,6 +480,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.chartGen++;
         this.tags.reset();
         this.loader.reset();
+        this.bars.reset();
         this.overlays.reset();
         this.savedCharts.reset();
         if (!this.address.requestedChartId()) this.address.routeId = null;
@@ -798,6 +802,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** History, comparisons, bars and live values: read and kept by the loader, written into this state. */
+    /** One count for this load's history, comparison and bar reads (see LoadCount). */
+    private loadCount = new LoadCount();
+
+    private bars = new BarsLoader({
+        request: (op, payload) => this.request(op, payload),
+        view: () => this.loaderView(),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof BarsState> | null),
+        mounted: () => this.mounted,
+        toast: (text) => this.toast(text)
+    }, this.loadCount);
+
     private loader = new HistoryLoader({
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
@@ -813,7 +829,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         failed: (text) => this.setState({ notice: { kind: 'error', text } }),
         afterRead: () => this.overlays.afterRead(),
         covered: (end) => this.overlays.covered(end)
-    });
+    }, this.loadCount);
 
     /** The plot's width in pixels (before the first layout, the component's less the axes). */
     private plotWidth(): number {
@@ -821,7 +837,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** What the loader reads for: the range, the tag pens it needs and how wide the plot is. */
-    private loaderView(): LoaderView {
+    private loaderView(): LoaderView & BarsView {
         const chart = this.state.chart;
         const reads = this.readPens(chart);
         return {
@@ -841,7 +857,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private scheduleBars(force: boolean) {
-        this.loader.scheduleBars(force);
+        this.bars.schedule(force);
     }
 
     private syncLive() {
@@ -1567,6 +1583,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private afterChartChange(chart: ChartState, url = true) {
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.loader.reset();
+        this.bars.reset();
         this.applyCompareTo(chart);
         this.refreshTagInfo(chart);
         this.scheduleQuery(true);
