@@ -62,6 +62,9 @@ test('save private, share with a role, open by URL as others, delete', async ({ 
     await bob.page.reload();
     await expect(bob.page.getByTestId('pcu-title')).toContainText(title);
     await expect(bob.page.getByTestId('pcu-title')).toContainText('Alice');
+    // (Which roles it is shared with is told only to who may change it.)
+    await expect(bob.page.locator('.pcu-title__meta')).toContainText('Shared with roles');
+    await expect(bob.page.locator('.pcu-title__meta')).not.toContainText('Engineer');
     await bob.page.getByTestId('pcu-chart-menu').click();
     await expect(bob.page.getByTestId('pcu-delete')).toHaveCount(0);
     await expect(bob.page.getByTestId('pcu-rename')).toHaveCount(0);
