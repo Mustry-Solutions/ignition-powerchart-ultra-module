@@ -112,6 +112,13 @@ public final class ConfigurationRules {
      */
     public static Optional<String> check(Collection<DecodedResource<ChartConfiguration>> toStore, String copiedFrom,
                                          Collection<DecodedResource<ChartConfiguration>> stored) {
+        java.util.Map<String, String> submitted = new java.util.HashMap<>();
+        for (DecodedResource<ChartConfiguration> r : toStore) {
+            String other = r.name() == null ? null : submitted.put(r.name().toLowerCase(java.util.Locale.ROOT), r.name());
+            if (other != null && !other.equals(r.name())) {
+                return Optional.of(caseTwin(r.name(), other));
+            }
+        }
         for (DecodedResource<ChartConfiguration> r : toStore) {
             Optional<String> problem = check(r.name(), r.config(), rawConfig(r), copiedFrom, stored);
             if (problem.isPresent()) {
@@ -132,6 +139,10 @@ public final class ConfigurationRules {
         // configuration with a mistake can still be switched off.
         if (copiedFrom == null && stored.stream().anyMatch(s -> s.name().equals(name) && s.config().equals(config))) {
             return Optional.empty();
+        }
+        Optional<String> twin = caseTwin(name, null, stored.stream().map(DecodedResource::name).toList());
+        if (twin.isPresent()) {
+            return twin;
         }
         try {
             config.validate();
@@ -161,6 +172,39 @@ public final class ConfigurationRules {
             }
         }
         return Optional.empty();
+    }
+
+    /**
+     * The first reason not to rename the configuration {@code oldName} to {@code r}'s name, or empty:
+     * a usable name that no other configuration has but for case. Its settings are not judged (a
+     * configuration with a mistake can still be renamed), and its chart table goes with it.
+     */
+    static Optional<ResourceAction.ValidationFailure> checkRename(DecodedResource<ChartConfiguration> r, String oldName) {
+        return checkRename(r.name(), oldName, existing.get().stream().map(DecodedResource::name).toList())
+            .map(ResourceAction.ValidationFailure::new);
+    }
+
+    static Optional<String> checkRename(String name, String oldName, Collection<String> stored) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            return Optional.of("A configuration name has 1 to 64 letters, digits, spaces, dots, dashes or "
+                + "underscores, and starts with a letter or digit.");
+        }
+        return caseTwin(name, oldName, stored);
+    }
+
+    /**
+     * Why {@code name} cannot be stored when another configuration (not {@code renamedFrom}, the one
+     * renamed) has it but for case: a chart finds its configuration by name whatever the case, so
+     * it could get the other's roots and permissions. Empty when there is none.
+     */
+    static Optional<String> caseTwin(String name, String renamedFrom, Collection<String> stored) {
+        return stored.stream().filter(n -> !n.equals(renamedFrom) && n.equalsIgnoreCase(name) && !n.equals(name))
+            .findFirst().map(n -> caseTwin(name, n));
+    }
+
+    private static String caseTwin(String name, String other) {
+        return "Configuration '" + other + "' has this name but for case: a chart finds its configuration by name "
+            + "whatever the case. Pick a name that differs in more than case from '" + other + "'.";
     }
 
     /** Limits outside what the gateway keeps (reading a stored configuration clamps them silently). */

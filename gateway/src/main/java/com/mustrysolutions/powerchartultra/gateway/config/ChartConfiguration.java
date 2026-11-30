@@ -218,7 +218,7 @@ public record ChartConfiguration(
     /**
      * The resource type. Besides the handler it gives the platform what its own resource pages use:
      * the REST API with the field schema (route delegate), a "status" health check per
-     * configuration (status delegate) and checks before a create, change or copy is stored. The
+     * configuration (status delegate) and checks before a create, change, copy or rename is stored. The
      * checks are actions, not a {@code ResourceValidator}: a validator also runs when stored
      * resources are read, and would drop a configuration with a mistake instead of showing it as
      * faulted with the reason.
@@ -241,7 +241,8 @@ public record ChartConfiguration(
                     c.resources().stream().map(r -> r.resource()).toList(), null))
                 .<ChartConfiguration>withValidatingModfy(c -> ConfigurationRules.check(
                     c.resources().stream().map(r -> r.resource()).toList(), null))
-                .<ChartConfiguration>withValidatingCopy(c -> ConfigurationRules.check(List.of(c.resource()), c.oldName())))
+                .<ChartConfiguration>withValidatingCopy(c -> ConfigurationRules.check(List.of(c.resource()), c.oldName()))
+                .<ChartConfiguration>withValidatingRename(c -> ConfigurationRules.checkRename(c.resource(), c.oldName())))
             .build();
 
     /** Missing values (a hand-edited file) fall back to defaults; lists never null; a limit left out is no limit. */

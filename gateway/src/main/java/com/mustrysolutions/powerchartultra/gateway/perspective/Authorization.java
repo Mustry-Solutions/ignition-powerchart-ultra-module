@@ -54,6 +54,7 @@ final class Authorization {
 
     private final ConfigSelection selection;
     private final Function<String, Optional<Configurations.Active>> configurations;
+    private final Function<String, String> notRunning;
     private final Supplier<ChartUser> user;
     private final Consumer<Configurations.Active> noticed;
 
@@ -64,8 +65,16 @@ final class Authorization {
      */
     Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
             Supplier<ChartUser> user, Consumer<Configurations.Active> noticed) {
+        this(selection, configurations, name -> "No PowerChart Ultra configuration named '" + name + "'. Create it on "
+            + "the gateway under Services > PowerChart Ultra, or set the component's configuration prop.", user, noticed);
+    }
+
+    /** @param notRunning why no configuration of a name runs (none has it, or its name is shared but for case) */
+    Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
+            Function<String, String> notRunning, Supplier<ChartUser> user, Consumer<Configurations.Active> noticed) {
         this.selection = selection;
         this.configurations = configurations;
+        this.notRunning = notRunning;
         this.user = user;
         this.noticed = noticed;
     }
@@ -82,8 +91,7 @@ final class Authorization {
             throw new ChartException(Code.NOT_CONFIGURED, ConfigSelection.NOT_TEXT);
         }
         Configurations.Active act = configurations.apply(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
-            "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
-                + "Services > PowerChart Ultra, or set the component's configuration prop."));
+            notRunning.apply(name)));
         noticed.accept(act);
         return new Grant(sel, act, user.get());
     }
