@@ -44,8 +44,8 @@ import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.charts.ShareRoles;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
-import com.mustrysolutions.powerchartultra.gateway.history.BarReader;
 import com.mustrysolutions.powerchartultra.gateway.history.ExportPager;
+import com.mustrysolutions.powerchartultra.gateway.history.HistorianType;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
@@ -489,8 +489,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
 
             @Override
-            public boolean goodBySample(String historian) {
-                return BarReader.goodBySample(historianType(historian));
+            public HistorianType historianType(String historian) {
+                return HistorianType.of(platform.historianType(historian));
             }
         });
     }

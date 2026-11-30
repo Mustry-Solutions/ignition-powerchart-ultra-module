@@ -301,10 +301,10 @@ class BarReaderTest {
 
     @Test
     void onlyAHistorianKnownToCountItsShareOfGoodBySampleIsTrustedWithIt() {
-        org.junit.jupiter.api.Assertions.assertTrue(BarReader.goodBySample("timescaledb-historian"));
-        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample("CoreHistorian"));
-        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample("SqlHistorian"));
-        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample(null));
+        org.junit.jupiter.api.Assertions.assertTrue(HistorianType.of("timescaledb-historian").goodBySample());
+        org.junit.jupiter.api.Assertions.assertFalse(HistorianType.of("CoreHistorian").goodBySample());
+        org.junit.jupiter.api.Assertions.assertFalse(HistorianType.of("SqlHistorian").goodBySample());
+        org.junit.jupiter.api.Assertions.assertFalse(HistorianType.of(null).goodBySample());
     }
 
     // ----- reading raw is bounded: above the limit the aggregates, said to maybe hold bad values -----

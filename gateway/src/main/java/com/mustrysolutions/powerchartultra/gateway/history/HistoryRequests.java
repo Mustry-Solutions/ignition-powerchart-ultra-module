@@ -96,11 +96,11 @@ public final class HistoryRequests {
         boolean discrete(TagRef tag);
 
         /**
-         * Whether this historian's share of good per slice counts stored samples (see
-         * {@link BarReader#goodBySample}); false when that is not known.
+         * What is known of this historian's aggregates, by its type (see {@link HistorianType}):
+         * {@link HistorianType#UNKNOWN} when that is not known.
          */
-        default boolean goodBySample(String historian) {
-            return false;
+        default HistorianType historianType(String historian) {
+            return HistorianType.UNKNOWN;
         }
 
         /** The longest time between the tag's stored values that is no gap (see {@link Gaps}); 0: none. */
@@ -442,8 +442,10 @@ public final class HistoryRequests {
             Allowed before = allowedTag(access, now, pen.path());
             TagRef tag = before.tag();
             HistoryService history = historians.reader(superseded, deadline);
+            // (Its share of good per slice read on its historian's own scale.)
+            String historian = before.historian() != null ? before.historian() : access.historian(tag);
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, pen.discrete() || access.discrete(tag),
-                access.gapAfter(tag)).toJson();
+                access.gapAfter(tag), historian == null ? HistorianType.UNKNOWN : access.historianType(historian)).toJson();
             return new Result(series, afterRead(access, start, end, before), null);
         } catch (Exception e) {
             return Result.of(errorOf(e));
@@ -535,8 +537,8 @@ public final class HistoryRequests {
             checkBarRead(now, edges);
             // (Its aggregates only on a historian that says per sample which slices hold no bad one.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag);
-            boolean bySample = historian != null && access.goodBySample(historian);
-            JsonObject series = new BarReader(historians.reader(superseded, deadline), bySample).bars(tag, edges, value);
+            HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
+            JsonObject series = new BarReader(historians.reader(superseded, deadline), type).bars(tag, edges, value);
             Allowed after = afterRead(access, start, end, before);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);

@@ -60,33 +60,25 @@ public final class BarReader {
         }
     }
 
-    /**
-     * The historian types whose share of good per slice (PctGood) counts stored samples, not time,
-     * so a whole share says no sample in the slice was bad: the TimescaleDB historian (good and
-     * uncertain samples of all of them, checked on 8.3.6). The Core historian weighs its share by
-     * time (a bad sample followed a millisecond later by a good one leaves it whole) and counts bad
-     * samples too, and neither historian leaves bad samples out of an aggregate when asked to
-     * ignore bad quality (checked).
-     */
-    static final java.util.Set<String> GOOD_BY_SAMPLE = java.util.Set.of("timescaledb-historian");
-
-    /** Whether a historian of this type (its profile type, as its configuration names it) counts its share of good by sample. */
-    public static boolean goodBySample(String historianType) {
-        return historianType != null && GOOD_BY_SAMPLE.contains(historianType.trim().toLowerCase(java.util.Locale.ROOT));
-    }
+    // (Neither historian leaves bad samples out of an aggregate when asked to ignore bad quality, checked.)
 
     private final HistoryService history;
     private final Budget medians;
-    private final boolean bySample;
+    private final HistorianType type;
     private final long rawLimit;
 
     /** For a historian whose share of good is not known to count samples: every bar from the stored values. */
     public BarReader(HistoryService history) {
-        this(history, false);
+        this(history, HistorianType.UNKNOWN);
     }
 
-    /** With {@code goodBySample}: the historian's share of good counts samples (see {@link #goodBySample}). */
-    public BarReader(HistoryService history, boolean goodBySample) {
+    /** On a historian of this type (see {@link HistorianType}). */
+    public BarReader(HistoryService history, HistorianType type) {
+        this(history, MEDIANS, type, RAW_LIMIT);
+    }
+
+    /** With {@code goodBySample}: a historian whose share of good counts samples, its aggregates from the stored values (tests). */
+    BarReader(HistoryService history, boolean goodBySample) {
         this(history, MEDIANS, goodBySample);
     }
 
@@ -98,11 +90,15 @@ public final class BarReader {
         this(history, medians, goodBySample, RAW_LIMIT);
     }
 
-    /** With at most {@code rawLimit} stored values read one by one (see {@link #RAW_LIMIT}). */
     BarReader(HistoryService history, Budget medians, boolean goodBySample, long rawLimit) {
+        this(history, medians, goodBySample ? HistorianType.BY_SAMPLE : HistorianType.UNKNOWN, rawLimit);
+    }
+
+    /** With at most {@code rawLimit} stored values read one by one (see {@link #RAW_LIMIT}). */
+    BarReader(HistoryService history, Budget medians, HistorianType type, long rawLimit) {
         this.history = history;
         this.medians = medians;
-        this.bySample = goodBySample;
+        this.type = type;
         this.rawLimit = rawLimit;
     }
 
@@ -133,10 +129,16 @@ public final class BarReader {
      * the Core historian sums, counts and takes the minimum and maximum of bad samples too, the
      * TimescaleDB historian counts only good and uncertain samples but sums the bad ones (8.3.6,
      * checked). So the aggregates are used only where the historian says per sample that a slice
-     * holds no bad one: on a historian whose share of good counts samples ({@link #goodBySample}),
-     * for slices whose share is whole. Every other slice, and every bar on any other historian, is
-     * read raw, its bad values left out. A share weighed by time never decides: a bad sample held
-     * for a millisecond hardly moves it.
+     * holds no bad one: on a historian whose share of good counts samples
+     * ({@link HistorianType#goodBySample}), for slices whose share is whole. Every other slice, and
+     * every bar on any other historian, is read raw, its bad values left out. A share weighed by
+     * time never decides: a bad sample held for a millisecond hardly moves it.
+     *
+     * <p>On a historian whose sums come from rollups (see {@link HistorianType}) the slices are only
+     * as long as its rollups fit ({@link HistorianType#alignedSlice}: on a chart in Asia/Kolkata a
+     * day's bars are read in half hours, not in days that cut its hours in two), and a slice is taken
+     * from its aggregates only when they agree with its count (see {@link SliceWriter}): a rollup not
+     * refreshed since values were stored in its time is read raw.
      *
      * <p>Reading raw is bounded, one budget per pen ({@link #RAW_LIMIT}) for every raw read it makes:
      * the values are counted before they are read (the slices with bad samples by their count and
@@ -151,7 +153,7 @@ public final class BarReader {
         long from = edges[0];
         long to = edges[edges.length - 1];
         long until = Math.min(to, System.currentTimeMillis() + 1);
-        if (value != PeriodBars.Value.MEDIAN && bySample) {
+        if (value != PeriodBars.Value.MEDIAN && type.goodBySample()) {
             PeriodBars out = new PeriodBars(edges, value);
             SliceWriter w;
             try {
@@ -262,17 +264,26 @@ public final class BarReader {
     private SliceWriter sliceRead(TagRef tag, long[] edges, PeriodBars out, boolean asTheyAre) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
-        long slice = sliceOf(edges);
+        long common = sliceOf(edges);
+        // (No slice that takes a rollup reaching over its edge.)
+        long slice = common <= 0 ? 0 : type.alignedSlice(from, common);
         long slices = slice <= 0 ? 0 : (to - from) / slice;
         if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
             return null;
         }
         QualifiedPath p = HistoryService.qualified(tag);
-        List<Aggregate> modes = List.of(AggregationMode.Sum, AggregationMode.Count, AggregationMode.Minimum,
-            AggregationMode.Maximum, AggregationMode.PctGood);
+        List<Aggregate> modes = new java.util.ArrayList<>(List.of(AggregationMode.Sum, AggregationMode.Count,
+            AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.PctGood));
+        List<String> aliases = new java.util.ArrayList<>(List.of("sum", "count", "min", "max", "pctgood"));
+        boolean rollups = type.fromRollups(slice);
+        if (rollups) {
+            // (The mean from the same rollups as the sum: their ratio is the number of values they hold.)
+            modes.add(AggregationMode.SimpleAverage);
+            aliases.add("avg");
+        }
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
-            .paths(List.of(p, p, p, p, p))
-            .aliases(List.of("sum", "count", "min", "max", "pctgood"))
+            .paths(java.util.Collections.nCopies(modes.size(), p))
+            .aliases(aliases)
             .aggregationModes(modes)
             .aggregationMode(AggregationMode.Sum)
             .startDate(new Date(from))
@@ -281,7 +292,7 @@ public final class BarReader {
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
-        SliceWriter w = new SliceWriter(out, slice, asTheyAre);
+        SliceWriter w = new SliceWriter(out, slice, asTheyAre, type, rollups);
         history.run(tag, params, w);
         return w;
     }
@@ -321,7 +332,7 @@ public final class BarReader {
     }
 
     /**
-     * Wide rows of sum, count, minimum, maximum and share of good per slice into bars; empty slices
+     * Wide rows of sum, count, minimum, maximum and share of good (and, from rollups, the mean) per slice into bars; empty slices
      * left out. A slice is empty only when its count says so: 0, or no count with
      * {@code Bad_NotFound} (how the Core historian answers a slice with nothing stored). A count
      * that cannot be read otherwise (none, text that is no number, another bad quality) may stand
@@ -329,7 +340,9 @@ public final class BarReader {
      * whole (or not known), or that lacks a good aggregate the bar's value needs, is not added
      * either: its time is kept in {@link #mixed()}, to be read raw, with the values that read goes
      * through ({@link #mixedValues}). (Only for a historian whose share counts samples, see
-     * {@link BarReader#goodBySample}: whole is all of them, exactly.)
+     * {@link HistorianType#goodBySample}: whole is all of them, exactly, its share decoded on the
+     * historian's own scale, {@link HistorianType#fraction}.) A slice whose sum comes from rollups is
+     * read raw as well unless the rollups agree with its count ({@link #agrees}).
      *
      * <p>{@code asTheyAre}: every slice with stored values and the aggregate the bar's value needs
      * is added whatever its share of good (bad values maybe in it), and no slice is kept to be read
@@ -340,6 +353,9 @@ public final class BarReader {
         private final PeriodBars bars;
         private final long slice;
         private final boolean asTheyAre;
+        private final HistorianType type;
+        /** Whether the sum, minimum and maximum come from rollups, with their mean beside them. */
+        private final boolean rollups;
         /** Stretches to read raw: from, to and the values in them (-1: not known). */
         private final List<long[]> mixed = new java.util.ArrayList<>();
         int rows;
@@ -353,9 +369,15 @@ public final class BarReader {
         }
 
         SliceWriter(PeriodBars bars, long slice, boolean asTheyAre) {
+            this(bars, slice, asTheyAre, HistorianType.BY_SAMPLE, false);
+        }
+
+        SliceWriter(PeriodBars bars, long slice, boolean asTheyAre, HistorianType type, boolean rollups) {
             this.bars = bars;
             this.slice = slice;
             this.asTheyAre = asTheyAre;
+            this.type = type;
+            this.rollups = rollups;
         }
 
         /** The stretches of slices to read raw, neighbours joined, in time order: [from, to, values]. */
@@ -379,6 +401,11 @@ public final class BarReader {
         void row(Object[] row, QualityCode[] qualities) {
             rows++;
             long t = HistoryService.time(row[0]);
+            if (bars.barOf(t) < 0) {
+                // (A slice outside the bars: the TimescaleDB historian gives one from the range's end.)
+                rows--;
+                return;
+            }
             // (The count decides: a historian gives values, even marked good, for an empty slice.)
             long c = count(row, qualities);
             if (c == 0) {
@@ -398,16 +425,34 @@ public final class BarReader {
                 return;
             }
             boolean countBad = HistoryService.column(qualities, 2) == Series.BAD;
-            double good = HistoryService.fraction(number(row, 5, qualities));
+            double good = type.fraction(number(row, 5, qualities));
             // Bad samples in it (or no share to tell): its aggregates count them too. A count marked
             // bad, or no usable aggregate for the value the bar shows (a minimum of 0 at bad quality,
-            // no maximum at all): the slice is read raw as well.
-            if (c < 0 || !(good >= 1.0) || countBad || !usable(sum, lo, hi)) {
+            // no maximum at all), or rollups that do not hold the values counted: the slice is read raw as well.
+            if (c < 0 || !(good >= 1.0) || countBad || !usable(sum, lo, hi)
+                    || (rollups && bars.value() != PeriodBars.Value.COUNT && !agrees(sum, number(row, 6, qualities), lo, hi, c))) {
                 mixed(t, c < 0 || countBad ? -1 : stored(c, good));
                 return;
             }
             bars.addSlice(t, sum, c, lo, hi);
             clean = plus(clean, c);
+        }
+
+        /**
+         * Whether rollups hold the values of a slice its count counts (every one good): their sum over
+         * their mean is the number of values in them, so it is the count when they were refreshed
+         * since the last of them was stored, and differs when one stored later has not reached them.
+         * Not known (false) without a mean, or with one too close to 0 beside the values to divide by.
+         */
+        static boolean agrees(double sum, double mean, double lo, double hi, long count) {
+            if (!Double.isFinite(sum) || !Double.isFinite(mean) || count <= 0) {
+                return false;
+            }
+            double scale = Math.max(Double.isFinite(lo) ? Math.abs(lo) : 0, Double.isFinite(hi) ? Math.abs(hi) : 0);
+            if (mean == 0 || Math.abs(mean) < 1e-6 * scale) {
+                return false;
+            }
+            return Math.abs(sum / mean - count) < 0.5;
         }
 
         /**
