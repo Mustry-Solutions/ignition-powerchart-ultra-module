@@ -181,6 +181,8 @@ Perspective session.
   - `Errors`: what the browser is told of a failure (the module's own refusals as `Errors.Told`,
     `Errors.Invalid` for a request that is not valid; any other failure's own text, a platform's
     `IllegalArgumentException` too, in the gateway log under a reference).
+  - `Json`: lenient readers of request payloads (a field missing or of another type reads as the
+    default).
   - `config/`:
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once) and
       DBTableSchema setup; the database checks of the status and Test Connection (`Probes`), each
@@ -194,6 +196,11 @@ Perspective session.
       key two records have keeps its table); a configuration's key is its resource's `uuid` (`key`).
     - The resource type with its route delegate, status delegate and validating actions; text
       lists; the description move on upgrade, written onto the latest revision only.
+    - `SchemaSetup`: the tables created or their missing columns added through `DBTableSchema`,
+      the names in the case the database keeps unquoted ones.
+    - `LimitAdapter`: a configuration's limit read from a number or text (empty: no limit), always
+      written as a number or null. `TextListAdapter`: a list read from an array or from text with
+      one entry per line, always written as an array.
   - `charts/`:
     - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
       every claim and the owner's key (`claimOf`, `ownClaim`: its key, else from before keys its
@@ -203,10 +210,18 @@ Perspective session.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars).
     - `ShareRoles`: the roles to share with.
+    - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends.
+    - `ChartRecord`: a saved chart as stored. `ReadStatus`: what opening a saved chart came to,
+      none but OK with its title or state. `ChartException`: a refused or failed chart action with
+      its code.
+    - `StoreSchema`: the module's tables and their columns, only ever added to.
+      `TablePrefix`: a table prefix checked against its strict pattern before any SQL is built.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
       (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
       budget (`settle`).
+    - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
+      uncertain, bad, gap).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
     - `BarReader`: bar reads over it: the stored values on every historian within one counted
@@ -255,7 +270,8 @@ Perspective session.
     - `TagBrowser`: what browse and search collect.
     - `TagInfoReader`: tag info, capped caches, read as the gateway; every read of a tag info
       request (info, history settings, limits and their alarms) waits until its deadline at most.
-    - `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
+    - `TagInfo`: what the chart shows of a tag (names, unit, format, data type, history, range,
+      limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, and the
       lower-case tag key of the tag reads' answers (`key`).
   - `overlays/`:
