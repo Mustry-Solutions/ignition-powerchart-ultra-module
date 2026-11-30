@@ -311,6 +311,23 @@ describe('the address changed', () => {
         h.address.release();
     });
 
+    test('Back to the entry it last wrote, while a newer write still waited, still takes that entry\'s chart', () => {
+        const h = harness();
+        const first = withPen(defaultState(T0));
+        h.shown.chart = first;
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        const written = h.loc.hash;
+        // The chart changes (cut to a lower limit, say) and its write waits; Back to that same address.
+        h.shown.chart = withPen(defaultState(T0, 3_600_000));
+        jest.advanceTimersByTime(50);
+        h.address.scheduleUrl();
+        h.loc.hash = written;
+        h.address.onPopState();
+        expect(h.asked).toEqual(['linked from history']);
+        h.address.release();
+    });
+
     test('Back while the chart starts is taken up once it has started', () => {
         const h = harness();
         h.setReady(false);
