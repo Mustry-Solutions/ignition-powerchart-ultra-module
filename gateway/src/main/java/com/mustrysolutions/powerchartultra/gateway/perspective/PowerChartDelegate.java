@@ -19,7 +19,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 
 import com.inductiveautomation.ignition.common.auth.web.WebAuthUser;
-import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
@@ -365,7 +364,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
             case "export.start" -> exportStart(req, sel, deadline);
-            case "live" -> live(req, sel, deadline);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
@@ -378,6 +376,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             throws Exception {
         return switch (op) {
             case "history" -> history(req, sel, deadline);
+            case "live" -> live(req, sel, deadline);
             case "bars" -> bars(req, sel, deadline);
             case "export.page" -> exportPage(req, sel, deadline);
             case "notes" -> {
@@ -735,42 +734,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- live -----
 
-    private JsonObject live(JsonObject req, Selection sel, long deadline) throws Exception {
-        Configurations.Active act = configuration(sel);
-        ChartConfiguration cfg = act.config();
-        List<JsonObject> pens = objects(req, "pens");
-        if (pens.size() > cfg.penLimit()) {
-            throw new Errors.Invalid("A chart here has at most " + cfg.penLimit() + " pens.");
+    /** A live subscription (see {@link LiveRequests}): its permission read holds no request thread. */
+    private CompletableFuture<JsonObject> live(JsonObject req, Selection sel, long deadline) throws Exception {
+        Map<String, String> pens = new LinkedHashMap<>();
+        for (JsonObject pen : objects(req, "pens")) {
+            pens.put(str(pen, "key", ""), str(pen, "path", ""));
         }
-        Map<String, TagRef> want = new LinkedHashMap<>();
-        JsonArray refused = new JsonArray();
-        for (JsonObject pen : pens) {
-            String key = str(pen, "key", "");
-            // A tag for live values: inside the roots; the allowed historians only govern history.
-            Optional<TagRef> tag = act.pathRules().allowedTag(str(pen, "path", ""));
-            if (tag.isPresent()) {
-                want.put(key, tag.get());
-            } else {
-                refused.add(key);
-            }
-        }
-        // (And one the session's security levels may read: each value is checked again as it comes, see LiveFeed.)
-        Set<String> unreadable = tagAccess.unreadable(new ArrayList<>(want.values()), clearance(), deadline);
-        want.entrySet().removeIf(e -> {
-            if (unreadable.contains(e.getValue().full().toLowerCase(java.util.Locale.ROOT))) {
-                refused.add(e.getKey());
-                return true;
-            }
-            return false;
-        });
-        long gen = lng(req, "gen", 0);
-        boolean applied = live.set(want, lng(req, "interval", 500), gen, liveLoad(req));
-        JsonObject out = new JsonObject();
-        out.addProperty("gen", gen);
-        out.addProperty("applied", applied);
-        out.addProperty("subscribed", want.size());
-        out.add("refused", refused);
-        return out;
+        LiveFeed feed = live;
+        return new LiveRequests(authorization, (tags, levels) -> tagAccess.unreadableAsync(tags, levels),
+            services.requests(), feed::set).subscribe(sel, pens, lng(req, "gen", 0), lng(req, "interval", 500),
+            liveLoad(req), deadline);
     }
 
     /** The load a live request belongs to; null when the browser sends none. */
