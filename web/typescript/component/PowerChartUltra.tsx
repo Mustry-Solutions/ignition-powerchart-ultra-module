@@ -31,7 +31,7 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
     ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, Note, penDash,
-    penLimit, PenLimitSource, PenState, sameChart
+    penLimit, PenLimitSource, PenState, sameChart, tagPath
 } from '../chart/state';
 import {
     adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
@@ -554,9 +554,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const init = this.props.props.initial;
         const pens: PenState[] = [];
         for (const ip of init.pens) {
-            if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
+            const path = ip && typeof ip.path === 'string' ? tagPath(ip.path) : '';
+            if (!path) continue;
             const limits = limitsOf(ip.limits);
-            pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
+            pens.push({ id: newPenId(pens), kind: 'tag', path, name: ip.name || undefined, unit: ip.unit || undefined,
                 format: ip.format || undefined, color: ip.color || nextColor(pens), visible: true, axis: 'auto', line: 'linear',
                 ...(limits && !limits.off ? { limits } : {}) });
         }
