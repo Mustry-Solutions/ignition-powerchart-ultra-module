@@ -16,7 +16,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 import com.inductiveautomation.ignition.common.auth.web.WebAuthUser;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
@@ -156,6 +160,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
             }
         });
+        started = true;
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             select(ConfigSelection.nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null)));
@@ -177,6 +182,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** The component has shut down (its page left, its session closed): reads under way are given up. */
     private volatile boolean stopped;
+
+    /** Set once {@link #onStartup} has made the chart's readers: a request before that is answered as not started. */
+    private volatile boolean started;
+
+    private static final String NOT_STARTED = "The chart has not started yet. Try again in a moment.";
 
     @Override
     protected void onShutdown() {
@@ -251,6 +261,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         JsonObject req = message.getEvent();
         String id = str(req, "rid", "");
         String op = str(req, "op", "");
+        if (!started) {
+            replyError(id, "notConfigured", NOT_STARTED);
+            return;
+        }
         // (In arrival order, before anything waits: a newer history request or search replaces
         // the ones before it.)
         HistoryRequests h = history;
@@ -275,7 +289,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // before that waits for it on the same queue.
         session().queue().runOrSubmit(selection::current).whenComplete((sel, error) -> {
             if (error != null || sel == null) {
-                replyError(id, "notConfigured", "The chart has not started yet. Try again in a moment.");
+                replyError(id, "notConfigured", NOT_STARTED);
                 return;
             }
             ChartRequest r = new ChartRequest(sel, identity, deadline);
@@ -284,9 +298,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 return;
             }
             try {
-                services.requests().submit(() -> run(id, op, req, r, search));
+                services.requests().submit(() -> run(op, req, r, search, direct(id)));
             } catch (RejectedExecutionException e) {
-                replyError(id, "busy", "The gateway is busy. Try again in a moment.");
+                replyError(id, "busy", WorkRequests.BUSY);
             }
         });
     }
@@ -303,22 +317,56 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             || "export.start".equals(op);
     }
 
+    /**
+     * A request on the session's work queue with its deadline (see {@link WorkRequests}): answered
+     * once, at its deadline at the latest, even while its call still runs.
+     */
     private void work(String id, String op, JsonObject req, ChartRequest r, long search) {
-        long deadline = r.deadline();
-        ReadQueue q = work;
         TagRequests t = tagRequests;
         // (Not started by the request's deadline, or a newer search came: it never starts.)
-        java.util.function.BooleanSupplier replaced = () -> search > 0 && t != null && t.searchReplaced(search);
-        q.submit(() -> run(id, op, req, r, search),
-            () -> replyError(id, "busy", "The gateway is busy. Try again in a moment."),
-            () -> stopped || replaced.getAsBoolean() || System.currentTimeMillis() >= deadline,
-            () -> {
+        BooleanSupplier replaced = () -> search > 0 && t != null && t.searchReplaced(search);
+        WorkRequests.Reply to = direct(id);
+        // (Nothing is said once the component has shut down, its deadline's answer neither.)
+        WorkRequests.Reply quiet = new WorkRequests.Reply() {
+            @Override
+            public void ok(JsonObject data) {
+                if (!stopped) {
+                    to.ok(data);
+                }
+            }
+
+            @Override
+            public void error(String code, String message) {
+                if (!stopped) {
+                    to.error(code, message);
+                }
+            }
+        };
+        new WorkRequests(work, services.scheduler(), System::currentTimeMillis).submit(r.deadline(), quiet,
+            out -> run(op, req, r, search, out),
+            () -> stopped || replaced.getAsBoolean(),
+            out -> {
                 if (replaced.getAsBoolean()) {
-                    replyError(id, "stale", "A newer search replaced this one.");
+                    out.error("stale", "A newer search replaced this one.");
                 } else if (!stopped) {
-                    replyError(id, "timeout", "The gateway did not get to this request in time. Try again in a moment.");
+                    out.error("timeout", "The gateway did not get to this request in time. Try again in a moment.");
                 }
             });
+    }
+
+    /** The reply of a request answered as it is read, sent to the browser under its id. */
+    private WorkRequests.Reply direct(String id) {
+        return new WorkRequests.Reply() {
+            @Override
+            public void ok(JsonObject data) {
+                replyOk(id, data);
+            }
+
+            @Override
+            public void error(String code, String message) {
+                replyError(id, code, message);
+            }
+        };
     }
 
     /**
@@ -328,7 +376,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * switched away from reaches the browser. (What the answer may hold was checked by the request
      * itself right before, through {@link Authorization}.)
      */
-    private void run(String id, String op, JsonObject req, ChartRequest r, long search) {
+    private void run(String op, JsonObject req, ChartRequest r, long search, WorkRequests.Reply out) {
         Selection sel = r.selection();
         try {
             selection.check(sel);
@@ -338,25 +386,25 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             if (later != null) {
                 later.whenComplete((data, error) -> {
                     if (error != null) {
-                        replyFailure(id, op, error);
+                        replyFailure(out, op, error);
                     } else {
-                        publish(id, sel, data);
+                        publish(out, sel, data);
                     }
                 });
                 return;
             }
-            publish(id, sel, dispatch(op, req, r, search));
+            publish(out, sel, dispatch(op, req, r, search));
         } catch (Exception e) {
-            replyFailure(id, op, e);
+            replyFailure(out, op, e);
         }
     }
 
     /** An answer goes out only while the component still selects what it did when the request arrived. */
-    private void publish(String id, Selection sel, JsonObject data) {
+    private void publish(WorkRequests.Reply out, Selection sel, JsonObject data) {
         if (selection.isCurrent(sel)) {
-            replyOk(id, data);
+            out.ok(data);
         } else {
-            replyFailure(id, "", new ConfigSelection.Changed());
+            replyFailure(out, "", new ConfigSelection.Changed());
         }
     }
 
@@ -432,31 +480,31 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         fireEvent("response", msg);
     }
 
-    private void replyFailure(String id, String op, Throwable t) {
-        Throwable e = t instanceof java.util.concurrent.CompletionException && t.getCause() != null ? t.getCause() : t;
+    private void replyFailure(WorkRequests.Reply out, String op, Throwable t) {
+        Throwable e = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
         if (e instanceof ChartException c) {
-            replyError(id, c.key(), c.getMessage());
+            out.error(c.key(), c.getMessage());
         } else if (e instanceof SecurityException) {
-            replyError(id, "forbidden", e.getMessage());
+            out.error("forbidden", e.getMessage());
         } else if (e instanceof Errors.Invalid) {
-            replyError(id, "invalid", e.getMessage());
+            out.error("invalid", e.getMessage());
         } else if (e instanceof RejectedExecutionException) {
-            replyError(id, "busy", "The gateway is busy. Try again in a moment.");
+            out.error("busy", WorkRequests.BUSY);
         } else if (e instanceof HistoryService.Busy) {
-            replyError(id, "busy", e.getMessage());
+            out.error("busy", e.getMessage());
         } else if (e instanceof HistoryService.TimedOut) {
-            replyError(id, "timeout", e.getMessage());
-        } else if (e instanceof java.util.concurrent.TimeoutException) {
+            out.error("timeout", e.getMessage());
+        } else if (e instanceof TimeoutException) {
             // (A tag read that did not end by the request's deadline: browse, search or tag info.)
-            replyError(id, "timeout", "The tag provider did not answer in time.");
+            out.error("timeout", "The tag provider did not answer in time.");
         } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
                 || e instanceof ConfigSelection.Changed) {
-            replyError(id, "stale", e.getMessage());
+            out.error("stale", e.getMessage());
         } else if (e instanceof Errors.Told) {
-            replyError(id, "error", e.getMessage());
+            out.error("error", e.getMessage());
         } else {
             // (Its own text, which can name hosts and tables, stays in the gateway log.)
-            replyError(id, "error", Errors.logged(log, "The request " + op + " failed", e));
+            out.error("error", Errors.logged(log, "The request " + op + " failed", e));
         }
     }
 
@@ -552,7 +600,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * What {@code what} says of the tag's info, read by {@code deadline} at most; {@code otherwise}
      * when it cannot be read.
      */
-    private <T> T fromInfo(TagRef tag, long deadline, java.util.function.Function<TagInfo, T> what, T otherwise) {
+    private <T> T fromInfo(TagRef tag, long deadline, Function<TagInfo, T> what, T otherwise) {
         TagInfoReader r = infos;
         try {
             TagInfo info = r == null ? null : r.read(tag, deadline);
@@ -630,7 +678,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private JsonObject shareRolesAnswer(ChartRequest r) throws Exception {
         Authorization.Grant g = authorization.now(r);
         mayShare(g);
-        ShareRoles.Result roles = shareRoles(g.user());
+        ShareRoles.Result roles = shareRoles(g.user(), r.deadline());
         Authorization.Grant n = authorization.now(r);
         n.user().requireSame(g.user());
         mayShare(n);
@@ -648,13 +696,18 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
-    /** The roles of the user source behind the session's identity provider (see {@link ShareRoles}). */
-    private ShareRoles.Result shareRoles(ChartUser user) {
-        return ShareRoles.of(user, source -> {
+    /**
+     * The roles of the user source behind the session's identity provider (see {@link ShareRoles}),
+     * looked up on the gateway's lookup threads and waited for {@link ShareRoles#LOOKUP_MS} at most,
+     * and never past the request's deadline: this work thread is free again then.
+     */
+    private ShareRoles.Result shareRoles(ChartUser user, long deadline) {
+        long wait = Math.min(ShareRoles.LOOKUP_MS, deadline - System.currentTimeMillis());
+        return ShareRoles.within(user, source -> {
             var profile = services.context().getUserSourceManager().getProfile(source);
             return profile == null ? Optional.empty()
                 : Optional.<Collection<String>>of(profile.getRoles().stream().map(r -> r.getName()).toList());
-        }, platform::identityProvider);
+        }, platform::identityProvider, services.lookups(), wait);
     }
 
     // ----- history, bars, export -----
@@ -717,7 +770,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * Reads through the session's tag history manager, given up once {@code cancelled} says so or
      * the chart shut down, each read taking its place on the query threads by its tag's historian.
      */
-    private HistoryService reader(java.util.function.BooleanSupplier cancelled, long deadline) {
+    private HistoryService reader(BooleanSupplier cancelled, long deadline) {
         return new HistoryService(session().getTagHistoryManager(), () -> stopped || cancelled.getAsBoolean(), deadline,
             this::place);
     }

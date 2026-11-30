@@ -187,8 +187,9 @@ Perspective session.
   - `PowerChartUltraGatewayHook`: registers the configuration resource type (`setup`), the gateway
     page and its routes, the components and the delegate; the thread pools (`requests` 8 threads,
     `work` 8, each with a queue of 2,000; `queries` 8 plus `QueryThreads.MAX_SPARE` spare, a queue
-    of 10,000), the one `scheduler` (live batches, history reads answered at their deadline, and every 5 s
-    `QueryThreads.check` and the read queues' `tick`) and the two `ReadQueue.Sessions` (reads on `queries`, work on `work`), handed
+    of 10,000; `lookups` 2, a queue of 100, for user source role lookups), the one `scheduler`
+    (live batches, history reads and work answered at their deadline, and every 5 s
+    `QueryThreads.check` and both read queues' `tick`) and the two `ReadQueue.Sessions` (reads on `queries`, work on `work`), handed
     to each chart in `Services`; `shutdown` lets the query threads drain 5 s before it stops them.
   - `config/`:
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
@@ -229,7 +230,8 @@ Perspective session.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more).
-    - `ShareRoles`: the roles to share with.
+    - `ShareRoles`: the roles to share with, looked up on the lookup threads and waited for
+      `LOOKUP_MS` (10 s) at most (`within`).
     - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends.
     - `ChartRecord`: a saved chart as stored. `ReadStatus`: what opening a saved chart came to,
       none but OK with its title or state. `ChartException`: a refused or failed chart action with
@@ -280,7 +282,8 @@ Perspective session.
       checks (a bars answer's pens read again in one pass once all are in), and any other read on
       the queue (`queued`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
-      work threads for saved charts, browse, search and tag info (a chart that shuts down purges
+      work threads for saved charts, browse, search and tag info, each place given back once at
+      its read's end or deadline (a chart that shuts down purges
       what it left waiting, `Sessions.release`; the queue stays the session's while any of its
       places is taken, so a new chart of the session shares that allowance).
     - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
@@ -333,7 +336,11 @@ Perspective session.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
-      chart's readers, the `init` answer) and routes each request to the classes above.
+      chart's readers, the `init` answer) and routes each request to the classes above; a request
+      before its `onStartup` has made them is answered "not started yet".
+    - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
+      its run, or at its deadline with a timeout while the call still runs, its place given back
+      then (`Once`).
     - `LiveRequests`: a `live` request from arrival to subscription (its permission pass waited for
       by no thread, then the selection, configuration and levels asked again).
     - `PlatformResources`: the platform's historian and identity provider resources as the chart
@@ -672,8 +679,12 @@ Protocol:
   replaced or expired read leaves it unread) and answered when read or at the request's
   deadline. Saved charts, the share roles (`charts.shareRoles`, asked when the share dialog
   opens: `{roles, problem?}`), browse, search, tag info and export starts run on the
-  session's work queue (threads of their own, at most 3 per session), so init, history, bars
-  and live never wait behind a slow chart database, user source or tag provider; an export
+  session's work queue (threads of their own, at most 3 per session) with the request's
+  deadline: answered once, at that deadline at the latest even while the call still runs, its
+  place given back then (`perspective/WorkRequests`), so init, history, bars and live never wait
+  behind a slow chart database, user source or tag provider, nor a session's later work behind a
+  call that never ends; a user source's role lookup runs on lookup threads of its own and is
+  waited for 10 s at most (`ShareRoles.within`), so it frees its work thread; an export
   start reads its pens' historians in one tag read, all of it by the request's deadline. A
   live request's permission read holds no thread either: it is awaited until the request's
   deadline (`perspective/LiveRequests`), and the subscription is made once it answers.

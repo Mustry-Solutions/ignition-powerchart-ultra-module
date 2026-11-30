@@ -53,6 +53,8 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     private ExecutorService requests;
     private ExecutorService queries;
     private ExecutorService work;
+    /** User source role lookups, waited for a bounded time: one that hangs holds one of these, never a work thread. */
+    private ExecutorService lookups;
     private ScheduledExecutorService scheduler;
 
     @Override
@@ -90,13 +92,17 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         queries = q;
         QueryThreads queryThreads = new QueryThreads(spare -> q.setCorePoolSize(QUERY_THREADS + spare));
         work = pool("powerchart-ultra-work", 8, 2000);
+        lookups = pool("powerchart-ultra-lookup", 2, 100);
         scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
         ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
+        ReadQueue.Sessions workQueues = new ReadQueue.Sessions(work, ReadQueue.RUNNING);
         scheduler.scheduleWithFixedDelay(() -> {
             try {
                 queryThreads.check();
-                // (A read past its deadline gives its session's place back; its thread stays counted above.)
+                // (A read past its deadline gives its session's place back; its thread stays counted above.
+                // So does work past its deadline.)
                 reads.tick();
+                workQueues.tick();
             } catch (RuntimeException e) {
                 log.debugf("Query threads check failed: %s", e.toString());
             }
@@ -105,7 +111,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
         Services services = new Services(context, configurations, requests, scheduler,
-            reads, new ReadQueue.Sessions(work, ReadQueue.RUNNING), queryThreads);
+            reads, workQueues, lookups, queryThreads);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {
@@ -140,7 +146,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
                 Thread.currentThread().interrupt();
             }
         }
-        for (ExecutorService e : new ExecutorService[] {requests, queries, work, scheduler}) {
+        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler}) {
             if (e != null) {
                 e.shutdownNow();
             }
