@@ -12,7 +12,7 @@ import {
     tracesKey
 } from '../chart/sync';
 import { RangeHistory } from '../chart/timeModel';
-import { BoundRange, boundRange, boundZone, RangeExpr } from '../chart/timeRange';
+import { BoundRange, boundRange, boundZone, fixedBound, RangeExpr } from '../chart/timeRange';
 
 /** The part of the chart's state the link reads and writes. */
 export interface SyncState {
@@ -227,7 +227,7 @@ export class SyncLink {
         const w = this.rangeSource.reflect(t);
         // (The value comes back with the zone the Time Range wrote: an expression's own, so Today
         // in Brussels stays that on a picker in UTC.)
-        const next = this.keyOf({ from: w.from, to: w.to, timeZone: w.timeZone ?? r.timeZone, source: r.source });
+        const next = this.keyOf({ from: w.from, to: w.to, timeZone: w.timeZone ?? r.timeZone, source: r.source, start: t.start, end: t.end });
         // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
         // it is left alone until the one written now comes back.)
         if (next !== this.followed) this.staleRanges.push(this.followed);
@@ -244,10 +244,15 @@ export class SyncLink {
         return r.from || r.to ? rangeSources.find(this.host.pageScope(), r.source) : null;
     }
 
-    /** A bound range in a word: From, To, their zone and the Time Range that wrote them, or start and end. */
+    /**
+     * A bound range in a word: From, To, their zone and the Time Range that wrote them (with its
+     * start and end when it is fixed, see fixedBound: the same From and To said twice in autumn's
+     * repeated hour are two ranges), or start and end.
+     */
     private keyOf(r: BoundRange): string {
         const text = !!(r.from || r.to);
-        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone, r.source] : [undefined, undefined, r.start, r.end]);
+        const at = fixedBound(r) ? [r.start, r.end] : [];
+        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone, r.source, ...at] : [undefined, undefined, r.start, r.end]);
     }
 
     /**

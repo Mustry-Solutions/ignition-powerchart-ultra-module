@@ -186,6 +186,29 @@ describe('a Time Range component', () => {
         expect(b.reflected).toHaveLength(1);
     });
 
+    test('two fixed ranges of a Time Range with the same From and To in the hour that comes twice are two ranges', () => {
+        const page = {};
+        const a = timeRange(page, 'now-8h', 'now');
+        const c = chart(page, { group: '', range: a.value() });
+        c.link.follow();
+        // Brussels, 25 October 2026: the first 02:10 to the second 02:10 (one hour), then the
+        // second 02:10 to the second 03:10 written as the same words would be, here from 02:10 to
+        // 02:30 in each: the first 02:10 to 02:30 (20 minutes) and the second (20 minutes).
+        const words = { from: '2026-10-25 02:10:00', to: '2026-10-25 02:30:00', timeZone: 'Europe/Brussels', source: a.id };
+        c.props.range = { ...words, start: Date.UTC(2026, 9, 25, 0, 10), end: Date.UTC(2026, 9, 25, 0, 30) } as typeof c.props.range;
+        c.link.follow();
+        c.props.range = { ...words, start: Date.UTC(2026, 9, 25, 1, 10), end: Date.UTC(2026, 9, 25, 1, 30) } as typeof c.props.range;
+        c.link.follow();
+        expect(c.picks).toEqual(['8h live', `${1 / 3}h`, `${1 / 3}h`]);
+        expect(c.state.chart.start).toBe(Date.UTC(2026, 9, 25, 1, 10));
+        // A zoom in the repeated hour, written back: its value coming back is no new pick.
+        zoom(c, Date.UTC(2026, 9, 25, 0, 50), Date.UTC(2026, 9, 25, 1, 10));
+        expect(a.reflected).toHaveLength(1);
+        c.props.range = { ...a.value(), timeZone: 'Europe/Brussels', start: Date.UTC(2026, 9, 25, 0, 50), end: Date.UTC(2026, 9, 25, 1, 10) } as typeof c.props.range;
+        c.link.follow();
+        expect(c.picks).toHaveLength(3);
+    });
+
     test('a range with a start and end only (no From and To) is followed, and no Time Range is written to', () => {
         const page = {};
         const a = timeRange(page, 'now-8h', 'now');
