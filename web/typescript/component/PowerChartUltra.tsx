@@ -1377,17 +1377,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onBack = () => {
         const p = popHistory(this.state.history);
         if (!p) return;
-        // (Within this chart's maximum range; the group gets the range whole.)
-        const chart = restore(this.state.chart, p.range, this.now(), this.maxRange);
-        this.sync.clipTo(chart, p.range);
-        this.setState({ chart, history: p.history });
+        // (As it is now, with its expression and zone; within this chart's maximum range, the group
+        // gets the range whole.)
+        const r = restore(this.state.chart, p.range, this.now(), this.maxRange, this.sync.ownZone());
+        this.sync.restored(r.chart, r.full);
+        this.setState({ chart: r.chart, history: p.history });
     };
 
     private onReset = () => {
         const home = this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
-        const next = home ? restore(chart, home, this.now(), this.maxRange) : goToNow(chart, this.now());
-        this.sync.clipTo(next, home);
+        if (home) {
+            const r = restore(chart, home, this.now(), this.maxRange, this.sync.ownZone());
+            this.sync.restored(r.chart, r.full);
+            this.setState({ chart: { ...r.chart, axes: {} }, history: emptyHistory(this.state.history.home) });
+            return;
+        }
+        const next = goToNow(chart, this.now());
+        this.sync.clipTo(next, null);
         this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
     };
 

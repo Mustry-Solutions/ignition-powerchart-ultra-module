@@ -91,16 +91,17 @@ describe('a chart with a shorter maximum range than its group', () => {
         const back = popHistory(h)!;
         expect(back.range).toEqual(week);
         // Restored here within the limit; the other charts get the whole week.
-        const restored = restore(mine, back.range, NOW, DAY);
+        const { chart: restored, full } = restore(mine, back.range, NOW, DAY, 'UTC');
         expect([restored.start, restored.end, restored.live]).toEqual([NOW - DAY, NOW, false]);
-        expect(fullTime(restored, clipOf(restored, back.range))).toEqual(week);
+        expect(full).toEqual(week);
+        expect(fullTime(restored, clipOf(restored, full))).toEqual(week);
     });
 
     it('a live range is restored at now within the limit', () => {
-        const r = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW, 3 * 60_000);
+        const r = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW, 3 * 60_000, 'UTC').chart;
         expect([r.start, r.end, r.live]).toEqual([NOW - 3 * 60_000, NOW, true]);
         // (Without a limit, as before.)
-        const all = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW);
+        const all = restore(defaultState(NOW, HOUR), { start: NOW - 9 * HOUR, end: NOW - HOUR, live: true }, NOW, Infinity, 'UTC').chart;
         expect([all.start, all.end]).toEqual([NOW - 8 * HOUR, NOW]);
     });
 
