@@ -141,8 +141,11 @@ public final class HistorianNotes {
      */
     static final int READ_BUDGET = 50 * MAX_NOTES;
 
-    /** The first window of a tag's notes, read back from the range's end. */
-    static final long FIRST_WINDOW_MS = 3_600_000L;
+    /**
+     * The first window of a tag's notes, read back from the range's end: a day, or the whole range
+     * when it is shorter (a live chart's range is one read per tag).
+     */
+    static final long FIRST_WINDOW_MS = 86_400_000L;
 
     /** The shortest window a tag's notes are read in, however many one holds. */
     static final long MIN_WINDOW_MS = 1_000L;

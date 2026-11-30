@@ -467,7 +467,7 @@ class HistorianNotesTest {
     void aNoteOnAWindowsEdgeOrARangeOverSeveralWindowsIsKeptOnce() throws Exception {
         FakeStore store = new FakeStore();
         long hour = HistorianNotes.FIRST_WINDOW_MS;
-        // (The first window is the range's last hour: a note on its start is also in the next one.)
+        // (The first window is the range's last day: a note on its start is also in the next one.)
         long end = 10 * hour;
         store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.NOTE)
             .start(new Date(end - hour)).data("edge").storageId(UUID.randomUUID()).build());
@@ -500,6 +500,22 @@ class HistorianNotesTest {
         JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
         assertEquals(13, r.getAsJsonArray("items").size(), r.toString());
         assertTrue(store.windows.size() <= 8, store.windows.size() + " windows");
+    }
+
+    @Test
+    void aRangeOfADayOrLessIsOneReadPerTagAndAMonthAFew() throws Exception {
+        // (A note every 20 minutes: 30 in ten hours, 2,160 in a month.)
+        Dense store = new Dense(FLOW, 20 * MIN, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, 10 * 60 * MIN);
+        assertEquals(31, r.getAsJsonArray("items").size(), r.toString());
+        assertEquals(1, store.windows.size(), "the whole range at once");
+        assertEquals(0, store.windows.get(0)[0]);
+        Dense sparse = new Dense(FLOW, 6 * 60 * MIN, YEAR);
+        r = new HistorianNotes(sparse, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, 30 * 24 * 60 * MIN);
+        assertEquals(121, r.getAsJsonArray("items").size());
+        assertTrue(sparse.windows.size() <= 4, sparse.windows.size() + " windows");
+        assertEquals(24 * 60 * MIN, sparse.windows.get(0)[1] - sparse.windows.get(0)[0], "a day first");
     }
 
     @Test
