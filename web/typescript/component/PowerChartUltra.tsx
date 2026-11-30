@@ -262,7 +262,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if ((c.live || c.end > now) && now - this.bars.at >= 30_000) this.scheduleBars(true);
             else if (finalReadDue(c, this.bars.at || null, now, this.finalBars)) {
                 this.finalBars = { start: c.start, end: c.end };
-                this.scheduleBars(true);
+                this.bars.schedule(true, true);
             }
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
