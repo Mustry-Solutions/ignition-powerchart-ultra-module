@@ -1,7 +1,7 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
 import { appendLive, BAD, badPeriods, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
-import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { boundAnswers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
     test('buckets follow the plot width within limits', () => {
@@ -347,12 +347,15 @@ describe('series', () => {
 });
 
 describe('bound pens that follow the range', () => {
-    test('a binding that says what it covers is checked against the range', () => {
-        const [p] = parseBoundPens([{ id: 'x', start: 1_000_000_000_000, end: 1_000_000_100_000, data: [] }]);
-        expect(boundCovers(p, 1_000_000_000_000, 1_000_000_100_000)).toBe(true);
-        expect(boundCovers(p, 1_000_000_000_000 - 3_600_000, 1_000_000_100_000)).toBe(false);
+    test('a binding that says what it covers answers only the range it was asked for', () => {
+        const T = 1_000_000_000_000;
+        const [p] = parseBoundPens([{ id: 'x', start: T, end: T + 100_000, data: [] }]);
+        expect(boundAnswers(p, { dataStart: T, end: T + 100_000 })).toBe(true);
+        expect(boundAnswers(p, { dataStart: T - 3_600_000, end: T + 100_000 })).toBe(false);
+        // (A wider answer is one of an earlier read: a zoom in asks again.)
+        expect(boundAnswers(p, { dataStart: T + 1000, end: T + 50_000 })).toBe(false);
         const [q] = parseBoundPens([{ id: 'y', data: [] }]);
-        expect(boundCovers(q, 0, 1e13)).toBe(true);
+        expect(boundAnswers(q, { dataStart: 0, end: 1e13 })).toBe(true);
     });
 
     test('only a binding that gives neither start nor end has no range; part of one, or one that is none, covers nothing', () => {
@@ -373,8 +376,8 @@ describe('bound pens that follow the range', () => {
             const p = parse(o);
             expect(p.covers).toBeUndefined();
             expect(p.coverProblem).toMatch(why);
-            expect(boundCovers(p, T, T)).toBe(false);
-            expect(boundCovers(p, 0, 1e13)).toBe(false);
+            expect(boundAnswers(p, { dataStart: T, end: T })).toBe(false);
+            expect(boundAnswers(p, { dataStart: 0, end: 1e13 })).toBe(false);
         }
         expect(parse({ start: new Date(T), end: String(T + 1000) }).covers).toEqual({ start: T, end: T + 1000 });
     });
