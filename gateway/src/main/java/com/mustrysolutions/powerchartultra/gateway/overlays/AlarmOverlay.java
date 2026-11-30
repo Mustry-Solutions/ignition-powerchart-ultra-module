@@ -58,19 +58,24 @@ public final class AlarmOverlay {
         // An alarm that went active before the range and is still active (or cleared inside
         // it) belongs on the chart too: the journal is read from a while before the start,
         // and the alarms active now come from the live alarm status.
-        AlarmFilter journalFilter = new AlarmFilter();
         // From a week before the range (alarms still active at its start) to a week after
         // it (the clears of alarms still active at its end), never past now.
         long until = Math.min(System.currentTimeMillis(), end + LOOKBACK_MS);
-        journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(start - LOOKBACK_MS),
-            new Date(Math.max(end, until))));
-        journalFilter.and(AlarmFilter.SOURCE, sources);
         // The journal can hold an event's transitions (active, acknowledged, cleared) as
         // separate rows: they are grouped by event id first, and only the assembled period
         // is tested against the range.
-        List<Row> rows = new ArrayList<>();
-        Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>();
-        boolean truncated = rows(alarms.queryJournal(journal, journalFilter), tags, rows, null, sourceOf);
+        JournalRead read = newest((from, to) -> {
+            AlarmFilter journalFilter = new AlarmFilter();
+            journalFilter.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(from), new Date(to)));
+            journalFilter.and(AlarmFilter.SOURCE, sources);
+            List<Row> found = new ArrayList<>();
+            Map<String, QualifiedPath> sources0 = new LinkedHashMap<>();
+            boolean cut = rows(alarms.queryJournal(journal, journalFilter), tags, found, null, sources0);
+            return new JournalRead(from, found, sources0, cut);
+        }, start - LOOKBACK_MS, Math.max(end, until));
+        List<Row> rows = new ArrayList<>(read.rows());
+        Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>(read.sourceOf());
+        boolean truncated = read.truncated();
         AlarmFilter statusFilter = new AlarmFilter();
         statusFilter.and(AlarmFilter.SOURCE, sources);
         Set<String> activeNow = null;
@@ -112,7 +117,7 @@ public final class AlarmOverlay {
                 truncated |= rows(alarms.queryJournal(journal, laterFilter), tags, rows, open, sourceOf);
             }
         }
-        List<Period> periods = assemble(rows, activeNow, start, end, start - LOOKBACK_MS);
+        List<Period> periods = assemble(rows, activeNow, start, end, read.from());
         if (periods.size() > MAX_EVENTS) {
             periods = newest(periods);
             truncated = true;
@@ -147,6 +152,38 @@ public final class AlarmOverlay {
 
     /** Most journal and status rows read for one overlay. */
     static final int MAX_ROWS = 50_000;
+
+    /** Shortest later part of a window read again when the window was cut at {@link #MAX_ROWS}. */
+    static final long MIN_PART_MS = 60_000;
+
+    /** A journal read of [from, ...]: its rows, their sources by event id, and whether {@link #MAX_ROWS} cut it. */
+    record JournalRead(long from, List<Row> rows, Map<String, QualifiedPath> sourceOf, boolean truncated) {}
+
+    /** Reads the journal over [from, to]. */
+    interface Journal {
+        JournalRead read(long from, long to);
+    }
+
+    /**
+     * The journal over [from, to]; when that read is cut at {@link #MAX_ROWS} (where, the journal's
+     * own order decides, which need not be by time), its later half is read instead, and so on
+     * until a read is whole or its part is {@link #MIN_PART_MS} short: the rows kept then are those
+     * of the latest part, so the periods kept are the newest whatever order the journal answers in.
+     * The read says it was cut ({@code truncated}) and from where it reads ({@code from}): an alarm
+     * active from before there is drawn from there.
+     */
+    static JournalRead newest(Journal journal, long from, long to) {
+        JournalRead r = journal.read(from, to);
+        if (!r.truncated()) {
+            return r;
+        }
+        long f = from;
+        while (r.truncated() && to - f > MIN_PART_MS) {
+            f += (to - f) / 2;
+            r = journal.read(f, to);
+        }
+        return new JournalRead(r.from(), r.rows(), r.sourceOf(), true);
+    }
 
     /** One journal or status row: an event id with whatever transition times it carries. */
     record Row(String id, TagRef tag, String name, String label, String priority, int level, long active, long ack,
