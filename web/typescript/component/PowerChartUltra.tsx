@@ -453,6 +453,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.scheduleOutput();
             this.address.scheduleUrl();
         }
+        if (prev.props.timeZone !== p.timeZone) {
+            // Bars fall on the zone's clock and calendar, and a comparison's shift may follow it:
+            // read for the new zone (bars read for another zone are not shown).
+            this.scheduleQuery(false);
+            this.scheduleBars(true);
+        }
         if (prevState.bindingShifts !== this.state.bindingShifts && prevState.chart === chart) {
             // The view's comparisons changed: read them, and tell bound pens how far back to read.
             this.scheduleQuery(false);
@@ -1587,6 +1593,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.applyCompareTo(chart);
         this.refreshTagInfo(chart);
         this.scheduleQuery(true);
+        this.scheduleBars(true);
         this.syncLive();
         this.syncTicker();
         if (url) this.address.scheduleUrl();
