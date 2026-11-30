@@ -152,3 +152,22 @@ test('a text tag\'s bars count its stored values, and a sum of them says why not
     await expect(mode.getByTestId('pcu-pen-editor-stat')).toContainText('holds text', { timeout: 30_000 });
     await expect(mode.getByTestId('pcu-pen-editor-stat')).toContainText('Count');
 });
+
+// The TimescaleDB historian answers no Count row for a range with nothing stored (a slice with
+// nothing in it has no row): an empty range, no bars, not a failure.
+test('bars of a range with nothing stored on the TimescaleDB historian are none, not a failure', async ({ page }) => {
+    test.setTimeout(120_000);
+    const start = Date.UTC(2024, 0, 10);
+    const state = {
+        pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartTimescale/Line1/Flow', style: 'bar',
+            bars: { every: 1, unit: 'hour', value: 'sum' } }],
+        live: false, start, end: start + 86_400_000
+    };
+    await openChart(page, `/timescale#tc=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await openTab(page, 'pens');
+    const pen = page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' });
+    await expect(pen.locator('.pcu-pen__stat')).toHaveText('0 bars, sum per hour', { timeout: 30_000 });
+    await expect(pen).not.toContainText('gives no sums');
+    await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Line1/Flow' }))
+        .not.toHaveAttribute('title', /could not|no sums|bad-quality/);
+});
