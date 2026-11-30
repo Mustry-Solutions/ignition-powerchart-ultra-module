@@ -22,6 +22,9 @@ All notable changes to PowerChart Ultra. The format follows
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
   90 s and the browser 150 s, so the chart says which pen did not answer.
+- With no tag browser roots, `[System]` (the gateway's own tags) is no longer readable by a typed
+  path or link either: it was hidden in the tag tree but its history and live values could be read.
+  Name a root under `[System]` to trend those tags.
 - A refusal of the module's own (a range too long, too many pens, a period not offered) goes to
   the chart as it is written; the text of an argument error from the platform is kept in the
   gateway log under a reference and the chart gets a plain message with that reference.

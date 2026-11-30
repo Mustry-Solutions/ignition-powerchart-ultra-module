@@ -120,12 +120,21 @@ public final class PathRules {
         return Optional.of(new TagRef(provider, List.copyOf(parts)));
     }
 
-    /** Whether a pen may read this tag (its historian is checked separately). */
+    /**
+     * Whether a pen may read this tag (its historian is checked separately). With no roots, every
+     * provider but {@code [System]} (the gateway's own tags, which the browser does not show
+     * either): a root under it allows those.
+     */
     public boolean allowsTag(TagRef tag) {
         if (tag.parts().isEmpty()) {
             return false;
         }
-        return roots.isEmpty() || roots.stream().anyMatch(tag::under);
+        return roots.isEmpty() ? !system(tag.provider()) : roots.stream().anyMatch(tag::under);
+    }
+
+    /** The gateway's own tag provider. */
+    static boolean system(String provider) {
+        return "System".equalsIgnoreCase(provider);
     }
 
     public Optional<TagRef> allowedTag(String path) {
@@ -134,12 +143,12 @@ public final class PathRules {
 
     /** Whether the browser may list this folder: inside a root, or on the way down to one. */
     public boolean allowsBrowse(TagRef folder) {
-        return roots.isEmpty() || roots.stream().anyMatch(r -> folder.under(r) || folder.above(r));
+        return roots.isEmpty() ? !system(folder.provider()) : roots.stream().anyMatch(r -> folder.under(r) || folder.above(r));
     }
 
     /** Whether a tag provider is visible at the top of the browser. */
     public boolean allowsProvider(String provider) {
-        return roots.isEmpty() || roots.stream().anyMatch(r -> r.provider().equalsIgnoreCase(provider));
+        return roots.isEmpty() ? !system(provider) : roots.stream().anyMatch(r -> r.provider().equalsIgnoreCase(provider));
     }
 
     /**
