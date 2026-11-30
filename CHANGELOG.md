@@ -11,6 +11,29 @@ All notable changes to PowerChart Ultra. The format follows
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
+### Gateway: notes on their own tag, reads pinned to their historian, chart writes checked at the write
+
+- A note is changed or removed only on the tag it is on: the gateway first reads the note of that
+  id from the tag's historian at the note's own time (a change sends it as `noteTime`), so a note
+  id sent with another tag changes nothing (the TimescaleDB historian removes a note by its id
+  alone). The tag's historian is read again and the user and rules checked right before the write.
+- History, bars, export pages and notes stay with the historian their tag was allowed on: when the
+  tag's historian changes while a read runs, what was read is not shown and the chart says to read
+  it again. Before, the final check used the historian looked up after the read.
+- A chart list answer reads the stars and counts first and the charts last, in one read, so a chart
+  made private while the list is read no longer shows in Favourites and not in Charts. Opening a
+  chart reads its star before the chart itself.
+- A save, rename, share, delete or star is allowed again right before its statement, on the
+  connection it writes with: an admin role removed while the chart is looked up writes nothing. An
+  update or delete writes only the revision it checked (a delete of a chart changed meanwhile is
+  refused). A queued request whose deadline passed before a thread took it up is dropped, and no
+  saved chart is written after a request's deadline, so a retry after a timeout never makes a
+  second chart.
+- Bars use a historian's sums, counts, minimums and maximums only where it says per sample that a
+  slice holds no bad value: on the TimescaleDB historian, for slices whose share of good is whole.
+  Every other bar is made from the stored values, bad ones left out. The Core historian weighs its
+  share of good by time, so a bad sample held for a millisecond went into a bar's sum before.
+
 ### Browser: a switch of configuration, the pen limit and saving twice
 
 - A chart whose configuration changes (a binding on its configuration prop) reads everything again

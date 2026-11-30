@@ -182,7 +182,8 @@ Perspective session.
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` history reads through
   `TagHistoryManager` (`HistoryService`, with its
-  quiet writers), bar reads over it (`BarReader`), the bucket
+  quiet writers), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
+good by sample, else the stored values), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -279,7 +280,19 @@ the range actually read with a bar's whole edge periods (`HistoryRequests.stillA
 `publishable`, `OverlayRequests`, `ExportPager`), the folders and tags shown
 (`TagRequests`). A request whose chart table or user changed meanwhile is refused as
 `stale`; once the component switches configuration, nothing read under the old one is
-sent and export tokens are dropped.
+sent and export tokens are dropped. Every read of history, bars, an export page or notes
+is pinned to the historian its tag was allowed on before the read: the final check holds
+that one, and a read whose tag's historian changed while it ran is not sent
+(`HistoryRequests.Moved`, the chart reads it again). `charts/ChartService` is the one
+boundary to the chart table: an answer reads the stars and counts first and the chart rows
+last, in one statement (`ChartStore.listing`), so it never says two things of one chart; a
+write asks its `ChartService.Guard` (`Authorization` again, the request's deadline) on the
+connection it writes with right before its statement, after every read it made, and an
+update or delete only writes the revision it checked. A note is changed or removed only
+after the note of that id is read from that tag's historian at the note's time (a change
+names it as `noteTime`), the tag's historian read again, and the user and rules checked.
+A queued request is dropped, never run, once its deadline has passed when a thread takes
+it up, and no saved-chart write happens after it.
 History, bars, export pages, notes (read and written) and alarms never hold
 a request thread: they are read on the session's `ReadQueue` (at most 1,000 waiting per
 session, 10,000 on the gateway; a replaced or expired read leaves it unread) and
