@@ -114,7 +114,7 @@ class TableOwnershipTest {
         Optional<String> refused = ownership.renameProblem("Plant", PLANT_KEY, decoded(plant).config());
         assertEquals(Optional.of("Not renamed: the chart table of 'Plant' (plantDb, table prefix pcu_) could not be "
             + "brought up to date to keep its saved charts through a rename: Connection refused. Try again once its "
-            + "database answers."), refused);
+            + "database answers, or clear its Database Connection first."), refused);
         // (Nothing changed: the claim from before keys still names Plant, and Plant keeps it by name.)
         try (Connection c = db.open(); java.sql.ResultSet rs = c.createStatement()
                 .executeQuery("SELECT config_name FROM pcu_owner WHERE owner_slot = 1")) {
