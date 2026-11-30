@@ -151,9 +151,18 @@ test.describe('plots', () => {
 });
 
 test('a clean dashboard: only charts, no controls, the wheel leaves the range alone', async ({ page }) => {
+    // (What the tiles ask the gateway: a clean tile shows no list of saved charts, so reads none.)
+    const asked: string[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => {
+        const text = typeof f.payload === 'string' ? f.payload : f.payload.toString();
+        for (const m of text.matchAll(/\\*"op\\*":\\*"(charts\.[a-z]+)/g)) asked.push(m[1]);
+    }));
     await page.goto('/data/perspective/client/powerchart/dashboard');
     const charts = page.locator('[data-testid=pcu-root][data-display=clean]');
     await expect(charts).toHaveCount(5, { timeout: 60_000 });
+    await expect(charts.first().getByTestId('pcu-legend')).toContainText('Line1/Flow');
+    await page.waitForTimeout(1500);
+    expect(asked.filter((op) => op === 'charts.list')).toEqual([]);
     // No range controls on the charts: the one time range is the dashboard's own, at the top.
     await expect(charts.getByTestId('pcu-range')).toHaveCount(0);
     await expect(page.getByTestId('pcu-timerange')).toHaveCount(1);

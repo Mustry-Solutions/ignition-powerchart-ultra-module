@@ -8,7 +8,9 @@ import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './overlays';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
-import { cutMiddle, textMeasurer } from '../chart/names';
+import { cutMiddle } from '../chart/names';
+import { textMeasurer } from './measure';
+import type { ChartSummary } from './SavedCharts';
 
 /** A screen used by touch only (no pointer that hovers): it is tapped, not clicked, and nothing is dragged. */
 const touchOnly = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
@@ -45,22 +47,6 @@ export interface TagNode {
     folder: boolean;
     hasChildren: boolean;
     info?: TagNodeInfo;
-}
-
-export interface ChartSummary {
-    id: string;
-    title: string;
-    folder: string;
-    visibility: string;
-    roles: string[];
-    owner: string;
-    mine: boolean;
-    canEdit: boolean;
-    updatedAt: number;
-    /** The session user starred it. */
-    starred?: boolean;
-    /** How many people starred it: a shared chart only, else null. */
-    stars?: number | null;
 }
 
 export interface PenRow {

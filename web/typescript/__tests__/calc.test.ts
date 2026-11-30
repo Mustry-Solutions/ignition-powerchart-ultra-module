@@ -1,4 +1,4 @@
-import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, penDependencies, references } from '../chart/calc';
+import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, penDependencies, penReads, references } from '../chart/calc';
 import { PenData } from '../chart/series';
 
 const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
@@ -118,5 +118,42 @@ describe('the pens a chart needs', () => {
     test('a calculation that refers to itself ends', () => {
         const loop = [{ id: 'a', kind: 'calc', visible: true, expr: '{b}' }, { id: 'b', kind: 'calc', visible: false, expr: '{a}' }];
         expect([...penDependencies(loop, (r) => loop.find((p) => p.id === r))].sort()).toEqual(['a', 'b']);
+    });
+});
+
+describe('what a chart reads for its pens', () => {
+    // p1 a line, p2 visible bars, p3 hidden bars, p4 hidden bars a visible calculation uses,
+    // p5 a hidden line a visible calculation uses, p6 that calculation.
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: true },
+        { id: 'p2', kind: 'tag', visible: true, bars: true },
+        { id: 'p3', kind: 'tag', visible: false, bars: true },
+        { id: 'p4', kind: 'tag', visible: false, bars: true },
+        { id: 'p5', kind: 'tag', visible: false },
+        { id: 'p6', kind: 'calc', visible: true, expr: '{p4} + {p5}' }
+    ];
+    const resolve = (r: string) => pens.find((p) => p.id === r);
+    const reads = penReads(pens, resolve, (p) => !!p.bars);
+
+    test('a pen drawn as bars reads its bars, never its history as well', () => {
+        expect(reads.bars.has('p2')).toBe(true);
+        expect(reads.history.has('p2')).toBe(false);
+        expect([...reads.history].sort()).toEqual(['p1', 'p5', 'p6']);
+    });
+
+    test('a hidden bar pen is read only when a visible calculation uses it (from its bars)', () => {
+        expect(reads.bars.has('p3')).toBe(false);
+        expect(reads.history.has('p3')).toBe(false);
+        expect(reads.bars.has('p4')).toBe(true);
+        expect(reads.history.has('p4')).toBe(false);
+    });
+
+    test('together the same pens as penDependencies, which an export reads', () => {
+        expect([...reads.history, ...reads.bars].sort()).toEqual([...penDependencies(pens, resolve)].sort());
+        // With the calculation hidden, its inputs are not read at all.
+        const hidden = pens.map((p) => (p.id === 'p6' ? { ...p, visible: false } : p));
+        const r = penReads(hidden, (x) => hidden.find((p) => p.id === x), (p) => !!p.bars);
+        expect([...r.history]).toEqual(['p1']);
+        expect([...r.bars]).toEqual(['p2']);
     });
 });

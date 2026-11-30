@@ -6,6 +6,7 @@
 import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, toCsv, xlsxEntries } from '../chart/exportData';
 import { PenData, readSeries } from '../chart/series';
 import { zip, ZipEntry } from '../chart/zip';
+import { errorText } from './errors';
 
 export interface ExportRequest {
     kind: 'csv' | 'xlsx';
@@ -109,7 +110,7 @@ async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> 
 /** The gateway's "too many points" refusals, as their own kind so the chart can say what to do. */
 function tooLarge(e: unknown): unknown {
     if (e instanceof ExportTooLarge) return e;
-    const text = e instanceof Error ? e.message : String(e);
+    const text = errorText(e);
     return /^More than [\d,]+ points/.test(text) ? new ExportTooLarge(text) : e;
 }
 

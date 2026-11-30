@@ -285,7 +285,6 @@ export function wrapLabel(l: PenLabel, maxPx: number, measure: (s: string) => nu
     return { ...best!, lines: Math.min(MAX_LABEL_LINES, best!.lines!) };
 }
 
-/** Measures text with a canvas in a given CSS font, each string once. */
 /**
  * A title cut in the middle to fit: its start and its end with "…" between, so titles that differ
  * only at the end ("... Reactor A", "... Reactor B") stay apart. Words are kept whole where they
@@ -309,30 +308,4 @@ export function cutMiddle(text: string, maxPx: number, measure: (s: string) => n
     const space = head.lastIndexOf(' ');
     if (space > 0 && measure(head.slice(0, space)) > room * 0.7) head = head.slice(0, space);
     return `${head.trimEnd()} ${ELLIPSIS} ${tail}`;
-}
-
-export function textMeasurer(font: string): (s: string) => number {
-    const cache = new Map<string, number>();
-    let ctx: CanvasRenderingContext2D | null = null;
-    return (s: string) => {
-        const hit = cache.get(s);
-        if (hit !== undefined) return hit;
-        if (!ctx && typeof document !== 'undefined') {
-            try {
-                ctx = document.createElement('canvas').getContext('2d');
-            } catch {
-                ctx = null;
-            }
-        }
-        let w: number;
-        if (ctx) {
-            ctx.font = font;
-            w = ctx.measureText(s).width;
-        } else {
-            // (No canvas, as in tests: about the width of the UI font at 12 px.)
-            w = s.length * 6.6;
-        }
-        cache.set(s, w);
-        return w;
-    };
 }
