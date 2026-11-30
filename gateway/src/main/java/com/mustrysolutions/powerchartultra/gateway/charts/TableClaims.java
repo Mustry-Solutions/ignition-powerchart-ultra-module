@@ -1,9 +1,12 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -113,11 +116,67 @@ public final class TableClaims {
         return claimOf(c, tablePrefix);
     }
 
-    /** Whether the database has a table of this name (as the database keeps it), by its metadata. */
-    private static boolean exists(Connection c, String table) throws SQLException {
-        try (ResultSet rs = c.getMetaData().getTables(null, null, table, null)) {
-            return rs.next();
+    /**
+     * Whether the database has a table of exactly this name (as the database keeps it), by its
+     * metadata: in the connection's own catalog and schema where the driver says which, the name's
+     * {@code _} and {@code %} escaped so they match only themselves, and each name the driver lists
+     * compared exactly (a driver that escapes nothing lists every table the pattern matches). A
+     * scope the driver lists no table under at all (one it names but does not list by, as SQLite's
+     * "main") is widened: its catalog alone, then the whole database.
+     */
+    static boolean exists(Connection c, String table) throws SQLException {
+        DatabaseMetaData meta = c.getMetaData();
+        String escape = meta.getSearchStringEscape();
+        String catalog = said(c::getCatalog);
+        String schema = said(c::getSchema);
+        List<String[]> scopes = new ArrayList<>();
+        if (schema != null) {
+            scopes.add(new String[] {catalog, escaped(schema, escape)});
         }
+        if (catalog != null) {
+            scopes.add(new String[] {catalog, null});
+        }
+        scopes.add(new String[] {null, null});
+        for (String[] scope : scopes) {
+            boolean any = false;
+            try (ResultSet rs = meta.getTables(scope[0], scope[1], escaped(table, escape), null)) {
+                while (rs.next()) {
+                    if (table.equals(rs.getString("TABLE_NAME"))) {
+                        return true;
+                    }
+                }
+            }
+            try (ResultSet rs = meta.getTables(scope[0], scope[1], "%", null)) {
+                any = rs.next();
+            }
+            if (any) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** What the connection says (its catalog or schema), null when it cannot say. */
+    private static String said(SqlText what) {
+        try {
+            String s = what.get();
+            return s == null || s.isEmpty() ? null : s;
+        } catch (SQLException | AbstractMethodError | UnsupportedOperationException e) {
+            return null;
+        }
+    }
+
+    @FunctionalInterface
+    private interface SqlText {
+        String get() throws SQLException;
+    }
+
+    /** A name as a metadata pattern that matches only itself. */
+    static String escaped(String name, String escape) {
+        if (escape == null || escape.isEmpty()) {
+            return name;
+        }
+        return name.replace(escape, escape + escape).replace("_", escape + "_").replace("%", escape + "%");
     }
 
     /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
