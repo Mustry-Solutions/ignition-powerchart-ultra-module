@@ -1,4 +1,4 @@
-import { barSpecOf, canonical, defaultState, MAX_TIME, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
+import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -36,6 +36,17 @@ describe('chart state', () => {
             expect(barSpecOf({ every: 999, unit, value: 'max' })).toBeDefined();
             expect(barSpecOf({ every: 1000, unit, value: 'max' })).toBeUndefined();
         }
+    });
+
+    test('the pen limit: the gateway\'s word, else Maximum Pens, else as many as a state keeps', () => {
+        expect(penLimit({ maxPens: null, penLimit: 200 })).toBe(200);
+        expect(penLimit({ maxPens: 12, penLimit: 12 })).toBe(12);
+        // (An older gateway sends no penLimit: an empty Maximum Pens is the gateway's 200, never no limit.)
+        expect(penLimit({ maxPens: null })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 30 })).toBe(30);
+        expect(penLimit(null)).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 0, penLimit: Number.NaN })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ penLimit: 5000 })).toBe(MAX_PENS_IN_STATE);
     });
 
     test('duplicate and unsafe pen ids are replaced', () => {

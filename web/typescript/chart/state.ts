@@ -217,7 +217,20 @@ function color(x: unknown, dflt: string): string {
     return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : dflt;
 }
 
+/** Most pens a chart state keeps; also the gateway's limit for a configuration without Maximum Pens. */
 export const MAX_PENS_IN_STATE = 200;
+
+/**
+ * The most pens a chart may have under a configuration: the gateway's own limit when its init
+ * says it (penLimit), else the configuration's Maximum Pens, else the gateway's limit for an
+ * empty Maximum Pens (as many as a state keeps). Before the configuration is known: that too.
+ */
+export function penLimit(config: { maxPens?: number | null; penLimit?: number } | null | undefined): number {
+    const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 1;
+    if (config && valid(config.penLimit)) return Math.min(Math.floor(config.penLimit), MAX_PENS_IN_STATE);
+    if (config && valid(config.maxPens)) return Math.min(Math.floor(config.maxPens), MAX_PENS_IN_STATE);
+    return MAX_PENS_IN_STATE;
+}
 
 const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
 
