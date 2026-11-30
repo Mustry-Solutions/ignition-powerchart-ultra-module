@@ -66,8 +66,8 @@ interface ConfigInfo {
     problem?: string;
     /** The configuration's limits; null: no limit (pens: the gateway's limit, see penLimit). */
     maxPens: number | null;
-    /** The most pens a chart may have here, as the gateway counts (an older gateway does not say). */
-    penLimit?: number;
+    /** The most pens a chart may have here, as the gateway counts. */
+    penLimit: number;
     maxRangeMs: number | null;
     maxExportPoints: number | null;
     alarms: boolean;
@@ -78,10 +78,6 @@ interface ConfigInfo {
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
     canNote?: boolean;
-    /** Every role of the user source behind the user's identity provider, to share with (an older gateway's init; see charts.shareRoles). */
-    sourceRoles?: string[];
-    /** Why those roles cannot be listed (the identity provider has no user source here). */
-    sourceRolesProblem?: string;
     /** May star charts: signed in, with a chart database. */
     canStar?: boolean;
     /** The identity source the user signed in through (with the username, who the gateway says owns a chart). */
@@ -555,10 +551,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const configGen = this.configGen;
         const current = () => this.mounted && configGen === this.configGen;
         try {
-            const init = await this.request<{ user: Me; configuration: ConfigInfo; penLimit?: number }>('init');
+            const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!current()) return;
-            // (The gateway's pen limit, with the configuration or beside it; an older gateway sends none.)
-            const config = { ...init.configuration, penLimit: init.configuration.penLimit ?? init.penLimit };
+            const config = init.configuration;
             maxPens = penLimit(config);
             const notice: Notice | null = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
@@ -1665,10 +1660,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (mode === 'rename' || !u.canShare) return;
         const ask = ++this.rolesAsked;
         const gen = this.configGen;
-        // (An older gateway sent them with init, and does not know the request.)
-        const fallback = u.sourceRoles || u.sourceRolesProblem
-            ? { roles: u.sourceRoles ?? [], ...(u.sourceRolesProblem ? { problem: u.sourceRolesProblem } : {}) } : null;
-        void this.savedCharts.shareRoles(fallback).then((shareRoles) => {
+        void this.savedCharts.shareRoles().then((shareRoles) => {
             if (this.mounted && ask === this.rolesAsked && gen === this.configGen) this.setState({ shareRoles });
         });
     }
