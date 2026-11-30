@@ -418,7 +418,7 @@ Perspective session.
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
-    `MAX_EXPORT_TEXT`).
+    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`).
   - `zip.ts`: zip.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.

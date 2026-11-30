@@ -8,7 +8,7 @@
 import { boundAnswers, BoundPenDef, coverWords } from '../chart/boundPens';
 import {
     buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT,
-    readTooLarge, textSize, textTooLarge, xlsxEntries
+    readTooLarge, textSize, textTooLarge, xlsxEntries, xlsxRefusal
 } from '../chart/exportData';
 import { CalcOptions, CalcTooLarge } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
@@ -333,7 +333,8 @@ export async function runExport(r: ExportRequest, save: (file: Blob, name: strin
     });
     // The file's own size, before its table is built: the limit counts every pen in it (a bound
     // pen's rows and a calculation's results too, which the gateway never sees).
-    const refusal = exportRefusal(exportSize(pens, r.info.start, r.info.end), maxPoints);
+    const refusal = exportRefusal(exportSize(pens, r.info.start, r.info.end), maxPoints)
+        ?? (r.kind === 'xlsx' ? xlsxRefusal(pens, r.info.start, r.info.end, r.info.timeZone) : null);
     if (refusal) throw new ExportTooLarge(refusal);
     r.progress('Writing the file…');
     const table = buildTable(pens, r.info.start, r.info.end);
