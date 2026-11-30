@@ -285,8 +285,11 @@ Perspective session.
     - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
       reads held past their deadline.
     - `ExportPager`: export paging, with what only an export reads: a page's end by counts and by
-      its values' text (`PAGE_BYTES`, `textSize`), its raw rows and the next window; an export's
-      points and value text within `MAX_READ` and `MAX_BYTES`.
+      its values' text (`PAGE_BYTES`, `textSize`), each value charged before it is kept, the first
+      page's earlier value too (a first page whose next point does not fit beside it carries that
+      value alone), a value longer than a page refused naming the range (`ExportWriter.tooLarge`),
+      its raw rows and the next window; an export's points and value text within `MAX_READ` and
+      `MAX_BYTES`, charged before a page's answer is built.
     - `LiveFeed`: the live feed, each batch's tags read again under the session's levels before it
       goes out (dropped when the session's levels changed since), one check at a time, waited for
       by no thread; once its values are put together, the request that set the pens asked again,

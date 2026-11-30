@@ -311,14 +311,78 @@ class ExportPagerTest {
         assertEquals(ExportPager.NUMBER_SIZE, ExportPager.textSize(null));
         assertEquals(ExportPager.NUMBER_SIZE, ExportPager.textSize("Auto"));
         assertEquals(4096, ExportPager.textSize("z".repeat(4096)));
-        // (A writer keeps the first value whatever its size, so a page always moves on.)
-        Series out = new Series(Series.Mode.RAW);
-        ExportPager.ExportWriter w = new ExportPager.ExportWriter(out, 0, 0, ExportPager.PAGE, 100);
+        // (A writer charges each value before it keeps it: none that would take the page past its room.)
         QualityCode[] good = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
-        w.write(new Object[] {"p", "w".repeat(500), 192, new java.util.Date(5)}, good);
-        w.write(new Object[] {"p", "w", 192, new java.util.Date(6)}, good);
+        Series out = new Series(Series.Mode.RAW, Series.Text.WHOLE);
+        ExportPager.ExportWriter w = new ExportPager.ExportWriter(out, 0, 0, ExportPager.PAGE, 100, 1000);
+        w.write(new Object[] {"p", "w".repeat(80), 192, new java.util.Date(5)}, good);
+        w.write(new Object[] {"p", "w".repeat(30), 192, new java.util.Date(6)}, good);
+        w.write(new Object[] {"p", "w", 192, new java.util.Date(7)}, good);
         assertEquals(1, out.size());
+        assertEquals(80, w.kept);
         assertTrue(w.limited);
+        assertEquals(-1, w.tooLarge);
+        assertEquals(3, w.rows);
+        // (A value longer than a whole page: never kept, said how long.)
+        Series none = new Series(Series.Mode.RAW, Series.Text.WHOLE);
+        ExportPager.ExportWriter big = new ExportPager.ExportWriter(none, 0, 0, ExportPager.PAGE, 1000, 1000);
+        big.write(new Object[] {"p", "w".repeat(1001), 192, new java.util.Date(5)}, good);
+        assertEquals(0, none.size());
+        assertEquals(1001, big.tooLarge);
+        assertEquals(5, big.tooLargeAt);
+    }
+
+    @Test
+    void aValueLongerThanAPageIsRefusedNamingTheRange() throws Exception {
+        // (A page of 256 KiB; one value of 300 KiB among short ones.)
+        TestHistorian h = new TestHistorian().every(START, START + 99_000, 1_000);
+        String huge = "h".repeat(300 * 1024);
+        h.valueOf = p -> p.t() == START + 50_000 ? huge : "ok";
+        ExportPager x = new ExportPager(System::currentTimeMillis, ExportPager.MAX_WORK, 256 * 1024, ExportPager.MAX_BYTES);
+        String token = start(x, access, START + DAY);
+        Errors.Invalid e = assertThrows(Errors.Invalid.class, () -> exportAll(x, token, access, h));
+        assertTrue(e.getMessage().contains(java.time.Instant.ofEpochMilli(START + 50_000) + " is " + huge.length()
+            + " characters of text, more than one export page holds (256 KiB)"), e.getMessage());
+        assertTrue(e.getMessage().contains(java.time.Instant.ofEpochMilli(START) + " to "
+            + java.time.Instant.ofEpochMilli(START + DAY)), e.getMessage());
+        assertEquals(0, x.size(), "the export is dropped");
+    }
+
+    @Test
+    void theFirstPagesEarlierValueIsChargedToItsPage() throws Exception {
+        // (A page of 256 KiB: the earlier value takes 200 KiB of it, each value in the range 100 KiB.)
+        TestHistorian h = new TestHistorian().every(START - 5_000, START + 9_000, 1_000);
+        String before = "b".repeat(200 * 1024);
+        String inRange = "r".repeat(100 * 1024);
+        h.valueOf = p -> p.t() < START ? before : inRange;
+        long pageBytes = 256 * 1024;
+        ExportPager x = new ExportPager(System::currentTimeMillis, ExportPager.MAX_WORK, pageBytes, ExportPager.MAX_BYTES);
+        String token = start(x, access, START + DAY);
+        List<Long> times = new ArrayList<>();
+        int pages = 0;
+        while (true) {
+            JsonObject o = x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
+            long bytes = 0;
+            if (o.has("prior")) {
+                assertEquals(0, pages, "the first page only");
+                assertEquals(before, o.getAsJsonObject("prior").getAsJsonArray("v").get(0).getAsString());
+                bytes += before.length();
+            }
+            JsonArray v = o.getAsJsonArray("v");
+            for (int i = 0; i < v.size(); i++) {
+                bytes += v.get(i).getAsString().length();
+                times.add(o.getAsJsonArray("t").get(i).getAsLong());
+            }
+            assertTrue(bytes <= pageBytes, "page " + pages + ": " + bytes);
+            pages++;
+            if (o.get("done").getAsBoolean()) {
+                break;
+            }
+        }
+        // (The first page carried the earlier value alone; every value in the range went out once.)
+        assertEquals(10, times.size());
+        assertEquals(10, new java.util.HashSet<>(times).size());
+        assertEquals(START, times.get(0));
     }
 
     @Test

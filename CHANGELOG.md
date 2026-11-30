@@ -20,6 +20,9 @@ All notable changes to PowerChart Ultra. The format follows
   Sum and an uncertain Count, say) answer no bars, `incomplete`, instead of refusing the read as a
   historian that "gives no sums"; that refusal is kept for a read whose rows hold no count or
   aggregate at all.
+- An export page charges every value's text before it keeps it, the first page's earlier value
+  too, so no page holds more than its 8 MiB; a single value longer than a page is refused with
+  why, naming its time and the export's range.
 
 ### Gateway: review round 21
 
