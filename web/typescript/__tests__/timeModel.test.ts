@@ -1,5 +1,5 @@
 import {
-    emptyHistory, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
+    emptyHistory, finalReadDue, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
 } from '../chart/timeModel';
 
 const H = 3600_000;
@@ -72,5 +72,31 @@ describe('a range moved by the user, not by Live creeping forward', () => {
         expect(rangeMoved({ start: 0, end: 8 * H }, { start: 2 * H, end: 4 * H })).toBe(true);
         expect(rangeMoved({ start: 0, end: 8 * H }, { start: H, end: 9 * H })).toBe(true);
         expect(rangeMoved({ start: 0, end: 8 * H }, { start: 1000, end: 8 * H + 1000 })).toBe(false);
+    });
+});
+
+describe('the final read of a fixed range whose end has passed', () => {
+    const DAY_START = Date.UTC(2026, 10, 29);
+    const day = { start: DAY_START, end: DAY_START + 86_400_000, live: false };
+    const lastRead = day.end - 20_000;
+
+    test('once its end has settled, when what is shown was read before that', () => {
+        // (Read at 23:59:40: its last 20 seconds and its last bar are missing.)
+        expect(finalReadDue(day, lastRead, day.end + 30_000, null)).toBe(false);
+        expect(finalReadDue(day, lastRead, day.end + 60_000, null)).toBe(true);
+        // (A read once the end had settled has everything.)
+        expect(finalReadDue(day, day.end + 60_000, day.end + 90_000, null)).toBe(false);
+        expect(finalReadDue(day, day.end + 3_600_000, day.end + 7_200_000, null)).toBe(false);
+    });
+
+    test('once per range, also when it fails; another range is judged on its own', () => {
+        expect(finalReadDue(day, lastRead, day.end + 65_000, { start: day.start, end: day.end })).toBe(false);
+        expect(finalReadDue(day, lastRead, day.end + 65_000, { start: day.start - 86_400_000, end: day.start })).toBe(true);
+    });
+
+    test('not while live or still ending later, nor before anything of the range was read', () => {
+        expect(finalReadDue({ ...day, live: true }, lastRead, day.end + 65_000, null)).toBe(false);
+        expect(finalReadDue(day, lastRead, day.end - 1, null)).toBe(false);
+        expect(finalReadDue(day, null, day.end + 65_000, null)).toBe(false);
     });
 });
