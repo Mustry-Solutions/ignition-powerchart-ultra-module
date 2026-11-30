@@ -30,6 +30,12 @@ final class Charts {
         return s.update(as(s, user), id, patch, expectedRevision);
     }
 
+    /** Changes the chart at the revision the user can open now (none: refused as the chart is). */
+    static ChartRecord update(ChartService s, ChartUser user, String id, ChartService.Patch patch) throws ChartException {
+        ChartRecord now = s.open(user, id).chart();
+        return s.update(as(s, user), id, patch, now == null ? 0 : now.revision());
+    }
+
     /** Deletes the chart at the revision the user can open now (none: refused as the chart is). */
     static void delete(ChartService s, ChartUser user, String id) throws ChartException {
         ChartRecord now = s.open(user, id).chart();

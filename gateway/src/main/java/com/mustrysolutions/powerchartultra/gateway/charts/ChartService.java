@@ -261,14 +261,15 @@ public final class ChartService {
     /**
      * Applies a patch for an owner or admin: the chart looked up, then allowed again right before
      * the write under the rights given then, and written only while its stored revision is the one
-     * looked up. With {@code expectedRevision} > 0 the update is refused when someone else saved in
-     * between.
+     * looked up. The update is refused as a conflict unless the stored revision is
+     * {@code expectedRevision}, the one the user's chart was read at (0 for a chart stored before
+     * revisions were kept, compared like any other).
      */
     public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision) throws ChartException {
         Rights first = guard.now();
         ChartUser user = first.user();
         ChartRecord current = editable(first, id);
-        if (expectedRevision > 0 && expectedRevision != current.revision()) {
+        if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "Someone else changed this chart. Open it again to see their version.");
         }
         Visibility v = patch.visibility() == null ? current.visibility() : patch.visibility();

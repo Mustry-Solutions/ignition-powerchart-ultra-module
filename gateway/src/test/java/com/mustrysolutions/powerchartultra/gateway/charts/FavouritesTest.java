@@ -83,10 +83,10 @@ class FavouritesTest {
         assertEquals(3, Charts.starCounts(s).get(c.id()));
         assertEquals(3, ChartService.shownStars(c, 3));
         // A private chart shows no count, to its owner neither.
-        ChartRecord p = Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        ChartRecord p = Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
         assertNull(ChartService.shownStars(p, s.starCount(p.id())));
         // The same user name from another user source is another person.
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null));
         Charts.star(s, OTHER_BOB, c.id(), true);
         assertEquals(4, s.starCount(c.id()));
         assertFalse(s.isStarred(OTHER_BOB, "nope"));
@@ -124,7 +124,7 @@ class FavouritesTest {
         Charts.star(s, BOB, b.id(), true);
         Charts.star(s, BOB, c.id(), true);
 
-        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
         Charts.delete(s, ALICE, b.id());
         List<ChartService.Favourite> favs = Charts.favourites(s, BOB);
         // The ones Bob may open first, then the others, the newest star first.
@@ -136,7 +136,7 @@ class FavouritesTest {
         assertNull(favs.get(2).chart());
 
         // Shared again: back in the list as it was.
-        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
+        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null));
         assertEquals(ReadStatus.OK, Charts.favourites(s, BOB).stream().filter(f -> f.chartId().equals(a.id())).findFirst()
             .orElseThrow().status());
         // A star on a deleted chart is Bob's to take off.
@@ -170,7 +170,7 @@ class FavouritesTest {
         ChartService s = service(db, "pcu_");
         ChartRecord c = Charts.create(s, ALICE, "Made private", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.star(s, BOB, c.id(), true);
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
         ChartService.Favourite f = Charts.favourites(s, BOB).get(0);
         assertEquals(ReadStatus.NO_ACCESS, f.status());
         assertEquals(0, f.removedAt());
@@ -347,7 +347,7 @@ class FavouritesTest {
         ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
         ChartService.Guard bob = bobWhile(s, () -> {
             try {
-                Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+                Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
             } catch (ChartException e) {
                 throw new IllegalStateException(e);
             }
@@ -355,7 +355,7 @@ class FavouritesTest {
         assertEquals(Code.NO_ACCESS, assertThrows(ChartException.class, () -> s.star(bob, c.id(), true)).code());
         assertEquals(0, s.starCount(c.id()));
         // (Shared again: Bob has no star that counts.)
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null));
         assertEquals(0, s.starCount(c.id()));
         assertTrue(Charts.favourites(s, BOB).isEmpty());
     }
@@ -383,7 +383,7 @@ class FavouritesTest {
         ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
         ChartService.Guard bob = bobWhile(s, () -> {
             try {
-                Charts.update(s, ALICE, c.id(), new ChartService.Patch("Line 1, renamed", null, null, null, null), 0);
+                Charts.update(s, ALICE, c.id(), new ChartService.Patch("Line 1, renamed", null, null, null, null));
             } catch (ChartException e) {
                 throw new IllegalStateException(e);
             }
