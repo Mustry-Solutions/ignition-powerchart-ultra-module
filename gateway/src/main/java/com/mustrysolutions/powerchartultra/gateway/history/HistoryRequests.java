@@ -29,10 +29,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * ({@link #REQUEST_TIMEOUT_MS}), whichever comes first, and a pen not answered by then is sent
  * as timed out (once; what it still reads is dropped). No read starts after the deadline.
  *
- * <p>What the chart may read is asked of {@link Access} twice for every pen: before its read,
- * and again before its data goes out, so a configuration that changed while the read ran (a
- * browse root removed, the configuration disabled, the tag moved to another historian, the
- * component switched to another configuration) keeps what it no longer allows from being sent.
+ * <p>What the chart may read is asked of {@link Access} for every pen before its read, after it
+ * (the tag's historian read again), and once more right before its data goes out: the rules in
+ * force at that moment, against the tag, the historian its data came from and the range actually
+ * read (a bar's whole edge periods included), with nothing waiting between that check and the
+ * send. So a configuration that changed while the read ran or the answer waited for other pens (a
+ * browse root removed, a historian no longer allowed, a shorter range, the configuration disabled,
+ * the component switched to another configuration) keeps what it no longer allows from being sent.
  *
  * <p>History requests are numbered by the browser: {@code seq} counts within one load of the
  * component ({@code loadId}, a random text per load), so no clock decides which is newest. A
@@ -63,11 +66,30 @@ public final class HistoryRequests {
 
     /** What the chart may read now, and what its tags say. */
     public interface Access {
-        /** The rules in force now; a {@link SecurityException} when the configuration is gone. */
+        /**
+         * The rules in force now, resolved afresh on every call (the component's selection, the
+         * configuration as it is now); a {@link SecurityException} when the configuration is gone
+         * or the component switched to another one.
+         */
         Rules rules();
 
         /** The tag's historian, read from the tag now (the read resolves it afresh, too). */
         String historian(TagRef tag) throws Exception;
+
+        /**
+         * The historians of these tags, read from the tags now, by lower-case full path; one read
+         * for all of them where the tags allow, given up at {@code deadline}.
+         */
+        default Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception {
+            Map<String, String> out = new java.util.HashMap<>();
+            for (TagRef t : tags) {
+                if (System.currentTimeMillis() >= deadline) {
+                    throw new HistoryService.TimedOut();
+                }
+                out.put(key(t), historian(t));
+            }
+            return out;
+        }
 
         /** Whether the tag's own data type is discrete (never averaged). */
         boolean discrete(TagRef tag);
@@ -193,46 +215,119 @@ public final class HistoryRequests {
         }
     }
 
+    /**
+     * A tag the rules allowed, with the historian it was found on when that was read (null when the
+     * rules named no historians, so it was not read): what {@link #stillAllowed} checks again.
+     */
+    public record Allowed(TagRef tag, String historian) {}
+
     /** A pen path the rules allow, its historian included, or a {@link SecurityException} saying why not. */
     public static TagRef checkedTag(Access access, Rules rules, String path) throws Exception {
-        PathRules paths = rules.paths();
-        TagRef tag = paths.allowedTag(path)
-            .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
+        return allowedTag(access, rules, path).tag();
+    }
+
+    /** As {@link #checkedTag}, with the historian found. */
+    public static Allowed allowedTag(Access access, Rules rules, String path) throws Exception {
+        TagRef tag = inside(rules, path);
+        if (rules.paths().historians().isEmpty()) {
+            return new Allowed(tag, null);
+        }
         // Read from the tag now, not a cache: the history read resolves the tag's historian
         // afresh, so the check must see what it uses.
-        if (!paths.historians().isEmpty() && !paths.allowsHistorian(access.historian(tag))) {
+        String historian = access.historian(tag);
+        if (!rules.paths().allowsHistorian(historian)) {
             throw new SecurityException("This tag's historian is not allowed here: " + path);
         }
-        return tag;
+        return new Allowed(tag, historian);
     }
 
     /**
-     * Just before data goes out: the configuration in force now still allows the range, the tag
-     * and its historian (it may have changed while the read ran).
+     * As {@link #allowedTag} for every path, their historians read together (one tag read where the
+     * tags allow) and given up at {@code deadline}; the first one refused says why.
      */
-    public static void recheck(Access access, long start, long end, String path) throws Exception {
+    public static List<Allowed> allowedTags(Access access, Rules rules, List<String> paths, long deadline)
+            throws Exception {
+        List<TagRef> tags = new ArrayList<>();
+        for (String p : paths) {
+            tags.add(inside(rules, p));
+        }
+        List<Allowed> out = new ArrayList<>();
+        if (rules.paths().historians().isEmpty()) {
+            tags.forEach(t -> out.add(new Allowed(t, null)));
+            return out;
+        }
+        Map<String, String> historians = access.historians(tags, deadline);
+        for (TagRef t : tags) {
+            String h = historians.get(key(t));
+            if (!rules.paths().allowsHistorian(h)) {
+                throw new SecurityException("This tag's historian is not allowed here: " + t.full());
+            }
+            out.add(new Allowed(t, h));
+        }
+        return out;
+    }
+
+    private static TagRef inside(Rules rules, String path) {
+        return rules.paths().allowedTag(path)
+            .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
+    }
+
+    static String key(TagRef t) {
+        return t.full().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * The last check, against the rules resolved just now: the tag is still inside the roots, and
+     * the historian its data came from is still allowed. Reads nothing, so nothing waits between it
+     * and the send or write it guards. A tag whose historian was not read (none were named when it
+     * was checked) is refused once historians are named.
+     */
+    public static void stillAllowed(Rules now, Allowed a) {
+        String path = a.tag().full();
+        if (!now.paths().allowsTag(a.tag())) {
+            throw new SecurityException("This tag is outside the tags this chart may use: " + path);
+        }
+        if (!now.paths().historians().isEmpty()
+                && (a.historian() == null || !now.paths().allowsHistorian(a.historian()))) {
+            throw new SecurityException("This tag's historian is not allowed here: " + path);
+        }
+    }
+
+    /**
+     * After a read: the tag checked again against the rules in force now, its historian read
+     * again (it may have moved while the read ran); what the final check before the send holds.
+     */
+    public static Allowed afterRead(Access access, long start, long end, String path) throws Exception {
         Rules now = access.rules();
         checkRange(now, start, end);
-        checkedTag(access, now, path);
+        return allowedTag(access, now, path);
+    }
+
+    /** A pen's read: its answer, the tag as allowed after the read, and for bars the periods read. */
+    record Result(JsonObject json, Allowed tag, long[] edges) {
+        static Result of(JsonObject error) {
+            return new Result(error, null, null);
+        }
     }
 
     /**
-     * As a pen's data goes out (sent on its own, or put into an answer of several pens): the
-     * configuration the chart uses now (the same selection, still there) still allows its range
-     * and tag; else the error says why, and the data stays here. Its historian was checked right
-     * after its read. An error goes out as it is.
+     * Right before a pen's data goes out (sent on its own, or put into an answer of several pens):
+     * the rules resolved now still allow its range, its tag, the historian its data came from and,
+     * for bars, the whole periods read; else the error says why, and the data stays here. An
+     * error goes out as it is.
      */
-    static JsonObject publishable(Access access, long start, long end, String path, JsonObject json) {
-        if (json.has("error")) {
-            return json;
+    static JsonObject publishable(Access access, long start, long end, Result r) {
+        if (r.json().has("error") || r.tag() == null) {
+            return r.json();
         }
         try {
             Rules now = access.rules();
             checkRange(now, start, end);
-            if (now.paths().allowedTag(path).isEmpty()) {
-                throw new SecurityException("This tag is outside the tags this chart may use: " + path);
+            stillAllowed(now, r.tag());
+            if (r.edges() != null) {
+                checkBarRead(now, r.edges());
             }
-            return json;
+            return r.json();
         } catch (Exception e) {
             return errorOf(e);
         }
@@ -278,9 +373,9 @@ public final class HistoryRequests {
         AtomicInteger timedOut = new AtomicInteger();
         List<Answer> answers = new ArrayList<>();
         for (Pen pen : pens) {
-            Answer a = new Answer(json -> {
+            Answer a = new Answer(r -> {
                 if (!stopped.getAsBoolean()) {
-                    sink.series(loadId, seq, pen.key(), publishable(access, start, until, pen.path(), json));
+                    sink.series(loadId, seq, pen.key(), publishable(access, start, until, r));
                 }
             });
             answers.add(a);
@@ -304,10 +399,10 @@ public final class HistoryRequests {
         });
     }
 
-    private JsonObject readPen(Access access, Pen pen, long start, long end, int rawLimit, int buckets, BooleanSupplier superseded,
+    private Result readPen(Access access, Pen pen, long start, long end, int rawLimit, int buckets, BooleanSupplier superseded,
             long deadline) {
         if (superseded.getAsBoolean()) {
-            return error("stale", "A newer request replaced this one.");
+            return Result.of(error("stale", "A newer request replaced this one."));
         }
         try {
             if (System.currentTimeMillis() >= deadline) {
@@ -321,10 +416,9 @@ public final class HistoryRequests {
             HistoryService history = historians.reader(superseded, deadline);
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, pen.discrete() || access.discrete(tag),
                 access.gapAfter(tag)).toJson();
-            recheck(access, start, end, pen.path());
-            return series;
+            return new Result(series, afterRead(access, start, end, pen.path()), null);
         } catch (Exception e) {
-            return errorOf(e);
+            return Result.of(errorOf(e));
         }
     }
 
@@ -353,12 +447,12 @@ public final class HistoryRequests {
         AtomicReference<Mark> newest = load.isEmpty() ? null : newest(barStream(stream));
         BooleanSupplier superseded = () -> stopped.getAsBoolean() || (newest != null && replaced(newest, load, seq));
         long deadline = System.currentTimeMillis() + timeoutMs;
-        Map<String, JsonObject> series = new java.util.LinkedHashMap<>();
+        Map<String, Result> series = new java.util.LinkedHashMap<>();
         List<Answer> answers = new ArrayList<>();
         for (BarPen pen : pens) {
-            Answer a = new Answer(json -> {
+            Answer a = new Answer(r -> {
                 synchronized (series) {
-                    series.put(pen.key(), json);
+                    series.put(pen.key(), r);
                 }
             });
             answers.add(a);
@@ -374,11 +468,12 @@ public final class HistoryRequests {
             out.addProperty("seq", seq);
             JsonObject all = new JsonObject();
             synchronized (series) {
-                // (A pen read early may wait here for the others while the configuration changes.)
+                // (A pen read early may wait here for the others while the configuration changes:
+                // each is checked now, its historian and whole periods included.)
                 for (BarPen pen : pens) {
-                    JsonObject json = series.get(pen.key());
-                    if (json != null) {
-                        all.add(pen.key(), publishable(access, start, until, pen.path(), json.deepCopy()));
+                    Result r = series.get(pen.key());
+                    if (r != null) {
+                        all.add(pen.key(), publishable(access, start, until, r).deepCopy());
                     }
                 }
             }
@@ -387,7 +482,7 @@ public final class HistoryRequests {
         });
     }
 
-    private JsonObject readBars(Access access, BarPen pen, long start, long end, ZoneId zone, BooleanSupplier superseded,
+    private Result readBars(Access access, BarPen pen, long start, long end, ZoneId zone, BooleanSupplier superseded,
             long deadline) {
         try {
             if (superseded.getAsBoolean()) {
@@ -410,13 +505,13 @@ public final class HistoryRequests {
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
             JsonObject series = new BarReader(historians.reader(superseded, deadline)).bars(tag, edges, value);
-            recheck(access, start, end, pen.path());
+            Allowed after = afterRead(access, start, end, pen.path());
             checkBarRead(access.rules(), edges);
-            return series;
+            return new Result(series, after, edges);
         } catch (IllegalArgumentException e) {
-            return error("bars", e.getMessage());
+            return Result.of(error("bars", e.getMessage()));
         } catch (Exception e) {
-            return errorOf(e);
+            return Result.of(errorOf(e));
         }
     }
 
@@ -467,26 +562,34 @@ public final class HistoryRequests {
 
     /** One pen's answer, given once: the read's, or the timeout's at the deadline, whichever is first. */
     private static final class Answer {
-        private final java.util.function.Consumer<JsonObject> out;
+        private final java.util.function.Consumer<Result> out;
         private final AtomicBoolean given = new AtomicBoolean();
         final CompletableFuture<Void> done = new CompletableFuture<>();
 
-        Answer(java.util.function.Consumer<JsonObject> out) {
+        Answer(java.util.function.Consumer<Result> out) {
             this.out = out;
         }
 
-        void give(JsonObject json) {
-            give(json, () -> { });
+        void give(JsonObject error) {
+            give(Result.of(error));
+        }
+
+        void give(Result r) {
+            give(r, () -> { });
+        }
+
+        void give(JsonObject error, Runnable first) {
+            give(Result.of(error), first);
         }
 
         /** {@code first} runs before the answer counts as given (and the request may end). */
-        void give(JsonObject json, Runnable first) {
+        void give(Result r, Runnable first) {
             if (!given.compareAndSet(false, true)) {
                 return;
             }
             try {
                 first.run();
-                out.accept(json);
+                out.accept(r);
             } finally {
                 done.complete(null);
             }

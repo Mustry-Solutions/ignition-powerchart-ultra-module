@@ -69,7 +69,7 @@ class ExportPagerTest {
     }
 
     private static String start(ExportPager x, Access access, long end) throws Exception {
-        return x.start(access, List.of("[default]Line1/Flow"), START, end).get("token").getAsString();
+        return x.start(access, List.of("[default]Line1/Flow"), START, end, Long.MAX_VALUE).get("token").getAsString();
     }
 
     @Test
@@ -133,7 +133,7 @@ class ExportPagerTest {
         rules.set(rules(1_000));
         TestHistorian h = new TestHistorian().every(START, START + 800 * 60_000L - 1, 60_000);
         ExportPager x = new ExportPager();
-        String token = x.start(access, List.of("[default]Line1/Flow", "[default]Line1/Level"), START, START + DAY)
+        String token = x.start(access, List.of("[default]Line1/Flow", "[default]Line1/Level"), START, START + DAY, Long.MAX_VALUE)
             .get("token").getAsString();
         int points = 0;
         for (int pen = 0; pen < 2; pen++) {
@@ -228,5 +228,80 @@ class ExportPagerTest {
         assertEquals(15_000.0, ((Number) out.value(0)).doubleValue());
         assertTrue(w.limited);
         assertEquals(40_000, w.rows);
+    }
+
+    @Test
+    void anExportStartsWithItsPensHistoriansReadTogetherAndTheRulesInForceAfterThat() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger batches = new java.util.concurrent.atomic.AtomicInteger();
+        Rules core = new Rules(new PathRules(List.of(), List.of("Core")), 400 * DAY, 400, 20, 1_000_000);
+        rules.set(core);
+        Access batched = new Access() {
+            @Override
+            public Rules rules() {
+                return rules.get();
+            }
+
+            @Override
+            public String historian(TagRef tag) {
+                throw new AssertionError("read one by one");
+            }
+
+            @Override
+            public java.util.Map<String, String> historians(List<TagRef> tags, long deadline) {
+                batches.incrementAndGet();
+                java.util.Map<String, String> out = new java.util.HashMap<>();
+                tags.forEach(t -> out.put(t.full().toLowerCase(java.util.Locale.ROOT), "Core"));
+                return out;
+            }
+
+            @Override
+            public boolean discrete(TagRef tag) {
+                return false;
+            }
+
+            @Override
+            public long gapAfter(TagRef tag) {
+                return 0;
+            }
+        };
+        ExportPager x = new ExportPager();
+        x.start(batched, List.of("[default]Line1/Flow", "[default]Line1/Level", "[default]Line1/Speed"), START,
+            START + DAY, Long.MAX_VALUE);
+        assertEquals(1, batches.get());
+        // (The allowed historians change while the tags are read: no export starts.)
+        Access changing = new Access() {
+            @Override
+            public Rules rules() {
+                return rules.get();
+            }
+
+            @Override
+            public String historian(TagRef tag) {
+                return "Core";
+            }
+
+            @Override
+            public java.util.Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception {
+                java.util.Map<String, String> out = Access.super.historians(tags, deadline);
+                rules.set(new Rules(new PathRules(List.of(), List.of("Timescale")), 400 * DAY, 400, 20, 1_000_000));
+                return out;
+            }
+
+            @Override
+            public boolean discrete(TagRef tag) {
+                return false;
+            }
+
+            @Override
+            public long gapAfter(TagRef tag) {
+                return 0;
+            }
+        };
+        assertThrows(SecurityException.class, () -> x.start(changing, List.of("[default]Line1/Flow"), START, START + DAY,
+            Long.MAX_VALUE));
+        // (Past its deadline: no export starts either.)
+        rules.set(core);
+        assertThrows(HistoryService.TimedOut.class, () -> x.start(batched, List.of("[default]Line1/Flow"), START,
+            START + DAY, 0));
     }
 }

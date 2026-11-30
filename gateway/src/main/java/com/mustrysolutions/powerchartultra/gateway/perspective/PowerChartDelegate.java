@@ -21,7 +21,6 @@ import java.util.concurrent.RejectedExecutionException;
 
 import com.inductiveautomation.ignition.common.auth.web.WebAuthUser;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
-import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourceType;
@@ -42,7 +41,6 @@ import com.mustrysolutions.powerchartultra.gateway.overlays.HistorianNotes;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
-import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.charts.ShareRoles;
@@ -81,8 +79,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  *
  * <p>Nothing in a request is trusted: the user comes from the session, the configuration from
  * the component's own props on the gateway, and every tag path, range and chart action is
- * checked before it reaches a tag, a historian or the chart table. A read that is still under
- * way when the component switches to another configuration sends nothing.
+ * checked before it reaches a tag, a historian or the chart table. Nothing allowed is kept across
+ * a wait either: every answer that carries protected data and every write asks
+ * {@link Authorization} again right before it goes out or writes (the component's selection, the
+ * configuration as it is then, the session's user then), and checks its own object against that.
+ * A read that is still under way when the component switches to another configuration sends
+ * nothing.
  */
 public final class PowerChartDelegate extends ComponentModelDelegate {
 
@@ -104,6 +106,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     public PowerChartDelegate(Component component, Services services) {
         super(component);
         this.services = services;
+        this.authorization = new Authorization(selection, name -> services.configurations().find(name), this::user,
+            this::noticeActive);
     }
 
     /**
@@ -114,6 +118,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      */
     private final ConfigSelection selection = new ConfigSelection();
     private PropertyTree.Subscription configSubscription;
+    /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
+    private final Authorization authorization;
 
     @Override
     protected void onStartup() {
@@ -127,8 +133,17 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         work = services.work().acquire(sessionId);
         history = new HistoryRequests((cancelled, deadline) -> reader(cancelled, deadline), reads, services.scheduler(),
             () -> stopped, this::sendSeries);
-        overlays = new OverlayRequests(history, () -> new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager())),
-            () -> new AlarmOverlay(services.context().getAlarmManager()));
+        overlays = new OverlayRequests(history, new OverlayRequests.Readers() {
+            @Override
+            public HistorianNotes notes(long deadline) {
+                return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()));
+            }
+
+            @Override
+            public JsonObject alarms(String journal, List<TagRef> tags, long start, long end, long deadline) {
+                return new AlarmOverlay(services.context().getAlarmManager()).query(journal, tags, start, end);
+            }
+        });
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             select(ConfigSelection.nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null)));
@@ -234,6 +249,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             l.arrived(liveLoad(req));
         }
         long search = "search".equals(op) && tagRequests != null ? tagRequests.searchArrived() : 0;
+        // (One deadline from arrival: a request not started by then never starts.)
+        long deadline = System.currentTimeMillis() + HistoryRequests.REQUEST_TIMEOUT_MS;
         // The selection is read on the session's queue at startup; a request that arrives
         // before that waits for it on the same queue.
         session().queue().runOrSubmit(selection::current).whenComplete((sel, error) -> {
@@ -242,11 +259,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 return;
             }
             if (blocking(op)) {
-                work(id, op, req, sel, search);
+                work(id, op, req, sel, search, deadline);
                 return;
             }
             try {
-                services.requests().submit(() -> run(id, op, req, sel, search));
+                services.requests().submit(() -> run(id, op, req, sel, search, deadline));
             } catch (RejectedExecutionException e) {
                 replyError(id, "busy", "The gateway is busy. Try again in a moment.");
             }
@@ -254,22 +271,23 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /**
-     * Requests that run to their end on a thread and can block on the chart database or a tag
-     * provider: saved charts, browse, search and tag info. They go on the session's work queue, so
-     * the requests every chart needs at once (init, history, bars, live, export) never wait
-     * behind them, and one session never takes every work thread.
+     * Requests that run to their end on a thread and can block on the chart database, a tag
+     * provider or a user source: saved charts and their share roles, browse, search, tag info and
+     * the start of an export (its pens' historians are read from the tags). They go on the
+     * session's work queue, so the requests every chart needs at once (init, history, bars, live)
+     * never wait behind them, and one session never takes every work thread.
      */
     private static boolean blocking(String op) {
-        return SavedChartRequests.handles(op) || "browse".equals(op) || "search".equals(op) || "tagInfo".equals(op);
+        return SavedChartRequests.handles(op) || "browse".equals(op) || "search".equals(op) || "tagInfo".equals(op)
+            || "export.start".equals(op);
     }
 
-    private void work(String id, String op, JsonObject req, Selection sel, long search) {
+    private void work(String id, String op, JsonObject req, Selection sel, long search, long deadline) {
         ReadQueue q = work;
         TagRequests t = tagRequests;
         // (Not started by the request's deadline, or a newer search came: it never starts.)
-        long deadline = System.currentTimeMillis() + HistoryRequests.REQUEST_TIMEOUT_MS;
         java.util.function.BooleanSupplier replaced = () -> search > 0 && t != null && t.searchReplaced(search);
-        q.submit(() -> run(id, op, req, sel, search),
+        q.submit(() -> run(id, op, req, sel, search, deadline),
             () -> replyError(id, "busy", "The gateway is busy. Try again in a moment."),
             () -> stopped || replaced.getAsBoolean() || System.currentTimeMillis() >= deadline,
             () -> {
@@ -284,9 +302,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     /**
      * One request, under the selection it arrived with: checked when it starts and again when
      * its answer goes out, so nothing read or decided under a configuration the component has
-     * switched away from reaches the browser.
+     * switched away from reaches the browser. (What the answer may hold was checked by the request
+     * itself right before, through {@link Authorization}.)
      */
-    private void run(String id, String op, JsonObject req, Selection sel, long search) {
+    private void run(String id, String op, JsonObject req, Selection sel, long search, long deadline) {
         try {
             selection.check(sel);
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
@@ -301,7 +320,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 });
                 return;
             }
-            publish(id, sel, dispatch(op, req, sel, search));
+            publish(id, sel, dispatch(op, req, sel, search, deadline));
         } catch (Exception e) {
             replyFailure(id, op, e);
         }
@@ -316,25 +335,24 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
-    private JsonObject dispatch(String op, JsonObject req, Selection sel, long search) throws Exception {
+    private JsonObject dispatch(String op, JsonObject req, Selection sel, long search, long deadline) throws Exception {
+        if ("charts.shareRoles".equals(op)) {
+            return shareRolesAnswer(sel);
+        }
         if (SavedChartRequests.handles(op)) {
-            Configurations.Active act = configuration(sel);
-            JsonObject out = savedCharts(act, sel).handle(op, req);
+            JsonObject out = new SavedChartRequests(authorization.charts(sel)).handle(op, req);
             if ("charts.list".equals(op)) {
-                services.configurations().markHealthy(act.name());
+                services.configurations().markHealthy(sel.name());
             }
             return out;
         }
         return switch (op) {
             case "init" -> init(sel);
-            case "browse" -> tagRequests.browse(configuration(sel).pathRules(), str(req, "path"));
-            case "search" -> tagRequests.search(configuration(sel).pathRules(), str(req, "query", ""), search);
-            case "tagInfo" -> {
-                Configurations.Active act = configuration(sel);
-                yield tagRequests.tagInfo(act.pathRules(), act.config().penLimit(), strings(req, "paths"), strings(req, "limits"),
-                    bool(req, "fresh", false));
-            }
-            case "export.start" -> exportStart(req, sel);
+            case "browse" -> tagRequests.browse(authorization.tags(sel), str(req, "path"));
+            case "search" -> tagRequests.search(authorization.tags(sel), str(req, "query", ""), search);
+            case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
+                strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
+            case "export.start" -> exportStart(req, sel, deadline);
             case "live" -> live(req, sel);
             default -> throw new IllegalArgumentException("Unknown request: " + op);
         };
@@ -351,15 +369,18 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
             }
             case "notes.save" -> {
-                yield overlays.saveNote(access(sel), configuration(sel).permissions(), user(), str(req, "path", ""), str(req, "id", ""),
-                    lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""));
+                configuration(sel);
+                yield overlays.saveNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
+                    lng(req, "endTime", 0), str(req, "text", ""));
             }
             case "notes.delete" -> {
-                yield overlays.deleteNote(access(sel), configuration(sel).permissions(), user(), str(req, "path", ""), str(req, "id", ""),
-                    lng(req, "time", 0));
+                configuration(sel);
+                yield overlays.deleteNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0));
             }
-            case "alarms" -> overlays.alarms(access(sel), configuration(sel).config().alarmJournal(), strings(req, "paths"),
-                lng(req, "start", 0), lng(req, "end", 0));
+            case "alarms" -> {
+                configuration(sel);
+                yield overlays.alarms(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
+            }
             default -> null;
         };
     }
@@ -426,48 +447,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             roles, true);
     }
 
+    /** The configuration of the request's selection as it is now (see {@link Authorization#now}). */
     private Configurations.Active configuration(Selection sel) throws ChartException {
-        String name = sel.name();
-        if (name.startsWith("\u0000")) {
-            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
-        }
-        Configurations.Active act = services.configurations().find(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
-            "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
-                + "Services > PowerChart Ultra, or set the component's configuration prop."));
-        noticeActive(act);
-        return act;
-    }
-
-    private SavedChartRequests savedCharts(Configurations.Active a, Selection sel) throws ChartException {
-        if (a.charts() == null) {
-            throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.problem()
-                : "Configuration '" + a.name() + "' has no database connection, so charts cannot be saved.");
-        }
-        ChartConfiguration cfg = a.config();
-        return new SavedChartRequests(a.charts(), user(), cfg.penLimit(), a.pathRules(), () -> selection.check(sel));
+        return authorization.now(sel).active();
     }
 
     /**
-     * What a read of this chart may do, asked again before its data goes out: the configuration
-     * of the request's selection as it is at that moment, and none once the component has
-     * switched to another configuration.
+     * What a read of this chart may do, asked again after its read and right before its data goes
+     * out (see {@link Authorization#reads}): the configuration of the request's selection as it is
+     * at that moment, and none once the component has switched to another configuration.
      */
-    private HistoryRequests.Access access(Selection sel) {
-        return new HistoryRequests.Access() {
-            @Override
-            public HistoryRequests.Rules rules() {
-                if (!selection.isCurrent(sel)) {
-                    throw new SecurityException("The chart's configuration changed while this was read.");
-                }
-                return services.configurations().find(sel.name()).map(a -> {
-                    noticeActive(a);
-                    return a.readRules();
-                }).orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
-            }
-
+    private OverlayRequests.Access access(Selection sel) {
+        return authorization.reads(sel, new Authorization.Tags() {
             @Override
             public String historian(TagRef tag) throws Exception {
                 return infos.historyProvider(tag);
+            }
+
+            @Override
+            public Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception {
+                return infos.historyProviders(tags, deadline);
             }
 
             @Override
@@ -480,7 +479,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 TagInfoReader r = infos;
                 return r == null ? 0 : r.gapAfter(tag);
             }
-        };
+        });
     }
 
     /**
@@ -529,6 +528,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             // (Unset limits go as null: no limit.)
             c.addProperty("maxPens", cfg.maxPens());
+            // (The limit in force, also when Maximum Pens is empty: what the gateway reads and stores at most.)
+            c.addProperty("penLimit", cfg.penLimit());
             c.addProperty("maxRangeMs", cfg.maxRangeDays() == null ? null : cfg.maxRangeMillis());
             c.addProperty("maxExportPoints", cfg.maxExportPoints());
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
@@ -540,18 +541,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             u.addProperty("canStar", a.charts() != null && user.authenticated());
             u.addProperty("isAdmin", p.isAdmin(user));
             u.addProperty("canNote", p.canNote(user));
-            // (The roles that may save, only to say so to a signed-in user who may not; the
-            // roles of the identity provider's user source, to pick from when sharing, only to a
-            // user who may share, or why there are none.)
+            // (The roles that may save, only to say so to a signed-in user who may not. The roles
+            // to pick from when sharing are asked when the share dialog opens: charts.shareRoles.)
             if (user.authenticated() && !p.canSave(user)) {
                 u.add("saveRoles", Json.array(cfg.saveRoles()));
-            }
-            if (a.charts() != null && p.canShare(user)) {
-                ShareRoles.Result roles = shareRoles(user);
-                u.add("sourceRoles", Json.array(roles.roles()));
-                if (roles.problem() != null) {
-                    u.addProperty("sourceRolesProblem", roles.problem());
-                }
             }
         } else {
             c.addProperty("problem", "No PowerChart Ultra configuration named '" + name
@@ -564,6 +557,34 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         out.add("configuration", c);
         return out;
+    }
+
+    /**
+     * The roles to share with ({@code charts.shareRoles}), for a user who may share: read from the
+     * user source on the work queue (it can be slow), then checked against who the user is and what
+     * the configuration allows now. Answered as {@code {roles, problem?}}.
+     */
+    private JsonObject shareRolesAnswer(Selection sel) throws Exception {
+        Authorization.Grant g = authorization.now(sel);
+        mayShare(g);
+        ShareRoles.Result roles = shareRoles(g.user());
+        Authorization.Grant n = authorization.now(sel);
+        if (!n.user().source().equals(g.user().source()) || !n.user().userName().equals(g.user().userName())) {
+            throw new ChartException(Code.STALE, "You signed in or out while this request waited. Try again.");
+        }
+        mayShare(n);
+        JsonObject out = new JsonObject();
+        out.add("roles", Json.array(roles.roles()));
+        if (roles.problem() != null) {
+            out.addProperty("problem", roles.problem());
+        }
+        return out;
+    }
+
+    private static void mayShare(Authorization.Grant g) throws ChartException {
+        if (g.active().charts() == null || !g.active().permissions().canShare(g.user())) {
+            throw new ChartException(Code.FORBIDDEN, "You may not share charts here.");
+        }
     }
 
     /** The roles of the user source behind the session's identity provider (see {@link ShareRoles}). */
@@ -621,9 +642,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         fireEvent("series", msg);
     }
 
-    private JsonObject exportStart(JsonObject req, Selection sel) throws Exception {
+    /** The start of an export, on the work queue: its pens' historians read together, all of it by the request's deadline. */
+    private JsonObject exportStart(JsonObject req, Selection sel, long deadline) throws Exception {
         configuration(sel);
-        JsonObject out = exports.start(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
+        JsonObject out = exports.start(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+            deadline);
         // (Started while the component switched configuration: its token is dropped with the rest.)
         if (!selection.isCurrent(sel)) {
             exports.clear();

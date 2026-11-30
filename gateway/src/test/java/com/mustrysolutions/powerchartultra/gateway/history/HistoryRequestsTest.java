@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -52,8 +53,16 @@ class HistoryRequestsTest {
     private final AtomicReference<Rules> rules = new AtomicReference<>(rules(List.of(), 7));
 
     private static Rules rules(List<String> roots, int days) {
-        return new Rules(new PathRules(roots, List.of()), days * 86_400_000L, days, 20, 1_000_000);
+        return rules(roots, List.of(), days);
     }
+
+    private static Rules rules(List<String> roots, List<String> historians, int days) {
+        return new Rules(new PathRules(roots, historians), days * 86_400_000L, days, 20, 1_000_000);
+    }
+
+    /** Each tag's historian (else Core), and tags whose historian read waits for a latch (a check still running). */
+    private final Map<String, String> historianOf = new ConcurrentHashMap<>();
+    private final Map<String, CountDownLatch> historianWait = new ConcurrentHashMap<>();
 
     private final Access access = new Access() {
         @Override
@@ -66,8 +75,12 @@ class HistoryRequestsTest {
         }
 
         @Override
-        public String historian(TagRef tag) {
-            return "Core";
+        public String historian(TagRef tag) throws Exception {
+            CountDownLatch wait = historianWait.get(tag.full());
+            if (wait != null) {
+                wait.await(10, TimeUnit.SECONDS);
+            }
+            return historianOf.getOrDefault(tag.full(), "Core");
         }
 
         @Override
@@ -381,5 +394,86 @@ class HistoryRequestsTest {
         assertEquals("The time range is not valid.",
             HistoryRequests.errorOf(new IllegalArgumentException("The time range is not valid.")).get("message").getAsString());
         assertEquals("busy", HistoryRequests.errorOf(new HistoryService.Busy("not answering")).get("error").getAsString());
+    }
+
+    // ----- each pen checked right before it goes out -----
+
+    /** Bars of two pens on a one-place queue: b0 read first, b1's check still waiting when the configuration changes. */
+    private CompletableFuture<JsonObject> barsWithTheSecondPenStillChecking(CountDownLatch secondWaits, String unit) {
+        historianOf.put("[default]Line1/Flow0", "Timescale");
+        historianWait.put("[default]Line1/Flow1", secondWaits);
+        HistoryRequests r = requests(new ReadQueue(pool, 1), 10_000);
+        return r.bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, unit, "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, unit, "sum")));
+    }
+
+    private void untilRead(int n) throws InterruptedException {
+        long until = System.currentTimeMillis() + 5_000;
+        while (historian.reads.get() + historian.counts.get() < n && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        Thread.sleep(100);
+    }
+
+    @Test
+    void aBarPenWhoseHistorianIsNoLongerAllowedWhenTheAnswerIsPutTogetherIsNotSent() throws Exception {
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        CountDownLatch second = new CountDownLatch(1);
+        var answer = barsWithTheSecondPenStillChecking(second, "hour");
+        untilRead(1);
+        // (b0's data came from Timescale, no longer allowed; b1's from Core, still allowed.)
+        rules.set(rules(List.of(), List.of("Core"), 7));
+        second.countDown();
+        JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        assertEquals("forbidden", out.getAsJsonObject("b0").get("error").getAsString(), out.toString());
+        assertFalse(out.getAsJsonObject("b0").has("t"), out.toString());
+        assertFalse(out.getAsJsonObject("b1").has("error"), out.toString());
+    }
+
+    @Test
+    void aBarPenWhoseWholePeriodsNoLongerFitTheRangeWhenTheAnswerIsPutTogetherIsNotSent() throws Exception {
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        CountDownLatch second = new CountDownLatch(1);
+        // (Week bars over an hour: a whole week is read, within the seven days allowed.)
+        var answer = barsWithTheSecondPenStillChecking(second, "week");
+        untilRead(1);
+        // (Two days now: the hour still fits, the week read for b0 does not.)
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 2));
+        second.countDown();
+        JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        assertTrue(out.getAsJsonObject("b0").has("error"), out.toString());
+        assertTrue(out.getAsJsonObject("b0").get("message").getAsString().contains("2 days"), out.toString());
+        assertTrue(out.getAsJsonObject("b1").has("error"), out.toString());
+    }
+
+    @Test
+    void aHistoryPenWhoseHistorianIsNoLongerAllowedWhenTheReadEndsIsNotSent() throws Exception {
+        rules.set(rules(List.of(), List.of("Core"), 7));
+        historian.hold = new CountDownLatch(1);
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
+        Thread.sleep(100);
+        rules.set(rules(List.of(), List.of("Timescale"), 7));
+        historian.hold.countDown();
+        answer.get(10, TimeUnit.SECONDS);
+        assertEquals("forbidden", sent.get("p0").get("error").getAsString());
+    }
+
+    @Test
+    void aTagWhoseHistorianWasNotReadIsRefusedOnceHistoriansAreNamed() {
+        HistoryRequests.Allowed unread = new HistoryRequests.Allowed(new TagRef("default", List.of("Line1", "Flow")), null);
+        HistoryRequests.stillAllowed(rules(List.of(), 7), unread);
+        assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of(), List.of("Core"), 7), unread));
+        assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of("[default]Line2"), 7), unread));
+    }
+
+    @Test
+    void theHistoriansOfManyTagsAreReadTogetherAndEachChecked() throws Exception {
+        historianOf.put("[default]Line1/Flow1", "Timescale");
+        Rules core = rules(List.of(), List.of("Core"), 7);
+        var ok = HistoryRequests.allowedTags(access, core, List.of("[default]Line1/Flow0"), Long.MAX_VALUE);
+        assertEquals("Core", ok.get(0).historian());
+        assertThrows(SecurityException.class, () -> HistoryRequests.allowedTags(access, core,
+            List.of("[default]Line1/Flow0", "[default]Line1/Flow1"), Long.MAX_VALUE));
     }
 }

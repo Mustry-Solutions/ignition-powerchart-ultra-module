@@ -18,9 +18,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The exports of one chart: raw points of every pen over the whole range, page by page. The
- * pens and range are checked when an export starts; the pager keeps each pen's cursor, and every
- * page is checked again against the configuration in force (tags, historian, range, pens and
- * point budget) before it goes out. The browser only asks for the next page.
+ * pens and range are checked when an export starts (the pens' historians read together, all of it
+ * by one deadline); the pager keeps each pen's cursor, and every page is checked again against
+ * the configuration in force (tags, historian, range, pens and point budget) before its read and
+ * right before it goes out. The browser only asks for the next page.
  *
  * <p>Two budgets: no tag gives more points than the configuration's export limit (a pen in the
  * file, or the input of a calculated one, which has a value at each of its input's timestamps,
@@ -99,17 +100,29 @@ public final class ExportPager {
         this.maxWork = maxWork;
     }
 
-    /** Starts an export of the paths over [start, end]: checked now, answered with its token. */
-    public JsonObject start(Access access, List<String> paths, long start, long end) throws Exception {
-        Rules rules = access.rules();
+    /**
+     * Starts an export of the paths over [start, end]: checked now, the pens' historians read
+     * together and given up at {@code deadline}, then checked once more against the rules in force
+     * when the token is made; answered with its token.
+     */
+    public JsonObject start(Access access, List<String> paths, long start, long end, long deadline) throws Exception {
+        Rules first = access.rules();
         if (paths.isEmpty()) {
             throw new IllegalArgumentException("Nothing to export.");
         }
+        HistoryRequests.checkPens(first, paths.size());
+        HistoryRequests.checkRange(first, start, end);
+        List<HistoryRequests.Allowed> allowed = HistoryRequests.allowedTags(access, first, paths, deadline);
+        if (clock.getAsLong() >= deadline) {
+            throw new HistoryService.TimedOut();
+        }
+        Rules rules = access.rules();
         HistoryRequests.checkPens(rules, paths.size());
         HistoryRequests.checkRange(rules, start, end);
         List<TagRef> tags = new ArrayList<>();
-        for (String p : paths) {
-            tags.add(HistoryRequests.checkedTag(access, rules, p));
+        for (HistoryRequests.Allowed a : allowed) {
+            HistoryRequests.stillAllowed(rules, a);
+            tags.add(a.tag());
         }
         long now = clock.getAsLong();
         exports.values().removeIf(x -> now - x.createdAt > TTL_MS);
@@ -258,11 +271,16 @@ public final class ExportPager {
         }
     }
 
+    /**
+     * The tag's historian read from the tag, then the rules in force now (resolved after that read,
+     * so nothing waits between them and the page's send) against the range, pens and tag.
+     */
     private static Rules check(Access access, Export x, TagRef tag) throws Exception {
+        HistoryRequests.Allowed a = HistoryRequests.allowedTag(access, access.rules(), tag.full());
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, x.start, x.end);
         HistoryRequests.checkPens(rules, x.tags.size());
-        HistoryRequests.checkedTag(access, rules, tag.full());
+        HistoryRequests.stillAllowed(rules, a);
         return rules;
     }
 

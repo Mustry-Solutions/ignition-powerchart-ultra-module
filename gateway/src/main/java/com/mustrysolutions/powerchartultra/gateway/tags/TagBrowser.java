@@ -133,6 +133,23 @@ public final class TagBrowser {
         return new Listing(out, truncated);
     }
 
+    /**
+     * Whether the rules show this node: a folder they allow browsing, a tag inside the roots whose
+     * historian (when it stores history) they allow. Reads nothing: for the check of what was read
+     * against the rules in force when the answer goes out.
+     */
+    public static boolean shown(PathRules rules, Node n) {
+        TagRef ref = PathRules.parse(n.path()).orElse(null);
+        if (ref == null) {
+            return false;
+        }
+        if (n.folder()) {
+            return rules.allowsBrowse(ref) && rules.allowsProvider(ref.provider());
+        }
+        TagInfo i = n.info();
+        return rules.allowsTag(ref) && (i == null || !i.historyEnabled() || rules.allowsHistorian(i.historyProvider()));
+    }
+
     private List<Node> describe(TagRef folder, List<NodeDescription> leaves) throws Exception {
         List<TagRef> refs = new ArrayList<>();
         for (NodeDescription d : leaves) {
@@ -159,12 +176,32 @@ public final class TagBrowser {
      * stops at once, answered with nothing.
      */
     public JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
-        String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
-        JsonObject out = new JsonObject();
-        JsonArray items = new JsonArray();
-        out.add("items", items);
-        if (words.length == 0 || words[0].isEmpty()) {
+        return find(query, replaced, deadline).toJson();
+    }
+
+    /** What a search found: its hits (at most {@link #SEARCH_MAX_RESULTS}), whether it saw every tag, and whether it ran out of time. */
+    public record Found(List<Node> hits, boolean complete, boolean timedOut) {
+        /** Only the hits the rules show (see {@link #shown}). */
+        public Found shownBy(PathRules rules) {
+            return new Found(hits.stream().filter(n -> shown(rules, n)).toList(), complete, timedOut);
+        }
+
+        public JsonObject toJson() {
+            JsonObject out = new JsonObject();
+            out.add("items", TagBrowser.toJson(hits));
+            out.addProperty("complete", complete);
+            if (timedOut) {
+                out.addProperty("timedOut", true);
+            }
             return out;
+        }
+    }
+
+    /** As {@link #search}, before it is put into an answer. */
+    public Found find(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
+        String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
+        if (words.length == 0 || words[0].isEmpty()) {
+            return new Found(List.of(), true, false);
         }
         Deque<String> todo = new ArrayDeque<>();
         roots().forEach(n -> todo.add(n.path()));
@@ -210,12 +247,8 @@ public final class TagBrowser {
                 break;
             }
         }
-        hits.stream().limit(SEARCH_MAX_RESULTS).forEach(n -> items.add(n.toJson()));
-        out.addProperty("complete", complete && hits.size() < SEARCH_MAX_RESULTS);
-        if (timedOut) {
-            out.addProperty("timedOut", true);
-        }
-        return out;
+        return new Found(hits.stream().limit(SEARCH_MAX_RESULTS).toList(), complete && hits.size() < SEARCH_MAX_RESULTS,
+            timedOut);
     }
 
     /** A search a newer one of the same chart replaced. */

@@ -1,0 +1,142 @@
+package com.mustrysolutions.powerchartultra.gateway.perspective;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
+import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
+import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
+import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+
+/**
+ * The one authorization step: every call resolves the component's selection, the configuration
+ * as it is then and the session's user then. Nothing a request was allowed earlier is kept.
+ */
+class AuthorizationTest {
+
+    private static final ChartUser CAROL = ChartUser.of("default", "carol", List.of("Administrator"));
+
+    private final ConfigSelection selection = new ConfigSelection();
+    private final AtomicReference<Configurations.Active> active = new AtomicReference<>();
+    private final AtomicReference<ChartUser> user = new AtomicReference<>(CAROL);
+    private final Authorization auth = new Authorization(selection,
+        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), user::get, a -> { });
+
+    private static Configurations.Active config(String admin, List<String> roots, List<String> historians, String journal,
+            String db) {
+        ChartConfiguration c = new ChartConfiguration(db, "pcu_", admin, List.of(), List.of(), historians, roots, 20, 7,
+            journal, null, List.of());
+        return new Configurations.Active("default", c, db.isEmpty() ? null
+            : new ChartService(null, c.permissions()), null);
+    }
+
+    private final Authorization.Tags tags = new Authorization.Tags() {
+        @Override
+        public String historian(TagRef tag) {
+            return "Core";
+        }
+
+        @Override
+        public Map<String, String> historians(List<TagRef> list, long deadline) {
+            return Map.of();
+        }
+
+        @Override
+        public boolean discrete(TagRef tag) {
+            return false;
+        }
+
+        @Override
+        public long gapAfter(TagRef tag) {
+            return 0;
+        }
+    };
+
+    private Selection start() {
+        selection.select("default");
+        active.set(config("Administrator", List.of(), List.of(), "Journal", "db"));
+        return selection.current();
+    }
+
+    @Test
+    void aReadsRulesAreThoseInForceAtEachCall() {
+        Selection sel = start();
+        OverlayRequests.Access a = auth.reads(sel, tags);
+        assertTrue(a.rules().paths().allowedTag("[default]Line2/Flow").isPresent());
+        // (A browse root and an allowed historian set while the read waited.)
+        active.set(config("Administrator", List.of("[default]Line1"), List.of("Core"), "Journal", "db"));
+        assertTrue(a.rules().paths().allowedTag("[default]Line2/Flow").isEmpty());
+        assertEquals(List.of("Core"), a.rules().paths().historians());
+        assertEquals("Journal", a.alarmJournal());
+        active.set(config("Administrator", List.of(), List.of(), "Other", "db"));
+        assertEquals("Other", a.alarmJournal());
+    }
+
+    @Test
+    void aWritersPermissionsAndUserAreThoseInForceAtEachCall() {
+        Selection sel = start();
+        OverlayRequests.Access a = auth.reads(sel, tags);
+        assertTrue(a.writer().permissions().isAdmin(a.writer().user()));
+        active.set(config("Supervisor", List.of(), List.of(), "Journal", "db"));
+        assertFalse(a.writer().permissions().isAdmin(a.writer().user()));
+        user.set(ChartUser.ANONYMOUS);
+        assertFalse(a.writer().user().authenticated());
+    }
+
+    @Test
+    void savedChartsAreGrantedWhatTheConfigurationAllowsAtEachCall() throws Exception {
+        Selection sel = start();
+        var charts = auth.charts(sel);
+        var before = charts.now();
+        assertTrue(before.charts().permissions().isAdmin(before.user()));
+        active.set(config("Supervisor", List.of(), List.of(), "Journal", "db"));
+        var after = charts.now();
+        assertFalse(after.charts().permissions().isAdmin(after.user()));
+        assertEquals(before.storage(), after.storage());
+        active.set(config("Supervisor", List.of(), List.of(), "Journal", "otherdb"));
+        assertNotEquals(before.storage(), charts.now().storage());
+        // (No database any more: nothing to read or write.)
+        active.set(config("Supervisor", List.of(), List.of(), "Journal", ""));
+        var e = assertThrows(ChartException.class, charts::now);
+        assertEquals(ChartException.Code.NOT_CONFIGURED, e.code());
+    }
+
+    @Test
+    void theTagRulesAreThoseInForceAtEachCall() throws Exception {
+        Selection sel = start();
+        var rules = auth.tags(sel);
+        assertFalse(rules.now().restrictsRoots());
+        active.set(config("Administrator", List.of("[default]Line1"), List.of(), "Journal", "db"));
+        assertTrue(rules.now().restrictsRoots());
+    }
+
+    @Test
+    void nothingIsGrantedOnceTheComponentSelectsAnotherConfigurationOrItIsGone() {
+        Selection sel = start();
+        OverlayRequests.Access a = auth.reads(sel, tags);
+        active.set(null);
+        assertThrows(SecurityException.class, a::rules);
+        assertThrows(ChartException.class, () -> auth.charts(sel).now());
+        active.set(config("Administrator", List.of(), List.of(), "Journal", "db"));
+        selection.select("other");
+        assertThrows(SecurityException.class, a::rules);
+        assertThrows(SecurityException.class, a::writer);
+        assertThrows(ConfigSelection.Changed.class, () -> auth.charts(sel).now());
+        assertThrows(ConfigSelection.Changed.class, () -> auth.tags(sel).now());
+    }
+}

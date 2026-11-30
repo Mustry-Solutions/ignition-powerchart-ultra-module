@@ -1,0 +1,155 @@
+package com.mustrysolutions.powerchartultra.gateway.perspective;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
+import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
+import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
+import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
+
+/**
+ * The one authorization step of a chart's requests: what a request may do at this moment. A
+ * request carries the selection it arrived under; {@link #now} resolves, every time it is asked,
+ * whether the component still selects it (its generation), the configuration of that name as it
+ * is now (its rules, permissions and chart table) and the session's user now. Nothing of it is
+ * kept: every reply that carries protected data and every write asks again right before it goes
+ * out or writes, and the operation then checks its own object against what it got (the chart the
+ * user may read or change, each tag and the historian its data came from, the range actually
+ * read): {@link HistoryRequests}, {@link OverlayRequests}, {@link SavedChartRequests},
+ * {@link TagRequests}. So an admin role, a browse root or an allowed historian changed while a
+ * request waited applies to that request's answer.
+ */
+final class Authorization {
+
+    /** What a request may do now: the selection it arrived under (still the component's), the configuration in force, the user. */
+    record Grant(Selection selection, Configurations.Active active, ChartUser user) {}
+
+    /** What the chart's tags say, for the checks of history reads. */
+    interface Tags {
+        String historian(TagRef tag) throws Exception;
+
+        Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception;
+
+        boolean discrete(TagRef tag);
+
+        long gapAfter(TagRef tag);
+    }
+
+    private final ConfigSelection selection;
+    private final Function<String, Optional<Configurations.Active>> configurations;
+    private final Supplier<ChartUser> user;
+    private final Consumer<Configurations.Active> noticed;
+
+    /**
+     * @param configurations the configuration of a name as it is now
+     * @param user           the session's user now
+     * @param noticed        told of every configuration used (to forget what was read under another)
+     */
+    Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
+            Supplier<ChartUser> user, Consumer<Configurations.Active> noticed) {
+        this.selection = selection;
+        this.configurations = configurations;
+        this.user = user;
+        this.noticed = noticed;
+    }
+
+    /**
+     * What a request under {@code sel} may do now: {@link ConfigSelection.Changed} once the
+     * component selects another configuration, and a refusal saying why when the configuration
+     * is not there (not text, not found, disabled).
+     */
+    Grant now(Selection sel) throws ChartException {
+        selection.check(sel);
+        String name = sel.name();
+        if (name.startsWith("\u0000")) {
+            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
+        }
+        Configurations.Active act = configurations.apply(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
+            "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
+                + "Services > PowerChart Ultra, or set the component's configuration prop."));
+        noticed.accept(act);
+        return new Grant(sel, act, user.get());
+    }
+
+    /** As {@link #now}, for checks that take no refusal of their own: one goes as a {@link SecurityException}. */
+    private Grant reading(Selection sel) {
+        try {
+            return now(sel);
+        } catch (ConfigSelection.Changed e) {
+            throw new SecurityException("The chart's configuration changed while this was read.");
+        } catch (ChartException e) {
+            throw new SecurityException("This chart's configuration no longer exists.");
+        }
+    }
+
+    /** What reads of history, bars, exports, notes and alarms under {@code sel} may do, asked afresh each time. */
+    OverlayRequests.Access reads(Selection sel, Tags tags) {
+        return new OverlayRequests.Access() {
+            @Override
+            public HistoryRequests.Rules rules() {
+                return reading(sel).active().readRules();
+            }
+
+            @Override
+            public OverlayRequests.Writer writer() {
+                Grant g = reading(sel);
+                return new OverlayRequests.Writer(g.active().permissions(), g.user());
+            }
+
+            @Override
+            public String alarmJournal() {
+                return reading(sel).active().config().alarmJournal();
+            }
+
+            @Override
+            public String historian(TagRef tag) throws Exception {
+                return tags.historian(tag);
+            }
+
+            @Override
+            public Map<String, String> historians(List<TagRef> list, long deadline) throws Exception {
+                return tags.historians(list, deadline);
+            }
+
+            @Override
+            public boolean discrete(TagRef tag) {
+                return tags.discrete(tag);
+            }
+
+            @Override
+            public long gapAfter(TagRef tag) {
+                return tags.gapAfter(tag);
+            }
+        };
+    }
+
+    /** What saved-chart requests under {@code sel} may do, asked afresh each time. */
+    SavedChartRequests.Authority charts(Selection sel) {
+        return () -> {
+            Grant g = now(sel);
+            Configurations.Active a = g.active();
+            if (a.charts() == null) {
+                throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.problem()
+                    : "Configuration '" + a.name() + "' has no database connection, so charts cannot be saved.");
+            }
+            return new SavedChartRequests.Grant(a.charts(), Configurations.storageKey(a.config()), g.user(),
+                a.config().penLimit(), a.pathRules());
+        };
+    }
+
+    /** The tag rules for browse, search and tag info under {@code sel}, asked afresh each time. */
+    TagRequests.Rules tags(Selection sel) {
+        return () -> now(sel).active().pathRules();
+    }
+}
