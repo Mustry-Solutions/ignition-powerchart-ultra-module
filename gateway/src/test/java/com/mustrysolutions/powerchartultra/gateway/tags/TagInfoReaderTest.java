@@ -142,6 +142,28 @@ class TagInfoReaderTest {
     }
 
     @Test
+    void historySettingsThatCannotBeReadAreNotKnownNorTakenForNoHistory() {
+        QualifiedValue core = new BasicQualifiedValue("Core");
+        PathRules named = new PathRules(List.of(), List.of("Core"));
+        PathRules none = new PathRules(List.of(), List.of());
+        TagInfoReader.History off = TagInfoReader.history(new BasicQualifiedValue(false), new BasicQualifiedValue("Secret"));
+        assertTrue(off.known() && !off.enabled() && off.allowedBy(named));
+        TagInfoReader.History on = TagInfoReader.history(new BasicQualifiedValue("true"), core);
+        assertTrue(on.known() && on.enabled() && on.allowedBy(named));
+        for (QualifiedValue enabled : new QualifiedValue[] {null, new BasicQualifiedValue(null, QualityCode.Bad_NotFound),
+                new BasicQualifiedValue(false, QualityCode.Bad_Stale), new BasicQualifiedValue("maybe")}) {
+            TagInfoReader.History h = TagInfoReader.history(enabled, new BasicQualifiedValue("Secret"));
+            assertFalse(h.known(), String.valueOf(enabled));
+            assertFalse(h.allowedBy(named), String.valueOf(enabled));
+            assertTrue(h.allowedBy(none), String.valueOf(enabled));
+            assertFalse(h.same(h));
+        }
+        // (History on, and its historian at bad quality: not known either.)
+        assertFalse(TagInfoReader.history(new BasicQualifiedValue(true), new BasicQualifiedValue("Core", QualityCode.Bad_Stale))
+            .known());
+    }
+
+    @Test
     void limitsReadEveryAlarmInBatches() throws Exception {
         tag("[default]Tank/Level", "%");
         alarms("[default]Tank/Level", 120);

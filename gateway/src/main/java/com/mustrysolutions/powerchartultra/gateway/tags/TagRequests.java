@@ -117,7 +117,9 @@ public final class TagRequests {
      * are read before its limits are (no limits read of a tag whose historian is not allowed) and
      * again once everything was read, right before the answer is put together; a tag whose historian
      * the rules in force then do not allow is refused, and its limits go out only when both reads
-     * name the same historian. The info sent carries the settings of that last read.
+     * name the same historian. With allowed historians named, a tag whose history settings cannot
+     * be read (see {@link TagInfoReader.History#known}) is refused, with why: it may store on any
+     * historian, so it never counts as storing none. The info sent carries the settings of that last read.
      */
     public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
             throws Exception {
@@ -183,9 +185,10 @@ public final class TagRequests {
             } else if (i == null || !i.exists()) {
                 items.add(t.full(), Errors.error("notFound", "This tag does not exist."));
             } else if (h == null || !h.allowedBy(now)) {
-                items.add(t.full(), Errors.error("forbidden", "This tag's historian is not allowed here."));
+                items.add(t.full(), Errors.error("forbidden", (h == null ? TagInfoReader.History.UNKNOWN : h).refusal()));
             } else {
-                TagInfoReader.LimitInfo l = h.same(before.get(k)) ? limits.get(k) : null;
+                // (Without named historians which one holds its history does not matter.)
+                TagInfoReader.LimitInfo l = now.historians().isEmpty() || h.same(before.get(k)) ? limits.get(k) : null;
                 TagInfo shown = i.withHistory(h);
                 items.add(t.full(), (l == null ? shown : shown.withLimits(l)).toJson());
             }

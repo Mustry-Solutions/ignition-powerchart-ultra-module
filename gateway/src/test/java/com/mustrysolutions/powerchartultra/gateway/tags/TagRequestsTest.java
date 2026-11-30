@@ -177,6 +177,39 @@ class TagRequestsTest {
     }
 
     @Test
+    void aTagWhoseHistorySettingIsUnknownGetsNoLimitsWhileHistoriansAreNamedAndIsToldWhy() throws Exception {
+        // (Its historyEnabled cannot be read; its historian is one this chart may not read.)
+        tag("[default]Plant/Flow", "Secret");
+        values.remove("[default]plant/flow.historyenabled");
+        TagRequests r = liveRequests();
+        JsonObject refused = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("forbidden", refused.get("error").getAsString(), refused.toString());
+        assertTrue(refused.get("message").getAsString().contains("cannot be read"), refused.toString());
+        assertTrue(reads.stream().noneMatch(k -> k.endsWith(".alarms")), "its alarms were not read: " + reads);
+        assertEquals(0, r.browse(historians("Core"), "[default]Plant").getAsJsonArray("items").size());
+        // (No historians named: nothing to establish, its info and limits go out.)
+        JsonObject open = liveRequests().tagInfo(historians(), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertTrue(open.has("limits"), open.toString());
+        // (A tag that says it stores no history is shown with its limits, whatever historian it names.)
+        values.put("[default]plant/flow.historyenabled", false);
+        JsonObject none = liveRequests().tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertTrue(none.has("limits"), none.toString());
+    }
+
+    @Test
+    void aTagStoringHistoryWhoseHistorianCannotBeReadIsRefusedWhileHistoriansAreNamed() throws Exception {
+        tag("[default]Plant/Flow", "Core");
+        values.remove("[default]plant/flow.historyprovider");
+        JsonObject refused = liveRequests().tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("forbidden", refused.get("error").getAsString(), refused.toString());
+        assertTrue(refused.get("message").getAsString().contains("cannot be read"), refused.toString());
+    }
+
+    @Test
     void browseAndSearchLeaveOutATagMovedToAHistorianNotAllowedThoughTheCacheSaysOtherwise() throws Exception {
         // (Every folder holds the tag Flow: the search finds it at the top of the provider.)
         tag("[default]Plant/Flow", "Core");
