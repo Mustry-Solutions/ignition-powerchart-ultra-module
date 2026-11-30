@@ -411,7 +411,9 @@ public final class Configurations {
                     .filter(n -> !n.equals(a.name())).map(n -> "'" + n + "'").collect(java.util.stream.Collectors.joining(", "))
                     + " (same database connection and table prefix). Saving, opening and links to saved charts are off until each uses its own table prefix.";
                 log.warnf("Configuration '%s': %s", a.name(), problem);
-                next.put(a.name().toLowerCase(Locale.ROOT), new Active(a.name(), a.config(), null, problem));
+                // (Settings that did not validate stay refused with why: its own problem goes first.)
+                next.put(a.name().toLowerCase(Locale.ROOT), a.invalid() ? a
+                    : new Active(a.name(), a.config(), null, problem));
             }
         }
         // Replace entries one by one, never leaving the map empty while charts read it.

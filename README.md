@@ -260,7 +260,7 @@ Configurations are ordinary 8.3 config resources
 (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
 so they can be kept in Git and deployed like any other resource, and they have
 the platform's REST API at
-`/data/api/v1/resources/com.mustrysolutions.powerchartultra/configuration`
+`/data/api/v1/resources/{list,find,...}/com.mustrysolutions.powerchartultra/configuration`
 (lists as JSON arrays, or as text with one entry per line). A configuration
 stored with a mistake shows as faulted with the reason, with a warning in the
 gateway log: one whose settings break a rule still loads, and a chart that uses it says
