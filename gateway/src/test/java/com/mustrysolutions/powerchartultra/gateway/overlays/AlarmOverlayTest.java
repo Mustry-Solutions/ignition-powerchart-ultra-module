@@ -141,4 +141,91 @@ class AlarmOverlayTest {
         assertEquals(1, reads.size());
         assertEquals(3600, whole.rows().size());
     }
+
+    // ----- the range read newest first, later clears earliest first -----
+
+    /** A journal of single transitions, read oldest first and cut at MAX_ROWS rows as the platform's answer is. */
+    private static final class FakeJournal {
+        final List<Row> rows = new java.util.ArrayList<>();
+        final List<long[]> reads = new java.util.ArrayList<>();
+
+        static long time(Row r) {
+            return Math.max(r.active(), Math.max(r.ack(), r.clear()));
+        }
+
+        AlarmOverlay.JournalRead read(Set<String> only, long from, long to) {
+            reads.add(new long[] {from, to});
+            List<Row> found = new java.util.ArrayList<>();
+            int scanned = 0;
+            boolean cut = false;
+            for (Row r : rows) {
+                if (time(r) < from || time(r) > to) {
+                    continue;
+                }
+                if (++scanned > AlarmOverlay.MAX_ROWS) {
+                    cut = true;
+                    break;
+                }
+                if (only == null || only.contains(r.id())) {
+                    found.add(r);
+                }
+            }
+            return new AlarmOverlay.JournalRead(from, found, new java.util.HashMap<>(), cut);
+        }
+    }
+
+    @Test
+    void alarmsChatteringAfterAPastRangeNeverTakeTheRangesOwnAlarmsPlace() {
+        long start = 1_000_000_000_000L;
+        long end = start + 3_600_000L;
+        long now = end + 10 * 86_400_000L;
+        FakeJournal j = new FakeJournal();
+        // A quiet hour: one alarm, active and cleared in it; another active in it, cleared 3 days on.
+        j.rows.add(row("quiet", start + 600_000, 0, 0));
+        j.rows.add(row("quiet", 0, 0, start + 1_200_000));
+        j.rows.add(row("spans", start + 1_800_000, 0, 0));
+        // Then an alarm on the same tag chattering 60,000 times over the next 3 days ...
+        for (int i = 0; i < 60_000; i++) {
+            long t = end + 1 + i * 4_000L;
+            j.rows.add(row("c" + i, t, 0, 0));
+        }
+        // ... and the clear of the one spanning the range among them, at the end of it.
+        j.rows.add(row("spans", 0, 0, end + 3 * 86_400_000L));
+        AlarmOverlay.Gathered g = AlarmOverlay.gather((from, to) -> j.read(null, from, to),
+            sourceOf -> new AlarmOverlay.JournalRead(0, List.of(), sourceOf, false),
+            (open, sourceOf, from, to) -> j.read(open, from, to), start, end, now);
+        var periods = AlarmOverlay.assemble(g.rows(), g.activeNow(), start, end, g.from());
+        assertEquals(2, periods.size(), periods.toString());
+        assertEquals(start + 600_000, periods.get(0).active);
+        assertEquals(start + 1_200_000, periods.get(0).clear);
+        assertEquals(start + 1_800_000, periods.get(1).active);
+        assertEquals(end + 3 * 86_400_000L, periods.get(1).clear);
+        // (The range's own window is read through its end only, whole: nothing was cut there.
+        // The later clears were read earliest first and found, whatever the chatter, so nothing is said cut.)
+        assertTrue(j.reads.get(0)[1] == end, "the window ends at the range's end");
+        assertFalse(g.truncated());
+        assertTrue(j.reads.size() <= 1 + AlarmOverlay.MAX_LATER_READS);
+    }
+
+    @Test
+    void laterClearsAreReadEarliestFirstAndSayWhenTheyRanOut() {
+        long end = 1_000_000_000_000L;
+        FakeJournal j = new FakeJournal();
+        for (int i = 0; i < 200_000; i++) {
+            j.rows.add(row("c" + i, end + 1 + i * 1_000L, 0, 0));
+        }
+        // (Never cleared within reach: the reads run out, and the answer says it is cut.)
+        AlarmOverlay.JournalRead r = AlarmOverlay.clearsAfter((open, sourceOf, from, to) -> j.read(open, from, to),
+            Set.of("lost"), new java.util.HashMap<>(), end, end + 90 * 86_400_000L);
+        assertTrue(r.truncated());
+        assertEquals(AlarmOverlay.MAX_LATER_READS, j.reads.size());
+        // A clear found ends the reads at once.
+        FakeJournal k = new FakeJournal();
+        k.rows.add(row("e", 0, 0, end + 5_000));
+        AlarmOverlay.JournalRead found = AlarmOverlay.clearsAfter((open, sourceOf, from, to) -> k.read(open, from, to),
+            Set.of("e"), new java.util.HashMap<>(), end, end + 90 * 86_400_000L);
+        assertFalse(found.truncated());
+        assertEquals(1, k.reads.size());
+        assertEquals(end + 5_000, found.rows().get(0).clear());
+    }
 }
