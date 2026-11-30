@@ -297,6 +297,35 @@ test('a chart with a range of its own that says the Time Range\'s From and To do
 test.describe('a group whose Time Range is in another zone than its charts', () => {
     test.use({ timezoneId: 'UTC' });
 
+    test('a fixed range given in UTC, its zone changed to Brussels alone: From and To read again there, the value written in it', async ({ page }) => {
+        const { line1 } = await charts(page);
+        const timeRange = (write: Record<string, string>) => page.evaluate((w) => {
+            const client = (window as any).__client;
+            const find = (x: any): any => {
+                if (!x) return null;
+                if (String(x.def?.type ?? '') === 'mustrysolutions.powerchartultra.timerange') return x;
+                for (const k of x.childComponents ? [...x.childComponents] : []) {
+                    const f = find(k);
+                    if (f) return f;
+                }
+                return null;
+            };
+            const tr = [...client.page.views.values()].map((v: any) => find(v.root)).find((x: any) => !!x);
+            for (const [k, v] of Object.entries(w)) tr.props.write(k, v);
+            const v = JSON.parse(JSON.stringify(tr.props.read('value') ?? {}));
+            return { from: v.from as string, timeZone: v.timeZone as string, start: v.start as number, end: v.end as number };
+        }, write);
+        const day = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+        await timeRange({ timeZone: 'UTC', from: `${day} 08:00:00`, to: `${day} 16:00:00` });
+        await expect.poll(async () => (await timeRange({})).start).toBe(Date.parse(`${day}T08:00:00Z`));
+        await expect(line1).toHaveAttribute('data-start', new RegExp(`^${day}[ T]08:00`));
+        // Only the zone: 08:00 in Brussels (UTC+1 in winter) is 07:00 UTC; the value says the zone and the chart follows.
+        await timeRange({ timeZone: 'Europe/Brussels' });
+        await expect.poll(async () => timeRange({})).toEqual({ from: `${day} 08:00:00`, timeZone: 'Europe/Brussels',
+            start: Date.parse(`${day}T07:00:00Z`), end: Date.parse(`${day}T15:00:00Z`) });
+        await expect(line1).toHaveAttribute('data-start', new RegExp(`^${day}[ T]07:00`));
+    });
+
     test('an expression from a Time Range in India starts at the same instant on the bound chart and the unbound one, also as the clock moves', async ({ page }) => {
         const { line1, tank } = await charts(page);
         // The Time Range in Kolkata (UTC+5:30), whose hours start at half past in UTC; the charts in UTC.
