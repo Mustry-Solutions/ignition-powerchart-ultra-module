@@ -257,7 +257,7 @@ class SavedChartRequestsTest {
             Charts.star(s, ALICE, c.id(), true);
             atRead(k, () -> {
                 try {
-                    Charts.update(s, BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+                    Charts.update(s, BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
                 } catch (ChartException e) {
                     throw new IllegalStateException(e);
                 }
@@ -278,7 +278,7 @@ class SavedChartRequestsTest {
         Charts.star(s, ALICE, c.id(), true);
         onFavouriteRead.set(() -> {
             try {
-                Charts.update(s, BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+                Charts.update(s, BOB, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
             } catch (ChartException e) {
                 throw new IllegalStateException(e);
             }
@@ -317,7 +317,7 @@ class SavedChartRequestsTest {
         SavedChartRequests r = new SavedChartRequests(() -> {
             if (asked.incrementAndGet() == 3) {
                 try {
-                    Charts.update(s, BOB, c.id(), new ChartService.Patch("Bob's, again", null, null, null, null), 0);
+                    Charts.update(s, BOB, c.id(), new ChartService.Patch("Bob's, again", null, null, null, null));
                 } catch (ChartException e) {
                     throw new IllegalStateException(e);
                 }
@@ -355,7 +355,7 @@ class SavedChartRequestsTest {
         ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
         SavedChartRequests r = Charts.requests(s, ALICE, 5, RULES);
         // (Alice confirms the delete of revision 1; she saved it again in another tab meanwhile.)
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":2}"), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":2}"));
         var e = assertThrows(ChartException.class, () -> r.handle("charts.delete",
             json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + "}")));
         assertEquals(ChartException.Code.CONFLICT, e.code(), e.getMessage());
@@ -367,5 +367,23 @@ class SavedChartRequestsTest {
         // (The revision on screen now: deleted.)
         r.handle("charts.delete", json("{\"id\":\"" + c.id() + "\",\"revision\":" + (c.revision() + 1) + "}"));
         assertEquals(ReadStatus.REMOVED, s.open(ALICE, c.id()).status());
+    }
+
+    @Test
+    void anUpdateNamesTheRevisionItWasReadAt() throws Exception {
+        ChartService s = service();
+        ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        SavedChartRequests r = Charts.requests(s, ALICE, 5, RULES);
+        // (Without a revision: refused, nothing changed; a missing one is no "skip the check".)
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"patch\":{\"title\":\"Renamed\"}}")));
+        assertEquals(ChartException.Code.INVALID, e.code(), e.getMessage());
+        e = assertThrows(ChartException.class, () -> r.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"revision\":0,\"patch\":{\"title\":\"Renamed\"}}")));
+        assertEquals(ChartException.Code.CONFLICT, e.code(), e.getMessage());
+        assertEquals("Mine", s.open(ALICE, c.id()).chart().title());
+        r.handle("charts.update", json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision()
+            + ",\"patch\":{\"title\":\"Renamed\"}}"));
+        assertEquals("Renamed", s.open(ALICE, c.id()).chart().title());
     }
 }

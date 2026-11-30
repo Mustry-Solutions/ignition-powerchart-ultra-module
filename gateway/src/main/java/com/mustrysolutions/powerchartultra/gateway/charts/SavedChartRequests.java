@@ -200,10 +200,15 @@ public final class SavedChartRequests {
         return out;
     }
 
+    /** Changes the chart at the revision it was read at ({@code revision}, required). */
     JsonObject update(JsonObject req) throws Exception {
         JsonObject p = obj(req, "patch");
         if (p == null) {
             throw new Errors.Invalid("Nothing to change.");
+        }
+        long revision = lng(req, "revision", -1);
+        if (revision < 0) {
+            throw new ChartException(ChartException.Code.INVALID, "Which revision of the chart to change is missing.");
         }
         JsonObject state = obj(p, "state");
         Grant g = authority.now();
@@ -213,7 +218,7 @@ public final class SavedChartRequests {
             p.has("visibility") ? Visibility.parse(str(p, "visibility")) : null,
             p.has("roles") ? strings(p, "roles") : null,
             state == null ? null : state.toString());
-        ChartRecord r = g.charts().update(guard(g, state), str(req, "id", ""), patch, lng(req, "revision", 0));
+        ChartRecord r = g.charts().update(guard(g, state), str(req, "id", ""), patch, revision);
         Stars st = starsOf(g, r.id()).of(r);
         Grant n = again(g);
         if (n.permissions().readStatus(n.user(), r) != ReadStatus.OK) {

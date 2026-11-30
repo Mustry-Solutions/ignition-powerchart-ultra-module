@@ -61,18 +61,18 @@ class ChartServiceTest {
         assertNull(denied.chart());
         assertTrue(Charts.list(s, BOB).isEmpty());
 
-        ChartRecord renamed = Charts.update(s, ALICE, c.id(), new ChartService.Patch("Renamed", null, null, null, null), 0);
+        ChartRecord renamed = Charts.update(s, ALICE, c.id(), new ChartService.Patch("Renamed", null, null, null, null));
         assertEquals("Renamed", renamed.title());
         assertEquals(2, renamed.revision());
 
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null));
         assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status());
         assertFalse(s.open(BOB, c.id()).access().canEdit());
         assertEquals(1, Charts.list(s, BOB).size());
         assertEquals(ReadStatus.NO_ACCESS, s.open(ChartUser.ANONYMOUS, c.id()).status());
 
         ChartException notOwner = assertThrows(ChartException.class,
-            () -> Charts.update(s, BOB, c.id(), new ChartService.Patch("Hijack", null, null, null, null), 0));
+            () -> Charts.update(s, BOB, c.id(), new ChartService.Patch("Hijack", null, null, null, null)));
         assertEquals(Code.FORBIDDEN, notOwner.code());
 
         Charts.delete(s, ALICE, c.id());
@@ -102,7 +102,7 @@ class ChartServiceTest {
         ChartService s = open(db);
         ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
         assertEquals(1, Charts.list(s, ADMIN).size());
-        ChartRecord r = Charts.update(s, ADMIN, c.id(), new ChartService.Patch("Fixed by admin", null, null, null, null), 0);
+        ChartRecord r = Charts.update(s, ADMIN, c.id(), new ChartService.Patch("Fixed by admin", null, null, null, null));
         assertEquals("alice", r.ownerUser());
         assertEquals("root", r.updatedBy());
         Charts.delete(s, ADMIN, c.id());
@@ -117,9 +117,9 @@ class ChartServiceTest {
             () -> Charts.create(s, ALICE, "x", "", Visibility.EVERYONE, List.of(), "{}")).code());
         ChartRecord c = Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class, () -> Charts.update(s, ALICE, c.id(),
-            new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0)).code());
+            new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null))).code());
         // Saving the state of a private chart is fine.
-        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":1}"), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":1}"));
     }
 
     @ParameterizedTest
@@ -216,9 +216,19 @@ class ChartServiceTest {
         assertEquals(ReadStatus.OK, o.status());
         assertEquals("Old chart", o.chart().title());
         assertEquals(1, Charts.list(s, ALICE).size());
-        ChartRecord r = Charts.update(s, ALICE, "old1", new ChartService.Patch("Kept", null, null, null, null), 0);
+        // (A row from before revisions were kept opens at revision 0; two tabs open it so.)
+        ChartRecord snapshot = o.chart();
+        assertEquals(0, snapshot.revision());
+        ChartRecord r = Charts.update(s, ALICE, "old1", new ChartService.Patch("Kept", null, null, null, null),
+            snapshot.revision());
         assertEquals(1, r.revision());
         assertEquals("Kept", s.open(ALICE, "old1").chart().title());
+        // The second tab saves from the same snapshot: revision 0 is compared like any other.
+        ChartException e = assertThrows(ChartException.class, () -> Charts.update(s, ALICE, "old1",
+            new ChartService.Patch("Overwritten", null, null, null, "{\"v\":2}"), snapshot.revision()));
+        assertEquals(Code.CONFLICT, e.code());
+        assertEquals("Kept", s.open(ALICE, "old1").chart().title());
+        assertEquals(1, s.open(ALICE, "old1").chart().revision());
     }
 
     @ParameterizedTest

@@ -32,6 +32,13 @@ All notable changes to PowerChart Ultra. The format follows
 - A CSV export is built in parts of 50,000 rows: a file within the export's budgets (up to
   20,000,000 points) no longer fails for being longer than a browser allows one string to be.
 
+### Gateway: saves at the revision read, honest aggregates, bounded bar answers
+
+- A save names the revision the chart was read at (`charts.update` without one is refused), and
+  revision 0, a chart stored before revisions were kept, is compared like any other: a second tab
+  saving its old copy of such a chart after the first saved is refused as a conflict instead of
+  overwriting it.
+
 ### Gateway: historians read as the tags say now, bars read value by value on every historian
 
 - History, bars, exports and notes ask the platform for a tag's history through its tag provider
