@@ -65,6 +65,34 @@ function plain(x: unknown): unknown {
     }
 }
 
+/** Per property tree, each prop read with plainProp: its JSON text and the plain copy handed out for it. */
+const lastProps = new WeakMap<object, Map<string, { text: string; value: unknown }>>();
+
+/**
+ * A prop as plain data (see plain), the same copy as the last read of it from this tree while its
+ * JSON text is the same: the props are read again on every change of any prop (a followed range
+ * every few seconds), and the chart parses bound pens and annotations again for a new copy.
+ */
+export function plainProp(tree: object, name: string, raw: unknown): unknown {
+    if (raw === null || raw === undefined || typeof raw !== 'object') return raw;
+    let text: string;
+    try {
+        text = JSON.stringify(raw);
+    } catch {
+        return raw;
+    }
+    let byName = lastProps.get(tree);
+    if (!byName) {
+        byName = new Map();
+        lastProps.set(tree, byName);
+    }
+    const last = byName.get(name);
+    if (last && last.text === text) return last.value;
+    const value = JSON.parse(text);
+    byName.set(name, { text, value });
+    return value;
+}
+
 export function readProps(tree: PropertyTree): PowerChartProps {
     const props = readAll(tree);
     // A clean chart on a dashboard: read only, no side panel, and it neither reads nor writes
@@ -90,9 +118,9 @@ function readAll(tree: PropertyTree): PowerChartProps {
             live: initial.live !== false,
             stacked: initial.stacked === true
         },
-        boundPens: plain(tree.read('boundPens', [])),
-        annotations: plain(tree.read('annotations', [])),
-        compareTo: plain(tree.read('compareTo', [])),
+        boundPens: plainProp(tree, 'boundPens', tree.read('boundPens', [])),
+        annotations: plainProp(tree, 'annotations', tree.read('annotations', [])),
+        compareTo: plainProp(tree, 'compareTo', tree.read('compareTo', [])),
         panel: {
             open: panel.open !== false,
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
