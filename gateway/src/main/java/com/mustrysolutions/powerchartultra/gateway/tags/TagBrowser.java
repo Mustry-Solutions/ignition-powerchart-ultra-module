@@ -173,9 +173,10 @@ public final class TagBrowser {
      * browse roots. Walks at most {@link #SEARCH_MAX_NODES} nodes, and at most until
      * {@code deadline}: then it answers with what it found ({@code complete} false,
      * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
-     * stops at once, answered with nothing.
+     * stops at once, answered with nothing. (The gateway searches through {@link #find}; tests
+     * read the answer here.)
      */
-    public JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
+    JsonObject search(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
         return find(query, replaced, deadline).toJson();
     }
 

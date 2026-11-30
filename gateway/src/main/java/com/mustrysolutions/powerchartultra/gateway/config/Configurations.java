@@ -283,12 +283,6 @@ public final class Configurations {
         return Optional.ofNullable(active.get(name.trim().toLowerCase(Locale.ROOT)));
     }
 
-    public List<Active> all() {
-        List<Active> out = new ArrayList<>(active.values());
-        out.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
-        return out;
-    }
-
     /**
      * Every configuration resource, enabled or not. (The handler hands over only the enabled
      * ones, but a disabled configuration still owns its chart table.) One that cannot be read
