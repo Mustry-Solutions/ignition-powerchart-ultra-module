@@ -25,10 +25,10 @@ import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
-import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
+import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenData, PenResult, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -472,11 +472,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private switchConfiguration() {
         this.configGen++;
         this.chartGen++;
-        this.tagOrder.reset();
-        this.tagAsking.clear();
+        this.tags.reset();
         this.loader.reset();
         this.overlays.reset();
-        this.setState({ tagInfo: {}, tagLimits: {}, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null },
+        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null },
             () => this.start());
     }
 
@@ -738,74 +737,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- tag info, history, live -----
 
-    /** Orders tag info replies per tag, so a slow older one never puts back what a newer one replaced. */
-    private tagOrder = new ReplyOrder();
-    /** Reads asked for and not answered yet ("info:" or "limits:" and the lower-case path), so they are not asked again meanwhile. */
-    private tagAsking = new Set<string>();
+    /** Tag info and limits: their reads and the order of their answers, written into this state. */
+    private tags = new TagInfoLoader({
+        request: (op, payload) => this.request(op, payload),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof TagInfoState> | null),
+        mounted: () => this.mounted
+    });
 
     /**
      * Reads what the chart does not know yet about its tag pens: each tag's info, and the limits of
      * the tags in limitPaths. With `fresh` (paths whose limits are followed), those tags' limits are
      * read again from the tags.
      */
-    private async refreshTagInfo(chart: ChartState, fresh?: string[]): Promise<void> {
-        const low = (x: string) => x.toLowerCase();
-        const known = (path: string) => this.state.tagInfo[low(path)];
-        const failed = (path: string) => { const i = known(path); return !!i && 'error' in i; };
-        const tags = chart.pens.filter((p) => p.kind === 'tag' && p.path).map((p) => p.path!);
-        const infoPaths = fresh ?? tags.filter((x) => !known(x) && !this.tagAsking.has(`info:${low(x)}`));
-        const limitPaths = fresh ?? this.limitPaths(chart).filter((x) => !this.state.tagLimits[low(x)] && !failed(x)
-            && !this.tagAsking.has(`limits:${low(x)}`));
-        const paths = [...new Map([...infoPaths, ...limitPaths].map((x) => [low(x), x])).values()];
-        if (!paths.length) return;
-        const asked = [...infoPaths.map((x) => `info:${low(x)}`), ...limitPaths.map((x) => `limits:${low(x)}`)];
-        if (!fresh) asked.forEach((k) => this.tagAsking.add(k));
-        const seq = this.tagOrder.issue();
-        try {
-            const r = await this.request<{ items: Record<string, TagNodeInfo & { error?: string; message?: string; limitsTruncated?: boolean }> }>(
-                'tagInfo', fresh ? { paths, limits: limitPaths, fresh: true } : { paths, limits: limitPaths });
-            if (!this.mounted) return;
-            // Each tag's reply only when no later read's reply for it is in yet (decided here, in the
-            // order replies land), merged into the latest state.
-            const infos: Record<string, TagNodeInfo | { error: string }> = {};
-            const limits: Record<string, TagLimitsRead> = {};
-            for (const [path, i] of Object.entries(r.items)) {
-                const k = low(path);
-                if (this.tagOrder.accept(`info:${k}`, seq)) {
-                    if (i.error) infos[k] = { error: i.message ?? i.error };
-                    else {
-                        const { limits: _l, limitsTruncated: _t, ...basic } = i;
-                        void _l;
-                        void _t;
-                        infos[k] = basic;
-                    }
-                }
-                if (!i.error && i.limits !== undefined && this.tagOrder.accept(`limits:${k}`, seq)) {
-                    limits[k] = { levels: i.limits, ...(i.eng ? { eng: i.eng } : {}), ...(i.limitsTruncated ? { truncated: true } : {}) };
-                }
-            }
-            this.setState((s) => {
-                const tagInfo = { ...s.tagInfo };
-                const tagLimits = { ...s.tagLimits };
-                let changed = false;
-                // (A read again that says the same keeps the info as it was, so nothing redraws.)
-                for (const [k, v] of Object.entries(infos)) {
-                    if (JSON.stringify(tagInfo[k]) === JSON.stringify(v)) continue;
-                    tagInfo[k] = v;
-                    changed = true;
-                }
-                for (const [k, v] of Object.entries(limits)) {
-                    if (JSON.stringify(tagLimits[k]) === JSON.stringify(v)) continue;
-                    tagLimits[k] = v;
-                    changed = true;
-                }
-                return changed ? { tagInfo, tagLimits } : null;
-            });
-        } catch {
-            // Pens still show with their path; history requests report their own errors.
-        } finally {
-            asked.forEach((k) => this.tagAsking.delete(k));
-        }
+    private refreshTagInfo(chart: ChartState, fresh?: string[]): void {
+        if (fresh) void this.tags.readAgain(fresh);
+        else void this.tags.read(chart.pens.filter((p) => p.kind === 'tag' && p.path).map((p) => p.path!), this.limitPaths(chart));
     }
 
     /**
@@ -1131,10 +1078,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         if (this.atPenLimit()) return;
-        if (node.info) {
-            // (What the tree read; a tag info read on its way, or already in, says the same or newer.)
-            this.setState((s) => (s.tagInfo[path.toLowerCase()] ? null : { tagInfo: { ...s.tagInfo, [path.toLowerCase()]: node.info! } }));
-        }
+        // (What the tree read; a tag info read on its way, or already in, says the same or newer.)
+        if (node.info) this.tags.learned(path, node.info);
         this.updatePens((pens) => [...pens, {
             id: newPenId(pens), kind: 'tag', path, color: nextColor(pens), visible: true, axis: 'auto',
             line: node.info?.discrete ? 'step' : 'linear'
