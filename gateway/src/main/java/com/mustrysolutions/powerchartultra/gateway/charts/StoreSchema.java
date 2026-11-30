@@ -40,12 +40,15 @@ public final class StoreSchema {
     /**
      * Which configuration a chart table belongs to: one row (slot 1). Two configurations
      * that reach the same table (through two connection names, say) would otherwise share
-     * charts under different admin and save roles.
+     * charts under different admin and save roles. {@code claim_id} is new with every claim
+     * (never used again), so the claim read through two connections tells whether they reach
+     * one table.
      */
     public static final List<Column> OWNER_COLUMNS = List.of(
         new Column("owner_slot", DataType.Int8, true),
         new Column("config_name", DataType.String),
-        new Column("claimed_at", DataType.Int8));
+        new Column("claimed_at", DataType.Int8),
+        new Column("claim_id", DataType.String));
 
     /**
      * Charts users starred, one row per user and chart. The key is a hash of user source,
