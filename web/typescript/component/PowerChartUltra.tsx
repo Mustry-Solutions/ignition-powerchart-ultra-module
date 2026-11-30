@@ -48,7 +48,7 @@ import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPe
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog } from './Dialogs';
 import { ChartOutput } from './ChartOutput';
-import { download, exportChart, ExportTooLarge, NothingStored } from './exporter';
+import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { inDesigner, PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
@@ -483,6 +483,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Counts the configurations the chart switched to: a reply for one before is dropped (see switchConfiguration). */
     private configGen = 0;
+    /** What stops each export running (exportChart's onSwitch). */
+    private exportStops = new Set<() => void>();
 
     /**
      * The component's configuration changed. Nothing read from the gateway under the old one stays,
@@ -498,6 +500,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private switchConfiguration() {
         this.configGen++;
+        // (An export running stops: nothing more is asked or saved under the old configuration.)
+        [...this.exportStops].forEach((stop) => stop());
         this.chartGen++;
         this.tags.reset();
         this.loader.reset();
@@ -1678,6 +1682,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (The one dependency set the export reads, waits and calculates for.)
         const needed = this.neededPens(chart);
         const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
+        // (The chart's facts as the export starts: its columns are named and its calculations made
+        // over these, whatever chart is opened meanwhile.)
+        const facts = this.facts();
         this.setState({ exporting: 'Exporting…' });
         try {
             const msg = await exportChart({
@@ -1687,9 +1694,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 needed,
                 tags,
                 // (Columns named by the tag's whole path, or the name set on the chart.)
-                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
+                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: facts.unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, this.facts(), opts),
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, facts, opts),
                 range,
                 info: { title, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
@@ -1699,9 +1706,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 output: this.output,
                 bound: () => this.boundPens(),
                 mounted: () => this.mounted,
+                onSwitch: (stop) => {
+                    this.exportStops.add(stop);
+                    return () => this.exportStops.delete(stop);
+                },
                 waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
                 sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
-                name: (p) => this.facts().name(p),
                 progress: (text) => this.mounted && this.setState({ exporting: text }),
                 save: download
             });
@@ -1710,7 +1720,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.toast(`Exported ${msg}`);
             }
         } catch (e) {
-            if (this.mounted && e instanceof NothingStored) {
+            if (this.mounted && (e instanceof NothingStored || e instanceof ExportCancelled)) {
                 this.setState({ exporting: null });
                 this.toast(e.message);
             } else if (this.mounted) {
