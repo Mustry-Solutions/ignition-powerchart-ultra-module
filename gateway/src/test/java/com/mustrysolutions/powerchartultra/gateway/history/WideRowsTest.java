@@ -52,14 +52,13 @@ class WideRowsTest {
     void slicesWithBadSamplesAreLeftToARawReadAndNeighboursJoin() {
         // (Measured on 8.3.6: TimescaleDB counts only good and uncertain samples, sums the bad ones,
         // and gives its share of good by sample as a percentage; only a slice whose share is whole,
-        // exactly, has no bad sample. A share weighed by time, as the Core historian's, is never
-        // whole: 0.999999722 for an hour of only good samples, about the same with one bad one.)
+        // exactly, has no bad sample: one just below 100 is read raw too.)
         long h = 3_600_000;
         PeriodBars bars = new PeriodBars(new long[] {0, 4 * h}, PeriodBars.Value.AVERAGE);
         BarReader.SliceWriter w = new BarReader.SliceWriter(bars, h);
         w.write(slice(0, 12, 2, 5, 7, 100.0), ALL_GOOD);
         w.write(slice(h, 113, 3, 3, 60, 66.67), ALL_GOOD);
-        w.write(slice(2 * h, 103, 2, 1, 100, 0.999999722), ALL_GOOD);
+        w.write(slice(2 * h, 103, 2, 1, 100, 99.9999722), ALL_GOOD);
         w.write(slice(3 * h, 20, 2, 10, 10, 100.0), ALL_GOOD);
         assertEquals(4, w.rows);
         assertEquals(1, w.mixed().size());
@@ -101,8 +100,8 @@ class WideRowsTest {
         // (A good sum and share, but the minimum of 0 marked bad: the bar of minima reads the slice raw.)
         PeriodBars bars = new PeriodBars(new long[] {0, 20}, PeriodBars.Value.MINIMUM);
         BarReader.SliceWriter w = new BarReader.SliceWriter(bars, 10);
-        w.write(slice(0, 50, 5, 0, 12, 1.0), new QualityCode[] {G, G, G, QualityCode.Bad, G, G});
-        w.write(slice(10, 50, 5, 8, 12, 1.0), ALL_GOOD);
+        w.write(slice(0, 50, 5, 0, 12, 100.0), new QualityCode[] {G, G, G, QualityCode.Bad, G, G});
+        w.write(slice(10, 50, 5, 8, 12, 100.0), ALL_GOOD);
         assertEquals(1, w.mixed().size());
         assertEquals(0, w.mixed().get(0)[0]);
         assertEquals(10, w.mixed().get(0)[1]);
@@ -113,7 +112,7 @@ class WideRowsTest {
     void aMissingMaximumIsReadRawAndLeavesNoEndlessBar() {
         PeriodBars bars = new PeriodBars(new long[] {0, 10}, PeriodBars.Value.MAXIMUM);
         BarReader.SliceWriter w = new BarReader.SliceWriter(bars, 10);
-        w.write(new Object[] {0L, 50.0, 5L, 1.0, null, 1.0}, ALL_GOOD);
+        w.write(new Object[] {0L, 50.0, 5L, 1.0, null, 100.0}, ALL_GOOD);
         assertEquals(1, w.mixed().size());
         // (Nothing was added from the slice: no bar until its raw read, never an infinite one.)
         assertEquals(null, bars.barValue(0));
@@ -127,17 +126,17 @@ class WideRowsTest {
         QualityCode[] badExtremes = {G, G, G, QualityCode.Bad, QualityCode.Bad, G};
         PeriodBars sums = new PeriodBars(new long[] {0, 10}, PeriodBars.Value.SUM);
         BarReader.SliceWriter w = new BarReader.SliceWriter(sums, 10);
-        w.write(slice(0, 50, 5, 0, 0, 1.0), badExtremes);
+        w.write(slice(0, 50, 5, 0, 0, 100.0), badExtremes);
         assertEquals(0, w.mixed().size());
         assertEquals(50.0, sums.barValue(0), 1e-9);
         PeriodBars counts = new PeriodBars(new long[] {0, 10}, PeriodBars.Value.COUNT);
         BarReader.SliceWriter c = new BarReader.SliceWriter(counts, 10);
-        c.write(new Object[] {0L, null, 5L, null, null, 1.0}, ALL_GOOD);
+        c.write(new Object[] {0L, null, 5L, null, null, 100.0}, ALL_GOOD);
         assertEquals(5.0, counts.barValue(0), 1e-9);
         // A sum the historian marks bad: read raw (it was a failed read of every slice before).
         PeriodBars bad = new PeriodBars(new long[] {0, 10}, PeriodBars.Value.AVERAGE);
         BarReader.SliceWriter b = new BarReader.SliceWriter(bad, 10);
-        b.write(slice(0, 50, 5, 1, 2, 1.0), new QualityCode[] {G, QualityCode.Bad, G, G, G, G});
+        b.write(slice(0, 50, 5, 1, 2, 100.0), new QualityCode[] {G, QualityCode.Bad, G, G, G, G});
         assertEquals(1, b.mixed().size());
         assertEquals(null, b.failed);
     }

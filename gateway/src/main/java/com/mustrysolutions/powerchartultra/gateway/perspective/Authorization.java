@@ -12,6 +12,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.HistorianType;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
@@ -45,9 +46,9 @@ final class Authorization {
 
         long gapAfter(TagRef tag);
 
-        /** Whether the historian's share of good counts samples (see {@code BarReader#goodBySample}). */
-        default boolean goodBySample(String historian) {
-            return false;
+        /** What is known of the historian's aggregates (see {@code HistorianType}). */
+        default HistorianType historianType(String historian) {
+            return HistorianType.UNKNOWN;
         }
     }
 
@@ -138,8 +139,8 @@ final class Authorization {
             }
 
             @Override
-            public boolean goodBySample(String historian) {
-                return tags.goodBySample(historian);
+            public HistorianType historianType(String historian) {
+                return tags.historianType(historian);
             }
         };
     }

@@ -153,7 +153,13 @@ public final class HistoryService {
      */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
             throws Exception {
-        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter);
+        return query(tag, start, end, rawLimit, buckets, discrete, gapAfter, HistorianType.UNKNOWN);
+    }
+
+    /** As {@link #query}, on a historian of this type (how its share of good is given, see {@link HistorianType}). */
+    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type) throws Exception {
+        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type);
         long width = Math.max(1, (end - start) / Math.max(1, buckets));
         // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
         long slack = r.series().mode() == Series.Mode.RAW ? 0 : r.bucketed() ? 2 * width : width;
@@ -167,6 +173,11 @@ public final class HistoryService {
 
     Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
             throws Exception {
+        return read(tag, start, end, rawLimit, buckets, discrete, gapAfter, HistorianType.UNKNOWN);
+    }
+
+    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type) throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
         // What the historian holds up to the end, taken before the data is read: a value
@@ -187,7 +198,7 @@ public final class HistoryService {
         }
         if (!discrete) {
             try {
-                Series agg = readAggregated(tag, start, end, buckets);
+                Series agg = readAggregated(tag, start, end, buckets, type);
                 if (agg.size() > 0) {
                     // The last value the historian holds: its slices cover up to there only.
                     endOnBad(start, agg, lastStored);
@@ -514,17 +525,23 @@ public final class HistoryService {
      * stored again); a slice of only bad samples is a gap, a partly bad one uncertain.
      */
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
+        return readAggregated(tag, start, end, buckets, HistorianType.UNKNOWN);
+    }
+
+    /** As {@link #readAggregated}, its share of good read on the historian's own scale (see {@link HistorianType}). */
+    public Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type) throws Exception {
         try {
-            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
+            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage, type);
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
-            return readAggregated(tag, start, end, buckets, AggregationMode.Average);
+            return readAggregated(tag, start, end, buckets, AggregationMode.Average, type);
         }
     }
 
-    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean) throws Exception {
+    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type)
+            throws Exception {
         QualifiedPath p = qualified(tag);
         // The count tells an empty slice (nothing stored: the value did not change) from
         // one whose samples were bad.
@@ -554,7 +571,7 @@ public final class HistoryService {
         // past range's last slice is judged like any other.
         long now = System.currentTimeMillis();
         boolean open = end > now - width;
-        run(tag, params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE));
+        run(tag, params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE, type));
         return out;
     }
 
@@ -778,7 +795,10 @@ public final class HistoryService {
         return qualities != null && vi < qualities.length ? qualities[vi] : null;
     }
 
-    /** A share as a fraction: some historians give a percentage. NaN stays NaN. */
+    /**
+     * A share as a fraction: some historians give a percentage. NaN stays NaN. Only a guess for a
+     * historian of unknown type: 1 may be all or one percent (see {@link HistorianType#fraction}).
+     */
     static double fraction(double x) {
         return x > 1.0001 && x <= 100.0001 ? x / 100 : x;
     }
@@ -788,10 +808,16 @@ public final class HistoryService {
         private final Series out;
         /** Slices starting after this one reach the range's end (and maybe beyond now). */
         private final long lastSliceFrom;
+        private final HistorianType type;
 
         WideWriter(Series out, long lastSliceFrom) {
+            this(out, lastSliceFrom, HistorianType.UNKNOWN);
+        }
+
+        WideWriter(Series out, long lastSliceFrom, HistorianType type) {
             this.out = out;
             this.lastSliceFrom = lastSliceFrom;
+            this.type = type;
         }
 
         @Override
@@ -807,7 +833,7 @@ public final class HistoryService {
                 // that is itself marked bad is no share at all (the TimescaleDB historian gives 0,
                 // Bad_Stale, for a slice with nothing in it): the line runs on, as raw data draws.
                 if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
-                        && row[5] instanceof Number pg && fraction(pg.doubleValue()) == 0.0
+                        && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
                         && column(qualities, 5) != Series.BAD) {
                     out.add(time(row[0]), null, null, null, Series.BAD);
                 }
@@ -824,7 +850,7 @@ public final class HistoryService {
             // The share of good samples (a fraction; some historians give a percentage):
             // none good is a gap, some bad makes the slice uncertain.
             if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
-                double good = fraction(pg.doubleValue());
+                double good = type.fraction(pg.doubleValue());
                 if (good <= 0.0005) {
                     avg = null;
                 } else if (good < 0.9995 && q == Series.GOOD && t < lastSliceFrom) {
