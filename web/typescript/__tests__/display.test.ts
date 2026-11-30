@@ -1,5 +1,5 @@
-import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt,
-    wallTime } from '../chart/format';
+import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, inputTime, isAmbiguous,
+    offsetAt, wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
 import { arrange, BOTTOM, geometry, MIN_PLOT, plotChoice } from '../chart/layout';
@@ -308,6 +308,33 @@ describe('typed times around clock changes', () => {
         expect(formatInput(second, BXL)).toBe('2026-10-25 02:30:00 +01:00');
         expect(fromInputValue(formatInput(second, BXL), BXL)).toBe(second);
         expect(formatInput(Date.UTC(2026, 10, 25, 9), BXL)).toBe('2026-11-25 10:00:00');
+    });
+});
+
+describe('a note\'s times to the millisecond', () => {
+    const t = Date.UTC(2026, 10, 25, 11, 34, 56, 789); // 12:34:56.789 in Brussels
+    const end = Date.UTC(2026, 10, 25, 11, 34, 57, 12);
+
+    test('a field shows the milliseconds of a time not on a whole second, and keeps it to the millisecond', () => {
+        expect(formatInput(t, BXL, true)).toBe('2026-11-25 12:34:56.789');
+        expect(formatInput(Date.UTC(2026, 10, 25, 11), BXL, true)).toBe('2026-11-25 12:00:00');
+        expect(formatInput(t, BXL)).toBe('2026-11-25 12:34:56');
+        // (A text-only edit leaves both fields as they were: neither moves, and a range within one second stays a range.)
+        expect(inputTime(formatInput(t, BXL, true), BXL, t)).toBe(t);
+        expect(inputTime(formatInput(end, BXL, true), BXL, end)).toBe(end);
+        expect(fromInputValue(formatInput(t, BXL, true), BXL)).toBe(t);
+        const second = Date.UTC(2026, 9, 25, 1, 30, 0, 250); // 02:30:00.250 +01:00, the second of the doubled hour
+        expect(formatInput(second, BXL, true)).toBe('2026-10-25 02:30:00.250 +01:00');
+        expect(inputTime(formatInput(second, BXL, true), BXL, second)).toBe(second);
+    });
+
+    test('an edited time takes a fraction of a second of up to three digits', () => {
+        expect(inputTime('2026-11-25 12:34:56.5', BXL, t)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 500));
+        expect(fromInputValue('2026-11-25 12:34:56.05', BXL)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 50));
+        expect(fromInputValue('2026-11-25 12:34:56.123 +01:00', BXL)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 123));
+        expect(fromInputValue('2026-11-25 12:34:56.1234', BXL)).toBeNull();
+        expect(fromInputValue('2026-11-25 12:34.5', BXL)).toBeNull();
+        expect(inputTime('2026-11-25 12:34:58', BXL, t)).toBe(Date.UTC(2026, 10, 25, 11, 34, 58));
     });
 });
 

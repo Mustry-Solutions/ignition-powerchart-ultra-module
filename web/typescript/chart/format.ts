@@ -381,25 +381,38 @@ export function isAmbiguous(t: number, tz: string): boolean {
 
 /**
  * The text of a range field: YYYY-MM-DD HH:mm:ss, with the zone's offset added when the
- * time happens twice (the hour clocks go back), so both can be told apart and typed.
+ * time happens twice (the hour clocks go back), so both can be told apart and typed. With
+ * `ms`, a time that is not on a whole second shows its milliseconds too (HH:mm:ss.SSS).
  */
-export function formatInput(t: number, tz: string): string {
-    const base = formatDateTime(t, tz);
+export function formatInput(t: number, tz: string, ms = false): string {
+    const base = formatDateTime(t, tz, ms && wallTime(t, tz).ms !== 0);
     return isAmbiguous(t, tz) ? `${base} ${offsetText(offsetAt(t, tz))}` : base;
 }
 
 /**
- * Parses a typed time in the zone. A time that does not exist (skipped when clocks go
- * forward) is refused; a time that happens twice takes the given offset, else the first.
+ * A typed time that may be the one a field started with: the instant it started with while
+ * its text is still what formatInput(original, tz, true) gave, so a field left alone keeps its
+ * time to the millisecond; else the text parsed (fromInputValue).
+ */
+export function inputTime(text: string, tz: string, original?: number): number | null {
+    if (original !== undefined && validInstant(original) && text.trim() === formatInput(original, tz, true)) return original;
+    return fromInputValue(text, tz);
+}
+
+/**
+ * Parses a typed time in the zone, its seconds with a fraction of up to three digits if typed
+ * (12:34:56.789). A time that does not exist (skipped when clocks go forward) is refused; a
+ * time that happens twice takes the given offset, else the first.
  */
 export function fromInputValue(text: string, tz: string): number | null {
-    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$/i
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?\s*(?:([+-])(\d{2}):?(\d{2})|Z)?$/i
         .exec(text.trim());
     if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > 31 || +m[4] > 23 || +m[5] > 59 || (m[6] && +m[6] > 59)) {
         return null;
     }
-    const w = { year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5], second: m[6] ? +m[6] : 0, ms: 0 };
-    const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+    const ms = m[7] ? +m[7].padEnd(3, '0') : 0;
+    const w = { year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5], second: m[6] ? +m[6] : 0, ms };
+    const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second, ms);
     // (A day the month does not have, 30 February, is no time; nor a year 0 to 99, which Date
     // reads as 1900 to 1999.)
     const day = new Date(asUtc);
@@ -409,8 +422,8 @@ export function fromInputValue(text: string, tz: string): number | null {
     if (/Z$/i.test(text.trim())) {
         return asUtc;
     }
-    if (m[7]) {
-        const off = (m[7] === '-' ? -1 : 1) * (+m[8] * 60 + +m[9]) * 60000;
+    if (m[8]) {
+        const off = (m[8] === '-' ? -1 : 1) * (+m[9] * 60 + +m[10]) * 60000;
         const t = asUtc - off;
         return offsetAt(t, tz) === off ? t : null;
     }

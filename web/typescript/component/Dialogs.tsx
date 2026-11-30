@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { CALC_PRESETS, unitOf } from '../chart/calc';
 import { COMPARE_DASHES, compareColor, Comparison } from '../chart/compare';
-import { formatInput, formatLong, fromInputValue, wallTime } from '../chart/format';
+import { formatInput, formatLong, inputTime, wallTime } from '../chart/format';
 import { MAX_COMPARISONS } from '../chart/state';
 import { parseTime, rangeLabel, spanWords } from '../chart/timeRange';
 import { EditorBox } from '../chart/editor';
@@ -464,18 +464,19 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
         // (The select shows the pen the note goes on: one that is not listed would show the first
         // while the note went elsewhere.)
         const penId = props.pens.some((x) => x.id === props.penId) ? props.penId : props.pens[0]?.id ?? null;
-        this.state = { text: props.text, penId, start: formatInput(props.t, props.tz),
-            end: props.endTime ? formatInput(props.endTime, props.tz) : '', color: '#52514e', confirmDelete: false };
+        // (To the millisecond, so a note's times stay as they are when only its text is edited.)
+        this.state = { text: props.text, penId, start: formatInput(props.t, props.tz, true),
+            end: props.endTime ? formatInput(props.endTime, props.tz, true) : '', color: '#52514e', confirmDelete: false };
     }
 
     private values(): NoteValues | string {
         const s = this.state;
-        const time = fromInputValue(s.start, this.props.tz);
-        if (time === null) return 'The time is not a date and time (YYYY-MM-DD HH:mm:ss).';
+        const time = inputTime(s.start, this.props.tz, this.props.t);
+        if (time === null) return 'The time is not a date and time (YYYY-MM-DD HH:mm:ss, or HH:mm:ss.SSS).';
         let endTime: number | null = null;
         if (s.end.trim()) {
-            endTime = fromInputValue(s.end, this.props.tz);
-            if (endTime === null) return 'The end is not a date and time (YYYY-MM-DD HH:mm:ss).';
+            endTime = inputTime(s.end, this.props.tz, this.props.endTime ?? undefined);
+            if (endTime === null) return 'The end is not a date and time (YYYY-MM-DD HH:mm:ss, or HH:mm:ss.SSS).';
             if (endTime <= time) return 'The end comes after the time.';
         }
         if (!s.text.trim()) return 'Write the note.';
