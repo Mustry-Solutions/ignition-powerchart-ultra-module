@@ -5,7 +5,7 @@ import {
 import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
-import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
+import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
     COMPARE_DASHES, compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -46,7 +46,7 @@ import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
-import { ExportTooLarge, runExport } from './exporter';
+import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
 import { BoundRow, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
@@ -1797,55 +1797,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.outputHold = true;
         }
         try {
-            // A bound pen that follows the range may not have its rows for this range yet:
-            // wait a little for the binding, then refuse rather than export old rows.
-            const used = this.neededPens(chart);
-            const behind = () => chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id))
-                .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
-                .filter((x) => x.def && !boundCovers(x.def, start, end));
-            for (let waited = 0; behind().length && waited < 10_000; waited += 250) {
-                if (waited === 0) this.setState({ exporting: 'Waiting for bound pen data…' });
-                await new Promise((r) => window.setTimeout(r, 250));
-                if (!this.mounted) return;
-            }
-            const missing = chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id)
-                && !this.boundPens().some((b) => b.id === p.ref));
-            if (missing.length) {
-                throw new Error(`${missing.map((p) => `${this.facts().name(p)} (no bound pen '${p.ref}' in props.boundPens)`).join(', ')}: `
-                    + 'nothing to export for it.');
-            }
-            const late = behind();
-            if (late.length) {
-                throw new Error(`${late.map((x) => this.facts().name(x.p)).join(', ')}: the binding has not delivered rows `
-                    + 'for this range yet. Try again in a moment.');
-            }
+            const ready = await waitForBound(chart.pens, this.neededPens(chart), start, end, {
+                bound: () => this.boundPens(),
+                mounted: () => this.mounted,
+                waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
+                sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
+                name: (p) => this.facts().name(p)
+            });
+            if (!ready) return;
             this.outputHold = false;
             this.scheduleOutput();
-            // The rows of the pens as they were when the export started, by their references,
-            // even if the chart is edited while it runs: the rows as bound, not the gap points
-            // the chart draws between them.
-            const bound = this.boundPens();
-            const boundOf = (p: PenState): PenData | undefined => bound.find((b) => b.id === p.ref)?.rows;
-            const msg = await runExport({
+            const msg = await runExport(exportRequest({
                 kind,
+                pens: chart.pens,
+                visible,
                 tags,
+                bound: this.boundPens(),
                 // (Columns named by the tag's whole path, or the name set on the chart.)
-                pens: visible.map((p) => ({ id: p.id, name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p), source: this.penSource(p),
-                    kind: p.kind, data: p.kind === 'bound' ? boundOf(p) : undefined })),
-                calculate: (raw) => {
-                    const inputs: Record<string, PenResult> = {};
-                    chart.pens.forEach((p) => {
-                        if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
-                        else if (p.kind === 'bound' && boundOf(p)) inputs[p.id] = { data: boundOf(p) };
-                    });
-                    return evaluateCalcs(chart.pens, inputs, this.facts());
-                },
+                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
+                    source: this.penSource(p) }),
+                calculate: (pens, inputs) => evaluateCalcs(pens, inputs, this.facts()),
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,
                 request: (op, payload) => this.request(op, payload),
                 progress: (text) => this.mounted && this.setState({ exporting: text })
-            });
+            }));
             if (this.mounted) {
                 this.setState({ exporting: null });
                 this.toast(`Exported ${msg}`);
