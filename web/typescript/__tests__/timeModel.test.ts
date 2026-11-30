@@ -1,7 +1,8 @@
 import { ChartState, defaultState } from '../chart/state';
+import { formatInput } from '../chart/format';
 import {
-    adaptChart, adaptNotice, emptyHistory, finalReadDue, followClock, goToNow, keptRange, pan, parseSpan, popHistory, pushHistory, restore,
-    setLive, setRange, tick, zoom
+    adaptChart, adaptNotice, EARLIEST, emptyHistory, finalReadDue, followClock, goToNow, keptRange, LATEST, MAX_SPAN, pan, parseSpan,
+    pickRange, popHistory, pushHistory, restore, setLive, setRange, shiftHalf, tick, zoom, zoomOut
 } from '../chart/timeModel';
 import { resolveRange } from '../chart/timeRange';
 
@@ -204,5 +205,77 @@ describe('a chart snapshot opened under the configuration now', () => {
         expect(a.state).toEqual(s);
         expect(adaptNotice('view', s, a, rules(3, D))).toBeNull();
         expect(adaptChart(s, rules(Infinity, Infinity), NOW).cutSpan).toBeNull();
+    });
+});
+
+describe('the times any chart shows, whatever its maximum range', () => {
+    const rules = (maxPens: number, maxRange: number) => ({ maxPens, maxRange, tz: 'UTC' });
+    const inside = (c: { start: number; end: number }) => {
+        expect(c.start).toBeGreaterThanOrEqual(EARLIEST);
+        expect(c.end).toBeLessThanOrEqual(LATEST);
+        expect(c.end - c.start).toBeLessThanOrEqual(MAX_SPAN);
+        expect(c.end).toBeGreaterThan(c.start);
+        // (What render writes: a Date it can format.)
+        expect(() => formatInput(c.start, tzOther)).not.toThrow();
+        expect(() => formatInput(c.end, tzOther)).not.toThrow();
+    };
+
+    test('zooming out with no maximum range stops at about 100 years, after 1970', () => {
+        let f = { ...fixed };
+        let l = { ...live };
+        for (let i = 0; i < 200; i++) {
+            f = zoomOut(f, NOW, Infinity);
+            l = zoomOut(l, NOW, Infinity);
+            inside(f);
+            inside(l);
+        }
+        expect(l.end).toBe(NOW);
+        expect(l.live).toBe(true);
+        // (A fixed range grows forward from 1970 up to now.)
+        expect(f.end).toBe(NOW);
+        expect(f.start).toBe(Math.max(EARLIEST, NOW - MAX_SPAN));
+        let w = { ...fixed };
+        for (let i = 0; i < 1000; i++) w = zoom(w, 1.25, 0.3, NOW, Infinity);
+        inside(w);
+        expect(zoom(fixed, Infinity, 0.5, NOW, Infinity)).toMatchObject({ start: EARLIEST, end: NOW });
+    });
+
+    test('panning and the half steps back stop at 1970 with the span kept', () => {
+        let c = { ...fixed };
+        for (let i = 0; i < 100; i++) c = pan(c, -1e15, NOW);
+        inside(c);
+        expect(c).toMatchObject({ start: EARLIEST, end: EARLIEST + 8 * H });
+        let d = { ...fixed, start: NOW - 50 * 365 * 24 * H };
+        for (let i = 0; i < 100; i++) d = shiftHalf(d, -1, NOW);
+        inside(d);
+        expect(d.start).toBe(EARLIEST);
+        expect(d.end - d.start).toBe(NOW - 2 * H - (NOW - 50 * 365 * 24 * H));
+    });
+
+    test('a range set or picked past the edges loses its start or is held to the year 9999', () => {
+        inside(setRange(fixed, -1e16, NOW - H, NOW, Infinity));
+        inside(pickRange(fixed, -Infinity, NOW, true, NOW, Infinity));
+        inside(pickRange(fixed, 8e15, 8.6e15, false, NOW, Infinity));
+        expect(pickRange(fixed, 8e15, 8.6e15, false, NOW, Infinity).end).toBe(LATEST);
+        expect(setRange(fixed, NaN, NOW, NOW, Infinity)).toBe(fixed);
+    });
+
+    test('a link or saved chart before 1970 or longer than 100 years opens within them', () => {
+        const old = { ...defaultState(NOW), start: Date.UTC(1950, 0, 1), end: Date.UTC(1971, 0, 1), live: false };
+        const a = adaptChart(old, rules(10, Infinity), NOW);
+        inside(a.state);
+        expect(a.state).toMatchObject({ start: EARLIEST, end: Date.UTC(1971, 0, 1) });
+        const long = { ...defaultState(NOW), start: Date.UTC(1800, 0, 1), end: NOW, live: false };
+        const b = adaptChart(long, rules(10, Infinity), NOW);
+        inside(b.state);
+        expect(b.cutSpan).toBe(NOW - Date.UTC(1800, 0, 1));
+        expect(adaptNotice('link', long, b, rules(10, Infinity))).toContain('a chart here shows at most 100 years');
+    });
+
+    test('a live expression reaching before 1970 follows the clock from 1970', () => {
+        const c = { ...live, start: EARLIEST, end: NOW - 60_000, expr: { from: 'now-80y', to: 'now' } };
+        const next = followClock(c, NOW, 'UTC', Infinity);
+        expect(next.start).toBe(Math.max(EARLIEST, NOW - MAX_SPAN));
+        expect(next.end).toBe(NOW);
     });
 });

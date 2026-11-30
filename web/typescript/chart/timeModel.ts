@@ -37,14 +37,41 @@ export function parseSpan(text: string | number): number {
     return ms > 0 ? Math.round(ms) : NaN;
 }
 
+/**
+ * The times any chart shows, whatever its configuration allows: from 2 January 1970 (1970 in
+ * every zone; the gateway reads nothing before 1970) to 31 December 9999, at most MAX_SPAN long.
+ */
+export const EARLIEST = Date.UTC(1970, 0, 2);
+export const LATEST = Date.UTC(9999, 11, 31);
+/** The longest range: 100 years (of 365 days). */
+export const MAX_SPAN = 100 * 365 * DAY;
+
+/** A span within MIN_SPAN and the shorter of the maximum range and MAX_SPAN. */
 export function clampSpan(spanMs: number, maxRange: number): number {
-    return Math.max(MIN_SPAN, Math.min(maxRange, spanMs));
+    return Math.max(MIN_SPAN, Math.min(maxRange, MAX_SPAN, spanMs));
+}
+
+/** The longest span a chart shows under a maximum range (Infinity: none), MAX_SPAN at most. */
+export function longestSpan(maxRange: number): number {
+    return clampSpan(maxRange, maxRange);
+}
+
+/**
+ * A range within the times a chart shows (EARLIEST to LATEST, at most MAX_SPAN, at least
+ * MIN_SPAN): one past them keeps its end, within them, and loses its start.
+ */
+export function inTime(start: number, end: number): { start: number; end: number } {
+    const e = Math.min(LATEST, Math.max(EARLIEST + MIN_SPAN, end));
+    return { start: Math.min(e - MIN_SPAN, Math.max(EARLIEST, e - MAX_SPAN, start)), end: e };
 }
 
 type Range = Pick<ChartState, 'start' | 'end' | 'live'>;
 
+/** The range set on a state, within the times a chart shows (inTime); a range that is no number leaves it as it was. */
 function withRange<T extends Range>(state: T, start: number, end: number, live: boolean): T {
-    return { ...state, start: Math.round(start), end: Math.round(end), live };
+    if (Number.isNaN(start) || Number.isNaN(end)) return state;
+    const r = inTime(start, end);
+    return { ...state, start: Math.round(r.start), end: Math.round(r.end), live };
 }
 
 /** "Go to now": same span, ending now, following the clock. */
@@ -73,7 +100,8 @@ export function tick<T extends Range>(state: T, now: number): T {
  */
 export function pan<T extends Range>(state: T, deltaMs: number, now: number): T {
     const s = state.end - state.start;
-    let end = state.end + deltaMs;
+    // (Back stops at the earliest time with the span kept.)
+    let end = Math.max(state.end + deltaMs, EARLIEST + s);
     if (end > now) {
         end = now;
     }
@@ -99,7 +127,8 @@ export function zoom<T extends Range & { spanLock: boolean }>(state: T, factor: 
     }
     const a = Math.max(0, Math.min(1, anchor));
     const pivot = state.start + s * a;
-    let start = pivot - next * a;
+    // (Out past the earliest time it grows forward, and past now back.)
+    let start = Math.max(EARLIEST, pivot - next * a);
     let end = start + next;
     if (end > now) {
         end = now;
@@ -244,7 +273,7 @@ export interface Restored<T> {
 export function restore<T extends Range & { expr?: RangeExpr }>(state: T, r: KeptRange, now: number, maxRange: number,
     tz: string): Restored<T> {
     const full = rangeNow(r, now, tz);
-    const start = Math.max(full.start, full.end - Math.max(MIN_SPAN, maxRange));
+    const start = Math.max(full.start, full.end - longestSpan(maxRange));
     const chart: T = { ...withRange(state, start, full.end, full.live), expr: full.expr ? { ...full.expr } : undefined };
     return { chart, full };
 }
@@ -279,7 +308,7 @@ export function followClock<T extends Pick<ChartState, 'start' | 'end' | 'live' 
     maxRange: number): T {
     if (c.live && c.expr) {
         const from = parseTime(c.expr.from, tz, now);
-        const start = from === null ? null : Math.max(from, now - maxRange);
+        const start = from === null ? null : Math.max(from, inTime(now - longestSpan(maxRange), now).start);
         if (start !== null && start < now && (start !== c.start || now !== c.end)) return { ...c, start, end: now };
     }
     return tick(c, now);
@@ -321,11 +350,15 @@ export function adaptChart(snapshot: ChartState, limits: ChartLimits, now: numbe
     }
     if (!c.expr && c.live) c = goToNow(c, now);
     const full = c.end - c.start;
+    const max = longestSpan(limits.maxRange);
     let cutSpan: number | null = null;
-    if (full > limits.maxRange) {
+    if (full > max) {
         cutSpan = full;
-        c = { ...c, start: c.end - Math.max(MIN_SPAN, limits.maxRange), expr: undefined };
+        c = { ...c, start: c.end - max, expr: undefined };
     }
+    // (Within the times any chart shows, also a range before 1970 or beyond the year 9999.)
+    const within = inTime(c.start, c.end);
+    if (within.start !== c.start || within.end !== c.end) c = { ...c, ...within, expr: undefined };
     return { state: c, leftOut: pens.leftOut, cutSpan };
 }
 
@@ -359,7 +392,7 @@ export function adaptNotice(source: PenLimitSource, snapshot: ChartState, adapte
     if (adapted.cutSpan !== null) {
         const what = source === 'link' ? 'This link covers' : source === 'view' ? 'This view asks for'
             : source === 'saved' ? 'This saved chart covers' : 'This chart covers';
-        const max = spanWords(limits.maxRange);
+        const max = spanWords(longestSpan(limits.maxRange));
         parts.push(`${what} ${spanWords(adapted.cutSpan)} and a chart here shows at most ${max}: it shows the last ${max}.`);
     }
     return parts.length ? parts.join(' ') : null;

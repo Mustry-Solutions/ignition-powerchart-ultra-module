@@ -9,6 +9,7 @@ import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Siz
 import { browserTimeZone, validTimeZone } from '../chart/format';
 import { FromTo, newSourceId, PickerTime, pickerZone, RangeSource, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime, timeKey }
     from '../chart/sync';
+import { inTime } from '../chart/timeModel';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
@@ -213,7 +214,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     }
 
     private apply = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
-        this.setState({ start, end, live, expr, zone: undefined });
+        const r = inTime(start, end);
+        this.setState({ ...r, live, expr: r.start === start && r.end === end ? expr : undefined, zone: undefined });
     };
 
     /** Back or forward by half the range; a range moved off now stops following it. */
@@ -222,7 +224,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         const now = Date.now();
         let end = this.state.end + direction * span / 2;
         if (end >= now) end = now;
-        this.setState({ start: end - span, end, live: end >= now && this.state.live, expr: undefined });
+        this.setState({ ...inTime(end - span, end), live: end >= now && this.state.live, expr: undefined });
     };
 
     private zoomOut = () => {
@@ -230,7 +232,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         const now = Date.now();
         const mid = (this.state.start + this.state.end) / 2;
         const end = this.state.live ? now : Math.min(now, mid + span / 2);
-        this.setState({ start: end - span, end, expr: undefined });
+        this.setState({ ...inTime(end - span, end), expr: undefined });
     };
 
     private live = (on: boolean) => {
