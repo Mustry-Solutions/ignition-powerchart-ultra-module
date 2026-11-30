@@ -49,16 +49,7 @@ public final class PeriodBars {
     /** Periods with a part whose values could not be added: no bar for them, not a part of one. */
     private final boolean[] partial;
     private long kept;
-    /** Most values a median keeps (see {@link #MEDIAN_LIMIT}). */
-    private final long medianLimit;
-
     public PeriodBars(long[] edges, Value value) {
-        this(edges, value, MEDIAN_LIMIT);
-    }
-
-    /** As above, a median keeping at most {@code medianLimit} values (the room it was given). */
-    public PeriodBars(long[] edges, Value value, long medianLimit) {
-        this.medianLimit = Math.min(MEDIAN_LIMIT, medianLimit);
         if (edges.length < 2) {
             throw new Errors.Invalid("A bar needs a start and an end.");
         }
@@ -116,9 +107,10 @@ public final class PeriodBars {
         lo[k] = Math.min(lo[k], d);
         hi[k] = Math.max(hi[k], d);
         if (values != null) {
-            if (++kept > medianLimit) {
+            // (The read stops keeping at the limit first, counting every row: see BarReader.)
+            if (++kept > MEDIAN_LIMIT) {
                 throw new Errors.Invalid("A median reads every stored value, and this range holds more than "
-                    + medianLimit + ": pick a shorter range or another value per bar.");
+                    + MEDIAN_LIMIT + ": pick a shorter range or another value per bar.");
             }
             double[] a = values[k];
             if (a == null) {

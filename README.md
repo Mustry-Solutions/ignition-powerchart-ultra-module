@@ -612,7 +612,9 @@ to 2,000,000 stored values per pen (counted first by the historian's Count, and 
 read, whatever their quality: a read that gets more than that, because the historian's Count left
 some out, keeps none of them and the bars come from the aggregates instead; the Core historian
 reads about 600,000 a second on the dev stack, so 2,000,000 take about 3 s), and up to 2,000,000
-values per read for a median. No historian's own count or share of good decides that part of a
+values per read for a median (every row counted as it is read, whatever the historian's Count
+said first; a median takes its memory from what the gateway keeps for medians as its rows come,
+and one that finds none left is refused as busy). No historian's own count or share of good decides that part of a
 range can be taken from its aggregates instead: the Core historian counts and sums bad samples
 too, and the TimescaleDB historian decides what is good by a rule of its own (a quality code of
 192 or more, so values stored as Good_Unspecified were not counted). Above that budget, and on a

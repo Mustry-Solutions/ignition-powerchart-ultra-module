@@ -27,7 +27,8 @@ public final class BarReader {
     /**
      * Most values the medians being worked out keep in memory at once, over the whole gateway: two
      * medians of the most one read may hold ({@link PeriodBars#MEDIAN_LIMIT}), about 32 MB of
-     * values. A median that finds no room is refused as busy, with why, instead of waiting.
+     * values. A median takes its room as its rows come ({@link Room}); one that finds none is
+     * refused as busy, with why, instead of waiting.
      */
     static final long MEDIAN_BUDGET = 2 * PeriodBars.MEDIAN_LIMIT;
 
@@ -59,6 +60,66 @@ public final class BarReader {
             return used;
         }
     }
+
+    /** Values taken from the budget at a time once a median's room is full. */
+    static final long MEDIAN_GROWTH = 100_000;
+
+    /**
+     * The room one median holds in the gateway's budget: taken as the rows of its read come, never
+     * more than its limit, all given back when it is done. What the historian counted first only
+     * decides the room taken before the read; a count that falls short never refuses a median
+     * within its limit.
+     */
+    static final class Room implements AutoCloseable {
+        private final Budget budget;
+        private final long limit;
+        private long held;
+        /** Given back: a row still written by a read given up takes nothing more. */
+        private boolean closed;
+
+        Room(Budget budget, long limit) {
+            this.budget = budget;
+            this.limit = limit;
+        }
+
+        /** Whether room for {@code n} values is held, taking more from the budget when needed. */
+        synchronized boolean cover(long n) {
+            if (n <= held) {
+                return true;
+            }
+            if (closed) {
+                return false;
+            }
+            // (A part at a time; when the budget has less left, what this row needs.)
+            long more = Math.min(limit - held, Math.max(n - held, Math.max(MEDIAN_GROWTH, held / 2)));
+            if (more <= 0) {
+                return false;
+            }
+            if (!budget.take(more)) {
+                more = n - held;
+                if (!budget.take(more)) {
+                    return false;
+                }
+            }
+            held += more;
+            return n <= held;
+        }
+
+        synchronized long held() {
+            return held;
+        }
+
+        @Override
+        public synchronized void close() {
+            budget.give(held);
+            held = 0;
+            closed = true;
+        }
+    }
+
+    /** Why a median finds no room in the gateway's budget. */
+    private static final String NO_MEDIAN_ROOM = "Medians of other charts take the memory the gateway keeps for "
+        + "them just now. Try again in a moment, or pick another value per bar.";
 
     // (Neither historian leaves bad samples out of an aggregate when asked to ignore bad quality, checked.)
 
@@ -138,26 +199,37 @@ public final class BarReader {
                 ? "This historian cannot count the values these bars would read"
                 : "These bars would read " + count + " stored values, more than the " + rawLimit + " read one by one");
         }
-        if (count > PeriodBars.MEDIAN_LIMIT) {
-            throw new Errors.Invalid("A median reads every stored value, and this range holds " + count
-                + ": pick a shorter range or another value per bar.");
+        long limit = medianLimit();
+        if (count > limit) {
+            throw tooManyForAMedian(Long.toString(count));
         }
-        // (Room for what was counted and what may still be stored while it is read; the read keeps
-        // no more than that.)
-        // (A historian that cannot count, -1: room for the most a median keeps.)
-        long room = count < 0 ? PeriodBars.MEDIAN_LIMIT
-            : Math.min(PeriodBars.MEDIAN_LIMIT, count + Math.max(1_000, count / 10));
-        if (!medians.take(room)) {
-            throw new HistoryService.Busy("Medians of other charts take the memory the gateway keeps for them just "
-                + "now. Try again in a moment, or pick another value per bar.");
-        }
-        try {
-            PeriodBars out = new PeriodBars(edges, value, room);
-            history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out, Long.MAX_VALUE));
+        // Every row the read gets counts against the limit, whatever the historian counted first (the
+        // TimescaleDB historian's Count leaves Good_Unspecified out), and the room grows with them.
+        // (First the room for what was counted and what may still be stored while it is read; a
+        // historian that cannot count, -1: a first part of it.)
+        try (Room room = new Room(medians, limit)) {
+            long first = count < 0 ? MEDIAN_GROWTH : count + Math.max(1_000, count / 10);
+            if (!room.cover(Math.min(limit, first))) {
+                throw new HistoryService.Busy(NO_MEDIAN_ROOM);
+            }
+            PeriodBars out = new PeriodBars(edges, value);
+            BarWriter w = new BarWriter(out, limit, room);
+            history.run(tag, HistoryService.rawParams(tag, from, until, false), w);
+            if (w.over) {
+                throw tooManyForAMedian("more than " + limit);
+            }
             return out.toJson();
-        } finally {
-            medians.give(room);
         }
+    }
+
+    /** Most stored values a median reads (and keeps), counted row by row. */
+    private long medianLimit() {
+        return Math.min(rawLimit, PeriodBars.MEDIAN_LIMIT);
+    }
+
+    private static Errors.Invalid tooManyForAMedian(String held) {
+        return new Errors.Invalid("A median reads every stored value, and this range holds " + held
+            + ": pick a shorter range or another value per bar.");
     }
 
     /**
@@ -256,17 +328,24 @@ public final class BarReader {
     /**
      * Tall rows into bars, nothing kept but what a median needs. Every row the read gets is
      * counted, whatever its quality: past {@code limit} it is {@link #over}, and the rest is read
-     * through unkept (never stopped, so the platform logs nothing).
+     * through unkept (never stopped, so the platform logs nothing). A median's rows each need room
+     * in its {@link Room} first: none left in the gateway's budget fails the read as busy (drained).
      */
     static final class BarWriter extends TallRows {
         private final PeriodBars bars;
         private final long limit;
+        private final Room room;
         long rows;
         volatile boolean over;
 
         BarWriter(PeriodBars bars, long limit) {
+            this(bars, limit, null);
+        }
+
+        BarWriter(PeriodBars bars, long limit, Room room) {
             this.bars = bars;
             this.limit = limit;
+            this.room = room;
         }
 
         @Override
@@ -279,6 +358,9 @@ public final class BarReader {
             if (++rows > limit) {
                 over = true;
                 return;
+            }
+            if (room != null && !room.cover(rows)) {
+                throw new HistoryService.Busy(NO_MEDIAN_ROOM);
             }
             bars.add(t, v, q);
         }

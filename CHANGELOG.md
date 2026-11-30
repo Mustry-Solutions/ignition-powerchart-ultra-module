@@ -58,6 +58,10 @@ All notable changes to PowerChart Ultra. The format follows
   (a chart finds its configuration whatever the case, so a view naming `Plant` could get the
   broader rules of `plant`). Two such configurations already stored do not run: both are kept,
   shown as faulted with why on the gateway page, and a chart naming either says so.
+- A median is made up to 2,000,000 stored values whatever the historian's Count said first: every
+  row read counts against that limit, and its memory is taken from the gateway's budget for medians
+  as the rows come. A historian whose Count leaves values out (the TimescaleDB historian's,
+  Good_Unspecified) no longer makes a one-hour median fail far below the limit.
 
 ### Gateway: saves at the revision read, honest aggregates, bounded bar answers
 
