@@ -33,7 +33,6 @@ class HistorianTypeTest {
         assertEquals(0.0099997, core.fraction(0.0099997), 1e-12);
         assertEquals(1.0, core.fraction(1.0), 1e-12);
         assertEquals(0.5, core.fraction(50.0), 1e-12);
-        assertFalse(core.goodBySample());
         assertSame(HistorianType.UNKNOWN, HistorianType.of(null));
     }
 
@@ -66,8 +65,6 @@ class HistorianTypeTest {
         long odd = UTC_HOUR + 150_000;
         assertEquals(4 * M, ts.alignedSlice(odd, H));
         assertTrue(ts.aligned(odd, 4 * M));
-        assertFalse(ts.fromRollups(4 * M));
-        assertTrue(ts.fromRollups(5 * M));
         // (A historian without rollups: any slice.)
         assertEquals(24 * H, HistorianType.UNKNOWN.alignedSlice(odd, 24 * H));
     }

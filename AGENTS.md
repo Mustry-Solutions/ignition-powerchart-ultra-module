@@ -182,11 +182,11 @@ Perspective session.
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` history reads through
   `TagHistoryManager` (`HistoryService`, with its
-  quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
-good by sample, else the stored values, all its raw reads within one counted budget per pen, above it the aggregates marked
-`qualityMixed`, a period lacking an aggregate left out as `incomplete`), what is known of a
-  historian's aggregates by its type (`HistorianType`: its share of good by sample and on which
-  scale, the slices its rollups fit), the bucket
+  quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: the stored values on every historian within one counted
+  budget per pen, no historian's count or share of good trusted, above it the aggregates marked
+  `qualityMixed`, a period lacking an aggregate left out as `incomplete`), what is known of a
+  historian's aggregates by its type (`HistorianType`: the scale of its share of good, for lines,
+  and the slices its rollups fit), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -353,8 +353,8 @@ Protocol:
   and a historian holding 2 of them has its new reads refused as `busy` with why, until one
   ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their
   tag's historian, alarms reads by their journal. A bar pen reads at most 2,000,000 stored
-  values one by one, over all its raw reads (counted first: a slice with bad samples by its
-  count over its share of good, any other range by the historian's Count): above that, or
+  values one by one (counted first by the historian's Count; no historian's count or share of
+  good lets it leave a part unread, on any historian): above that, or
   when they cannot be counted, its bars are the historian's own aggregates, marked
   `qualityMixed` (they may include bad values), and a period with a slice the historian gives
   no usable aggregate for has no bar, the answer marked `incomplete`.
@@ -451,7 +451,9 @@ Protocol:
   hundred stored evenly, 0.99999972 for an hour of only good ones), the TimescaleDB historian a
   percentage by sample (1.0 for one good in a hundred, 0.1 for one in a thousand, 100.0 for all),
   and its Sum, Minimum, Maximum and Average count bad samples too (8.3.6, checked).
-- The TimescaleDB historian (its source): Count and PctGood of a slice from the stored values;
+- The TimescaleDB historian (its source): Count and PctGood of a slice from the stored values,
+  a sample good when its `dataintegrity` (the full QualityCode) is 192 or more: Good_Unspecified (0)
+  and the other Good codes below 192 are not counted, an Uncertain one is;
   Sum, Minimum, Maximum and Average of a slice of 5 minutes or more from its rollups (5-minute
   buckets under an hour, hours above), on UTC, each in the slice its start falls in, the slices
   starting at the read's start, and a rollup starting at the read's end as one slice more. A

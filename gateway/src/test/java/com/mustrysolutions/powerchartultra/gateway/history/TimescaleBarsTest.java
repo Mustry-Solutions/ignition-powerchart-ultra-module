@@ -22,9 +22,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Bars on the TimescaleDB historian, against a historian that aggregates as it does (read in its
- * source): Count and PctGood (0 to 100, by sample) of each slice from the stored values, Sum, Minimum,
+ * source): Count and PctGood (0 to 100) of each slice from the stored values, counting a sample as
+ * good by {@code dataintegrity >= 192} (so Good_Unspecified, code 0, is not counted), Sum, Minimum,
  * Maximum and Average of a slice of 5 minutes or more from UTC rollups, each in the slice its start
- * falls in, and a rollup refreshed before a late value was stored does not hold it.
+ * falls in, and a rollup refreshed before a late value was stored does not hold it. Its counts and
+ * shares decide nothing: within the budget every value is read raw, above it its aggregates are
+ * read in slices its rollups fit.
  */
 class TimescaleBarsTest {
 
@@ -130,7 +133,11 @@ class TimescaleBarsTest {
     }
 
     private JsonObject bars(long[] edges, PeriodBars.Value value) throws Exception {
-        return new BarReader(new HistoryService(historian()), BarReader.MEDIANS, HistorianType.TIMESCALEDB, 1_000_000)
+        return bars(edges, value, 1_000_000);
+    }
+
+    private JsonObject bars(long[] edges, PeriodBars.Value value, long rawLimit) throws Exception {
+        return new BarReader(new HistoryService(historian()), BarReader.MEDIANS, HistorianType.TIMESCALEDB, rawLimit)
             .bars(TAG, edges, value);
     }
 
@@ -139,9 +146,21 @@ class TimescaleBarsTest {
     }
 
     @Test
-    void aSliceWithOneGoodSampleInAHundredIsReadRawNotTakenAsWhole() throws Exception {
-        // (Its share is 1.0, on the historian's scale of 0 to 100: one percent. Bars of 4 minutes: no
-        // rollup in them, the share alone decides.)
+    void anHourOfGoodUnspecifiedSamplesItsCountLeavesOutHasItsBar() throws Exception {
+        // (Code 0 is Good in 8.3.6; the historian's Count and share leave it out, so it would say
+        // the hour is empty. Read raw: every one is in the bar.)
+        for (int i = 0; i < 60; i++) {
+            add(DAY + i * M, 2, QualityCode.Good_Unspecified.getCode());
+        }
+        JsonObject out = bars(new long[] {DAY, DAY + H}, PeriodBars.Value.SUM);
+        assertEquals(1, rawReads.size(), out.toString());
+        assertEquals(0, aggregateReads.size(), out.toString());
+        assertEquals(120.0, bar(out, 0), 1e-9, out.toString());
+        assertFalse(out.has("qualityMixed"), out.toString());
+    }
+
+    @Test
+    void aSliceWithOneGoodSampleInAHundredIsReadRaw() throws Exception {
         add(DAY, 5, GOOD);
         for (int i = 1; i < 100; i++) {
             add(DAY + i * 2_000L, 1000, BAD);
@@ -152,39 +171,19 @@ class TimescaleBarsTest {
     }
 
     @Test
-    void aSliceWithLessThanOnePercentGoodIsReadRawToo() throws Exception {
-        add(DAY, 7, GOOD);
-        for (int i = 1; i < 1000; i++) {
-            add(DAY + i * 200L, 1000, BAD);
-        }
-        JsonObject out = bars(new long[] {DAY, DAY + 4 * M}, PeriodBars.Value.AVERAGE);
-        assertEquals(1, rawReads.size(), out.toString());
-        assertEquals(7.0, bar(out, 0), 1e-9, out.toString());
-    }
-
-    @Test
-    void aSliceWhoseSamplesAreAllGoodShareOneHundredAndComeFromItsAggregates() throws Exception {
-        for (int i = 0; i < 4; i++) {
-            add(DAY + i * M, i, GOOD);
-        }
-        JsonObject out = bars(new long[] {DAY, DAY + 4 * M}, PeriodBars.Value.SUM);
-        assertEquals(0, rawReads.size(), out.toString());
-        assertEquals(6.0, bar(out, 0), 1e-9, out.toString());
-    }
-
-    @Test
-    void aSliceWhoseSamplesAreAllGoodComesFromItsAggregates() throws Exception {
+    void aSliceWhoseSamplesAreAllGoodIsReadRawToo() throws Exception {
         for (int i = 0; i < 60; i++) {
             add(DAY + i * M, i, GOOD);
         }
         JsonObject out = bars(new long[] {DAY, DAY + H}, PeriodBars.Value.SUM);
-        assertEquals(0, rawReads.size(), out.toString());
+        assertEquals(1, rawReads.size(), out.toString());
+        assertEquals(0, aggregateReads.size(), out.toString());
         assertEquals(1770.0, bar(out, 0), 1e-9, out.toString());
         assertFalse(out.has("qualityMixed"), out.toString());
     }
 
     @Test
-    void aRollupNotRefreshedSinceAValueWasStoredInItsTimeIsReadRaw() throws Exception {
+    void aValueStoredAfterItsRollupWasRefreshedIsInItsBar() throws Exception {
         for (int i = 0; i < 60; i++) {
             samples.add(new Sample(DAY + i * M, 10, GOOD, i == 59));
         }
@@ -194,7 +193,7 @@ class TimescaleBarsTest {
     }
 
     @Test
-    void onAChartInKolkataHourlyBarsAreReadInSlicesItsRollupsFit() throws Exception {
+    void aboveTheBudgetOnAChartInKolkataHourlyBarsAreReadInSlicesItsRollupsFit() throws Exception {
         // (Kolkata is UTC+5:30: its hours start at half past a UTC hour, where no hourly rollup does.)
         ZoneId kolkata = ZoneId.of("Asia/Kolkata");
         long[] edges = Periods.edges(DAY + H / 2, DAY + 3 * H / 2, kolkata, 1, Periods.Unit.HOUR, 10);
@@ -202,15 +201,16 @@ class TimescaleBarsTest {
         // A value at 00:45 UTC belongs to the hour from 00:30, one at 01:45 to the next.
         add(DAY + 45 * M, 3, GOOD);
         add(DAY + 105 * M, 1000, GOOD);
-        JsonObject out = bars(new long[] {DAY + H / 2, DAY + 3 * H / 2}, PeriodBars.Value.SUM);
+        JsonObject out = bars(new long[] {DAY + H / 2, DAY + 3 * H / 2}, PeriodBars.Value.SUM, 0);
         assertEquals(3.0, bar(out, 0), 1e-9, out.toString());
         assertEquals(0, rawReads.size(), out.toString());
+        assertTrue(out.get("qualityMixed").getAsBoolean(), out.toString());
         // (Half hours: whole 5-minute rollups, from a time they start at.)
         assertEquals(2, aggregateReads.get(0)[2]);
     }
 
     @Test
-    void aDayOfBarsInKolkataSumsEveryValueOfItsOwnDay() throws Exception {
+    void aboveTheBudgetADayOfBarsInKolkataSumsEveryValueOfItsOwnDay() throws Exception {
         ZoneId kolkata = ZoneId.of("Asia/Kolkata");
         long from = DAY - 5 * H - H / 2;
         long[] edges = Periods.edges(from, from + 2 * 24 * H, kolkata, 1, Periods.Unit.DAY, 10);
@@ -218,7 +218,7 @@ class TimescaleBarsTest {
         // (The last value of the first day, a quarter past its last UTC hour's start, and the first of the next.)
         add(edges[1] - 15 * M, 2, GOOD);
         add(edges[1] + 15 * M, 40, GOOD);
-        JsonObject out = bars(edges, PeriodBars.Value.SUM);
+        JsonObject out = bars(edges, PeriodBars.Value.SUM, 1);
         assertEquals(2.0, bar(out, 0), 1e-9, out.toString());
         assertEquals(40.0, bar(out, 1), 1e-9, out.toString());
         assertEquals(0, rawReads.size(), out.toString());
