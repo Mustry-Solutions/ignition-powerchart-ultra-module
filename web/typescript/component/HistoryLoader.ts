@@ -52,8 +52,12 @@ export interface LoaderHost {
     view(): LoaderView;
     /** The chart's state as it is now. */
     state(): LoaderState;
-    /** Changes the chart's state from its latest value (every update before it applied); null: no change. */
-    update(fn: (s: LoaderState) => Partial<LoaderState> | null): void;
+    /**
+     * Changes the chart's state from its latest value (every update before it applied); null: no
+     * change. `fn` has no effects of its own (it may be called more than once); `done` runs once,
+     * after the change applied.
+     */
+    update(fn: (s: LoaderState) => Partial<LoaderState> | null, done?: () => void): void;
     /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
     generation(): number;
     mounted(): boolean;
@@ -140,6 +144,13 @@ export class HistoryLoader {
     private resubscribedAt = 0;
     private liveRetries = 0;
     private liveRetry: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * The last history read, when it failed: a live chart asking for the same again (only moved
+     * on by the clock) waits before it reads (10 s, then up to a minute, as live values do); a
+     * read that comes through starts the count again.
+     */
+    private failure: { span: number; at: number; wait: number } | null = null;
+    private failures = 0;
     /** A loaded range set in this update, before the state update lands. */
     private loadedNow: Loaded | null = null;
     /** Where the chart stood when live was last switched off. */
@@ -160,6 +171,8 @@ export class HistoryLoader {
         this.compareReads = {};
         this.liveBuffer = {};
         this.liveSubs = {};
+        this.failure = null;
+        this.failures = 0;
     }
 
     /** The component goes away: timers stop, and the live subscription ends. */
@@ -218,6 +231,10 @@ export class HistoryLoader {
             && now - readTo < Math.max(30_000, Math.min((chart.end - chart.start) / 50, 300_000))) {
             end = readTo;
         }
+        // A live chart whose read of the same failed a moment ago waits (see failure); a forced read,
+        // other pens or another span read at once.
+        const f = this.failure;
+        if (!force && !keyChanged && chart.live && f && Math.abs(chart.end - chart.start - f.span) <= 1000 && now < f.at + f.wait) return;
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
@@ -284,6 +301,8 @@ export class HistoryLoader {
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
+            this.failure = null;
+            this.failures = 0;
             this.lastReadEnd = end;
             // A pen the gateway sent nothing for is an error, not an empty curve.
             const missing = pens.filter((p) => !this.received.has(p.id));
@@ -298,7 +317,11 @@ export class HistoryLoader {
             this.queryCompare();
             this.host.afterRead();
         } catch (e) {
-            if (this.host.mounted() && seq === this.querySeq) this.host.failed(`Could not load the data: ${errorText(e)}`);
+            if (this.host.mounted() && seq === this.querySeq) {
+                this.failure = { span: end - start, at: Date.now(), wait: Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3)) };
+                this.failures++;
+                this.host.failed(`Could not load the data: ${errorText(e)}`);
+            }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
             if (this.host.mounted()) this.host.update((s) => ({ loading: Math.max(0, s.loading - 1) }));
@@ -430,7 +453,11 @@ export class HistoryLoader {
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
         const liveFrom = this.prevQueryEnd;
+        // (What the update finds of the live values the historian does not hold yet, kept aside
+        // once it applied: the update itself changes nothing here.)
+        let archive: { data: PenData | undefined } | null = null;
         this.host.update((s) => {
+            archive = null;
             let result = r;
             const keepFrom = s.chart.start - (s.chart.end - s.chart.start) * 0.05;
             // A read made while live keeps the live tail even if live was switched off since;
@@ -451,8 +478,8 @@ export class HistoryLoader {
                 if (since !== undefined && source) {
                     const unstored = sliceData(source, Math.max(since, (r.data.storedUntil ?? -Infinity) + 1), Infinity, false);
                     const n = unstored.t.length;
-                    this.liveArchive[key] = n ? (n > 20_000 ? sliceData(unstored, unstored.t[n - 20_000], Infinity, false) : unstored)
-                        : undefined;
+                    archive = { data: n ? (n > 20_000 ? sliceData(unstored, unstored.t[n - 20_000], Infinity, false) : unstored)
+                        : undefined };
                 }
                 // Values that came in while the read ran follow the same rule: after an
                 // aggregated read, those before its end are inside its slices already.
@@ -472,6 +499,8 @@ export class HistoryLoader {
                 result = { ...r, data: d };
             }
             return { data: { ...s.data, [key]: result } };
+        }, () => {
+            if (archive) this.liveArchive[key] = archive.data;
         });
     }
 
@@ -548,7 +577,19 @@ export class HistoryLoader {
         const fold = { sliceMs: Math.max(1, (chart.end - chart.start) / Math.max(1, view.width)),
             rawBudget: planFor(view.width, Math.max(1, pens.length)).rawLimit };
         const discrete = new Set(pens.filter((p) => p.discrete).map((p) => p.id));
+        // When live values started for a pen: its first batch since its history was asked for.
+        // (Not for a pen whose history was refused: its live values are drawn alone, see below.)
+        const shown = this.host.state().data;
+        for (const [key, d] of Object.entries(incoming)) {
+            const refused = !shown[key]?.data && !!shown[key]?.error && this.received.has(key);
+            if (!refused && this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
+        }
+        // (What the update finds, acted on once it applied: the update itself changes nothing here.)
+        let hold: string[] = [];
+        let working = false;
         this.host.update((s) => {
+            hold = [];
+            working = false;
             const data = { ...s.data };
             // (The newest time a pen dropped points from at its retention bound, see appendLive.)
             let bounded = -Infinity;
@@ -561,21 +602,16 @@ export class HistoryLoader {
                         data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
                         continue;
                     }
-                    // History not here yet: keep the values for when it comes (the last few
-                    // hundred batches: a pen whose history never comes does not grow forever).
-                    if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
-                    const held = (this.liveBuffer[key] ||= []);
-                    held.push(d);
-                    if (held.length > 500) held.splice(0, held.length - 500);
+                    // History not here yet: the values are kept for when it comes.
+                    hold.push(key);
                     continue;
                 }
                 // A history error (refused, say) stays shown while live values draw; a failed
                 // subscription's notice goes once values come again.
                 if (data[key]?.error?.code === 'liveFailed') {
                     data[key] = { ...data[key], error: undefined };
-                    this.liveRetries = 0;
+                    working = true;
                 }
-                if (this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
                 const next = appendLive(cur, d, keepFrom, discrete.has(key) ? undefined : fold);
                 if (next.t.length >= LIVE_MAX_POINTS && next.t[0] > keepFrom) bounded = Math.max(bounded, next.t[0]);
                 data[key] = { ...data[key], data: next };
@@ -593,6 +629,15 @@ export class HistoryLoader {
             const dropped = Math.max(keepFrom, bounded);
             if (loaded && dropped > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: dropped };
             return { data, loaded };
+        }, () => {
+            // Values of pens whose history is not here yet, for when it comes (the last few hundred
+            // batches: a pen whose history never comes does not grow forever).
+            for (const key of hold) {
+                const held = (this.liveBuffer[key] ||= []);
+                held.push(incoming[key]);
+                if (held.length > 500) held.splice(0, held.length - 500);
+            }
+            if (working) this.liveRetries = 0;
         });
     }
 

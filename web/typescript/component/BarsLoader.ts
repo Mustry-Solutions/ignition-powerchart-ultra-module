@@ -91,6 +91,13 @@ export class BarsLoader {
     private done: Record<string, BarsDone> = {};
     /** A bar read was asked for while an equivalent one was on its way: once that is in, the range is checked again. */
     private queued = false;
+    /**
+     * A read of the chart's own bars must start at or after this time (null: none is owed): the
+     * final read of a fixed range after its end has settled. One on its way that started earlier
+     * does not count for it; the debt stays until such a read starts, also when the read on its
+     * way is waited for first.
+     */
+    private owed: number | null = null;
 
     /** Another chart is on screen, or another configuration: answers on their way are dropped, nothing is built on. */
     reset(): void {
@@ -98,6 +105,7 @@ export class BarsLoader {
         this.done = {};
         this.queued = false;
         this.cover = null;
+        this.owed = null;
     }
 
     dispose(): void {
@@ -107,13 +115,19 @@ export class BarsLoader {
     /**
      * Bars are read when a pen's setting changes, when the range leaves what was read, and every
      * 30 seconds while the newest period still grows (live, or a range ending later than now).
+     * `final`: the final read of a fixed range once its end has settled (finalReadDue), owed
+     * until a read of the chart's own bars starts from now on.
      */
-    schedule(force: boolean): void {
+    schedule(force: boolean, final = false): void {
+        if (final && this.owed === null) this.owed = Date.now();
+        // (A read still owed is forced: what was read before it does not cover it.)
+        force = force || this.owed !== null;
         const { chart, bars, comparisons } = this.host.view();
         const key = this.keyOf(bars, comparisons);
         if (!bars.length) {
             this.cover = null;
             this.done = {};
+            this.owed = null;
             const s = this.host.state();
             if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
             return;
@@ -181,10 +195,13 @@ export class BarsLoader {
         // A read for these inputs of the chart's range a to b, unless an equivalent one is on its way.
         const begin = (stream: string, inputs: string, a: number, b: number, run: (read: BarsRead, mine: () => boolean) => Promise<void>) => {
             const f = this.reads[stream];
+            // (While a read is owed, an equivalent one on its way started before it was: its
+            // answer still shows, then the owed read starts, as the debt stays until one does.)
             if (f && f.inputs === inputs && a >= f.start - 1 && (growing || b <= f.end + 1)) {
                 this.queued = true;
                 return;
             }
+            if (stream === 'bars') this.owed = null;
             const read: BarsRead = { stream, seq: this.count.next(), inputs, start: a, end: b };
             this.reads[stream] = read;
             const mine = () => this.host.mounted() && this.reads[stream] === read;
@@ -198,6 +215,9 @@ export class BarsLoader {
         // The chart's own bars.
         const own = this.host.state().barData;
         const from = this.refreshFrom('bars', pensKey, start, pens.map((p) => (own[p.id]?.spec === p.spec ? own[p.id].data : undefined)));
+        // (Nothing of the range still open when what is shown was read: that read came after it
+        // settled, so no read is owed.)
+        if (from !== null && from >= end) this.owed = null;
         if (from === null || from < end) {
             begin('bars', pensKey, start, end, async (read, mine) => {
                 try {

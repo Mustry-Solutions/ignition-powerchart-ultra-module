@@ -83,30 +83,3 @@ export function zip(entries: ZipEntry[]): Uint8Array[] {
         [0, 2]], []));
     return out;
 }
-
-/** Reads back the entries of a zip made by zip() (stored entries only): for tests. */
-export function unzipStored(bytes: Uint8Array): Map<string, Uint8Array> {
-    const out = new Map<string, Uint8Array>();
-    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let o = 0;
-    const dec = new TextDecoder();
-    while (o + 30 <= bytes.length && dv.getUint32(o, true) === 0x04034b50) {
-        const method = dv.getUint16(o + 8, true);
-        const crc = dv.getUint32(o + 14, true);
-        const comp = dv.getUint32(o + 18, true);
-        const nameLen = dv.getUint16(o + 26, true);
-        const extraLen = dv.getUint16(o + 28, true);
-        const name = dec.decode(bytes.subarray(o + 30, o + 30 + nameLen));
-        const start = o + 30 + nameLen + extraLen;
-        const data = bytes.subarray(start, start + comp);
-        if (method !== 0) {
-            throw new Error('only stored entries');
-        }
-        if (crc32([data]) !== crc) {
-            throw new Error(`CRC mismatch for ${name}`);
-        }
-        out.set(name, data);
-        o = start + comp;
-    }
-    return out;
-}

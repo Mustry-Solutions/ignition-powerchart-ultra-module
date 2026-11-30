@@ -13,6 +13,22 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Browser: final bars after a slow read, Back on a page with two charts, paths with spaces
+
+- The final read of a fixed range's bars, once its end has settled, is no longer swallowed by a
+  slow bar read that started before then and was still on its way: it is owed until a read starts
+  after it was asked, so the last bar shows its final value.
+- On a page with two charts, browser Back past a pasted link that opened a saved chart in the
+  second chart (the one that does not own the path) takes that chart back to what the address now
+  asks for: its own `chartId`, access checked, or the view's chart.
+- A tag path with stray spaces (`[default] Plant/Flow `) in the view's pens, a link or a saved
+  chart is held as the gateway reads it (trimmed, as each part), so the pen gets its name, unit,
+  format, limits and notes.
+- A live chart whose history read was refused (busy, no configuration, a range not allowed) waits
+  10 seconds before it reads again, then longer up to a minute, instead of reading on every tick.
+- The history loader's state updates have no effects of their own (React may call them twice):
+  a live batch that came before its pen's history is no longer held twice.
+
 ### Browser: limits on open, links without pens, zones in a sync group, state colours, large CSV files
 
 - A saved chart, Revert, a link and the view's own chart open within the configuration's limits
