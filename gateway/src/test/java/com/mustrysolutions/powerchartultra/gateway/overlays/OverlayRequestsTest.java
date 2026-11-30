@@ -452,9 +452,8 @@ class OverlayRequestsTest {
 
     /** A note on Line1/Level, stored at {@code NOW}: its id. */
     private static String levelNote(Notes store) throws Exception {
-        return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
-            null, NOW, null, "Level probe cleaned",
-            HistorianNotesTest.SAME, HistorianNotesTest.ANY, HistorianNotesTest.NO_ONE).id();
+        return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).add(HistorianNotesTest.at(LEVEL), null,
+            NOW, null, "Level probe cleaned", HistorianNotesTest.ANY).id();
     }
 
     @Test
@@ -601,6 +600,31 @@ class OverlayRequestsTest {
     }
 
     @Test
+    void aMoveWhoseAnswerWasLostIsAnsweredFromItsReplacementOnceTheHistorianNoLongerListsTheOldNote() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject first = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertFalse(first.has("incomplete"), first.toString());
+        // (The move is complete: the historian no longer lists the note at its old time.)
+        assertTrue(store.stored.stream().noneMatch(a -> a.getStorageId().toString().equals(id)));
+        // Its answer lost, the browser asks the same again: the replacement's id, not "not found", and
+        // nothing more stored or removed.
+        JsonObject again = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertFalse(again.has("incomplete"), again.toString());
+        assertEquals(first.get("id").getAsString(), again.get("id").getAsString());
+        assertEquals(first.get("type").getAsString(), again.get("type").getAsString());
+        assertEquals(1, store.stored.size());
+        // (Not the same move, from that note: refused as gone, nothing written.)
+        var other = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 2_000, 0, "Moved");
+        var e = assertThrows(ExecutionException.class, () -> other.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.NOT_FOUND, e.toString());
+        assertEquals(1, store.stored.size());
+    }
+
+    @Test
     void aMoveWhosePermissionsAndHistorianStayRemovesTheOldNote() throws Exception {
         rules.set(rules(List.of("[default]Line1"), List.of("Core")));
         Notes store = new Notes();
@@ -654,9 +678,8 @@ class OverlayRequestsTest {
         Notes store = new Notes();
         String id = levelNote(store);
         Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
-        // (The first read finds the note at its old time; while the move reads it again in its turn,
-        // the tag's read permissions are tightened.)
-        store.onQuery = () -> store.onQuery = () -> denied.add("[default]line1/level");
+        // (While the move reads its note in its turn, the tag's read permissions are tightened.)
+        store.onQuery = () -> denied.add("[default]line1/level");
         var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
         var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof SecurityException, e.toString());
@@ -671,7 +694,7 @@ class OverlayRequestsTest {
         Notes store = new Notes();
         String id = levelNote(store);
         Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
-        store.onQuery = () -> store.onQuery = () -> historian.set("Timescale");
+        store.onQuery = () -> historian.set("Timescale");
         var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
         var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof ReadAuthorization.Moved, e.toString());

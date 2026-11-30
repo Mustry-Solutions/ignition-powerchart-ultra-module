@@ -5,6 +5,15 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 25
+
+- A text edit, a move and a removal of one note now each wait for the one before over the whole
+  gateway, and read the note again in their turn. A text edit made while a move of the same note
+  was storing its replacement could write the old note back on the TimescaleDB historian; it is
+  now refused as moved meanwhile. A move asked again after its answer was lost is answered with
+  its replacement, also once the historian no longer lists the note it moved (before, "not
+  found").
+
 ### Gateway: review round 24
 
 - A chart table claimed before keys takes a configuration's key only when the name it records is

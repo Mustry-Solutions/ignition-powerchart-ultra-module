@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
-import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annotation;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
@@ -32,9 +31,11 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
  * first (each still the one it was read from), then the session's user, their permissions, the
  * alarm journal and the rules are resolved as they are at that moment. A note write takes its
  * place on the query threads by the historian its tag was allowed on before that last check, so
- * nothing waits between the check and the write; a move reads its tag's permissions and historian
- * again after it looked up its replacement, and again before it removes the note it moved
- * ({@link HistorianNotes#save}). A note is changed or removed only on the tag its historian has it on.
+ * nothing waits between the check and the write. A change or removal of a note is made in the
+ * note's turn over the gateway ({@link NoteMoves}): in it, the note read again, then its tag's
+ * permissions and historian, and for a move again before it removes the note it moved
+ * ({@link HistorianNotes#change}, {@link HistorianNotes#delete}). A note is changed or removed only
+ * on the tag its historian has it on.
  */
 public final class OverlayRequests {
 
@@ -121,8 +122,11 @@ public final class OverlayRequests {
      * note at its old time was not removed, why ({@code incomplete}: the new note is stored). Written on the read queue like
      * the notes are read (a historian's store can be slow too), at most until the deadline: a write
      * not started by then never starts. A change ({@code id} given) names the note's stored time
-     * ({@code noteTime}): the note of that id must be on that tag at that time (see
-     * {@link #existing}), so a note id is never trusted alone.
+     * ({@code noteTime}): the note of that id must be on that tag at that time, read in the note's
+     * turn ({@link HistorianNotes#change}), so a note id is never trusted alone. A tag's historian
+     * may store notes by their id alone (the TimescaleDB historian removes a note by its id, and a
+     * change by id can move it to another tag), so an id the browser sends is only ever written on
+     * the tag it was found on.
      */
     public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long noteTime, long time,
             long endTime, String text, long until) throws ChartException {
@@ -140,21 +144,21 @@ public final class OverlayRequests {
         }
         return requests.queued(access, until, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
-            NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime, deadline);
-            Allowed tag = found.tag();
-            // (A change keeps a type of a script's own: its text corrected, it is still that.)
-            String type = HistorianNotes.typeKept(found.note() == null ? null : found.note().getType(), endTime > 0);
+            Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
+            Long end = endTime > 0 ? endTime : null;
             HistorianNotes.Saved saved;
             try {
                 // (A moved note stored at its new time: from then on the answer is its id, the move
                 // incomplete until its old one is removed, also should the request run out of time.)
-                saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
-                    t -> again(access, t, deadline), t -> mayWrite(access, t),
-                    stored -> done.accept(noteSaved(stored, type, HistorianNotes.MOVE_UNKNOWN)));
+                saved = change
+                    ? notes.change(tag, id, noteTime, time, end, text, t -> again(access, t, deadline),
+                        t -> mayWrite(access, t),
+                        stored -> done.accept(noteSaved(stored.id(), stored.type(), HistorianNotes.MOVE_UNKNOWN)))
+                    : notes.add(tag, null, time, end, text, t -> mayWrite(access, t));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
-            return noteSaved(saved.id(), type, saved.incomplete());
+            return noteSaved(saved.id(), saved.type(), saved.incomplete());
         });
     }
 
@@ -179,9 +183,9 @@ public final class OverlayRequests {
         }
         return requests.queued(access, until, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            Allowed tag = noteTag(access, notes, path, id, time, deadline).tag();
+            Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             try {
-                notes.delete(tag, id, time, t -> mayWrite(access, t));
+                notes.delete(tag, id, time, t -> again(access, t, deadline), t -> mayWrite(access, t));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -202,28 +206,6 @@ public final class OverlayRequests {
     }
 
     /**
-     * The note's tag and the historian it is allowed on: its historian read from the tag; for a
-     * change or a removal ({@code id}), the note of that id read from that tag at {@code noteTime}
-     * ({@link #existing}) and the tag's historian read again (still the same one). What may be
-     * written is decided later, right before the write ({@link #mayWrite}). With the type the note
-     * found has (null for a new one). Its historian is read by {@code deadline}.
-     */
-    private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime,
-            long deadline) throws Exception {
-        Allowed a = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
-        Annotation note = null;
-        if (id != null) {
-            note = existing(notes, a.tag(), id, noteTime);
-            a = ReadAuthorization.pinned(a, ReadAuthorization.allowedTag(access, access.rules(), path, deadline));
-        }
-        return new NoteTag(a, note);
-    }
-
-    /** A note's tag as {@link #noteTag} allowed it, and the note found there (null: none asked for). */
-    private record NoteTag(Allowed tag, Annotation note) {
-    }
-
-    /**
      * Right before a note is written, its place on the query threads taken: the user, their
      * permissions and the rules as they are now, against the tag and the historian it was allowed
      * on, with nothing read in between.
@@ -234,29 +216,14 @@ public final class OverlayRequests {
     }
 
     /**
-     * After the last read a move makes before each of its writes (its replacement looked up, its new
-     * note stored): the tag's read permissions under the session's levels now and its historian read
+     * After the last read a change or removal makes before each of its writes (its note read again in
+     * its turn, a move's new note stored): the tag's read permissions under the session's levels now and its historian read
      * again (one bounded read, by {@code deadline}; the same historian when historians are named).
      * Then {@link #mayWrite} decides, reading nothing.
      */
     private static Allowed again(Access access, Allowed tag, long deadline) throws Exception {
         return ReadAuthorization.pinned(tag,
             ReadAuthorization.allowedTag(access, access.rules(), tag.tag().full(), deadline));
-    }
-
-    /**
-     * The note of this id is on this tag at this time, as its historian has it now: else it is
-     * refused. A historian may store notes by their id alone (the TimescaleDB historian removes a
-     * note by its id, and a change by id can move it to another tag), so an id the browser sends is
-     * only ever written on the tag it was found on.
-     */
-    private static Annotation existing(HistorianNotes notes, TagRef tag, String id, long time) throws ChartException {
-        Annotation a = notes.found(tag, id, time);
-        if (a == null) {
-            throw new ChartException(Code.NOT_FOUND, "This note is not on this tag (it was removed, or is not "
-                + "stored yet): nothing was changed. Read the notes again, or try again in a moment.");
-        }
-        return a;
     }
 
     /** As many paths as tag info takes at most (each costs a tag read). */
