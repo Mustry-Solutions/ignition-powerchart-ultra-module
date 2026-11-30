@@ -321,9 +321,38 @@ export class HistoryLoader {
         this.queryTimer = setTimeout(() => this.query(key), force || keyChanged ? 0 : 200);
     }
 
-    /** History of the visible range, then the comparison and alarms for it. */
-    private async query(key: string): Promise<void> {
+    /**
+     * The read again owed for pens that did not come through (`ids`) of a read: of those pens
+     * alone while that read still applies (the same chart, pens, range, width and plan, and no
+     * other read on its way: the other pens' history and their live values stay as they are),
+     * else the whole range again.
+     */
+    private retry(ids: string[], read: { gen: number; key: string; start: number; end: number; span: number; live: boolean;
+        liveBreaks: number; width: number; rawLimit: number; buckets: number }): void {
+        if (!this.host.mounted() || read.gen !== this.host.generation()) return;
         const { chart, pens, width } = this.host.view();
+        const key = JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
+        const now = Date.now();
+        const plan = planFor(width, pens.length);
+        // (Live: the same span, moved on by the clock, its other pens kept up to now by their live values.)
+        const range = chart.live ? Math.abs(chart.end - chart.start - read.span) <= 1000 && read.liveBreaks === this.liveBreaks
+            : chart.start === read.start && Math.min(chart.end, now) === read.end;
+        const applies = key === read.key && key === this.queryKey && chart.live === read.live && range && this.inFlight === null
+            && !this.skippedAsked && width === read.width && plan.rawLimit === read.rawLimit && plan.buckets === read.buckets
+            && this.host.state().loaded !== null;
+        const owed = new Set(ids.filter((id) => pens.some((p) => p.id === id)));
+        if (applies && owed.size) this.query(key, owed);
+        else this.schedule(true);
+    }
+
+    /**
+     * History of the visible range, then the comparison and alarms for it. `only`: a read again of
+     * these pens alone (see retry), the others' history kept as it is; no comparison, alarm or
+     * notes read follows it.
+     */
+    private async query(key: string, only?: Set<string>): Promise<void> {
+        const { chart, pens: all, width } = this.host.view();
+        const pens = only ? all.filter((p) => only.has(p.id)) : all;
         const gen = this.host.generation();
         this.queryKey = key;
         const now = Date.now();
@@ -332,16 +361,17 @@ export class HistoryLoader {
         const seq = this.nextSeq();
         // Data on screen stays only for the same pen on the same tag (a removed pen's id can be
         // given to a new pen for another tag).
-        const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
+        const keep = new Set(all.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
         for (const id of Object.keys(this.liveSince)) if (!keep.has(id)) delete this.liveSince[id];
         for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
         for (const id of [...this.drawn]) if (!keep.has(id)) this.drawn.delete(id);
         const data: Record<string, PenResult> = {};
         Object.entries(this.host.state().data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
-        this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path]));
-        this.pendingAgg = false;
-        this.received = new Set();
-        this.transient = new Set();
+        this.dataPath = Object.fromEntries(all.map((p) => [p.id, p.path]));
+        // (A read of some pens: the others' history stays as it came, aggregated or not.)
+        this.pendingAgg = only ? !!this.host.state().loaded?.aggregated : false;
+        this.received = only ? new Set([...this.received].filter((k) => !only.has(k))) : new Set();
+        this.transient = only ? new Set([...this.transient].filter((k) => !only.has(k))) : new Set();
         // (This read is the read again of pens that did not come through, if one was owed.)
         this.clearRetry();
         if (!pens.length) {
@@ -351,7 +381,8 @@ export class HistoryLoader {
             this.queryCompare();
             return;
         }
-        const plan = planFor(width, pens.length);
+        // (The plan of the whole read: a read again of some pens reads them as that read did.)
+        const plan = planFor(width, all.length);
         const liveBreaks = this.liveBreaks;
         // Live values arrive after a read's end: the previous read's end separates them.
         // (the historian's own read boundary, not the range shown, which a pause extends).
@@ -360,7 +391,7 @@ export class HistoryLoader {
         this.queryStart = start;
         this.queryEnd = end;
         // (The read asked for skipped live values, or any read after it: the gaps known now are its to bring back.)
-        if (this.skippedAsked) {
+        if (this.skippedAsked && !only) {
             this.skippedAsked = false;
             for (const g of Object.values(this.skipped)) if (g.seq === undefined) g.seq = seq;
         }
@@ -382,9 +413,10 @@ export class HistoryLoader {
                 const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3));
                 this.failure = { span: end - start, at: Date.now(), wait };
                 this.failures++;
+                const read = { gen, key, start, end, span: chart.end - chart.start, live: chart.live, liveBreaks, width, rawLimit: plan.rawLimit, buckets: plan.buckets };
                 this.retryTimer = setTimeout(() => {
                     this.retryTimer = null;
-                    if (this.host.mounted() && gen === this.host.generation()) this.schedule(true);
+                    this.retry(again.map((p) => p.id), read);
                 }, wait);
             } else {
                 this.failure = null;
@@ -395,10 +427,14 @@ export class HistoryLoader {
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
                 // Live switched off while it ran: what is shown reaches the frozen end.
                 const paused = liveBreaks !== this.liveBreaks;
+                // (A read of some pens: the points the others dropped while live stay dropped.)
+                const dropped = only && s.loaded?.droppedBefore !== undefined && s.loaded.droppedBefore > start ? s.loaded.droppedBefore : undefined;
                 return { data: next, loaded: { start, end, asOf: now, aggregated: this.pendingAgg, width,
-                    live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined } };
+                    live: chart.live && !paused, coveredUntil: paused ? this.frozenEnd : undefined,
+                    ...(dropped !== undefined ? { droppedBefore: dropped } : {}) } };
             });
             this.skippedRead(seq);
+            if (only) return;
             this.queryCompare();
             this.host.afterRead();
         } catch (e) {
