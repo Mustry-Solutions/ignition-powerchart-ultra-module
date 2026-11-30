@@ -198,4 +198,14 @@ class QuietReadsTest {
         assertTrue(h.rows.get() <= 7 * 1440 + 1, h.rows.get() + " rows read");
         assertEquals(List.of(), h.logged);
     }
+
+    @Test
+    void aTagsHistoryIsAskedForThroughItsTagProviderNeverAsAHistorian() {
+        // (8.3.6, checked: histprov:Timescale:/tag:Plant/Flow reads the historian Timescale, also for a
+        // tag of a tag provider named Timescale; prov:Timescale:/tag:Plant/Flow reads that provider's tag.)
+        assertEquals("prov:Timescale:/tag:Plant/Flow",
+            HistoryService.qualified(new TagRef("Timescale", List.of("Plant", "Flow"))).toString());
+        assertEquals("prov:default:/tag:Line 1/Flow",
+            HistoryService.qualified(new TagRef("default", List.of("Line 1", "Flow"))).toString());
+    }
 }

@@ -93,4 +93,13 @@ class PathRulesTest {
         PathRules system = new PathRules(List.of("[System]Gateway"), List.of());
         assertTrue(system.allowedTag("[System]Gateway/CPU/CPU_Usage").isPresent());
     }
+
+    @Test
+    void aProviderWithAColonIsNoPath() {
+        // ([gw:System] names the System provider of another gateway: it would pass the [System] check.)
+        PathRules open = new PathRules(List.of(), List.of());
+        assertTrue(PathRules.parse("[gw:System]Gateway/CPU").isEmpty());
+        assertTrue(open.allowedTag("[x:System]Gateway/CPU/CPU_Usage").isEmpty());
+        assertTrue(PathRules.parse("[histprov:Core]Plant/Flow").isEmpty());
+    }
 }
