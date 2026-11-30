@@ -69,6 +69,8 @@ public final class ExportPager {
         final int[] skip;
         final boolean[] done;
         final boolean[] started;
+        /** Per pen, whether a page of it is being read now. */
+        final boolean[] reading;
         /** Per pen, the time the last page spanned: the next starts from it. */
         final long[] span;
 
@@ -84,6 +86,7 @@ public final class ExportPager {
             this.skip = new int[tags.size()];
             this.done = new boolean[tags.size()];
             this.started = new boolean[tags.size()];
+            this.reading = new boolean[tags.size()];
             this.span = new long[tags.size()];
             Arrays.fill(cursor, start);
             Arrays.fill(span, Math.max(60_000, (end - start) / 16));
@@ -176,30 +179,48 @@ public final class ExportPager {
             throw e;
         }
         HistoryService history = histories.apply(() -> exports.get(token) != x);
+        // (The export's own state is touched only under its lock, never held across a read: a
+        // second page of the same pen while one is read is refused at once, not kept waiting on a
+        // query thread.)
+        int skip;
+        long from;
+        long span;
+        boolean first;
         synchronized (x) {
-            JsonObject o;
             if (x.done[pen]) {
-                o = new Series(Series.Mode.RAW).toJson();
+                JsonObject o = new Series(Series.Mode.RAW).toJson();
                 o.addProperty("done", true);
                 return o;
             }
-            int skip = x.skip[pen];
+            if (x.reading[pen]) {
+                throw new HistoryService.Busy("A page of this pen of the export is being read already: "
+                    + "ask for the next one once it is answered.");
+            }
+            x.reading[pen] = true;
+            skip = x.skip[pen];
+            from = x.cursor[pen];
+            span = x.span[pen];
+            first = !x.started[pen];
+        }
+        try {
             Series page = new Series(Series.Mode.RAW);
-            long from = x.cursor[pen];
-            HistoryService.Page next = history.page(tag, from, x.end, PAGE + skip, x.span[pen]);
+            HistoryService.Page next = history.page(tag, from, x.end, PAGE + skip, span);
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
             // kept: a page keeps at most PAGE points however many share one timestamp.)
             HistoryService.ExportRead read = history.readExport(tag, from, to, skip, PAGE, page);
             boolean whole = read.whole();
-            x.work += read.rows();
-            if (x.work > maxWork) {
-                exports.remove(token);
-                throw new Errors.Invalid("This export read more than " + maxWork + " points from the "
-                    + "historian, many of them again (too many points share one timestamp): choose a shorter range.");
+            // (The historian's work is done whether or not this page goes out: counted at once.)
+            synchronized (x) {
+                x.work += read.rows();
+                if (x.work > maxWork) {
+                    exports.remove(token);
+                    throw new Errors.Invalid("This export read more than " + maxWork + " points from the "
+                        + "historian, many of them again (too many points share one timestamp): choose a shorter range.");
+                }
             }
-            x.span[pen] = next.counted() ? Math.max(1_000, to - from)
-                : HistoryService.nextWindow(x.span[pen], from, page.size() > 0 ? page.time(page.size() - 1) : to,
+            long nextSpan = next.counted() ? Math.max(1_000, to - from)
+                : HistoryService.nextWindow(span, from, page.size() > 0 ? page.time(page.size() - 1) : to,
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
@@ -210,22 +231,14 @@ public final class ExportPager {
                 }
                 out.add(t, page.value(i), page.quality(i));
             }
-            x.used += out.size();
-            x.usedPen[pen] += out.size();
-            long budget = Math.min(x.budget, rules.exportLimit());
-            if (x.usedPen[pen] > budget) {
+            if (!complete && !whole && out.size() == 0) {
+                // A page of only skipped points cannot advance: a timestamp holds more points
+                // than an export page.
                 exports.remove(token);
-                throw new Errors.Invalid("More than " + budget + " points stored for " + tag.full()
-                    + " in this range, more than an export may hold: choose a shorter range.");
+                throw new Errors.Told("Too many points stored at one timestamp to export.");
             }
-            if (x.used > MAX_READ) {
-                exports.remove(token);
-                throw new Errors.Invalid("More than " + MAX_READ + " points read for this export: "
-                    + "choose a shorter range or fewer pens.");
-            }
-            o = out.toJson();
-            if (!x.started[pen]) {
-                x.started[pen] = true;
+            JsonObject o = out.toJson();
+            if (first) {
                 HistoryService.Point prior = history.lastBefore(tag, x.start);
                 if (prior != null) {
                     Series p = new Series(Series.Mode.RAW);
@@ -240,35 +253,53 @@ public final class ExportPager {
                 exports.remove(token);
                 throw e;
             }
-            if (complete) {
-                x.done[pen] = true;
-            } else if (whole && out.size() == 0) {
-                // Nothing new up to the page end (the points lie later): carry on from there.
-                x.cursor[pen] = to;
-                x.skip[pen] = 0;
-            } else if (out.size() == 0) {
-                // A page of only skipped points cannot advance: a timestamp holds more points
-                // than an export page.
-                exports.remove(token);
-                throw new Errors.Told("Too many points stored at one timestamp to export.");
-            } else {
-                long last = out.time(out.size() - 1);
-                int same = 0;
-                for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
-                    same++;
+            // The page goes out: its points counted, its cursor moved, all at once (a page that
+            // failed before here counted nothing and is read again whole, its earlier value too).
+            synchronized (x) {
+                long budget = Math.min(x.budget, rules.exportLimit());
+                if (x.usedPen[pen] + out.size() > budget) {
+                    exports.remove(token);
+                    throw new Errors.Invalid("More than " + budget + " points stored for " + tag.full()
+                        + " in this range, more than an export may hold: choose a shorter range.");
                 }
-                x.skip[pen] = last == from ? skip + same : same;
-                x.cursor[pen] = last;
-            }
-            o.addProperty("done", x.done[pen]);
-            boolean all = true;
-            for (boolean d : x.done) {
-                all &= d;
-            }
-            if (all) {
-                exports.remove(token);
+                if (x.used + out.size() > MAX_READ) {
+                    exports.remove(token);
+                    throw new Errors.Invalid("More than " + MAX_READ + " points read for this export: "
+                        + "choose a shorter range or fewer pens.");
+                }
+                x.used += out.size();
+                x.usedPen[pen] += out.size();
+                x.started[pen] = true;
+                x.span[pen] = nextSpan;
+                if (complete) {
+                    x.done[pen] = true;
+                } else if (out.size() == 0) {
+                    // Nothing new up to the page end, read whole (the points lie later): carry on from there.
+                    x.cursor[pen] = to;
+                    x.skip[pen] = 0;
+                } else {
+                    long last = out.time(out.size() - 1);
+                    int same = 0;
+                    for (int i = out.size() - 1; i >= 0 && out.time(i) == last; i--) {
+                        same++;
+                    }
+                    x.skip[pen] = last == from ? skip + same : same;
+                    x.cursor[pen] = last;
+                }
+                o.addProperty("done", x.done[pen]);
+                boolean all = true;
+                for (boolean d : x.done) {
+                    all &= d;
+                }
+                if (all) {
+                    exports.remove(token);
+                }
             }
             return o;
+        } finally {
+            synchronized (x) {
+                x.reading[pen] = false;
+            }
         }
     }
 
