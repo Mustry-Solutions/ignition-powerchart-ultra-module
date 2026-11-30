@@ -150,7 +150,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             @Override
             public JsonObject alarms(String journal, List<TagRef> tags, long start, long end, long deadline) {
                 try (QueryThreads.Ticket t = services.queryThreads().enter(QueryThreads.journal(journal), deadline)) {
-                    return new AlarmOverlay(services.context().getAlarmManager()).query(journal, tags, start, end);
+                    return new AlarmOverlay(services.context().getAlarmManager()).query(journal, tags, start, end, deadline);
                 }
             }
         });
