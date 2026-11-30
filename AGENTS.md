@@ -172,7 +172,10 @@ Perspective session.
 - `common`: module constants and the component descriptor
   (`PowerChartUltraModule`, component id `mustrysolutions.powerchartultra.chart`,
   also in `web/typescript/component/PowerChartUltra.tsx`), props schema
-  `common/src/main/resources/powerchartultra.props.json`.
+  `common/src/main/resources/powerchartultra.props.json`, and the props a component starts with
+  when dropped on a view (`ComponentDefaults`: the schema's defaults with the built-in quick
+  ranges of `common/src/main/resources/powerchartultra.quickranges.json` written out, the same
+  file the browser's quick ranges are tested against).
 - `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
   at once; the resource type with its route delegate, status delegate and
   validating actions; text lists; the description move on upgrade, written onto the
@@ -318,7 +321,12 @@ Protocol:
   historian on its own: the guarantee is these names compared around the read, not a read aimed
   at a historian. A note write takes its place on the query threads
   by the historian its tag was allowed on, then the final check and the deadline, then the
-  write, with nothing read in between.
+  write, with nothing read in between. All of this only while the configuration names allowed
+  historians: with none named, `HistoryRequests.allowedTag` and `allowedTags` read no historian
+  for the check (`Allowed.historian` null), nothing is compared around the read, and the final
+  check refuses such a read once historians are named meanwhile. Tag info, browse and search
+  likewise judge a tag's history settings only against named historians; then settings that
+  cannot be read count as not allowed (`TagInfoReader.History.known`), never as no history.
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: an answer
   reads the stars and counts first and the chart rows last, in one statement
   (`ChartStore.listing`), so it never says two things of one chart; a write asks its
