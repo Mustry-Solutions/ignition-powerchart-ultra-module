@@ -3,12 +3,13 @@
  * {chartId}, newChartUrl for a new chart) and the chart's state in the fragment under its urlKey.
  * It lines up for the page's path and its key with the other charts on the page (chart/urlKeys.ts),
  * keeps the address following what is on screen (quick changes at most every 400 ms), and turns
- * browser Back and Forward and a pasted link into what the chart shows. The chart gives it its
+ * browser Back and Forward and a pasted link into what the chart shows. A chart that does not own the
+ * page's path keeps the saved chart on screen in its entry instead (encodeEntry). The chart gives it its
  * props, the address bar and history, and what a change of the address does on screen (a host);
  * no React, so it is tested on its own.
  */
 import { ChartState, sameChart } from '../chart/state';
-import { decodeState, encodeState, keptState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
+import { decodeEntry, encodeEntry, keptState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
 import { PATH_KEY, pathOwners, routesCharts, UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 
 /** The chart's props the address follows. */
@@ -42,10 +43,12 @@ export interface AddressHost {
     openChart(id: string, state: ChartState | null): void;
     /** Browser Back to the new-chart page: a new chart, the address left as it is. */
     newChart(): void;
-    /** Browser Back to a new chart's address with a state in it: that state, the address left as it is. */
-    backTo(state: ChartState): void;
-    /** A link with a chart's state pasted into the tab, on a page without a saved chart: that state. */
-    linked(state: ChartState): void;
+    /**
+     * A chart's state from the address on a page without a saved chart: a link pasted into the tab,
+     * or browser Back or Forward to a new chart's address (`history`: the address is left as it is).
+     * It opens as a link does.
+     */
+    linked(state: ChartState, history: boolean): void;
     /** A link that cannot be opened: why. */
     notice(text: string): void;
     /** Another chart took or left this chart's URL key: the chart is drawn again. */
@@ -63,7 +66,7 @@ export class Address {
 
     /** The state last written to the fragment (or found there), so a change of the hash by this chart is not taken for a link. */
     lastHash: string | null = null;
-    /** The chart on screen came from a link's state, which lists its pens itself. */
+    /** The chart on screen came from a link's state, which lists its pens itself (the chart sets it as it opens one). */
     fromLink = false;
     /**
      * The saved chart id of the address on screen. Perspective can keep the bound chartId of an
@@ -196,12 +199,14 @@ export class Address {
      * parameter still holds the old id): a parameter the address does not show is stale.
      * An address on the saved-chart route (chartUrl) names its chart itself: for a chart that is
      * given a saved chart and keeps the address, that id counts, also when a new page load first
-     * hands over an earlier page's parameter.
+     * hands over an earlier page's parameter. For any other chart, the saved chart its entry names
+     * (`entryId`, from a link as the chart opens it) counts before its own chartId.
      */
-    requestedChartId(): string {
+    requestedChartId(entryId: string | null = null): string {
         const id = this.host.props().chartId;
-        // (Only the chart that owns the path reads it: any other honours its own chartId.)
-        if (!id || !this.ownsPath()) return id;
+        // (Only the chart that owns the path reads it: any other honours its entry, then its own chartId.)
+        if (!this.ownsPath()) return entryId || id;
+        if (!id) return id;
         const pathname = this.host.location().pathname;
         const inPath = this.chartIdOfPath(pathname);
         if (inPath) return inPath;
@@ -210,9 +215,22 @@ export class Address {
         return own && fresh && pathname !== own && pathname === fresh ? '' : id;
     }
 
-    /** The chart state in the address's fragment under this chart's key, if it keeps the URL. */
-    linkedState(): string | undefined {
-        return this.urlOn() && !this.host.isDesigner() ? stateOf(this.host.location().hash, this.host.props().urlKey) : undefined;
+    /**
+     * The chart's entry in the address's fragment under its key, read, if it keeps the URL and has
+     * one that is not its own: the entry it wrote or applied last is what is on screen (a chart that
+     * starts again after a switch of configuration keeps its chart, not the echo of it as a link).
+     */
+    linkedEntry(now: number): ReturnType<typeof decodeEntry> | null {
+        const encoded = this.urlOn() && !this.host.isDesigner() ? stateOf(this.host.location().hash, this.host.props().urlKey) : undefined;
+        return encoded && encoded !== this.lastHash ? decodeEntry(encoded, now) : null;
+    }
+
+    /**
+     * Whether this chart's entry carries the id of the saved chart on screen: it keeps an entry, the
+     * path is not its own, and its own chartId does not ask for that chart already.
+     */
+    private idInEntry(id: string): boolean {
+        return !this.ownsPath() && this.urlOn() && id !== this.host.props().chartId;
     }
 
     // ----- writing the address -----
@@ -255,11 +273,14 @@ export class Address {
         }
     };
 
-    /** The chart's state as the address keeps it and its link carries it (one rule for both, keptState), or null: none. */
+    /**
+     * The chart's entry as the address keeps it and its link carries it (one rule for both,
+     * keptState, with the saved chart's id where idInEntry says), or null: none.
+     */
     private encoded(): string | null {
         const { chart, saved } = this.host.shown();
         const kept = keptState(chart, saved?.state ?? null, this.host.blank());
-        return kept ? encodeState(kept) : null;
+        return encodeEntry(kept, saved && this.idInEntry(saved.id) ? saved.id : null);
     }
 
     /** The address of a saved chart (or a new one): the path changes only for the chart that owns it. */
@@ -302,13 +323,16 @@ export class Address {
      * The link to what is on screen: the saved chart's page, with the view in the fragment as the
      * address keeps it (keptState: when it differs from the saved one; for an unsaved chart, when
      * it is more than the view's empty chart). The fragment holds this chart's entry only, not the
-     * other charts' on the page.
+     * other charts' on the page. A chart that keeps an entry but not the path keeps the page's path
+     * (another chart's saved chart there) and carries its saved chart in its entry; one out of the
+     * URL links to its saved chart's own page.
      */
     link(): string {
         const { saved } = this.host.shown();
         const loc = this.host.location();
         const encoded = this.urlOn() ? this.encoded() : null;
-        const path = (saved ? this.chartPath(saved.id) : null) ?? loc.pathname;
+        const inPath = saved && (this.ownsPath() || !this.urlOn());
+        const path = (inPath ? this.chartPath(saved.id) : null) ?? loc.pathname;
         // (Only this chart's entry goes along, also to the same page: never another chart's state.)
         return loc.origin + path + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
     }
@@ -329,18 +353,19 @@ export class Address {
         const shown = this.host.shown().saved?.id ?? this.routeId ?? null;
         // Nothing to do when the address shows what is on screen already.
         if (id === shown && (encoded ?? null) === this.lastHash) return;
-        const d = encoded ? decodeState(encoded, Date.now()) : null;
+        const d = encoded ? decodeEntry(encoded, Date.now()) : null;
+        const state = d && d.ok ? d.entry.state : null;
         this.lastHash = encoded ?? null;
         if (id) {
             // A saved chart, again with its access checked: with the link's state, or as saved.
             this.routeId = id;
-            this.host.openChart(id, d && d.ok ? d.state : null);
+            this.host.openChart(id, state);
+        } else if (state) {
+            // A new chart's address with a state: that state, as a link opens (the address stays).
+            this.routeId = null;
+            this.host.linked(state, true);
         } else {
             this.host.newChart();
-            if (d && d.ok) {
-                this.fromLink = true;
-                this.host.backTo(d.state);
-            }
         }
     };
 
@@ -349,19 +374,19 @@ export class Address {
         if (!this.host.mounted() || !this.host.ready() || !this.urlOn() || this.host.isDesigner()) return;
         const encoded = stateOf(this.host.location().hash, this.host.props().urlKey);
         if (!encoded || encoded === this.lastHash) return;
-        const d = decodeState(encoded, Date.now());
+        const d = decodeEntry(encoded, Date.now());
         if (!d.ok) {
             this.host.notice(linkRefused(d.reason));
             return;
         }
         this.lastHash = encoded;
-        this.fromLink = true;
-        // On a saved chart's page the state applies only once its access is checked again.
-        const chartId = this.host.shown().saved?.id ?? this.routeId;
+        // On a saved chart's page, or for a chart that does not own the path the saved chart its entry
+        // names (else its own chartId's, as it starts): the state applies only once its access is checked again.
+        const chartId = this.ownsPath() ? this.host.shown().saved?.id ?? this.routeId : this.requestedChartId(d.entry.chartId) || null;
         if (chartId) {
-            this.host.openChart(chartId, d.state);
+            this.host.openChart(chartId, d.entry.state);
             return;
         }
-        this.host.linked(d.state);
+        if (d.entry.state) this.host.linked(d.entry.state, false);
     };
 }

@@ -207,3 +207,47 @@ test('a chart that could not start starts again when its configuration changes',
     await expect(page.getByTestId('pcu-range')).toBeVisible({ timeout: 30_000 });
     expect(await thirtyDaysAllowed(page)).toBe(false);
 });
+
+test('browser Back after a switch to a configuration with lower limits: the chart in the address opens within them, and says so', async ({ browser }) => {
+    test.setTimeout(150_000);
+    // The sample's /pair page: its main chart owns the path (/pair/:chartId), and two buttons switch its configuration.
+    const { context, page } = await sessionAs(browser, 'bob', '/pair');
+    const main = page.getByTestId('pcu-root').first();
+    await expect(page.getByTestId('pcu-root')).toHaveCount(2, { timeout: 60_000 });
+    // Four pens over the last 30 days, kept in the address of the new-chart page.
+    await main.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ }).click();
+    await expect(main).toHaveAttribute('data-span', String(30 * 86_400_000));
+    await expect(main.getByTestId('pcu-legend-item')).toHaveCount(4);
+    await expect.poll(() => new URL(page.url()).hash).toMatch(/(^#|&)main=1\./);
+    // Saved: its own page is pushed on top.
+    const title = unique('E2E back limits');
+    await main.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/pair\/[A-Za-z0-9]{16}/);
+    const id = page.url().split('#')[0].split('/').pop()!;
+
+    // Restricted: at most 3 pens and 7 days (and another chart table). The chart on screen is cut to them.
+    await configure(page, 'Restricted');
+    await expect(main.getByTestId('pcu-notice')).toContainText('This chart has 4 pens', { timeout: 30_000 });
+    await expect(main.getByTestId('pcu-legend-item')).toHaveCount(3);
+    // Back to the new-chart page with the four pens over 30 days in its address: within the limits now.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/pair(#.*)?$/);
+    await expect(main.getByTestId('pcu-notice')).toContainText('This link has 4 pens and a chart here has at most 3', { timeout: 30_000 });
+    await expect(main.getByTestId('pcu-notice')).toContainText('it shows the last 7 days');
+    await expect(main.getByTestId('pcu-legend-item')).toHaveCount(3);
+    await expect(main.getByTestId('pcu-legend')).not.toContainText('Line1/Mode');
+    await expect(main).toHaveAttribute('data-span', String(7 * 86_400_000));
+
+    await configure(page, 'Default');
+    await openChart(page, `/pair/${id}`);
+    await expect(main.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await main.getByTestId('pcu-chart-menu').click();
+    await main.getByTestId('pcu-delete').click();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+    await context.close();
+});

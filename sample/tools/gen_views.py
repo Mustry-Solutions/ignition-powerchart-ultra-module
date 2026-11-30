@@ -361,20 +361,23 @@ def view(title, chart_component, params=None):
                      "children": [header(title), chart_component]}}
 
 
+def config_button(name, config):
+    """A button that sets the view's configuration (custom.configuration) from the gateway, as a binding would."""
+    return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
+            "props": {"text": config.capitalize(), "style": {"fontSize": "13px"}},
+            "position": {"shrink": 0, "basis": "110px"},
+            "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G", "config": {
+                "script": "\tself.view.custom.configuration = '%s'" % config}}}}}
+
+
 def switch_page():
     """A chart whose configuration two buttons switch (from the gateway, as a binding would): what it
     read under one configuration is read again under the other. /switch/:chartId asks for a saved
     chart through its chartId (chartUrl is empty, so a chart opened from the list is not asked for)."""
-    def pick(name, config):
-        return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
-                "props": {"text": config.capitalize(), "style": {"fontSize": "13px"}},
-                "position": {"shrink": 0, "basis": "110px"},
-                "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G", "config": {
-                    "script": "\tself.view.custom.configuration = '%s'" % config}}}}}
     bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
            "props": {"direction": "row", "alignItems": "center",
                      "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
-           "children": [label("label", "Configuration:"), pick("useDefault", "default"), pick("useRestricted", "restricted"),
+           "children": [label("label", "Configuration:"), config_button("useDefault", "default"), config_button("useRestricted", "restricted"),
                         label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}})]}
     c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": "sw",
                "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
@@ -388,6 +391,37 @@ def switch_page():
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
                      "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
                      "children": [header("PowerChart Ultra: switching configuration"), bar, c]}}
+
+
+def pair_page():
+    """Two full charts, each with its own urlKey, on one saved chart's page (/pair/:chartId): the
+    first ("main") opens the chart in the path, and two buttons switch its configuration; the second
+    ("side") keeps its saved chart in its own entry of the address, never in the path."""
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "alignItems": "center",
+                     "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
+           "children": [label("label", "Main chart's configuration:"), config_button("useDefault", "default"),
+                        config_button("useRestricted", "restricted"),
+                        label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}})]}
+
+    def full(name, key, pens, chart_id):
+        c = chart({"configuration": "default", "chartUrl": "/pair/{chartId}", "newChartUrl": "/pair", "urlKey": key,
+                   "panel": {"open": False, "width": 320},
+                   "initial": {"pens": [{"path": p} for p in pens], "span": "8h", "live": True, "stacked": False}},
+                  chart_id=chart_id)
+        c["meta"]["name"] = name
+        c["position"] = {"grow": 1, "shrink": 1, "basis": "300px"}
+        return c
+    main = full("main", "main", ["[default]PowerChartDemo/Line1/Flow", "[default]PowerChartDemo/Line1/Temperature",
+                                 "[default]PowerChartDemo/Line1/Pressure", "[default]PowerChartDemo/Line1/Mode"], True)
+    main["propConfig"]["props.configuration"] = {"binding": {"type": "property", "config": {"path": "view.custom.configuration"}}}
+    side = full("side", "side", ["[default]PowerChartDemo/Tank/Level"], False)
+    return {"custom": {"configuration": "default"}, "params": {"chartId": ""},
+            "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}},
+            "props": {"defaultSize": {"width": 1280, "height": 900}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: two charts, each with its own urlKey"), bar, main, side]}}
 
 
 # The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
@@ -436,6 +470,7 @@ views = {
     "OwnRange": own_range_page(),
     "Pinned": pinned_page(),
     "Switch": switch_page(),
+    "Pair": pair_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -473,6 +508,8 @@ pages = {"pages": {
     "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
     "/switch": {"title": "Switching configuration", "viewPath": "Switch"},
     "/switch/:chartId": {"title": "Switching configuration", "viewPath": "Switch"},
+    "/pair": {"title": "Two charts, two keys", "viewPath": "Pair"},
+    "/pair/:chartId": {"title": "Two charts, two keys", "viewPath": "Pair"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),
