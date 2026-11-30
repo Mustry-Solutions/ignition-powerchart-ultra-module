@@ -200,10 +200,12 @@ export class OverlayLoader {
     async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<void> {
         const p = edit?.path ?? path;
         // (A change names the note's stored time: the gateway finds it there on its tag first.)
-        const r = await this.host.request<{ id: string }>('notes.save', { path: p, id: edit?.id ?? '', noteTime: edit?.time ?? 0,
-            time: v.time, endTime: v.endTime ?? 0, text: v.text });
+        const r = await this.host.request<{ id: string; type?: string }>('notes.save', { path: p, id: edit?.id ?? '',
+            noteTime: edit?.time ?? 0, time: v.time, endTime: v.endTime ?? 0, text: v.text });
         if (!this.host.mounted()) return;
-        this.noteSaved({ id: r.id, path: p, type: v.endTime ? 'range' : 'note', time: v.time, endTime: v.endTime ?? undefined, text: v.text });
+        // (The type the gateway stored: a type of a script's own stays that on a change.)
+        const type = r.type || (v.endTime ? 'range' : 'note');
+        this.noteSaved({ id: r.id, path: p, type, time: v.time, endTime: v.endTime ?? undefined, text: v.text });
     }
 
     /** Removes a note from its tag's historian, then from the chart at once (noteDeleted). Fails as the gateway says. */

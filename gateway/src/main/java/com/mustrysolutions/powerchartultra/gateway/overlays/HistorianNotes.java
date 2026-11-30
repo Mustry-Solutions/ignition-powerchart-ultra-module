@@ -237,6 +237,15 @@ public final class HistorianNotes {
      * note's id.
      */
     public String save(Allowed target, String id, long time, Long endTime, String text, Guard guard) throws Exception {
+        return save(target, id, null, time, endTime, text, guard);
+    }
+
+    /**
+     * As above, a change keeping the type the note has ({@code type}, see {@link #typeKept}): a
+     * script's own type (say "batch") stays that, a note or range is stored as what it is now.
+     */
+    public String save(Allowed target, String id, String type, long time, Long endTime, String text, Guard guard)
+            throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
         if (clean.isEmpty()) {
@@ -251,7 +260,7 @@ public final class HistorianNotes {
         UUID storageId = id == null || id.isBlank() ? UUID.randomUUID() : parseId(id);
         Annotation.Builder b = Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
-            .type(endTime == null ? AnnotationType.NOTE : AnnotationType.RANGE)
+            .type(typeKept(type, endTime != null))
             .start(new Date(time))
             .data(clean)
             .storageId(storageId);
@@ -264,23 +273,44 @@ public final class HistorianNotes {
     }
 
     /**
+     * The type a note is stored with: the one it has ({@code had}) when that is neither a note nor a
+     * range (a type of a script's own), else a range or a note as it is now.
+     */
+    static String typeKept(String had, boolean range) {
+        String t = had == null ? "" : had.strip();
+        if (t.isEmpty() || t.equalsIgnoreCase(AnnotationType.NOTE.getType())
+                || t.equalsIgnoreCase(AnnotationType.RANGE.getType())) {
+            return (range ? AnnotationType.RANGE : AnnotationType.NOTE).getType();
+        }
+        return t;
+    }
+
+    /**
      * Whether the note of this id is on this tag starting at {@code time}, as the tag's historian has
-     * it now: read through the historian's annotations of that tag, at that time only.
+     * it now (see {@link #found}).
      */
     public boolean holds(TagRef tag, String id, long time) {
+        return found(tag, id, time) != null;
+    }
+
+    /**
+     * The note of this id on this tag starting at {@code time}, as the tag's historian has it now:
+     * read through the historian's annotations of that tag, at that time only. Null when it is not there.
+     */
+    public Annotation found(TagRef tag, String id, long time) {
         UUID want = parseId(id);
         List<Annotation> found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(time - 1),
             new Date(time + 1)));
         if (found == null) {
-            return false;
+            return null;
         }
         for (Annotation a : found) {
             if (a != null && !a.isDeleted() && a.hasStorageId() && want.equals(a.getStorageId())
                     && a.getRangeStart() != null && a.getRangeStart().getTime() == time) {
-                return true;
+                return a;
             }
         }
-        return false;
+        return null;
     }
 
     /** Removes a note from a tag, {@code guard} asked right before the write as {@link #save} does. */

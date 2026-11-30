@@ -20,6 +20,7 @@ import com.inductiveautomation.ignition.common.QualifiedPath;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annotation;
+import com.inductiveautomation.ignition.common.sqltags.history.annotations.AnnotationType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -381,6 +382,26 @@ class OverlayRequestsTest {
         assertEquals("Cleaned twice", store.stored.get(0).getData());
         o.deleteNote(access, "[default]Line1/Level", id, NOW + 1_000).get(5, TimeUnit.SECONDS);
         assertEquals(0, store.stored.size());
+    }
+
+    @Test
+    void aChangeKeepsATypeOfAScriptsOwnAndANoteBecomesARangeAsItIsNow() throws Exception {
+        Notes store = new Notes();
+        // (A script stored an annotation of its own type on the tag.)
+        String id = java.util.UUID.randomUUID().toString();
+        store.store(List.of(Annotation.newBuilder().path(HistoryService.qualified(LEVEL)).type("batch")
+            .start(new Date(NOW)).data("Batch 41").storageId(java.util.UUID.fromString(id)).build()));
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        var out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Batch 42").get(5, TimeUnit.SECONDS);
+        assertEquals("batch", out.get("type").getAsString());
+        assertEquals("batch", store.stored.get(0).getType());
+        assertEquals("Batch 42", store.stored.get(0).getData());
+        // (A note of the chart's own made a range: stored as a range.)
+        String note = levelNote(store);
+        out = o.saveNote(access, "[default]Line1/Level", note, NOW, NOW, NOW + 60_000, "Cleaning").get(5, TimeUnit.SECONDS);
+        assertEquals(AnnotationType.RANGE.getType(), out.get("type").getAsString());
+        assertEquals(AnnotationType.RANGE.getType(), store.stored.stream()
+            .filter(a -> a.getStorageId().toString().equals(note)).findFirst().orElseThrow().getType());
     }
 
     @Test

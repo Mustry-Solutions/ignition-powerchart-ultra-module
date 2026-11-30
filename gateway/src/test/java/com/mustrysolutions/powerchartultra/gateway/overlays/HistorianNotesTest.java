@@ -157,6 +157,21 @@ class HistorianNotesTest {
         assertFalse(notes.holds(FLOW, java.util.UUID.randomUUID().toString(), 5_000), "another note");
     }
 
+    @Test
+    void aNoteKeepsATypeOfItsOwnAndIsOtherwiseANoteOrARangeAsItIsNow() throws Exception {
+        assertEquals("batch", HistorianNotes.typeKept(" batch ", false));
+        assertEquals("batch", HistorianNotes.typeKept("batch", true));
+        assertEquals(AnnotationType.RANGE.getType(), HistorianNotes.typeKept(AnnotationType.NOTE.getType(), true));
+        assertEquals(AnnotationType.NOTE.getType(), HistorianNotes.typeKept("RANGE", false));
+        assertEquals(AnnotationType.NOTE.getType(), HistorianNotes.typeKept(null, false));
+        FakeStore store = new FakeStore();
+        HistorianNotes notes = new HistorianNotes(store);
+        String id = notes.save(at(FLOW), null, "batch", 5_000, null, "Batch 41", ANY);
+        assertEquals("batch", notes.found(FLOW, id, 5_000).getType());
+        assertEquals("batch", notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").get(0).getAsJsonObject()
+            .get("type").getAsString());
+    }
+
     // ----- at most the newest notes, kept as they are read -----
 
     /** {@code n} point notes on a tag, one every {@code step} ms from {@code from}. */
