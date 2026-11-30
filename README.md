@@ -171,8 +171,8 @@ activation, no fee per gateway.
   from the range's end in windows sized to how many they hold, and stops once it
   has the newest (or once the historians handed over 50,000 notes in one read): a
   year of notes every minute is not loaded whole. The legend says when some were
-  left out. Notes
-  off (View menu) hides every note, the chart's own and bound ones too.
+  left out. Notes off (View menu) hides every note, the chart's own and bound
+  ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
   legend and the hover values; no buttons, no time selection, no zoom, and the
