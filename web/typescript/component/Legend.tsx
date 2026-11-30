@@ -1,5 +1,6 @@
 import * as React from 'react';
-import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, textMeasurer, wrapLabel } from '../chart/names';
+import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } from '../chart/names';
+import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { COMPARE_DASHES } from '../chart/compare';
 

@@ -8,7 +8,8 @@ import { starClass, starFailure, starIcon } from './Star';
 import { watchCover } from './overlays';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
-import { cutMiddle, textMeasurer } from '../chart/names';
+import { cutMiddle } from '../chart/names';
+import { textMeasurer } from './measure';
 
 /** A screen used by touch only (no pointer that hovers): it is tapped, not clicked, and nothing is dragged. */
 const touchOnly = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;

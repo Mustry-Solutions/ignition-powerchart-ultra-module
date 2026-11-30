@@ -8,6 +8,7 @@
  * `update`. No React and no browser APIs beyond timers, so it is tested on its own.
  */
 import { AlarmEvent } from '../chart/options';
+import { errorText } from './errors';
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
 export interface HistorianNote {
@@ -63,10 +64,6 @@ export interface OverlayHost {
 
 /** How long a note saved or deleted here is shown so, if the historian does not answer with it yet. */
 export const NOTE_EDIT_MS = 120_000;
-
-function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-}
 
 /**
  * The range a notes read asks for: the visible range with a margin on each side (a quarter of
