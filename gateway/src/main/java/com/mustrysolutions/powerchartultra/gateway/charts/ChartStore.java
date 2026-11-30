@@ -38,6 +38,17 @@ public final class ChartStore {
             throws Exception;
     }
 
+    /**
+     * Run on the connection a write uses, right before its statement (the connection opened, the
+     * table claimed): it throws to stop the write. Nothing blocks between it and the statement.
+     */
+    @FunctionalInterface
+    public interface Check {
+        Check NONE = () -> { };
+
+        void run() throws Exception;
+    }
+
     private static final String SUMMARY_COLUMNS = "chart_id, owner_source, owner_user, owner_name, title, folder, "
         + "visibility, share_roles, created_at, updated_at, updated_by, revision, deleted_at";
 
@@ -251,7 +262,8 @@ public final class ChartStore {
         throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
     }
 
-    public void insert(ChartRecord r) throws Exception {
+    /** Stores a new chart, {@code check} passed right before. */
+    public void insert(ChartRecord r, Check check) throws Exception {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
             + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
@@ -270,6 +282,7 @@ public final class ChartStore {
             ps.setString(12, r.updatedBy());
             ps.setLong(13, r.revision());
             ps.setLong(14, r.deletedAt());
+            check.run();
             ps.executeUpdate();
         }
     }
@@ -294,24 +307,46 @@ public final class ChartStore {
         }
     }
 
-    /** Every chart that is not deleted, without its state. Permissions filter the list. */
+    /** Every chart that is not deleted, without its state. */
     public List<ChartRecord> listLive() throws Exception {
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + NOT_DELETED;
+        return listing(List.of());
+    }
+
+    /**
+     * In one read: every chart that is not deleted and the charts of these ids (the ones a user
+     * starred, deleted ones too), without their state. One statement, so what an answer says of a
+     * chart in its list and in its favourites is the same row. Permissions filter it.
+     */
+    public List<ChartRecord> listing(java.util.Collection<String> ids) throws Exception {
+        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        StringBuilder where = new StringBuilder(NOT_DELETED);
+        // (In lists of at most 100: some databases take only so many in one IN.)
+        for (int from = 0; from < all.size(); from += 100) {
+            int n = Math.min(all.size(), from + 100) - from;
+            where.append(" OR chart_id IN (").append(String.join(", ", java.util.Collections.nCopies(n, "?")))
+                .append(")");
+        }
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where;
         List<ChartRecord> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                out.add(read(rs, false));
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+            for (int i = 0; i < all.size(); i++) {
+                ps.setString(i + 1, all.get(i));
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    out.add(read(rs, false));
+                }
             }
         }
         return out;
     }
 
     /**
-     * Writes the chart if its stored revision is still {@code expectedRevision}. Returns
-     * false when someone else changed or deleted it first.
+     * Writes the chart if its stored revision is still {@code expectedRevision} (so its owner,
+     * visibility and roles are still the ones the write was allowed on), {@code check} passed right
+     * before. Returns false when someone else changed or deleted it first.
      */
-    public boolean update(ChartRecord r, long expectedRevision) throws Exception {
+    public boolean update(ChartRecord r, long expectedRevision, Check check) throws Exception {
         String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
@@ -326,19 +361,26 @@ public final class ChartStore {
             ps.setLong(8, r.revision());
             ps.setString(9, r.id());
             ps.setLong(10, expectedRevision);
+            check.run();
             return ps.executeUpdate() == 1;
         }
     }
 
-    /** Marks the chart deleted. Its row stays, so a link to it says "removed". */
-    public boolean markDeleted(String id, long now, String by) throws Exception {
+    /**
+     * Marks the chart deleted if its stored revision is still {@code expectedRevision}, {@code check}
+     * passed right before. Its row stays, so a link to it says "removed". False when someone else
+     * changed or deleted it first.
+     */
+    public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check) throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
-            + "WHERE chart_id = ? AND " + NOT_DELETED;
+            + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
         try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setLong(1, now);
             ps.setLong(2, now);
             ps.setString(3, by);
             ps.setString(4, id);
+            ps.setLong(5, expectedRevision);
+            check.run();
             return ps.executeUpdate() == 1;
         }
     }
@@ -364,6 +406,11 @@ public final class ChartStore {
 
     /** Stars a chart for a user; true when it was not starred yet. */
     public boolean star(String source, String user, String chartId, long now) throws Exception {
+        return star(source, user, chartId, now, Check.NONE);
+    }
+
+    /** As {@link #star(String, String, String, long)}, {@code check} passed right before the write. */
+    public boolean star(String source, String user, String chartId, long now, Check check) throws Exception {
         String key = favouriteKey(source, user, chartId);
         try (Connection c = openFavourites()) {
             if (starred(c, key)) {
@@ -376,6 +423,7 @@ public final class ChartStore {
                 ps.setString(3, user);
                 ps.setString(4, chartId);
                 ps.setLong(5, now);
+                check.run();
                 ps.executeUpdate();
                 return true;
             } catch (SQLException e) {
@@ -390,9 +438,15 @@ public final class ChartStore {
 
     /** Takes a user's star off a chart; true when there was one. */
     public boolean unstar(String source, String user, String chartId) throws Exception {
-        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, 
+        return unstar(source, user, chartId, Check.NONE);
+    }
+
+    /** Takes a user's star off a chart, {@code check} passed right before; true when there was one. */
+    public boolean unstar(String source, String user, String chartId, Check check) throws Exception {
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c,
                 "DELETE FROM " + favouriteTable + " WHERE favourite_id = ?")) {
             ps.setString(1, favouriteKey(source, user, chartId));
+            check.run();
             return ps.executeUpdate() > 0;
         }
     }
@@ -439,29 +493,6 @@ public final class ChartStore {
     static boolean samePrincipal(String source, String user, String storedSource, String storedUser) {
         return java.util.Objects.equals(source == null ? "" : source, storedSource == null ? "" : storedSource)
             && java.util.Objects.equals(user, storedUser);
-    }
-
-    /** The charts as stored (deleted ones too), without their state: the ones a user starred. */
-    public List<ChartRecord> charts(java.util.Collection<String> ids) throws Exception {
-        List<ChartRecord> out = new ArrayList<>();
-        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
-        // (In batches: some databases take only so many parameters.)
-        for (int from = 0; from < all.size(); from += 100) {
-            List<String> part = all.subList(from, Math.min(all.size(), from + 100));
-            String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE chart_id IN ("
-                + String.join(", ", java.util.Collections.nCopies(part.size(), "?")) + ")";
-            try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
-                for (int i = 0; i < part.size(); i++) {
-                    ps.setString(i + 1, part.get(i));
-                }
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        out.add(read(rs, false));
-                    }
-                }
-            }
-        }
-        return out;
     }
 
     /** How many users starred each chart that has a star. */
