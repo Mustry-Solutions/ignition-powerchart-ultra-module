@@ -353,6 +353,101 @@ class FavouritesTest {
         assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
     }
 
+    /**
+     * A pool of one connection, as Ignition's pool when every connection is in use: another open
+     * waits a moment, then fails.
+     */
+    private static ChartStore.ConnectionSource poolOfOne(TestDb db, java.util.concurrent.Semaphore pool) {
+        return () -> {
+            try {
+                if (!pool.tryAcquire(2, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new java.sql.SQLException("No connection free in the pool.");
+                }
+            } catch (InterruptedException e) {
+                throw new java.sql.SQLException(e);
+            }
+            java.sql.Connection c = db.open();
+            java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(TestDb.class.getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    if (m.getName().equals("close") && closed.compareAndSet(false, true)) {
+                        pool.release();
+                    }
+                    try {
+                        return m.invoke(c, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+        };
+    }
+
+    private static void blocked(Thread... threads) throws InterruptedException {
+        long until = System.currentTimeMillis() + 5000;
+        for (Thread t : threads) {
+            while (t.getState() != Thread.State.BLOCKED && System.currentTimeMillis() < until) {
+                Thread.sleep(5);
+            }
+            assertEquals(Thread.State.BLOCKED, t.getState());
+        }
+    }
+
+    @Test
+    void aFavouriteTableTriedAgainTakesTheStoresLockBeforeAConnectionAsTheTableCheckDoes() throws Exception {
+        TestDb db = TestDb.h2("fav" + DB.incrementAndGet());
+        db.refuse("pcu_favourite");
+        java.util.concurrent.Semaphore pool = new java.util.concurrent.Semaphore(1);
+        AtomicInteger tries = new AtomicInteger();
+        ChartStore store = Charts.store("pcu_", poolOfOne(db, pool), (c, table, columns, upper) -> {
+            if (table.equalsIgnoreCase("pcu_favourite")) {
+                tries.incrementAndGet();
+            }
+            db.ensure(c, table, columns, upper);
+        });
+        AtomicLong now = new AtomicLong();
+        store.clock(now::get);
+        store.ensureSchema();
+        assertTrue(store.favouriteProblem() != null);
+        assertEquals(1, tries.get());
+        // Two uses of favourites, due to try the table again, wait for the lock while a table check
+        // (Test Connection) holds it: neither holds the pool's one connection meanwhile, so the check
+        // gets it. The check tried the table just now, so under the lock neither tries it again.
+        now.set(ChartStore.FAVOURITE_RETRY_MILLIS + 1);
+        java.util.List<Throwable> failed = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Runnable use = () -> {
+            try {
+                store.stars("default", "alice");
+            } catch (Throwable e) {
+                failed.add(e);
+            }
+        };
+        Thread one = new Thread(use);
+        Thread two = new Thread(use);
+        synchronized (store) {
+            one.start();
+            two.start();
+            blocked(one, two);
+            assertEquals(1, pool.availablePermits(), "no use holds a connection while it waits for the lock");
+            try (java.sql.Connection c = poolOfOne(db, pool).open()) {
+                assertTrue(c.isValid(1));
+            }
+            // (The check's own time: the table tried then, still refused.)
+            store.ensureSchema();
+        }
+        one.join(5000);
+        two.join(5000);
+        assertEquals(2, tries.get(), "tried by the check, not again by the uses that waited for it");
+        assertEquals(2, failed.size());
+        failed.forEach(e -> assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage()));
+        // Once the interval has passed again, one use tries again, under the lock; the table is made.
+        db.allow("pcu_favourite");
+        now.set(2 * ChartStore.FAVOURITE_RETRY_MILLIS + 2);
+        assertEquals(List.of(), store.stars("default", "alice"));
+        assertEquals(3, tries.get());
+        assertNull(store.favouriteProblem());
+        assertEquals(1, pool.availablePermits());
+    }
+
     @ParameterizedTest
     @MethodSource("databases")
     void aMissingChartTableStillStopsTheStore(TestDb db) throws Exception {
