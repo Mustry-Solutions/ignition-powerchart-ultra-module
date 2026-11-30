@@ -4,7 +4,7 @@
  */
 
 import { limitsOf, PenLimits } from './limits';
-import { parseTime } from './timeRange';
+import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
@@ -269,7 +269,7 @@ export function penLimitNotice(source: PenLimitSource, total: number, max: numbe
     return `${what} and a chart here has at most ${max}: the first ${max} are shown.`;
 }
 
-const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
+const RELATIVE = /^now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?$/;
 
 /**
  * A kept From and To, when both read as time expressions that mean a time now (in UTC: a zone
@@ -279,8 +279,11 @@ function exprOf(x: unknown, now: number): { from: string; to: string } | undefin
     if (!isObj(x) || typeof x.from !== 'string' || typeof x.to !== 'string') return undefined;
     const from = x.from.slice(0, 60);
     const to = x.to.slice(0, 60);
-    if (!EXPR.test(from) || !EXPR.test(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
-    return parseTime(from, 'UTC', now) !== null && parseTime(to, 'UTC', now, true) !== null ? { from, to } : undefined;
+    const kept = (x: string) => RELATIVE.test(x) || KEPT_ABSOLUTE.test(x);
+    if (!kept(from) || !kept(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
+    // (An offset is checked where it is said, in the chart's zone; here only that the time is one.)
+    const time = (x: string) => x.replace(/ [+-]\d{2}:\d{2}$/, '');
+    return parseTime(time(from), 'UTC', now) !== null && parseTime(time(to), 'UTC', now, true) !== null ? { from, to } : undefined;
 }
 export const MAX_NOTES = 500;
 export const MAX_TRACES = 10;
