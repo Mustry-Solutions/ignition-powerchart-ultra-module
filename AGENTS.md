@@ -215,7 +215,8 @@ Perspective session.
       count beside a number or with a planned slice the historian gave no row for (unless it
       `omitsEmptySlices`; a slice starting after now is not missed) left out as `incomplete`.
     - `HistorianType`: the one home of what is known of a historian's aggregates by its type: the
-      scale of its share of good; whether its Count counts every sample, so that a zero count is
+      scale of its share of good and when it falls short of the whole, by sample or past the
+      rounding of a share weighed by time (`shareFallsShort`, `ROUNDING_MS`); whether its Count counts every sample, so that a zero count is
       an empty slice and Sum over Count a mean (the Core historian's), else a zero count beside a
       number is values the Count left out, which a line tells by their stored values and an
       average takes from the historian's own average of a period read as one slice; and the

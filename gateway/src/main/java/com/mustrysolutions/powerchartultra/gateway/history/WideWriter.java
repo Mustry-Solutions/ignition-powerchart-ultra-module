@@ -87,13 +87,14 @@ final class WideWriter extends HistoryService.Writer {
         // The share of good samples (a fraction; some historians give a percentage): only a
         // share of exactly 0 (one the historian does not mark bad itself) is a slice of no
         // good sample, a gap. Any share above it holds good data (one good reading among
-        // thousands is still one): drawn, and uncertain while some samples are bad.
+        // thousands is still one): drawn, and uncertain while it falls short of the whole by
+        // more than the historian's rounding (a second of a bad value in an hour does).
         if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())
                 && column(qualities, 5) != Series.BAD) {
             double good = type.fraction(pg.doubleValue());
             if (good <= 0.0) {
                 avg = null;
-            } else if (good < 0.9995 && q == Series.GOOD && t < lastSliceFrom) {
+            } else if (type.shareFallsShort(good, width) && q == Series.GOOD && t < lastSliceFrom) {
                 // (Not for the last slice: the share is weighted by time over the whole
                 // slice, and on a live chart part of it has not happened yet.)
                 q = Series.UNCERTAIN;

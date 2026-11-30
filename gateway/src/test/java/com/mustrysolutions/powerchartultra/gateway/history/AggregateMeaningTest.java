@@ -110,6 +110,18 @@ class AggregateMeaningTest {
     }
 
     @Test
+    void onTheCoreHistorianASecondOfABadValueInAGoodHourIsDrawnUncertain() throws Exception {
+        // (A value a second for three hours; one of them bad, in the second hour.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.CORE).every(DAY, DAY + 3 * H, 1_000, 4, GOOD);
+        h.add(DAY + H + 30 * M + 500, 4, BAD);
+        Series s = line(h, DAY, DAY + 3 * H, 3);
+        assertEquals(3, s.size());
+        assertEquals(Series.GOOD, s.quality(0));
+        assertEquals(Series.UNCERTAIN, s.quality(1), "a share of good of 0.99972 is a second short of the hour");
+        assertEquals(Series.GOOD, s.quality(2));
+    }
+
+    @Test
     void anUnknownHistoriansZeroCountBesideANumberIsToldByItsValues() throws Exception {
         // (A historian nothing is known of, answering as the Core historian does: the empty hour's
         // numbers mean nothing, its stored values say so.)

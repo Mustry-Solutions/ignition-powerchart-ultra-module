@@ -62,6 +62,31 @@ class WideRowsTest {
     }
 
     @Test
+    void aSecondOfABadValueInAnHourIsDrawnUncertainAndTheCoreHistoriansRoundingIsNot() {
+        long hour = 3_600_000L;
+        Series out = new Series(Series.Mode.AGGREGATED);
+        WideWriter core = new WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, hour, Long.MAX_VALUE);
+        // (An hour of only good values, as the Core historian gives it: 1 ms short.)
+        core.write(row(0, 5.0, 3600, 0.99999972), new QualityCode[] {G, G, G, G, G, G});
+        // (A bad value held for 1 s of the hour.)
+        core.write(row(hour, 5.0, 3600, 1 - 1_000.0 / hour), new QualityCode[] {G, G, G, G, G, G});
+        // (On a slice of a second, a millisecond short is rounding still; ten are not.)
+        WideWriter fine = new WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 1_000, Long.MAX_VALUE);
+        fine.write(row(2 * hour, 5.0, 10, 0.999), new QualityCode[] {G, G, G, G, G, G});
+        fine.write(row(2 * hour + 1_000, 5.0, 10, 0.99), new QualityCode[] {G, G, G, G, G, G});
+        assertEquals(Series.GOOD, out.quality(0));
+        assertEquals(Series.UNCERTAIN, out.quality(1));
+        assertEquals(Series.GOOD, out.quality(2));
+        assertEquals(Series.UNCERTAIN, out.quality(3));
+        // (By sample, the TimescaleDB historian's: one bad sample in ten thousand falls short.)
+        WideWriter tsdb = new WideWriter(out, Long.MAX_VALUE, HistorianType.TIMESCALEDB, hour, Long.MAX_VALUE);
+        tsdb.write(row(3 * hour, 5.0, 9999, 99.99), new QualityCode[] {G, G, G, G, G, G});
+        tsdb.write(row(4 * hour, 5.0, 10000, 100.0), new QualityCode[] {G, G, G, G, G, G});
+        assertEquals(Series.UNCERTAIN, out.quality(4));
+        assertEquals(Series.GOOD, out.quality(5));
+    }
+
+    @Test
     void aShareTheHistorianMarksBadSaysNothingOfTheSlice() {
         Series out = new Series(Series.Mode.AGGREGATED);
         WideWriter w = new WideWriter(out, Long.MAX_VALUE);
