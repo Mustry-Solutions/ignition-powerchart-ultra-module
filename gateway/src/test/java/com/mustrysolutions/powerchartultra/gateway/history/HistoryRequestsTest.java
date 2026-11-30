@@ -98,6 +98,17 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void theChartsBarsAndEachComparisonsBarsAreStreamsOfTheirOwn() {
+        assertEquals("bars:chart", HistoryRequests.barStream("bars"));
+        assertEquals("bars:compare0", HistoryRequests.barStream("compare0bars"));
+        assertEquals("bars:compare3", HistoryRequests.barStream("compare3bars"));
+        assertFalse(HistoryRequests.barStream("compare1bars").equals(HistoryRequests.barStream("bars")));
+        // (Anything else is the chart's own, as for history.)
+        assertEquals("bars:chart", HistoryRequests.barStream(null));
+        assertEquals("bars:chart", HistoryRequests.barStream("compare9bars"));
+    }
+
+    @Test
     void aRequestIsAnsweredWhenItsPensAreReadNotByAWaitingCaller() throws Exception {
         historian.hold = new CountDownLatch(1);
         long before = System.nanoTime();
