@@ -208,6 +208,24 @@ describe('quick ranges and the calendar', () => {
     it('starts a week on Monday', () => {
         expect(formatInput(startOf(NOW, 'w', TZ), TZ)).toBe('2026-11-23 00:00:00');
     });
+
+    it('starts an hour, minute or second in the wall time t is in, where that wall time happens twice', () => {
+        // 25 October 2026 in Brussels: 02:00 to 03:00 summer time (UTC+2) and again in winter time (UTC+1).
+        const first = Date.UTC(2026, 9, 25, 0, 30, 15, 250); // 02:30:15.250 summer time
+        expect(startOf(first, 'h', TZ)).toBe(Date.UTC(2026, 9, 25, 0, 0, 0));
+        expect(startOf(first, 'm', TZ)).toBe(Date.UTC(2026, 9, 25, 0, 30, 0));
+        expect(startOf(first, 's', TZ)).toBe(Date.UTC(2026, 9, 25, 0, 30, 15));
+        expect(startOf(first, 'h', TZ, true)).toBe(Date.UTC(2026, 9, 25, 1, 0, 0));
+        expect(startOf(first, 's', TZ, true)).toBe(Date.UTC(2026, 9, 25, 0, 30, 16));
+        const second = Date.UTC(2026, 9, 25, 1, 30, 15); // 02:30:15 winter time
+        expect(startOf(second, 'h', TZ)).toBe(Date.UTC(2026, 9, 25, 1, 0, 0));
+        expect(startOf(second, 'm', TZ)).toBe(Date.UTC(2026, 9, 25, 1, 30, 0));
+        for (const t of [first, second]) {
+            for (const u of ['h', 'm', 's'] as const) expect(startOf(t, u, TZ)).toBeLessThanOrEqual(t);
+        }
+        // A zone half an hour off UTC rounds to its own wall hour.
+        expect(startOf(Date.UTC(2026, 10, 26, 13, 37, 12), 'h', 'Asia/Kolkata')).toBe(Date.UTC(2026, 10, 26, 13, 30, 0));
+    });
 });
 
 describe('ranges kept as expressions', () => {
