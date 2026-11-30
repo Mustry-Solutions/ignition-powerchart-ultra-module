@@ -5,6 +5,25 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 20
+
+- A live batch is checked once more right before it is sent, once its values are put together,
+  reading nothing: a sign-in or sign-out, a switch of configuration, a configuration that no
+  longer allows a tag or levels the session no longer holds drop it, its pens reported failed and
+  a message number skipped, so the chart subscribes again and reads its range.
+- A moved note's new id is always the answer once the note is stored at its new time: also when
+  the request runs out of time or fails before the note at its old time is removed (the answer
+  then says the move may not be complete). The same move asked again while the old note is still
+  there stores no third note: the note stored before (same tag, times, type and text) is kept and
+  only the old one is removed.
+- The `notes` request takes optional `focusStart` and `focusEnd`, the range on screen: its notes
+  have the 1,000-note allowance first, and the margin around it only fills what they leave.
+- The chart list reads its candidates newest first in pages of 500 and stops once it has one more
+  chart the user may open than it lists, instead of every candidate at once; star counts are read
+  for the charts in the answer only.
+- Internal: the chart table's claim (its owner row) is a class of its own, `TableClaims`; no
+  constructor or overload kept for tests alone in `SavedChartRequests` and `LiveFeed`.
+
 ### Gateway: provider-checked tag permissions, a request kept to who sent it, review round 19
 
 - A tag's read permissions are granted only when its tag provider verifiably answered under the
