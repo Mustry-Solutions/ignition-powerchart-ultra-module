@@ -301,7 +301,8 @@ describe('comparisons', () => {
         h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
         cmp.resolve({});
         await settle();
-        expect(h.state.compare.day.p1.t).toEqual([T0 - MIN]);
+        expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
+        expect(h.state.compare.day.shift).toBe(day.shift);
     });
 });
 

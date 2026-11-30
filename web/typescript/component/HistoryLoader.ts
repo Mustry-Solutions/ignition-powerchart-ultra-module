@@ -10,6 +10,7 @@
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison, shiftForward } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { CompareHistory } from '../chart/penData';
 import { codeOf, errorText } from './errors';
 import { LoadCount } from './LoadCount';
 
@@ -40,8 +41,8 @@ export interface LoaderView {
 export interface LoaderState {
     chart: { start: number; end: number; live: boolean };
     data: Record<string, PenResult>;
-    /** Tag pens' earlier data per comparison (by its key), then per pen. */
-    compare: Record<string, Record<string, PenData>>;
+    /** Tag pens' earlier data per comparison (by its key), with the shift it was read for. */
+    compare: Record<string, CompareHistory>;
     loading: number;
     loaded: Loaded | null;
 }
@@ -345,7 +346,7 @@ export class HistoryLoader {
             cover: { start: chart.start, end: end + ahead, aggregated: false, width }, buffer: {}, errors: [] };
         this.compareReads[slot] = read;
         if (!pens.length) {
-            if (this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
+            if (this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
             return;
         }
         // (Each comparison reads the pens at the resolution one read of them would have.)
@@ -369,7 +370,7 @@ export class HistoryLoader {
             }
             const buffer = read.buffer;
             const missing = pens.filter((p) => read.errors.includes(p.id) || !(p.id in buffer));
-            this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: buffer } }));
+            this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: buffer } } }));
             if (missing.length) {
                 this.host.toast(`No comparison (${cmp.label.toLowerCase()}) for ${missing.map((p) => this.host.penName(p.id)).join(', ')}: `
                     + 'its earlier data could not be read.');
@@ -383,7 +384,7 @@ export class HistoryLoader {
         } catch (e) {
             // The chart itself still shows; the comparison says why it is missing.
             if (mine()) {
-                this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
+                this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
                 this.host.toast(`The comparison (${cmp.label.toLowerCase()}) could not be loaded: ${errorText(e)}`);
             }
         }

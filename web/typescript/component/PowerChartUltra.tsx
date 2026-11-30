@@ -23,7 +23,7 @@ import { Address, linkRefused } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
-import { CompareBars, evaluateCalcs, PenDataCache } from '../chart/penData';
+import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
@@ -136,8 +136,8 @@ interface State {
     data: Record<string, PenResult>;
     /** Pens shown as one bar per period: their bars, with the read they are for. */
     barData: Record<string, PenResult & { spec: string }>;
-    /** Tag pens' earlier data per comparison (by its key), then per pen. */
-    compare: Record<string, Record<string, PenData>>;
+    /** Tag pens' earlier data per comparison (by its key), with the shift it was read for. */
+    compare: Record<string, CompareHistory>;
     /** Bar pens' bars of each comparison's earlier period (by its key), then per pen, with the shift they were read for. */
     compareBars: Record<string, Record<string, CompareBars>>;
     /** The compareTo prop's times as offsets from the chart's start when they were applied. */
