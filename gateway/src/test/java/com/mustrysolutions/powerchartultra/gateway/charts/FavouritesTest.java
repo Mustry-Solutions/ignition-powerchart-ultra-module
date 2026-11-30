@@ -441,4 +441,21 @@ class FavouritesTest {
         // (Never someone else's: a user of a named identity provider does not find it.)
         assertTrue(Charts.favourites(s, ChartUser.of("default", "dave", List.of("Operator"))).isEmpty());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aUserOfNoIdentityProviderNameListsTheirPrivateChartItsDatabaseStoredWithNoOwnerSource(TestDb db) throws Exception {
+        // (Oracle stores an empty text as NULL: the chart's owner source comes back so, as a star's does.)
+        ChartService s = service(db, "pcu_");
+        ChartUser plain = ChartUser.of("", "dave", List.of("Operator"));
+        ChartRecord mine = Charts.create(s, plain, "Dave's own", "", Visibility.PRIVATE, List.of(), "{}");
+        Charts.create(s, BOB, "Bob's own", "", Visibility.PRIVATE, List.of(), "{}");
+        db.exec("UPDATE " + StoreSchema.chartTable("pcu_") + " SET owner_source = NULL WHERE owner_user = 'dave'");
+        assertEquals(List.of(mine.id()), Charts.list(s, plain).stream().map(ChartRecord::id).toList());
+        // (Stored with an empty source, as other databases keep it: the same.)
+        db.exec("UPDATE " + StoreSchema.chartTable("pcu_") + " SET owner_source = '' WHERE owner_user = 'dave'");
+        assertEquals(List.of(mine.id()), Charts.list(s, plain).stream().map(ChartRecord::id).toList());
+        // (Never someone else's: dave of a named identity provider does not list it.)
+        assertTrue(Charts.list(s, ChartUser.of("default", "dave", List.of("Operator"))).isEmpty());
+    }
 }

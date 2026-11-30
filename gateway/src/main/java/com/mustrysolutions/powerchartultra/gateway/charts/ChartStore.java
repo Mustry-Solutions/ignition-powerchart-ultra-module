@@ -277,6 +277,14 @@ public final class ChartStore {
         return c;
     }
 
+    /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
+    public static boolean ownClaim(Claim current, String name, String key) {
+        if (current.key() != null) {
+            return current.key().equals(key);
+        }
+        return current.config().equalsIgnoreCase(name);
+    }
+
     /**
      * Claims the chart table for a configuration. The table keeps the name and the key of the
      * configuration that stores in it, with an id new for every claim; another configuration
@@ -288,15 +296,6 @@ public final class ChartStore {
      * records. Its own claim is brought up to date on use (its name after a rename, its key, an
      * id for a claim from before ids). (The store claims on every use.)
      */
-
-    /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
-    public static boolean ownClaim(Claim current, String name, String key) {
-        if (current.key() != null) {
-            return current.key().equals(key);
-        }
-        return current.config().equalsIgnoreCase(name);
-    }
-
     private void claim(Connection c, String configName, String configKey, Owners otherExists) throws Exception {
         for (int attempt = 0; attempt < 2; attempt++) {
             Claim current = null;
@@ -453,11 +452,10 @@ public final class ChartStore {
             where.append(" AND (visibility IS NULL OR visibility <> ?");
             params.add(Visibility.PRIVATE.key());
             if (user.authenticated()) {
-                where.append(user.source() == null ? " OR (owner_source IS NULL AND owner_user = ?)"
+                // (As the stars are read: an empty identity provider name is stored as NULL on Oracle.)
+                where.append(user.source().isEmpty() ? " OR ((owner_source = ? OR owner_source IS NULL) AND owner_user = ?)"
                     : " OR (owner_source = ? AND owner_user = ?)");
-                if (user.source() != null) {
-                    params.add(user.source());
-                }
+                params.add(user.source());
                 params.add(user.userName());
             }
             where.append(")");
