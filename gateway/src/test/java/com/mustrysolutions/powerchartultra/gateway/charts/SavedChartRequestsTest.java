@@ -119,6 +119,36 @@ class SavedChartRequestsTest {
     }
 
     @Test
+    void theRolesAChartIsSharedWithGoOnlyToWhoMayChangeIt() throws Exception {
+        ChartService s = service();
+        ChartRecord c = Charts.create(s, BOB, "Shift report", "", Visibility.ROLES, List.of("Operator", "Night shift"),
+            "{}");
+        String open = "{\"id\":\"" + c.id() + "\"}";
+        // (Alice reads it through her Operator role: she is told it is shared with roles, not which.)
+        JsonObject listed = requests(s, ALICE).handle("charts.list", json("{}")).getAsJsonArray("items").get(0)
+            .getAsJsonObject();
+        assertEquals("roles", listed.get("visibility").getAsString());
+        assertFalse(listed.has("roles"), listed.toString());
+        JsonObject opened = requests(s, ALICE).handle("charts.open", json(open)).getAsJsonObject("chart");
+        assertEquals("Shift report", opened.get("title").getAsString());
+        assertFalse(opened.has("roles"), opened.toString());
+        // (Its owner and an admin, who may share it, as before.)
+        ChartUser admin = ChartUser.of("default", "dana", List.of("Administrator"));
+        for (ChartUser u : List.of(BOB, admin)) {
+            assertEquals(List.of("Operator", "Night shift"), strings(requests(s, u).handle("charts.list", json("{}"))
+                .getAsJsonArray("items").get(0).getAsJsonObject()));
+            assertEquals(List.of("Operator", "Night shift"), strings(requests(s, u).handle("charts.open", json(open))
+                .getAsJsonObject("chart")));
+        }
+    }
+
+    private static List<String> strings(JsonObject chart) {
+        List<String> out = new java.util.ArrayList<>();
+        chart.getAsJsonArray("roles").forEach(e -> out.add(e.getAsString()));
+        return out;
+    }
+
+    @Test
     void aStateOutsideTheRulesIsNotSaved() throws Exception {
         ChartService s = service();
         assertThrows(ChartException.class, () -> requests(s, ALICE).handle("charts.create",
