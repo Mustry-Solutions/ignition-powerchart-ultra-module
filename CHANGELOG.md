@@ -24,6 +24,8 @@ All notable changes to PowerChart Ultra. The format follows
   favourites and star marks are read again, and a list or star answer asked under the old
   configuration is no longer shown. The tag tree and search in the side panel start again under
   the new configuration's roots.
+- A chart bound to a Time Range stops writing its time back to it once its range binding no longer
+  comes from that Time Range (another Time Range, a fixed range, a start and end).
 - The pen limit is the gateway's: with Maximum Pens empty a chart takes at most 200 pens, also
   from the tag browser, the initial pens and bound pens that join later.
 - A second click on Save while the first save is on its way is not sent again (it was refused as

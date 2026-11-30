@@ -753,7 +753,8 @@ range (a zoom as "27 Nov, 17:00 to 18:46", Live off; Back brings "Last 8 hours" 
 `from`, `to`, `start`, `end` and `value` follow, so whatever else is bound to it shows the same
 time. The next range picked in the Time Range moves them all again. (A chart finds its Time
 Range by the From and To it was given; two Time Ranges on a page with the same From and To are
-not told apart, and neither is written to.) Bind one chart of
+not told apart, and neither is written to, unless one is the Time Range the chart followed so
+far. A range no Time Range wrote, or a `start` and `end`, is written back to none.) Bind one chart of
 the group (or all, to the same Time Range) and leave the others unbound.
 
 Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles

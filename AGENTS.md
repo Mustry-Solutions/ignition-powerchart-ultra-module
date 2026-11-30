@@ -231,7 +231,8 @@ Perspective session.
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
   Back and a pasted link), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
-  of a shorter maximum range, the range prop followed and written back);
+  of a shorter maximum range, the range prop followed and written back, only to the Time
+  Range that wrote the From and To it follows now);
   `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
   and bars and keeps live values, with the request function and the chart's view
   and state handed in (its races are Jest tested; a bar read names its stream,
