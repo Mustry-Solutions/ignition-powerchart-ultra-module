@@ -24,6 +24,11 @@ export interface ExportRequest {
     /** Pens in the file, in order; data for tag and calculated pens is filled in here. */
     pens: Array<{ id: string; name: string; unit: string; source: string; kind: string; data?: PenData }>;
     /**
+     * The rows of every bound pen the file needs: those in the file and the hidden inputs of its
+     * calculations, held before anything is read (their text counts first, MAX_EXPORT_TEXT).
+     */
+    bound: PenData[];
+    /**
      * Evaluates the calculated pens the file needs once the raw data is in; throws ExportTooLarge
      * before a result that could take them past what a browser can hold.
      */
@@ -153,6 +158,7 @@ export function exportRequest(c: ExportChart): ExportRequest {
         kind: c.kind,
         tags: c.tags,
         pens: c.visible.map((p) => ({ id: p.id, ...c.column(p), kind: p.kind, data: p.kind === 'bound' ? rowsOf(p) : undefined })),
+        bound: c.pens.filter((p) => p.kind === 'bound' && c.needed.has(p.id)).map(rowsOf).filter((d): d is PenData => d !== undefined),
         calculate: (raw) => {
             const inputs: Record<string, PenResult> = {};
             c.pens.forEach((p) => {
@@ -269,14 +275,14 @@ function tooLarge(e: unknown): unknown {
 /**
  * The raw points of the export's tag pens (shown ones and inputs of calculated ones), the
  * export limit in force (the gateway's word on it, when it says one: at the start, then with each
- * page, the lowest of them) and the characters of text values held: the bound rows in the file,
- * counted first, and what was read.
+ * page, the lowest of them) and the characters of text values held: the rows of every bound pen
+ * the file needs (hidden inputs of its calculations too), counted first, and what was read.
  */
-export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' | 'maxPoints' | 'request' | 'progress'>):
+export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'bound' | 'info' | 'maxPoints' | 'request' | 'progress'>):
     Promise<{ raw: Record<string, PenData>; maxPoints: number | null; text: number }> {
     const raw: Record<string, PenData> = {};
     let maxPoints = r.maxPoints;
-    let text = r.pens.reduce((n, p) => n + (p.kind === 'bound' && p.data ? textSize(p.data) : 0), 0);
+    let text = r.bound.reduce((n, d) => n + textSize(d), 0);
     if (text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
     if (r.tags.length) {
         let start: { token: string; maxPoints?: number | null };
