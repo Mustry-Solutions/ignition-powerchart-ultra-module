@@ -83,7 +83,7 @@
                 },
                 "span": {
                     "type": "string",
-                    "description": "Time span to show, such as 15m, 8h, 7d (within the configuration's maximum range).",
+                    "description": "Time span to show, such as 15m, 8h, 7d (within the configuration's maximum range): a number with s (seconds), m (minutes), h (hours), d (days), w (weeks), M or mo (months of 30 days) or y (years of 365 days).",
                     "default": "8h"
                 },
                 "live": {

@@ -19,6 +19,10 @@ describe('time model', () => {
         expect(parseSpan('8h')).toBe(8 * H);
         expect(parseSpan(' 7 d ')).toBe(7 * 24 * H);
         expect(parseSpan('1mo')).toBe(30 * 24 * H);
+        // (As in the time picker: M a month, m a minute.)
+        expect(parseSpan('1M')).toBe(30 * 24 * H);
+        expect(parseSpan('1m')).toBe(60_000);
+        expect(parseSpan('2W')).toBe(14 * 24 * H);
         expect(parseSpan('x')).toBeNaN();
         expect(parseSpan('-1h')).toBeNaN();
     });
