@@ -26,10 +26,6 @@ public final class ChartPermissions {
     private final List<String> shareRoles;
     private final List<String> noteRoles;
 
-    public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles) {
-        this(adminRole, saveRoles, shareRoles, List.of());
-    }
-
     public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles, List<String> noteRoles) {
         this.adminRole = adminRole == null ? "" : adminRole.trim();
         this.saveRoles = saveRoles == null ? List.of() : List.copyOf(saveRoles);

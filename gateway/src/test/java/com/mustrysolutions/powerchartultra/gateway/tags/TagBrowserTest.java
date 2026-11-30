@@ -19,8 +19,6 @@ import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
 import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 
-import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
-
 /** A folder too big to show whole shows its first children by name, and says so. */
 class TagBrowserTest {
 
