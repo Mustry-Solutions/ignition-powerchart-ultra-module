@@ -46,6 +46,41 @@ class FavouritesTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void theListAsksTheDatabaseForCandidatesOnlyAndChecksThemExactly(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord alices = Charts.create(s, ALICE, "Alice's own", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartRecord bobs = Charts.create(s, BOB, "Bob's own", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartRecord everyone = Charts.create(s, BOB, "For everyone", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord leads = Charts.create(s, BOB, "For leads", "", Visibility.ROLES, List.of("Lead"), "{}");
+        ChartRecord was = Charts.create(s, BOB, "Shared once", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, ALICE, was.id(), true);
+        Charts.update(s, BOB, was.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null));
+        ChartRecord removed = Charts.create(s, BOB, "Removed", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.delete(s, BOB, removed.id());
+        // (A value only the exact check reads as private: a candidate, then left out.)
+        ChartRecord odd = Charts.create(s, BOB, "Odd", "", Visibility.EVERYONE, List.of(), "{}");
+        db.exec("UPDATE pcu_chart SET visibility = 'secret' WHERE chart_id = '" + odd.id() + "'");
+        java.util.function.Function<ChartUser, java.util.Set<String>> rows = u -> {
+            try {
+                return s.listing(u).rows().stream().map(ChartRecord::id).collect(java.util.stream.Collectors.toSet());
+            } catch (ChartException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        // Alice: her own, the shared ones and what she starred; never Bob's private chart.
+        assertEquals(java.util.Set.of(alices.id(), everyone.id(), leads.id(), was.id(), odd.id()), rows.apply(ALICE));
+        assertEquals(List.of(alices.id(), everyone.id()), Charts.list(s, ALICE).stream().map(ChartRecord::id).toList());
+        assertEquals(List.of(was.id()), favouriteIds(s, ALICE), "her star says why it cannot be opened");
+        // A session without a user: only what is not private.
+        assertEquals(java.util.Set.of(everyone.id(), leads.id(), odd.id()), rows.apply(ChartUser.ANONYMOUS));
+        // An admin reads every chart that is not deleted.
+        ChartUser admin = ChartUser.of("default", "root", List.of("Administrator"));
+        assertEquals(java.util.Set.of(alices.id(), bobs.id(), everyone.id(), leads.id(), was.id(), odd.id()),
+            rows.apply(admin));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void starListAndUnstar(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
         ChartRecord mine = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");

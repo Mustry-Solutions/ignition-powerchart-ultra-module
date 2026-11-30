@@ -438,13 +438,32 @@ public final class ChartStore {
     }
 
     /**
-     * In one read: every chart that is not deleted and the charts of these ids (the ones a user
-     * starred, deleted ones too), without their state. One statement, so what an answer says of a
-     * chart in its list and in its favourites is the same row. Permissions filter it.
+     * In one read: the charts that are not deleted and may be {@code user}'s to open (null: every
+     * one, for an admin) and the charts of these ids (the ones a user starred, deleted ones too),
+     * without their state. One statement, so what an answer says of a chart in its list and in its
+     * favourites is the same row. The database is asked for candidates only: a chart that is not
+     * private, or the user's own; the permissions then decide exactly which of them the user sees.
      */
-    public List<ChartRecord> listing(java.util.Collection<String> ids) throws Exception {
+    public List<ChartRecord> listing(java.util.Collection<String> ids, ChartUser user) throws Exception {
         List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
-        StringBuilder where = new StringBuilder(NOT_DELETED);
+        List<String> params = new ArrayList<>();
+        StringBuilder where = new StringBuilder("(").append(NOT_DELETED);
+        if (user != null) {
+            // (Anything but exactly "private" may parse as shared; the exact check comes after.)
+            where.append(" AND (visibility IS NULL OR visibility <> ?");
+            params.add(Visibility.PRIVATE.key());
+            if (user.authenticated()) {
+                where.append(user.source() == null ? " OR (owner_source IS NULL AND owner_user = ?)"
+                    : " OR (owner_source = ? AND owner_user = ?)");
+                if (user.source() != null) {
+                    params.add(user.source());
+                }
+                params.add(user.userName());
+            }
+            where.append(")");
+        }
+        where.append(")");
+        params.addAll(all);
         // (In lists of at most 100: some databases take only so many in one IN.)
         for (int from = 0; from < all.size(); from += 100) {
             int n = Math.min(all.size(), from + 100) - from;
@@ -454,8 +473,8 @@ public final class ChartStore {
         String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where;
         List<ChartRecord> out = new ArrayList<>();
         try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
-            for (int i = 0; i < all.size(); i++) {
-                ps.setString(i + 1, all.get(i));
+            for (int i = 0; i < params.size(); i++) {
+                ps.setString(i + 1, params.get(i));
             }
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
