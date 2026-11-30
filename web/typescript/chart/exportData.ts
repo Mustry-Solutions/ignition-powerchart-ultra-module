@@ -214,11 +214,6 @@ export function csvParts(table: Table, tz: string, rows = CSV_PART_ROWS): string
     return parts;
 }
 
-/** The whole CSV as one string (csvParts joined): for a small table. */
-export function toCsv(table: Table, tz: string): string {
-    return csvParts(table, tz).join('');
-}
-
 // ----- xlsx -----
 
 /** Excel's serial date for t as wall-clock time in the zone. */
