@@ -16,7 +16,8 @@ import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
 import { barCut, barCutWords, barIndexAt, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
 import { Favourite, StarStatus } from '../chart/favourites';
-import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel, textMeasurer } from '../chart/names';
+import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
+import { textMeasurer } from './measure';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import {
     breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, coversPast,
@@ -53,6 +54,7 @@ import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
 import { editorBox, stepPen } from '../chart/editor';
+import { errorText } from './errors';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
 export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
@@ -240,10 +242,6 @@ const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmi
 const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
 /** The scope of sync groups and URL keys for a chart that cannot say which page it is on. */
 const NO_PAGE = {};
-
-function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-}
 
 /** Base of this project's pages in the address bar, such as /data/perspective/client/demo. */
 function projectBase(): string | null {

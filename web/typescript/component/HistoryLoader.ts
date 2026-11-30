@@ -9,6 +9,7 @@
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison, shiftForward } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { codeOf, errorText } from './errors';
 
 /** A tag pen whose history is read. */
 export interface LoaderPen {
@@ -46,10 +47,10 @@ export interface LoaderView {
     tz: string;
 }
 
-/** The part of the chart's state the loader writes. */
 /** A bar pen's bars of a comparison's earlier period, moved forward by the shift they were read for. */
 export type CompareBars = PenResult & { spec: string; shift: number };
 
+/** The part of the chart's state the loader writes. */
 export interface LoaderState {
     chart: { start: number; end: number; live: boolean };
     data: Record<string, PenResult>;
@@ -81,16 +82,6 @@ export interface LoaderHost {
     afterRead(): void;
     /** History is there or on its way: alarms and notes may still want their own read for this end. */
     covered(end: number): void;
-}
-
-/** A gateway refusal's code, or 'error' (the loader does not depend on the delegate's error class). */
-function codeOf(e: unknown): string {
-    const c = (e as { code?: unknown } | null)?.code;
-    return typeof c === 'string' ? c : 'error';
-}
-
-function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
 }
 
 /**
@@ -829,7 +820,7 @@ export class HistoryLoader {
                 if (gen !== this.liveGen) return;
                 // A refusal (too many pens, no configuration) says why and is not retried;
                 // a lost connection or a gateway error is.
-                const code = codeOf(e);
+                const code = codeOf(e) || 'error';
                 if (['error', 'offline', 'timeout', 'busy'].includes(code)) this.liveFailed(pens.map((p) => p.id));
                 else this.host.toast(`Live values are off: ${errorText(e)}`);
             });

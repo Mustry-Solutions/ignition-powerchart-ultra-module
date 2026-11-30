@@ -15,6 +15,7 @@ import {
 } from '../chart/favourites';
 import { ChartState } from '../chart/state';
 import type { ChartSummary } from './SidePanel';
+import { codeOf, errorText } from './errors';
 
 /** A saved chart as the chart keeps it: the gateway's record, with its state ready to show. */
 export interface SavedChart {
@@ -77,16 +78,6 @@ export type OpenOutcome =
 
 /** How a request about a saved chart went, and whether the chart it was made for is still the one on screen. */
 export type Outcome<T> = { ok: true; value: T; current: boolean } | { ok: false; error: unknown; current: boolean };
-
-function errorText(e: unknown): string {
-    return e instanceof Error ? e.message : String(e);
-}
-
-/** A refusal's code, or '' (no dependence on the delegate's error class). */
-function codeOf(e: unknown): string {
-    const c = (e as { code?: unknown } | null)?.code;
-    return typeof c === 'string' ? c : '';
-}
 
 /** Least time between two checks that the saved chart on screen is still there, when the window comes back. */
 export const CHECK_EVERY_MS = 30_000;
