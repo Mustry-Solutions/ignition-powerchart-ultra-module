@@ -33,7 +33,8 @@ export async function openChart(page: Page, route = '/trends'): Promise<Locator>
 }
 
 /** Signs in through the gateway's identity provider from the sample project's header. */
-export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD): Promise<void> {
+export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD,
+    shownAs = user): Promise<void> {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL(/\/idp\//, { timeout: 30_000 });
     await page.locator('input').first().fill(user);
@@ -41,7 +42,7 @@ export async function signIn(page: Page, user: string, password = user === 'admi
     await page.locator('input[name="password"]').fill(password);
     await page.getByText(/^(continue|log in|sign in)$/i).last().click();
     await page.waitForURL(/\/data\/perspective\/client\//, { timeout: 30_000 });
-    await expect(page.getByText(`Signed in as ${user}`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`Signed in as ${shownAs}`)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
 }
 

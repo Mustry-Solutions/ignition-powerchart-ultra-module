@@ -1,4 +1,4 @@
-import { SESSION, chartAction, expect, openTab, preset, sessionAs, test, unique } from './helpers';
+import { PASSWORD, SESSION, chartAction, expect, openChart, openTab, preset, sessionAs, signIn, test, unique } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -167,4 +167,25 @@ test('after a chart is deleted, loading another saved chart\'s address opens tha
     await chartAction(page, 'pcu-delete');
     await page.getByTestId('pcu-dialog-ok').click();
     await alice.context.close();
+});
+
+test('a sign-in typed in capitals is the same user: their private chart is still theirs', async ({ browser }) => {
+    const title = unique('E2E casing');
+    const alice = await sessionAs(browser, 'alice');
+    await alice.page.getByTestId('pcu-save').click();
+    await alice.page.getByTestId('pcu-dialog-title').fill(title);
+    await alice.page.getByTestId('pcu-vis-private').check();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = alice.page.url().split('#')[0].split('/').pop()!;
+    await alice.context.close();
+    // (Ignition's user source hands over the username as stored, whatever was typed: 8.3.6.)
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page);
+    await signIn(page, 'ALICE', PASSWORD, 'alice');
+    await page.goto(`${SESSION}/trends/${id}`);
+    await expect(page.getByTestId('pcu-title')).toContainText(title);
+    await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
+    await context.close();
 });
