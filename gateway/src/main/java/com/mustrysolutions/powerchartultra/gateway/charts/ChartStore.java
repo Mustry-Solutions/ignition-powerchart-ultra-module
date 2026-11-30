@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
@@ -82,6 +83,8 @@ public final class ChartStore {
      */
     private volatile String favouriteProblem;
     private volatile long favouriteCheckedAt;
+    /** The time a favourite table's retry is judged by; a test sets its own ({@link #clock}). */
+    private volatile LongSupplier clock = System::currentTimeMillis;
 
     /** How long a favourite table that could not be created waits before a use tries again. */
     static final long FAVOURITE_RETRY_MILLIS = 60_000;
@@ -151,7 +154,7 @@ public final class ChartStore {
         } catch (Exception e) {
             favouriteProblem = Errors.logged(log, "the table " + favouriteTable + " could not be created", e);
         }
-        favouriteCheckedAt = System.currentTimeMillis();
+        favouriteCheckedAt = clock.getAsLong();
     }
 
     /** Why favourites are unavailable (their table could not be created), null when they work. */
@@ -159,31 +162,39 @@ public final class ChartStore {
         return favouriteProblem;
     }
 
-    /** A connection for the favourite table, or why favourites are unavailable. */
+    /**
+     * A connection for the favourite table, or why favourites are unavailable. A table that could not
+     * be created is tried again once {@link #FAVOURITE_RETRY_MILLIS} have passed: the store's lock
+     * taken first and then a connection of its own, the order {@link #ensureSchema} takes them in,
+     * so no use holds a connection from the pool while it waits for the lock; under the lock the
+     * interval is asked again, so uses that waited together try once.
+     */
     private Connection openFavourites() throws Exception {
-        Connection c = open();
-        try {
-            if (favouriteProblem != null && System.currentTimeMillis() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS) {
-                synchronized (this) {
-                    if (favouriteProblem != null) {
+        if (!schemaReady) {
+            ensureReady();
+        }
+        if (favouriteProblem != null && favouriteRetryDue()) {
+            synchronized (this) {
+                if (favouriteProblem != null && favouriteRetryDue()) {
+                    try (Connection c = connections.open()) {
                         ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
                     }
                 }
             }
-            String problem = favouriteProblem;
-            if (problem != null) {
-                throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
-            }
-            return c;
-        } catch (Exception e) {
-            // (Never left open: the caller gets no connection to close.)
-            try {
-                c.close();
-            } catch (SQLException ignored) {
-                // Closing after a failure.
-            }
-            throw e;
         }
+        String problem = favouriteProblem;
+        if (problem != null) {
+            throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
+        }
+        return open();
+    }
+
+    void clock(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    private boolean favouriteRetryDue() {
+        return clock.getAsLong() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS;
     }
 
     /** Longest a statement on the chart database may run (s): a database that hangs fails instead. */
