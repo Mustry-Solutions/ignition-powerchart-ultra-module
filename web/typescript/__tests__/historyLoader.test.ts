@@ -171,6 +171,70 @@ describe('history reads', () => {
         expect(h.said.failed).toEqual(['Could not load the data: historian down']);
         expect(h.state.loading).toBe(0);
     });
+
+    test('a live chart whose read failed waits before it reads the same again: 10 s, then longer', async () => {
+        const h = harness();
+        // (The chart follows the clock, then a second passes: the loader's short wait is within it.)
+        const tick = () => {
+            const now = Date.now();
+            h.state.chart = { start: now - 10 * MIN, end: now, live: true };
+            h.loader.schedule(false);
+            jest.advanceTimersByTime(1000);
+        };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].reject(Object.assign(new Error('The historian is busy.'), { code: 'busy' }));
+        await settle();
+        // The clock moves on every second: no read for 10 seconds.
+        for (let i = 0; i < 10; i++) tick();
+        expect(h.ops('history')).toHaveLength(1);
+        tick();
+        expect(h.ops('history')).toHaveLength(2);
+        h.ops('history')[1].reject(Object.assign(new Error('The historian is busy.'), { code: 'busy' }));
+        await settle();
+        // Then 20 seconds (from when it failed, 200 ms after the read started).
+        for (let i = 0; i < 20; i++) tick();
+        expect(h.ops('history')).toHaveLength(2);
+        tick();
+        expect(h.ops('history')).toHaveLength(3);
+        h.ops('history')[2].reject(new Error('down'));
+        await settle();
+        // Another span (a zoom) or a forced read reads at once.
+        jest.advanceTimersByTime(1000);
+        h.state.chart = { start: Date.now() - 5 * MIN, end: Date.now(), live: true };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(200);
+        expect(h.ops('history')).toHaveLength(4);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        expect(h.ops('history')).toHaveLength(5);
+        // A read that comes through starts the count again: 10 seconds after the next failure.
+        h.ops('history')[4].resolve({});
+        await settle();
+        expect(h.said.failed).toHaveLength(3);
+        h.state.chart = { start: Date.now() - 10 * MIN, end: Date.now(), live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[5].reject(new Error('down'));
+        await settle();
+        for (let i = 0; i < 10; i++) tick();
+        expect(h.ops('history')).toHaveLength(6);
+        tick();
+        expect(h.ops('history')).toHaveLength(7);
+    });
+
+    test('a fixed range whose read failed reads again when it changes', async () => {
+        const h = harness();
+        h.state.chart = { start: T0 - 20 * MIN, end: T0 - 10 * MIN, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].reject(new Error('down'));
+        await settle();
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - 20 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(200);
+        expect(h.ops('history')).toHaveLength(2);
+    });
 });
 
 describe('live values', () => {

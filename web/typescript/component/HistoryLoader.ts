@@ -144,6 +144,13 @@ export class HistoryLoader {
     private resubscribedAt = 0;
     private liveRetries = 0;
     private liveRetry: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * The last history read, when it failed: a live chart asking for the same again (only moved
+     * on by the clock) waits before it reads (10 s, then up to a minute, as live values do); a
+     * read that comes through starts the count again.
+     */
+    private failure: { span: number; at: number; wait: number } | null = null;
+    private failures = 0;
     /** A loaded range set in this update, before the state update lands. */
     private loadedNow: Loaded | null = null;
     /** Where the chart stood when live was last switched off. */
@@ -164,6 +171,8 @@ export class HistoryLoader {
         this.compareReads = {};
         this.liveBuffer = {};
         this.liveSubs = {};
+        this.failure = null;
+        this.failures = 0;
     }
 
     /** The component goes away: timers stop, and the live subscription ends. */
@@ -222,6 +231,10 @@ export class HistoryLoader {
             && now - readTo < Math.max(30_000, Math.min((chart.end - chart.start) / 50, 300_000))) {
             end = readTo;
         }
+        // A live chart whose read of the same failed a moment ago waits (see failure); a forced read,
+        // other pens or another span read at once.
+        const f = this.failure;
+        if (!force && !keyChanged && chart.live && f && Math.abs(chart.end - chart.start - f.span) <= 1000 && now < f.at + f.wait) return;
         const covered = !needsQuery(loadedNow, chart.start, end, width, chart.live)
             || (this.inFlight !== null && !needsQuery(this.inFlight, chart.start, end, width, chart.live));
         if (!force && !keyChanged && covered) {
@@ -288,6 +301,8 @@ export class HistoryLoader {
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
+            this.failure = null;
+            this.failures = 0;
             this.lastReadEnd = end;
             // A pen the gateway sent nothing for is an error, not an empty curve.
             const missing = pens.filter((p) => !this.received.has(p.id));
@@ -302,7 +317,11 @@ export class HistoryLoader {
             this.queryCompare();
             this.host.afterRead();
         } catch (e) {
-            if (this.host.mounted() && seq === this.querySeq) this.host.failed(`Could not load the data: ${errorText(e)}`);
+            if (this.host.mounted() && seq === this.querySeq) {
+                this.failure = { span: end - start, at: Date.now(), wait: Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3)) };
+                this.failures++;
+                this.host.failed(`Could not load the data: ${errorText(e)}`);
+            }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
             if (this.host.mounted()) this.host.update((s) => ({ loading: Math.max(0, s.loading - 1) }));
