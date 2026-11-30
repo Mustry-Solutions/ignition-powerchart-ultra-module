@@ -3,6 +3,7 @@
  * span, absolute fields set the edges, span lock keeps the span while moving, "Go to
  * now" jumps to the present and follows it. There is no separate realtime mode. Pure.
  */
+import { BAR_SETTLE_MS } from './bars';
 import { ChartState, DAY, HOUR } from './state';
 
 export const MIN_SPAN = 1000;
@@ -205,4 +206,17 @@ export function restore<T extends Range>(state: T, r: Range, now: number, maxRan
 export function rangeMoved(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
     const span = b.end - b.start;
     return Math.abs((a.end - a.start) - span) > 1 || Math.abs(a.start - b.start) > span * 0.05;
+}
+
+/**
+ * Whether a fixed range whose end has passed is read once more, so its last values (and its last,
+ * partial bar) are there: once its end has settled (the time store and forward may still bring
+ * values for it, BAR_SETTLE_MS), when what is shown of the range was read (`readAt`, null: none of
+ * this range yet) before that, and the final read was not made for this range yet (`last`, so it
+ * is made once, also when it fails). A live range, or one still ending later, is read on its own clock.
+ */
+export function finalReadDue(chart: { start: number; end: number; live: boolean }, readAt: number | null, now: number,
+    last: { start: number; end: number } | null, settle = BAR_SETTLE_MS): boolean {
+    if (chart.live || readAt === null || now < chart.end + settle || readAt >= chart.end + settle) return false;
+    return !(last && last.start === chart.start && last.end === chart.end);
 }

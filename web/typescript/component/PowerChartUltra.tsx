@@ -34,7 +34,7 @@ import {
     penLimit, PenLimitSource, penLimitNotice, PenState, sameChart, withinPenLimit
 } from '../chart/state';
 import {
-    emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
+    emptyHistory, finalReadDue, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
 import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
@@ -252,13 +252,27 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     componentDidMount(): void {
         this.mounted = true;
         // A range that ends later than now (Today, This week) is read again every 30 seconds, so
-        // its latest values grow with the day without following the clock as Live does.
+        // its latest values grow with the day without following the clock as Live does. Once its
+        // end has passed and settled, it is read once more (finalReadDue): the read before may
+        // have started just before the end.
         this.futureTicker = window.setInterval(() => {
+            if (!this.mounted) return;
             const c = this.state.chart;
+            const now = Date.now();
             // Bars per period: the newest period grows, read again every 30 seconds while it does.
-            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.bars.at >= 30_000) this.scheduleBars(true);
-            if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
-            if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
+            if ((c.live || c.end > now) && now - this.bars.at >= 30_000) this.scheduleBars(true);
+            else if (finalReadDue(c, this.bars.at || null, now, this.finalBars)) {
+                this.finalBars = { start: c.start, end: c.end };
+                this.scheduleBars(true);
+            }
+            if (c.live || this.state.loading > 0) return;
+            const loaded = this.state.loaded;
+            if (c.end > now) {
+                if (now - (loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
+            } else if (finalReadDue(c, loaded && loaded.start === c.start ? loaded.asOf ?? null : null, now, this.finalHistory)) {
+                this.finalHistory = { start: c.start, end: c.end };
+                this.scheduleQuery(true);
+            }
         }, 5_000);
         // Limits read from a tag follow it: its alarm setpoints and engineering range are read
         // again every 15 seconds while a pen shows them (see refreshLimits).
@@ -929,6 +943,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The chart has reported its size once. */
     private sized = false;
     private futureTicker = 0;
+    /** The fixed ranges whose history and bars were read once more after their end (finalReadDue). */
+    private finalHistory: { start: number; end: number } | null = null;
+    private finalBars: { start: number; end: number } | null = null;
     private limitsTicker = 0;
 
     private pathName(path: string): string {
