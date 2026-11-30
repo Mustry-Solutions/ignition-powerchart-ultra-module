@@ -22,6 +22,12 @@ All notable changes to PowerChart Ultra. The format follows
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
   90 s and the browser 150 s, so the chart says which pen did not answer.
+- Starting an export runs on the session's own work threads with one deadline, and reads its pens'
+  historians from the tags in one read instead of one tag after another: exports of many pens
+  against a slow tag provider no longer hold up init and live of other charts.
+- The roles to share with are no longer read from the user source in the chart's start (`init`):
+  the share dialog asks for them (`charts.shareRoles`, answered `{roles, problem?}`) on the
+  session's work threads, so a slow user source never delays a chart's start.
 - A history read that a historian never ends gives its session's place on the query threads back
   at its request's deadline (the thread it holds is still counted and made up for with a spare
   one), so a dashboard whose historian hung reads from its healthy historians again. Notes and

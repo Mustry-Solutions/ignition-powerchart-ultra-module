@@ -72,9 +72,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  *   <li>history, bars, export pages, notes (read and written) and alarms: {@link HistoryRequests},
  *       {@link OverlayRequests}, {@link ExportPager}, read on the session's {@link ReadQueue}
  *       and answered when read or at their deadline, so no request thread waits for a historian;</li>
- *   <li>browse, search and tag info: {@link TagRequests}, and saved charts and stars:
- *       {@link SavedChartRequests}, each run on the session's work queue (threads of their own), so
- *       a slow chart database or tag provider never holds up the requests above;</li>
+ *   <li>browse, search and tag info: {@link TagRequests}, saved charts and stars:
+ *       {@link SavedChartRequests}, the roles to share with ({@code charts.shareRoles}) and the start
+ *       of an export, each run on the session's work queue (threads of their own), so a slow chart
+ *       database, user source or tag provider never holds up init, live or the requests above;</li>
  *   <li>live values: {@link LiveFeed}.</li>
  * </ul>
  *
