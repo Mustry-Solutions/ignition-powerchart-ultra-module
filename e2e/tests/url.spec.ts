@@ -68,3 +68,13 @@ test('browser Back after New shows the chart of the address again', async ({ pag
     await expect(page).toHaveURL(/\/trends\/doesNotExist1234/);
     await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link');
 });
+
+test('a link whose tag path has stray spaces gets the tag\'s unit, and the address holds the path as the gateway reads it', async ({ page }) => {
+    await openChart(page, `/trends#pcu=${encodeStateForTest([' [default] PowerChartDemo/Line1/Flow '])}`);
+    const legend = page.getByTestId('pcu-legend');
+    await expect(legend).toContainText('m³/h', { timeout: 30_000 });
+    await page.waitForTimeout(800);
+    const m = /[#&]pcu=1\.([^&]*)/.exec(new URL(page.url()).hash);
+    const state = m ? JSON.parse(Buffer.from(m[1], 'base64url').toString()) : null;
+    expect(state?.pens?.map((p: { path: string }) => p.path)).toEqual(['[default]PowerChartDemo/Line1/Flow']);
+});
