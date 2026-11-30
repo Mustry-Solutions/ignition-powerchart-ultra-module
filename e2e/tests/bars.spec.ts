@@ -135,8 +135,10 @@ test('bars on the TimescaleDB historian: every stored value read and counted, no
 
 test('a text tag\'s bars count its stored values, and a sum of them says why not', async ({ page }) => {
     const state = {
+        // (A day: the demo's Mode changes at 2, 4, 6, 7, 18 and 19 h UTC and an unchanged text is
+        // stored once, so eight hours of a fresh stack can hold a single stored value, one bar.)
         pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Line1/Mode' }],
-        live: true, span: 8 * 3_600_000
+        live: true, span: 24 * 3_600_000
     };
     await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
     await openTab(page, 'pens');

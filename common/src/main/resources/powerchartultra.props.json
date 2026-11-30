@@ -83,7 +83,7 @@
                 },
                 "span": {
                     "type": "string",
-                    "description": "Time span to show, such as 15m, 8h, 7d (within the configuration's maximum range).",
+                    "description": "Time span to show, such as 15m, 8h, 7d (within the configuration's maximum range): a number with s (seconds), m (minutes), h (hours), d (days), w (weeks), M or mo (months of 30 days) or y (years of 365 days).",
                     "default": "8h"
                 },
                 "live": {
@@ -148,6 +148,11 @@
                     },
                     "data": {
                         "description": "Rows of timestamp and value: a list of objects ({t, v, q?, min?, max?}), a list of [t, value] pairs, or a dataset."
+                    },
+                    "timeUnit": {
+                        "type": "string",
+                        "enum": ["ms", "s"],
+                        "description": "The unit of numeric row times: ms (default) for epoch milliseconds, s for epoch seconds."
                     },
                     "start": {
                         "description": "For a pen that follows the visible range: the start its query asked for (output.dataStart as it read it), epoch milliseconds."

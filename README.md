@@ -143,10 +143,11 @@ activation, no fee per gateway.
   The Excel file has a Chart sheet saying what was exported. The configuration's
   export point limit counts every pen in the file, bound and calculated pens too,
   and no one tag read for it (a hidden input of a calculated pen included) may give
-  more; an export reads at most 20,000,000 points in all, and at most 512 MiB of
-  value text (a text value counts its length, any other value 16 bytes): past it the
-  gateway refuses the export and names the range. The gateway sends the points in
-  pages of at most 20,000 points and about 8 MiB of value text. It works out only the
+  more; an export reads at most 20,000,000 points in all, and at most 100 MB of
+  text values in the browser (text pens, bound and calculated ones too). The gateway
+  sends the points in pages of at most 20,000 points and about 8 MiB of value text,
+  and refuses an export past 512 MiB of value text (a text value counts its length,
+  any other value 16 bytes), naming the range. It works out only the
   calculated pens the file needs (the visible ones and what they use), at most
   20,000,000 calculated values in all.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
@@ -537,7 +538,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
@@ -910,7 +911,8 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
 | `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. A chart's Show as overrides it, Line and Step line too. |
-| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
+| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. Epoch milliseconds or dates, whatever `timeUnit` says. |
+| `timeUnit` | no | The unit of numeric row times: `ms` (default) for epoch milliseconds, `s` for epoch seconds. |
 | `gapAfter` | no | How often the pen has a row at least: milliseconds, or text such as `"90s"`, `"15m"`, `"8h"`, `"1d"`. Rows further apart than that have a gap between them: the line breaks `gapAfter` after the first, and the x-trace says nothing is stored there. An export writes the rows as bound, without those gaps. Without it, rows far apart are a value holding (or a line between samples). |
 | `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
 | `data` | yes | The rows, as below. |
@@ -923,7 +925,8 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 - a list of `[time, value]` or `[time, value, quality]` pairs;
 - a dataset (a query binding's default return format).
 
-Times are epoch milliseconds, epoch seconds, ISO 8601 text or dates. Rows are
+Times are epoch milliseconds (epoch seconds with `"timeUnit": "s"`), ISO 8601 text
+or dates. The unit of a number is never guessed. Rows are
 sorted by time; rows without a readable time are skipped and counted in the
 side panel. Quality is an Ignition quality code, read as Ignition reads it: a
 full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as

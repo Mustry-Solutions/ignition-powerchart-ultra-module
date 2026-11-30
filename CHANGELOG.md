@@ -49,8 +49,30 @@ All notable changes to PowerChart Ultra. The format follows
   configuration was changed (another database while the check ran): a check's result is kept only
   for the configuration it checked, while that one still runs.
 
+### Browser: export text budget, moved notes, Time Range zone, bound times, small values
+
+- An export counts the text of its values (text pens, bound rows and calculated results) as its
+  pages arrive and before the file is built: past 100 MB it stops and says to choose a shorter
+  range, instead of running the browser out of memory on long strings. The whole export (the wait
+  for bound pens and the hold of `output` while it waits) is one workflow in `exporter.ts`.
+- A note moved to another time no longer shows twice until the historian catches up: the new
+  note replaces the old one at once. A move the gateway could not complete (the new note stored,
+  the old one kept) shows both and says why.
+- Notes read for the chart before (another saved chart opened) are no longer drawn on the first
+  plot while the new chart's notes are read.
+- A change of a Time Range's `timeZone` alone reads its From and To again in the new zone and
+  writes `value` with it.
+- Numeric times of a bound pen are epoch milliseconds: a time early in 1972 is no longer read as
+  seconds (the year 3968). Rows in epoch seconds say so with `"timeUnit": "s"`; `start` and `end`
+  are always milliseconds.
+- A value below 1 on a pen without a format shows four significant digits (0.000139, 0.00015;
+  was 0.0001), and the power-of-ten form drops trailing zeros (1.2e-5).
+- `initial.span` reads `M` as a month, as the time picker does (was a minute).
+
 ### Upgrade notes
 
+- A bound pen whose rows give epoch seconds needs `"timeUnit": "s"`: numbers are no longer taken
+  as seconds when they look small.
 - A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.

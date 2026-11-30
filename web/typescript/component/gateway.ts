@@ -95,15 +95,4 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             this.liveListeners.forEach((l) => l(series, gen, refused, failed, n, loadId));
         }
     }
-
-    /** Rejects everything in flight, when the component goes away. */
-    dispose(): void {
-        this.pending.forEach((p) => {
-            window.clearTimeout(p.timer);
-            p.reject(new GatewayError('closed', 'The chart was closed.'));
-        });
-        this.pending.clear();
-        this.liveListeners.clear();
-        this.seriesListeners.clear();
-    }
 }

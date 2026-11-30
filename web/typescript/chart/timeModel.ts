@@ -22,7 +22,11 @@ const UNITS: Record<string, number> = {
     y: 365 * DAY
 };
 
-/** "15m", "8h", "7d", "2w", "1mo", "1y" or plain milliseconds; NaN when not a span. */
+/**
+ * "30s", "15m", "8h", "7d", "2w", "1M" or "1mo" (a month of 30 days), "1y" (365 days) or plain
+ * milliseconds; NaN when not a span. As in the time picker, `M` is a month and `m` a minute; the
+ * other units are read in either case.
+ */
 export function parseSpan(text: string | number): number {
     if (typeof text === 'number') {
         return text > 0 ? text : NaN;
@@ -32,7 +36,7 @@ export function parseSpan(text: string | number): number {
         return NaN;
     }
     const n = parseFloat(m[1]);
-    const unit = (m[2] ?? '').toLowerCase();
+    const unit = m[2] === 'M' ? 'mo' : (m[2] ?? '').toLowerCase();
     const ms = unit ? n * UNITS[unit] : n;
     return ms > 0 ? Math.round(ms) : NaN;
 }

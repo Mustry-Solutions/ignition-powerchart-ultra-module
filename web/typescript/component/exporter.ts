@@ -1,12 +1,14 @@
 /**
  * Export: every stored point of the pens on screen over the visible range, fetched page
  * by page from the gateway (bound pens come from their binding, the calculated pens the file
- * needs are evaluated on the raw data), then written as CSV or xlsx and downloaded.
+ * needs are evaluated on the raw data), then written as CSV or xlsx and downloaded. The whole
+ * workflow (the output written and held for bound pens, their wait, the reads, the budgets and
+ * the file) is `exportChart`, over the chart as the export started and a small host.
  */
 import { boundCovers, BoundPenDef } from '../chart/boundPens';
 import {
-    buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge,
-    xlsxEntries
+    buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT,
+    readTooLarge, textSize, textTooLarge, xlsxEntries
 } from '../chart/exportData';
 import { CalcOptions, CalcTooLarge } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
@@ -66,7 +68,7 @@ export interface BoundWaitHost {
  * bound pen used has its rows; false when the chart went away meanwhile. Throws when one is not in
  * props.boundPens, or its binding is still behind.
  */
-export async function waitForBound(pens: PenState[], used: Set<string>, start: number, end: number, host: BoundWaitHost): Promise<boolean> {
+export async function waitForBound(pens: PenState[], used: ReadonlySet<string>, start: number, end: number, host: BoundWaitHost): Promise<boolean> {
     const mine = pens.filter((p) => p.kind === 'bound' && used.has(p.id));
     const behind = () => mine.map((p) => ({ p, def: host.bound().find((b) => b.id === p.ref) }))
         .filter((x) => x.def && !boundCovers(x.def, start, end));
@@ -154,6 +156,8 @@ const MAX_PAGES = 100_000;
 interface ReadCount {
     read: number;
     columns: number;
+    /** Characters of text values held (MAX_EXPORT_TEXT), bound rows in the file included. */
+    text: number;
     /** The configuration's export limit (null: none), for the file's points. */
     maxPoints: number | null;
 }
@@ -162,8 +166,8 @@ interface ReadCount {
  * Every stored point of one pen in the range, page by page; the gateway keeps the cursor
  * and its own budget. The value held from before the range comes first, flagged
  * so it feeds calculated pens without becoming a row of the file. Stops as soon as the export
- * read more than a browser can hold, or the pens that are columns of the file have more points
- * than the file may (the rest of the file only adds to them).
+ * read more than a browser can hold (points, or text as each page arrives), or the pens that are
+ * columns of the file have more points than the file may (the rest of the file only adds to them).
  */
 async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: string, pen: number, name: string, count: ReadCount, column: boolean):
     Promise<{ data: PenData; prior: boolean }> {
@@ -189,6 +193,7 @@ async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: st
             const p = readSeries({ ...page.prior, mode: 'raw' });
             if (p.data && p.data.t.length) {
                 push(p.data);
+                count.text += textSize(p.data);
                 prior = true;
             }
         }
@@ -203,7 +208,9 @@ async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: st
         }
         count.read += s.data.t.length;
         if (column) count.columns += s.data.t.length;
+        count.text += textSize(s.data);
         if (count.read > MAX_EXPORT_CELLS) throw new ExportTooLarge(readTooLarge());
+        if (count.text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
         if (count.maxPoints !== null && count.columns > count.maxPoints) throw new ExportTooLarge(fileTooLarge(count.maxPoints));
         r.progress(`Exporting ${name}: ${(out.t.length - (prior ? 1 : 0)).toLocaleString('en')} points`);
         if (page.done === true) break;
@@ -225,22 +232,25 @@ async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> 
     }
 }
 
-/** The gateway's "too many points" refusals, as their own kind so the chart can say what to do. */
+/** The gateway's "too much for an export" refusals (points, or a page's bytes), as their own kind so the chart can say what to do. */
 function tooLarge(e: unknown): unknown {
     if (e instanceof ExportTooLarge) return e;
     const text = errorText(e);
-    return /^More than [\d,]+ points/.test(text) ? new ExportTooLarge(text) : e;
+    return /^More than [\d,]+ /.test(text) && /choose a shorter range/.test(text) ? new ExportTooLarge(text) : e;
 }
 
 /**
- * The raw points of the export's tag pens (shown ones and inputs of calculated ones), and the
+ * The raw points of the export's tag pens (shown ones and inputs of calculated ones), the
  * export limit in force (the gateway's word on it, when it says one: at the start, then with each
- * page, the lowest of them).
+ * page, the lowest of them) and the characters of text values held: the bound rows in the file,
+ * counted first, and what was read.
  */
 export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' | 'maxPoints' | 'request' | 'progress'>):
-    Promise<{ raw: Record<string, PenData>; maxPoints: number | null }> {
+    Promise<{ raw: Record<string, PenData>; maxPoints: number | null; text: number }> {
     const raw: Record<string, PenData> = {};
     let maxPoints = r.maxPoints;
+    let text = r.pens.reduce((n, p) => n + (p.kind === 'bound' && p.data ? textSize(p.data) : 0), 0);
+    if (text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
     if (r.tags.length) {
         let start: { token: string; maxPoints?: number | null };
         try {
@@ -252,7 +262,7 @@ export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' |
         }
         // (The gateway's limit as it is now, when it says one.)
         if (start.maxPoints !== undefined) maxPoints = start.maxPoints;
-        const count: ReadCount = { read: 0, columns: 0, maxPoints };
+        const count: ReadCount = { read: 0, columns: 0, maxPoints, text };
         for (let i = 0; i < r.tags.length; i++) {
             const t = r.tags[i];
             const pen = r.pens.find((p) => p.id === t.id);
@@ -263,13 +273,22 @@ export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' |
             }
         }
         maxPoints = count.maxPoints;
+        text = count.text;
     }
-    return { raw, maxPoints };
+    return { raw, maxPoints, text };
 }
 
-export async function runExport(r: ExportRequest): Promise<string> {
-    const { raw, maxPoints } = await readTags(r);
+/**
+ * Reads, calculates, checks and writes the file, handed to `save`. Every budget is checked before
+ * the table is built and encoded: the points (the configuration's and a browser's), and the text
+ * values of everything read, bound and calculated.
+ */
+export async function runExport(r: ExportRequest, save: (file: Blob, name: string) => void): Promise<string> {
+    const read = await readTags(r);
+    const { raw, maxPoints } = read;
     const calc = r.calculate(raw);
+    const text = Object.values(calc).reduce((n, c) => n + (c?.data ? textSize(c.data) : 0), read.text);
+    if (text > MAX_EXPORT_TEXT) throw new ExportTooLarge(textTooLarge());
     const pens: ExportPen[] = r.pens.map((p) => {
         if (p.kind === 'calc') {
             const c = calc[p.id];
@@ -296,7 +315,13 @@ export async function runExport(r: ExportRequest): Promise<string> {
         }
         blob = new Blob(zip(entries) as BlobPart[], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     }
-    const url = URL.createObjectURL(blob);
+    save(blob, name);
+    return `${name}: ${table.times.length.toLocaleString('en')} row(s)`;
+}
+
+/** Hands a file to the browser as a download. */
+export function download(file: Blob, name: string): void {
+    const url = URL.createObjectURL(file);
     const a = document.createElement('a');
     a.href = url;
     a.download = name;
@@ -307,5 +332,44 @@ export async function runExport(r: ExportRequest): Promise<string> {
         URL.revokeObjectURL(url);
         a.remove();
     }, 5000);
-    return `${name}: ${table.times.length.toLocaleString('en')} row(s)`;
+}
+
+/** What an export reads of the chart as it runs, and does to it. */
+export interface ExportHost extends BoundWaitHost {
+    /**
+     * Writes props.output at once with `end` as its end (bindings on it learn the exact range
+     * exported) and holds the writes that would follow (live ticks), until released.
+     */
+    holdOutput(end: number): void;
+    /** Ends the hold and writes props.output as the chart has it now. */
+    releaseOutput(): void;
+    progress(text: string): void;
+    save(file: Blob, name: string): void;
+}
+
+/**
+ * An export from start to file: with a bound pen on the chart, props.output names the exported
+ * range at once and is held while the export waits for the bound pens it uses (`waitForBound`),
+ * then released, also when the wait fails; the file is made from the chart as it was when the
+ * export started (`exportRequest`), with the bound rows as they are once the wait is over. Null
+ * when the chart went away meanwhile, else what the file holds; throws why it was refused or failed
+ * (ExportTooLarge for a budget).
+ */
+export async function exportChart(c: Omit<ExportChart, 'bound' | 'progress'>, host: ExportHost): Promise<string | null> {
+    const held = c.pens.some((p) => p.kind === 'bound');
+    if (held) host.holdOutput(c.info.end);
+    let released = !held;
+    const release = () => {
+        if (released) return;
+        released = true;
+        host.releaseOutput();
+    };
+    try {
+        if (!await waitForBound(c.pens, c.needed, c.info.start, c.info.end, host)) return null;
+        release();
+        return await runExport(exportRequest({ ...c, bound: host.bound(), progress: (text) => host.progress(text) }),
+            (file, name) => host.save(file, name));
+    } finally {
+        release();
+    }
 }

@@ -408,12 +408,31 @@ describe('bound pens, discrete text', () => {
 });
 
 describe('bound pens', () => {
-    test('times: epoch ms, epoch seconds, ISO, dates', () => {
+    test('times: epoch ms (seconds only when asked for), ISO, dates', () => {
         expect(parseTime(1732521600000)).toBe(1732521600000);
-        expect(parseTime(1732521600)).toBe(1732521600000);
+        expect(parseTime(1732521600, 's')).toBe(1732521600000);
+        expect(parseTime('1732521600', 's')).toBe(1732521600000);
+        // (Never guessed: 1 January 1972 in milliseconds is in 1972, not the year 3968.)
+        const y1972 = Date.UTC(1972, 0, 1);
+        expect(y1972).toBeLessThan(1e11);
+        expect(parseTime(y1972)).toBe(y1972);
+        expect(parseTime(String(y1972))).toBe(y1972);
         expect(parseTime('2026-11-25T10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
         expect(parseTime(new Date(5e12))).toBe(5e12);
         expect(parseTime('nonsense')).toBeNull();
+    });
+
+    test('a pen\'s row times follow its timeUnit; its start and end are milliseconds whatever it says', () => {
+        const y1972 = Date.UTC(1972, 0, 1);
+        const [ms, s] = parseBoundPens([
+            { id: 'ms', data: [[y1972, 1], [y1972 + 60_000, 2]], start: y1972, end: y1972 + 3_600_000 },
+            { id: 's', timeUnit: 's', data: [{ t: 1732521600, v: 1 }], start: y1972, end: y1972 + 3_600_000 }
+        ]);
+        expect(ms.rows.t).toEqual([y1972, y1972 + 60_000]);
+        expect(new Date(ms.rows.t[0]).getUTCFullYear()).toBe(1972);
+        expect(ms.covers).toEqual({ start: y1972, end: y1972 + 3_600_000 });
+        expect(s.rows.t).toEqual([1732521600000]);
+        expect(s.covers).toEqual({ start: y1972, end: y1972 + 3_600_000 });
     });
 
     test('qualities: codes, names, booleans', () => {
@@ -446,7 +465,7 @@ describe('bound pens', () => {
     });
 
     test('pairs, bands and quality', () => {
-        expect(parseRows([[2000, 1], [1000, 2, 'Bad']]).data).toEqual({ mode: 'raw', t: [1000000, 2000000], v: [2, 1], q: [2, 0] });
+        expect(parseRows([[2000, 1], [1000, 2, 'Bad']]).data).toEqual({ mode: 'raw', t: [1000, 2000], v: [2, 1], q: [2, 0] });
         const band = parseRows([{ t: 1e12, v: 5, min: 4, max: 6 }, { t: 2e12, v: 7 }]).data;
         expect(band.mode).toBe('agg');
         expect(band.min).toEqual([4, 7]);
