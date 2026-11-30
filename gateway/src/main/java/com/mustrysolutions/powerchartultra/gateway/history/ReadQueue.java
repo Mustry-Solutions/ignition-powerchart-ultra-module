@@ -18,6 +18,10 @@ import java.util.function.BooleanSupplier;
  * dashboard of many charts, a chart with many pens and comparisons) so never takes every query
  * thread, and other sessions' reads keep going.
  *
+ * <p>The same gate, over threads of their own, takes a session's other work that can block (saved
+ * charts on the chart database, browsing and searching tags), so that work never waits behind
+ * history reads, nor the requests every chart needs at once behind it.
+ *
  * <p>What waits is bounded: at most {@link #WAITING} reads per session and
  * {@link #WAITING_ALL} on the whole gateway; past that a read is refused at once (its request
  * answers "busy"). A read that is no longer wanted (its request was replaced by a newer one, or
@@ -199,17 +203,24 @@ public final class ReadQueue {
     /** The queues of the sessions with a chart open: one per session, gone with its last chart. */
     public static final class Sessions {
         private final Executor pool;
+        private final int running;
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
 
         public Sessions(Executor pool) {
+            this(pool, RUNNING);
+        }
+
+        /** Queues that each run at most {@code running} at once on {@code pool}. */
+        public Sessions(Executor pool, int running) {
             this.pool = pool;
+            this.running = running;
         }
 
         /** The session's queue, for a chart that starts; give it back with {@link #release}. */
         public ReadQueue acquire(String session) {
             return queues.compute(session, (k, q) -> {
-                ReadQueue out = q == null ? new ReadQueue(pool, RUNNING, WAITING, waitingAll, WAITING_ALL) : q;
+                ReadQueue out = q == null ? new ReadQueue(pool, running, WAITING, waitingAll, WAITING_ALL) : q;
                 synchronized (out) {
                     out.users++;
                 }

@@ -51,6 +51,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     private ComponentModelDelegateRegistry delegateRegistry;
     private ExecutorService requests;
     private ExecutorService queries;
+    private ExecutorService work;
     private ScheduledExecutorService scheduler;
 
     @Override
@@ -81,13 +82,14 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     @Override
     public void startup(LicenseState activationState) {
         requests = pool("powerchart-ultra-request", 8, 2000);
-        queries = pool("powerchart-ultra-query", 8, 10_000);
+        queries = pool("powerchart-ultra-query", QUERY_THREADS, 10_000);
+        work = pool("powerchart-ultra-work", 8, 2000);
         scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
         Services services = new Services(context, configurations, requests, queries, scheduler,
-            new ReadQueue.Sessions(queries));
+            new ReadQueue.Sessions(queries), new ReadQueue.Sessions(work, ReadQueue.RUNNING));
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {
@@ -122,7 +124,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
                 Thread.currentThread().interrupt();
             }
         }
-        for (ExecutorService e : new ExecutorService[] {requests, queries, scheduler}) {
+        for (ExecutorService e : new ExecutorService[] {requests, queries, work, scheduler}) {
             if (e != null) {
                 e.shutdownNow();
             }
@@ -167,6 +169,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     public boolean isMakerEditionCompatible() {
         return true;
     }
+
+    /** Threads for historian reads, over every session. */
+    static final int QUERY_THREADS = 8;
 
     private static ExecutorService pool(String name, int threads, int queue) {
         ThreadPoolExecutor p = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,

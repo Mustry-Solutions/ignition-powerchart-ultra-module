@@ -69,11 +69,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  * {@code series} events, live values as {@code live} events.
  *
  * <ul>
- *   <li>history, bars, export pages, notes and alarms: {@link HistoryRequests},
+ *   <li>history, bars, export pages, notes (read and written) and alarms: {@link HistoryRequests},
  *       {@link OverlayRequests}, {@link ExportPager}, read on the session's {@link ReadQueue}
  *       and answered when read or at their deadline, so no request thread waits for a historian;</li>
- *   <li>browse, search and tag info: {@link TagRequests};</li>
- *   <li>saved charts and stars: {@link SavedChartRequests};</li>
+ *   <li>browse, search and tag info: {@link TagRequests}, and saved charts and stars:
+ *       {@link SavedChartRequests}, each run on the session's work queue (threads of their own), so
+ *       a slow chart database or tag provider never holds up the requests above;</li>
  *   <li>live values: {@link LiveFeed}.</li>
  * </ul>
  *
@@ -93,6 +94,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private volatile OverlayRequests overlays;
     private volatile TagRequests tagRequests;
     private volatile ReadQueue reads;
+    /** The session's share of the threads for work that can block on the chart database or a tag provider. */
+    private volatile ReadQueue work;
     private volatile String sessionId;
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;
@@ -120,6 +123,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             this::liveMaxPens);
         sessionId = String.valueOf(session().getSessionId());
         reads = services.reads().acquire(sessionId);
+        work = services.work().acquire(sessionId);
         history = new HistoryRequests((cancelled, deadline) -> new HistoryService(session().getTagHistoryManager(),
             () -> stopped || cancelled.getAsBoolean(), deadline), reads, services.scheduler(), () -> stopped,
             this::sendSeries);
@@ -160,6 +164,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         exports.clear();
         if (sessionId != null) {
             services.reads().release(sessionId);
+            services.work().release(sessionId);
         }
     }
 
@@ -236,12 +241,44 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 replyError(id, "notConfigured", "The chart has not started yet. Try again in a moment.");
                 return;
             }
+            if (blocking(op)) {
+                work(id, op, req, sel, search);
+                return;
+            }
             try {
                 services.requests().submit(() -> run(id, op, req, sel, search));
             } catch (RejectedExecutionException e) {
                 replyError(id, "busy", "The gateway is busy. Try again in a moment.");
             }
         });
+    }
+
+    /**
+     * Requests that run to their end on a thread and can block on the chart database or a tag
+     * provider: saved charts, browse, search and tag info. They go on the session's work queue, so
+     * the requests every chart needs at once (init, history, bars, live, export) never wait
+     * behind them, and one session never takes every work thread.
+     */
+    private static boolean blocking(String op) {
+        return SavedChartRequests.handles(op) || "browse".equals(op) || "search".equals(op) || "tagInfo".equals(op);
+    }
+
+    private void work(String id, String op, JsonObject req, Selection sel, long search) {
+        ReadQueue q = work;
+        TagRequests t = tagRequests;
+        // (Not started by the request's deadline, or a newer search came: it never starts.)
+        long deadline = System.currentTimeMillis() + HistoryRequests.REQUEST_TIMEOUT_MS;
+        java.util.function.BooleanSupplier replaced = () -> search > 0 && t != null && t.searchReplaced(search);
+        q.submit(() -> run(id, op, req, sel, search),
+            () -> replyError(id, "busy", "The gateway is busy. Try again in a moment."),
+            () -> stopped || replaced.getAsBoolean() || System.currentTimeMillis() >= deadline,
+            () -> {
+                if (replaced.getAsBoolean()) {
+                    replyError(id, "stale", "A newer search replaced this one.");
+                } else if (!stopped) {
+                    replyError(id, "timeout", "The gateway did not get to this request in time. Try again in a moment.");
+                }
+            });
     }
 
     /**
@@ -299,6 +336,20 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             case "export.start" -> exportStart(req, sel);
             case "live" -> live(req, sel);
+            default -> throw new IllegalArgumentException("Unknown request: " + op);
+        };
+    }
+
+    /** The requests answered once read (note writes too), started here; null for every other request. */
+    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, Selection sel) throws Exception {
+        return switch (op) {
+            case "history" -> history(req, sel);
+            case "bars" -> bars(req, sel);
+            case "export.page" -> exportPage(req, sel);
+            case "notes" -> {
+                configuration(sel);
+                yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
+            }
             case "notes.save" -> {
                 ChartConfiguration cfg = configuration(sel).config();
                 yield overlays.saveNote(access(sel), cfg.permissions(), user(), str(req, "path", ""), str(req, "id", ""),
@@ -308,20 +359,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 ChartConfiguration cfg = configuration(sel).config();
                 yield overlays.deleteNote(access(sel), cfg.permissions(), user(), str(req, "path", ""), str(req, "id", ""),
                     lng(req, "time", 0));
-            }
-            default -> throw new IllegalArgumentException("Unknown request: " + op);
-        };
-    }
-
-    /** The requests answered once read, started here; null for every other request. */
-    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, Selection sel) throws Exception {
-        return switch (op) {
-            case "history" -> history(req, sel);
-            case "bars" -> bars(req, sel);
-            case "export.page" -> exportPage(req, sel);
-            case "notes" -> {
-                configuration(sel);
-                yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
             }
             case "alarms" -> overlays.alarms(access(sel), configuration(sel).config().alarmJournal(), strings(req, "paths"),
                 lng(req, "start", 0), lng(req, "end", 0));

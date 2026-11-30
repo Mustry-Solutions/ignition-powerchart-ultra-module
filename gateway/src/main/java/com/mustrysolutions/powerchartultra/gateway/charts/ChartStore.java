@@ -146,6 +146,20 @@ public final class ChartStore {
         }
     }
 
+    /** Longest a statement on the chart database may run (s): a database that hangs fails instead. */
+    static final int QUERY_TIMEOUT_S = 30;
+
+    /** A statement that gives up after {@link #QUERY_TIMEOUT_S}. */
+    private static PreparedStatement prepare(Connection c, String sql) throws SQLException {
+        PreparedStatement ps = c.prepareStatement(sql);
+        try {
+            ps.setQueryTimeout(QUERY_TIMEOUT_S);
+        } catch (SQLException e) {
+            // (A driver without query timeouts: the statement runs as before.)
+        }
+        return ps;
+    }
+
     private Connection open() throws Exception {
         if (!schemaReady) {
             ensureSchema();
@@ -186,7 +200,7 @@ public final class ChartStore {
     private void claim(Connection c, String configName, java.util.function.Predicate<String> otherExists) throws Exception {
         for (int attempt = 0; attempt < 2; attempt++) {
             String current = null;
-            try (PreparedStatement ps = c.prepareStatement("SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
+            try (PreparedStatement ps = prepare(c, "SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
                  ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     current = rs.getString(1);
@@ -202,14 +216,14 @@ public final class ChartStore {
             }
             try {
                 if (current == null) {
-                    try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + ownerTable
+                    try (PreparedStatement ps = prepare(c, "INSERT INTO " + ownerTable
                             + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
                         ps.executeUpdate();
                     }
                 } else {
-                    try (PreparedStatement ps = c.prepareStatement("UPDATE " + ownerTable
+                    try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
                             + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
@@ -236,7 +250,7 @@ public final class ChartStore {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
             + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setString(1, r.id());
             ps.setString(2, r.ownerSource());
             ps.setString(3, r.ownerUser());
@@ -258,7 +272,7 @@ public final class ChartStore {
     /** The chart with its state, deleted or not. */
     public Optional<ChartRecord> find(String id) throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(read(rs, true)) : Optional.empty();
@@ -270,7 +284,7 @@ public final class ChartStore {
     public List<ChartRecord> listLive() throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + NOT_DELETED;
         List<ChartRecord> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql);
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 out.add(read(rs, false));
@@ -287,7 +301,7 @@ public final class ChartStore {
         String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setString(1, r.title());
             ps.setString(2, r.folder());
             ps.setString(3, r.visibility().key());
@@ -306,7 +320,7 @@ public final class ChartStore {
     public boolean markDeleted(String id, long now, String by) throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
             + "WHERE chart_id = ? AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setLong(1, now);
             ps.setLong(2, now);
             ps.setString(3, by);
@@ -341,7 +355,7 @@ public final class ChartStore {
             if (starred(c, key)) {
                 return false;
             }
-            try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + favouriteTable
+            try (PreparedStatement ps = prepare(c, "INSERT INTO " + favouriteTable
                     + " (favourite_id, user_source, user_name, chart_id, created_at) VALUES (?, ?, ?, ?, ?)")) {
                 ps.setString(1, key);
                 ps.setString(2, source);
@@ -362,7 +376,7 @@ public final class ChartStore {
 
     /** Takes a user's star off a chart; true when there was one. */
     public boolean unstar(String source, String user, String chartId) throws Exception {
-        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, 
                 "DELETE FROM " + favouriteTable + " WHERE favourite_id = ?")) {
             ps.setString(1, favouriteKey(source, user, chartId));
             return ps.executeUpdate() > 0;
@@ -376,7 +390,7 @@ public final class ChartStore {
     }
 
     private boolean starred(Connection c, String key) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM " + favouriteTable + " WHERE favourite_id = ?")) {
+        try (PreparedStatement ps = prepare(c, "SELECT 1 FROM " + favouriteTable + " WHERE favourite_id = ?")) {
             ps.setString(1, key);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
@@ -393,7 +407,7 @@ public final class ChartStore {
         String sql = "SELECT chart_id, created_at, user_source, user_name FROM " + favouriteTable
             + " WHERE user_source = ? AND user_name = ? ORDER BY created_at DESC";
         List<Star> out = new ArrayList<>();
-        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
             ps.setString(1, source);
             ps.setString(2, user);
             try (ResultSet rs = ps.executeQuery()) {
@@ -422,7 +436,7 @@ public final class ChartStore {
             List<String> part = all.subList(from, Math.min(all.size(), from + 100));
             String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE chart_id IN ("
                 + String.join(", ", java.util.Collections.nCopies(part.size(), "?")) + ")";
-            try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
                 for (int i = 0; i < part.size(); i++) {
                     ps.setString(i + 1, part.get(i));
                 }
@@ -440,7 +454,7 @@ public final class ChartStore {
     public java.util.Map<String, Integer> starCounts() throws Exception {
         String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " GROUP BY chart_id";
         java.util.Map<String, Integer> out = new java.util.HashMap<>();
-        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(sql);
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql);
                 ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
                 out.put(rs.getString(1), rs.getInt(2));
@@ -451,7 +465,7 @@ public final class ChartStore {
 
     /** How many users starred a chart. */
     public int starCount(String chartId) throws Exception {
-        try (Connection c = openFavourites(); PreparedStatement ps = c.prepareStatement(
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, 
                 "SELECT COUNT(*) FROM " + favouriteTable + " WHERE chart_id = ?")) {
             ps.setString(1, chartId);
             try (ResultSet rs = ps.executeQuery()) {
