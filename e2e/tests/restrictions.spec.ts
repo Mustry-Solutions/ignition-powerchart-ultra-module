@@ -18,6 +18,16 @@ test('a typed path outside the root is refused by the gateway', async ({ page })
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
 });
 
+test('a path with a wildcard in it is refused by the gateway, also inside the browse roots', async ({ page }) => {
+    // (No tag name holds *, ? or %; the alarm journal would read the path as a pattern.)
+    const state = encodeStateForTest(['[default]PowerChartDemo/*', '[default]PowerChartDemo/Line1/Flow']);
+    await openChart(page, `/trends#pcu=${state}`);
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'PowerChartDemo/*' }))
+        .toContainText('outside the tags this chart may use');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
+});
+
 test('a link with more pens than the configuration allows opens with the first ones and says so', async ({ page }) => {
     const paths = ['Flow', 'Pressure', 'Temperature', 'Mode', 'PumpRunning'].map((x) => `[default]PowerChartDemo/Line1/${x}`);
     await openChart(page, `/restricted#pcu=${encodeStateForTest(paths)}`);
