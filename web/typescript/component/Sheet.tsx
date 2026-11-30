@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { watchCover } from './overlays';
+import { watchCover } from './pageCover';
 import { EditorBox, editorKey } from '../chart/editor';
 import { openerNow, traps } from './focusTrap';
 

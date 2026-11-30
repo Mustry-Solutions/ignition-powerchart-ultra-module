@@ -875,7 +875,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `unit` | no | Engineering unit; pens with the same unit share an axis. |
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
 | `color` | no | CSS colour. Default: the next palette colour. |
-| `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
+| `visible` | no | Default `true`: on the chart when it opens. `false`: it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
 | `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. |

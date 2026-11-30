@@ -163,6 +163,43 @@ test('an anonymous note stays with the chart', async ({ page }) => {
     await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Visitor remark' })).toContainText('This chart');
 });
 
+test('a note on a calculated pen whose tag pens are all hidden goes on the pen its dialog shows, in the historian', async ({ page }) => {
+    await openChart(page);
+    await signIn(page, 'alice');
+    // Two tag pens, hidden, and a calculated pen over the first, shown (the plot clicked in is its).
+    const pens = [...['[default]PowerChartDemo/Tank/Level', '[default]PowerChartDemo/Line1/Flow']
+        .map((path, i) => ({ id: `p${i + 1}`, kind: 'tag', color: '#2a78d6', path })),
+    { id: 'p3', kind: 'calc', color: '#e8590c', expr: 'scale({#p1}, 2)' }];
+    const state = `1.${Buffer.from(JSON.stringify({ pens, live: true, span: 3_600_000 }), 'utf8').toString('base64url')}`;
+    await openChart(page, `/trends#pcu=${state}`);
+    const items = page.getByTestId('pcu-legend-item');
+    await expect(items).toHaveCount(3);
+    for (let i = 0; i < 2; i++) {
+        await items.nth(i).click();
+        await expect(items.nth(i)).toHaveAttribute('aria-pressed', 'false');
+    }
+    const text = unique('Hidden pens');
+    await page.getByTestId('pcu-note').click();
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    await page.mouse.click(plot!.x + plot!.width * 0.4, plot!.y + plot!.height * 0.5);
+    // The select shows the pen the note goes on: the first tag pen, also in what it says.
+    const select = page.getByTestId('pcu-note-pen');
+    await expect(select).toHaveValue('p1');
+    await expect(page.getByTestId('pcu-note-dialog')).toContainText('Stored in the historian of [default]PowerChartDemo/Tank/Level');
+    await page.getByTestId('pcu-note-text').fill(text);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+    await openTab(page, 'pens');
+    const item = page.getByTestId('pcu-note-item').filter({ hasText: text });
+    await expect(item).toContainText('Tank/Level');
+    await expect(item).not.toContainText('This chart');
+    // (Removed again: the demo's historian keeps no test notes.)
+    await item.locator('button').click();
+    await page.getByTestId('pcu-note-delete').click();
+    await page.getByTestId('pcu-note-delete-confirm').click();
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toHaveCount(0);
+});
+
 test('notes written by a script on the TimescaleDB historian show, and new ones are stored there', async ({ page }) => {
     await openChart(page, '/timescale');
     await signIn(page, 'alice');

@@ -31,7 +31,7 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
     });
     const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC' });
     const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
-    const barsHost: BarsHost = { request, view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
+    const barsHost: BarsHost = { request, now: () => Date.now(), view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
         toast: (t) => said.toasts.push(t), failed: () => undefined, afterRead: () => undefined, covered: () => undefined
@@ -194,6 +194,77 @@ describe('bars per period', () => {
         h.bars.schedule(false);
         jest.advanceTimersByTime(1_000);
         expect(h.ops('bars')).toHaveLength(1);
+    });
+
+    test('a fixed range ending 12:30 opened at 12:35: its 12:00 bar is read again until 13:00 has settled, then once more', async () => {
+        const hourly: BarPen = { ...flow, unit: 'hour' };
+        const h = harness({ bars: [hourly] });
+        const end = T0 + 30 * MIN;
+        h.state.chart = { start: end - 3 * H, end, live: false };
+        jest.setSystemTime(T0 + 35 * MIN);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        // (The gateway reads the bar of 12:00 to 13:00 through 12:35.)
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H, T0 - 2 * H, T0 - H, T0], [5, 6, 7, 1]) } });
+        await settle();
+        // Every 30 seconds while the hour of 12:00 is open: from 12:00 only.
+        const tick = (ms: number) => {
+            jest.setSystemTime(Date.now() + ms);
+            h.bars.tick();
+            jest.advanceTimersByTime(0);
+        };
+        tick(10_000);
+        expect(h.ops('bars')).toHaveLength(1);
+        tick(25_000);
+        expect(h.ops('bars')).toHaveLength(2);
+        expect(h.ops('bars')[1].payload.start).toBe(T0);
+        expect(h.ops('bars')[1].payload.end).toBe(end);
+        h.ops('bars')[1].resolve({ pens: { p1: bars([T0], [2]) } });
+        await settle();
+        // At 12:59:40 the last refresh before the hour ends.
+        jest.setSystemTime(T0 + 59 * MIN + 40_000);
+        tick(0);
+        expect(h.ops('bars')).toHaveLength(3);
+        h.ops('bars')[2].resolve({ pens: { p1: bars([T0], [3]) } });
+        await settle();
+        // 13:00:30: ended, not settled yet. 13:01:05: the final read of the hour.
+        jest.setSystemTime(T0 + H + 30_000);
+        tick(0);
+        expect(h.ops('bars')).toHaveLength(3);
+        tick(35_000);
+        expect(h.ops('bars')).toHaveLength(4);
+        expect(h.ops('bars')[3].payload.start).toBe(T0);
+        h.ops('bars')[3].resolve({ pens: { p1: bars([T0], [4]) } });
+        await settle();
+        expect(h.state.barData.p1.data!.v).toEqual([5, 6, 7, 4]);
+        // Settled: nothing more, however long the chart stays open.
+        for (let i = 0; i < 20; i++) tick(30_000);
+        h.bars.schedule(false);
+        jest.advanceTimersByTime(1_000);
+        expect(h.ops('bars')).toHaveLength(4);
+    });
+
+    test('a fixed range ending on a period\'s edge reads its bars once more when that edge has settled', async () => {
+        const hourly: BarPen = { ...flow, unit: 'hour' };
+        const h = harness({ bars: [hourly] });
+        h.state.chart = { start: T0 - 3 * H, end: T0, live: false };
+        jest.setSystemTime(T0 + 5_000);
+        h.bars.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H, T0 - 2 * H, T0 - H], [5, 6, 7]) } });
+        await settle();
+        jest.setSystemTime(T0 + 40_000);
+        h.bars.tick();
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(1);
+        jest.setSystemTime(T0 + MIN + 1_000);
+        h.bars.tick();
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(2);
+        expect(h.ops('bars')[1].payload.start).toBe(T0 - H);
+        h.bars.tick();
+        jest.advanceTimersByTime(0);
+        expect(h.ops('bars')).toHaveLength(2);
     });
 
     test('a read whose setting changed is given up; one whose inputs did not, is kept', async () => {

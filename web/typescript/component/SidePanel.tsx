@@ -6,7 +6,7 @@ import type { NoteRow, PenRow } from '../chart/penRows';
 
 import { formatLong } from '../chart/format';
 import { starClass, starFailure, starIcon } from './Star';
-import { watchCover } from './overlays';
+import { watchCover } from './pageCover';
 import { groupPens, penGroup, showGroups } from '../chart/penGroups';
 import { ChartSort, clearable, Favourite, favouriteRows, byStars, goneWhen, SORT_LABEL, starAction, starsText, StarStatus, unavailable } from '../chart/favourites';
 import { cutMiddle } from '../chart/names';
