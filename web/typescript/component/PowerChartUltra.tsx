@@ -3059,7 +3059,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // (Annotations from a binding, such as batches, are listed too; they are read only.)
             ...this.boundNotes().map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
         ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
-        const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.data.t.length, skipped: b.skipped }));
+        const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.rows.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)
         const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
         // (From the component's own width: the canvas's width depends on whether the panel overlays it,
