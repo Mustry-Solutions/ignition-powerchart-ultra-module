@@ -13,6 +13,20 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Browser: daily bars where midnight is skipped, export sums, note times, Notes off
+
+- Bars refresh on the gateway's days where the clocks skip midnight (America/Santiago on
+  7 September 2025 starts at 01:00): a fixed chart's last refresh of a daily bar no longer stops an
+  hour early and leaves that hour out. A repeated midnight starts the day at the earlier one, as on
+  the gateway.
+- An export of a calculation over two or more inputs (a sum of two tags) is no longer refused at
+  500,000 timestamps: its inputs are aligned within the export's own budget of calculated values.
+- Editing only the text of a historian note keeps its times to the millisecond (12:34:56.789 was
+  saved as 12:34:56.000, and a period within one second was refused). The note dialog shows a time
+  off a whole second with its milliseconds, and a typed time takes up to three decimals.
+- Notes off hides the chart's own notes and bound annotations too, from the plot, the flags and the
+  Pens tab, not only the historians' notes; they come back when Notes is turned on.
+
 ### Gateway: reads checked under the levels they go out under, alarms, count bars
 
 - Every read of protected data (history, bars, export pages, notes, alarms, live values) follows
