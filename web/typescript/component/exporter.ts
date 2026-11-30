@@ -4,7 +4,9 @@
  * evaluated on the raw data), then written as CSV or xlsx and downloaded.
  */
 import { boundCovers, BoundPenDef } from '../chart/boundPens';
-import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, toCsv, xlsxEntries } from '../chart/exportData';
+import {
+    buildTable, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, xlsxEntries
+} from '../chart/exportData';
 import { PenData, PenResult, readSeries } from '../chart/series';
 import { PenState } from '../chart/state';
 import { zip, ZipEntry } from '../chart/zip';
@@ -269,7 +271,7 @@ export async function runExport(r: ExportRequest): Promise<string> {
     const name = fileName(r.info.title, r.info.start, r.info.timeZone, r.kind);
     let blob: Blob;
     if (r.kind === 'csv') {
-        blob = new Blob([toCsv(table, r.info.timeZone)], { type: 'text/csv;charset=utf-8' });
+        blob = new Blob(csvParts(table, r.info.timeZone), { type: 'text/csv;charset=utf-8' });
     } else {
         const entries: ZipEntry[] = xlsxEntries(table, pens, r.info);
         for (const e of entries) {

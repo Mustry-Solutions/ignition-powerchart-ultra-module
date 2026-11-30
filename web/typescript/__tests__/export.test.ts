@@ -1,4 +1,4 @@
-import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
+import { buildTable, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
 import { BOUND_WAIT_MS, BoundWaitHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, unzipStored, zip } from '../chart/zip';
@@ -58,6 +58,31 @@ describe('export table, edge cases', () => {
         const csv = toCsv(buildTable([p], T0, T0), 'UTC');
         expect(csv).toContain("'=cmd");
         expect(csv).toContain("'-2+3");
+    });
+});
+
+describe('a CSV file in parts', () => {
+    test('one string per 50,000 lines, the BOM and header in the first only; joined, the file as one string', () => {
+        const n = 2 * CSV_PART_ROWS + 1;
+        const t = Array.from({ length: n }, (_, i) => T0 + i * 1000);
+        const p = { name: 'Flow', unit: '', source: 'x', data: { mode: 'raw' as const, t, v: t.map((_, i) => i) } };
+        const table = buildTable([p], T0, T0 + n * 1000);
+        const parts = csvParts(table, 'UTC');
+        // (The header and 49,999 rows, then 50,000, then the last 2.)
+        expect(parts.map((x) => x.split('\r\n').length - 1)).toEqual([CSV_PART_ROWS, CSV_PART_ROWS, 2]);
+        expect(parts[0].charCodeAt(0)).toBe(0xfeff);
+        expect(parts[0].slice(1).startsWith('Timestamp (UTC),Flow')).toBe(true);
+        expect(parts.slice(1).every((x) => x.charCodeAt(0) !== 0xfeff && x.startsWith('2026-'))).toBe(true);
+        expect(parts.every((x) => x.endsWith('\r\n'))).toBe(true);
+        expect(parts.join('')).toBe(toCsv(table, 'UTC'));
+        expect(parts.join('').split('\r\n').length - 1).toBe(n + 1);
+    });
+
+    test('a table without rows is its header; a part ends on a whole row at any size', () => {
+        const p = { name: 'Flow', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0, T0 + 1000, T0 + 2000], v: [1, 2, 3] } };
+        expect(csvParts(buildTable([p], T0 + 5000, T0 + 6000), 'UTC')).toEqual(['\ufeffTimestamp (UTC),Flow\r\n']);
+        const parts = csvParts(buildTable([p], T0, T0 + 2000), 'UTC', 2);
+        expect(parts).toEqual(['\ufeffTimestamp (UTC),Flow\r\n2026-11-25T09:00:00.000+00:00,1\r\n', '2026-11-25T09:00:01.000+00:00,2\r\n2026-11-25T09:00:02.000+00:00,3\r\n']);
     });
 });
 

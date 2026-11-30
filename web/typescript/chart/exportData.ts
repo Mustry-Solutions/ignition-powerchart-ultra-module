@@ -185,12 +185,19 @@ function plain(v: number | string | null | undefined): string {
     return /^-?\d+(\.\d+)?$/.test(v) ? v : safeText(v);
 }
 
-/** CSV with a UTF-8 BOM (so Excel reads accents), ISO timestamps with the zone's offset. */
-export function toCsv(table: Table, tz: string): string {
-    const lines: string[] = [];
+/** Rows in one part of a CSV file (csvParts). */
+export const CSV_PART_ROWS = 50_000;
+
+/**
+ * CSV with a UTF-8 BOM (so Excel reads accents), ISO timestamps with the zone's offset, in parts
+ * of `rows` rows each (the header in the first): a Blob is made of the parts, since one string of
+ * a file within the export's budgets can be longer than a browser allows a string to be.
+ */
+export function csvParts(table: Table, tz: string, rows = CSV_PART_ROWS): string[] {
+    const parts: string[] = [];
     const header = table.header.slice();
     header[0] = `Timestamp (${tz})`;
-    lines.push(header.map((h) => csvCell(safeText(h))).join(','));
+    let lines: string[] = [header.map((h) => csvCell(safeText(h))).join(',')];
     for (let r = 0; r < table.times.length; r++) {
         const row = [formatIso(table.times[r], tz)];
         table.values.forEach((col, k) => {
@@ -198,8 +205,18 @@ export function toCsv(table: Table, tz: string): string {
             if (table.quality[k]) row.push(qualityText(table.qualities[k][r]));
         });
         lines.push(row.join(','));
+        if (lines.length >= rows) {
+            parts.push((parts.length ? '' : '\ufeff') + lines.join('\r\n') + '\r\n');
+            lines = [];
+        }
     }
-    return '﻿' + lines.join('\r\n') + '\r\n';
+    if (lines.length || !parts.length) parts.push((parts.length ? '' : '\ufeff') + lines.join('\r\n') + '\r\n');
+    return parts;
+}
+
+/** The whole CSV as one string (csvParts joined): for a small table. */
+export function toCsv(table: Table, tz: string): string {
+    return csvParts(table, tz).join('');
 }
 
 // ----- xlsx -----
