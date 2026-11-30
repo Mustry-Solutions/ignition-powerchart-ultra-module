@@ -124,7 +124,10 @@ activation, no fee per gateway.
   the empty slices are surely longer than that; a read whose last stored value is
   long before its end (a minute allowed for store and forward) ends on a gap.
   Live values continue the line as they come, however far apart: a value that
-  does not change is not sent again. A tag with neither setting (on change, or a
+  does not change is not sent again. When a pen's values come faster than the
+  gateway passes them on (more than 5,000 between two live batches), the chart
+  reads the history of the range again a few seconds later for the ones skipped,
+  and says so when the history does not hold them. A tag with neither setting (on change, or a
   deadband) has no gaps: a long time without a stored value is the value
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max
@@ -149,7 +152,8 @@ activation, no fee per gateway.
   and refuses an export past 512 MiB of value text (a text value counts its length,
   any other value 16 bytes), naming the range. It works out only the
   calculated pens the file needs (the visible ones and what they use), at most
-  20,000,000 calculated values in all.
+  20,000,000 calculated values in all. A range that starts after now has nothing
+  stored yet: the chart says so and asks the gateway for nothing.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
 - **Period comparison**: the same pens a day, week or year earlier, or from
@@ -365,11 +369,15 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
+- When the gateway lists fewer charts than there are, the Charts tab says so: its
+  filter looks in the charts listed only, and a chart's link opens another (its
+  star then keeps it under Favourites).
 - The Charts list reads every chart the user may see at once. Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack.
-- A copied link carries the chart as shown: its pens (tag paths), range and chart
-  notes travel in the link itself, so sharing a link shares that, also for a
+- A copied link carries the chart as shown: its pens (tag paths), range, chart
+  notes and pinned x-traces travel in the link itself (the traces also for a saved
+  chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
   private chart. The recipient's every read is still checked against their own
   access. A link holds only that chart's state, not another chart's on the page.
   A second chart on a saved chart's page (one that does not own the page's path)
@@ -953,11 +961,15 @@ when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch
 milliseconds or dates): the range its rows cover. The chart then knows when a
-binding has not caught up: an export waits a few seconds until they cover its
-whole range, to the millisecond (so pass `output.dataStart` and `output.end` on as
-read), and otherwise says so instead of writing old rows; the chart on screen
-allows a second either side; and a comparison only uses rows of the earlier
-period. A pen without them is taken as complete.
+binding has not caught up: an export writes `output` with the exact range it
+exports and waits a few seconds until they cover that whole range, to the
+millisecond (so pass `output.dataStart` and `output.end` on as read), and
+otherwise says so instead of writing old rows; the chart on screen allows a
+second either side; and a comparison only uses rows of the earlier period. A pen
+that gives neither is taken as complete. Give both or neither: a pen with only
+one of them (or `null` for one), an end before its start, or a value that is no
+time shows none of its rows and says why, and an export of it is refused with
+why.
 
 Include the last row before `dataStart` as well (and, for a line, the first
 after `end`): the chart starts a step or a line at the left edge from it.
