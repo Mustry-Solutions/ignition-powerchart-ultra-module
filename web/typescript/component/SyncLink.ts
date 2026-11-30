@@ -74,12 +74,17 @@ export class SyncLink {
      */
     private staleRanges: string[] = [];
     private rangeSource: RangeSource | null = null;
+    /**
+     * The expression last taken from the group, with the zone it is worked out in there (the
+     * sharing chart's): while the chart keeps that expression, it moves it on in that zone.
+     */
+    private taken: { expr: RangeExpr; zone: string } | null = null;
 
     // ----- the range shown and the range it stands for -----
 
     /** The range a chart stands for in its group: the group's whole range while it shows a cut of it. */
     fullOf(c: ChartState): SharedTime {
-        return fullTime(c, this.clip);
+        return fullTime(c, this.clip, this.zoneOf(c));
     }
 
     /** The chart now shows `chart`, standing for `full` (cut to its maximum range, or null: all of it). */
@@ -169,6 +174,8 @@ export class SyncLink {
             const chart = followTime(s.chart, t, this.host.now(), this.host.maxRange());
             const h = history ?? s.history;
             this.clip = clipOf(chart, t);
+            // (The expression means what it means on the chart that shared it: its zone comes along.)
+            this.taken = chart.expr && t.zone ? { expr: chart.expr, zone: t.zone } : null;
             // (Taken from the group, so not shared back to it.)
             this.sharedKey = timeKey(this.fullOf(chart));
             this.sharedHistory = h;
@@ -233,11 +240,22 @@ export class SyncLink {
     }
 
     /**
-     * The zone the chart's From and To expressions are worked out in as the clock moves: a bound
-     * Time Range's (the one it writes with its value), so the chart and the picker, and whatever
-     * else is bound to it, mean the same hours; else the chart's own.
+     * The zone the chart's From and To expressions are worked out in as the clock moves: the
+     * group's for an expression taken from it, so every chart of the group shows the same range
+     * whatever its own zone; a bound Time Range's (the one it writes with its value), so the chart
+     * and the picker, and whatever else is bound to it, mean the same hours; else the chart's own.
      */
     exprZone(): string {
+        return this.zoneOf(this.host.state().chart);
+    }
+
+    /**
+     * The zone a chart's expression is worked out in: the group's, while it shows the expression
+     * it took from there (the same object, so one picked here since, even the same words, is its
+     * own); else a bound Time Range's; else the chart's own.
+     */
+    private zoneOf(c: ChartState): string {
+        if (this.taken && c.expr === this.taken.expr) return this.taken.zone;
         const r = this.host.props().range;
         return r && (r.from || r.to) ? boundZone(r, this.host.tz()) : this.host.tz();
     }

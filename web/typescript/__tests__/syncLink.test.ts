@@ -1,5 +1,5 @@
 import { defaultState } from '../chart/state';
-import { FromTo, rangeSources, SharedTime } from '../chart/sync';
+import { FromTo, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
 import { emptyHistory, pickRange } from '../chart/timeModel';
 import { followClock } from '../chart/timeRange';
 import { SyncHost, SyncLink, SyncState } from '../component/SyncLink';
@@ -8,7 +8,7 @@ const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
 
 /** A chart on a page as its sync link sees it, with what the link did to its state. */
-function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string; source?: string }; maxRange?: number } = {}) {
+function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string; source?: string }; maxRange?: number; tz?: string } = {}) {
     const props = { syncGroup: over.group ?? 'plant', range: over.range ?? {} };
     const state: SyncState = { chart: defaultState(T0), history: emptyHistory(), hoverT: null, groupHoverT: null };
     const picks: string[] = [];
@@ -22,7 +22,7 @@ function chart(page: object, over: { group?: string; range?: { from?: string; to
         update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
         now: () => T0,
         maxRange: () => over.maxRange ?? Infinity,
-        tz: () => 'UTC',
+        tz: () => over.tz ?? 'UTC',
         pick: (start, end, live, expr) => {
             picks.push(`${(end - start) / H}h${live ? ' live' : ''}`);
             const next = { ...pickRange(state.chart, start, end, live, T0, over.maxRange ?? Infinity), expr };
@@ -281,3 +281,43 @@ describe('a Time Range in another zone than the chart', () => {
     });
 });
 
+
+describe('a sync group of charts in different zones', () => {
+    test('Today so far of a Brussels Time Range is Brussels\' today on an unbound UTC chart of the group too, as the clock moves', () => {
+        const page = {};
+        const midnight = Date.UTC(2026, 10, 29, 23);
+        const bound = chart(page, { tz: 'UTC', range: { from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' } });
+        bound.link.follow();
+        bound.link.join();
+        const utc = chart(page, { tz: 'UTC' });
+        utc.link.join();
+        expect([utc.state.chart.start, utc.state.chart.end, utc.state.chart.live]).toEqual([midnight, T0, true]);
+        expect(utc.state.chart.expr).toEqual({ from: 'now/d', to: 'now' });
+        // Its clock works the expression out where it was shared: still Brussels' midnight later on.
+        expect(utc.link.exprZone()).toBe('Europe/Brussels');
+        const later = followClock(utc.state.chart, T0 + H, utc.link.exprZone(), Infinity);
+        expect([later.start, later.end]).toEqual([midnight, T0 + H]);
+        // The clock moving it on is no new time for the group, so nothing is shared back.
+        utc.state.chart = later;
+        const before = bound.state.chart;
+        utc.link.share();
+        expect(bound.state.chart).toBe(before);
+        // Today so far picked in the UTC chart itself is its own: UTC's today, and the group follows it there.
+        utc.state.chart = { ...utc.state.chart, start: Date.UTC(2026, 10, 30), end: T0, live: true, expr: { from: 'now/d', to: 'now' } };
+        expect(utc.link.exprZone()).toBe('UTC');
+        utc.link.share();
+        const other = chart(page, { tz: 'Asia/Tokyo' });
+        other.link.join();
+        expect(other.link.exprZone()).toBe('UTC');
+        expect(followClock(other.state.chart, T0 + H, other.link.exprZone(), Infinity).start).toBe(Date.UTC(2026, 10, 30));
+        bound.link.leave();
+        utc.link.leave();
+        other.link.leave();
+    });
+
+    test('the same expression in another zone is another time', () => {
+        const a = { start: 0, end: 1, live: true, expr: { from: 'now/d', to: 'now' } };
+        expect(timeKey(sharedTime(a, 'UTC'))).not.toBe(timeKey(sharedTime(a, 'Europe/Brussels')));
+        expect(timeKey(sharedTime(a, 'UTC'))).toBe(timeKey(sharedTime({ ...a, end: 5 }, 'UTC')));
+    });
+});
