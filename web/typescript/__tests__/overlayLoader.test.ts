@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
-import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
+import { HistorianNote, historianNotes, newNotePen, notesFocus, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
 import { parseAnnotations } from '../chart/boundPens';
 import { noteRows } from '../chart/penRows';
 import { PenState } from '../chart/state';
@@ -144,6 +144,21 @@ describe('notes', () => {
         h.view.chart = { start: T0 - 7 * DAY + H, end: T0 + H, live: false, alarms: false };
         h.loader.covered(T0 + H);
         expect(h.ops('notes')).toHaveLength(2);
+    });
+
+    test('a notes read names the visible range, whose notes the gateway keeps first', async () => {
+        // A fixed day: read with a quarter of a day either side, the day itself the focus.
+        const h = harness({ chart: { start: T0 - 2 * DAY, end: T0 - DAY, live: false, alarms: false }, maxRange: 31 * DAY });
+        h.loader.afterRead();
+        const r = h.ops('notes')[0].payload;
+        expect([r.start, r.end]).toEqual([T0 - 2 * DAY - DAY / 4, T0 - DAY + DAY / 4]);
+        expect([r.focusStart, r.focusEnd]).toEqual([T0 - 2 * DAY, T0 - DAY]);
+        // Live: the focus ends now, the read a minute later.
+        expect(notesFocus({ start: T0 - H, end: T0 + 5000, live: true }, T0, notesRange({ start: T0 - H, end: T0 + 5000, live: true }, T0, Infinity)))
+            .toEqual({ focusStart: T0 - H, focusEnd: T0 });
+        // Never outside the range read (a range longer than the longest keeps its newest part).
+        expect(notesFocus({ start: T0 - 10 * DAY, end: T0, live: false }, T0, { start: T0 - 7 * DAY, end: T0 }))
+            .toEqual({ focusStart: T0 - 7 * DAY, focusEnd: T0 });
     });
 
     test('a cut-off answer says so', async () => {

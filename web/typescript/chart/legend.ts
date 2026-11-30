@@ -96,7 +96,7 @@ export function legendPens(input: LegendInput): LegendPen[] {
         const noData = pen.visible && !!d && !input.pending && !hasDataIn(d, chart.start, chart.end);
         const bars = st.bars && input.barsShown(st) ? st.bars : undefined;
         const laneColors = pen.discrete && d
-            ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))]
+            ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.states, STATE_PALETTE, pen.stateColors)))]
             : undefined;
         const source = label.kind === 'path' ? label.full
             : label.kind === 'named' ? `${label.text}\nName set on this chart. Tag: ${st.path ?? ''}`
@@ -136,7 +136,7 @@ export interface LaneMeasure {
 export function laneHead(p: RenderPen, label: PenLabel, width: number, measure: LaneMeasure): LaneHead {
     const states = p.data ? distinctStates(p.data).filter((v) => v !== null) : [];
     let key = states.slice(0, 5).map((v) => ({ text: formatValue(v, p.format, undefined, p.states),
-        color: stateColor(v, p.color, p.states, STATE_PALETTE, p.stateColors) }));
+        color: stateColor(v, p.states, STATE_PALETTE, p.stateColors) }));
     // (Each entry: its swatch, a gap, its text and the gap to the next; "+N" takes 30 px.)
     const keyWidth = (list: typeof key) => list.reduce((n, k) => n + 8 + 3 + 8 + measure.text(k.text), 0) + (states.length > list.length ? 30 : 0);
     const want = Math.min(measure.bold(fullLabel(label)), 140);

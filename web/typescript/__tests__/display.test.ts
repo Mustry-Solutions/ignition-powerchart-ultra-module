@@ -249,18 +249,18 @@ describe('discrete lanes', () => {
     });
 
     test('state colours: off grey, on the pen colour, others the palette', () => {
-        expect(stateColor(0, '#123456', undefined, ['#a'])).toBe('#c8c7c1');
+        expect(stateColor(0, undefined, ['#a'])).toBe('#c8c7c1');
         // True is the same on every chart, whatever the pen's own colour (its place on the chart).
-        expect(stateColor(1, '#123456', undefined, ['#a'])).toBe(TRUE_COLOR);
-        expect(stateColor('true', '#eb6834', undefined, ['#a'])).toBe(TRUE_COLOR);
-        expect(stateColor(true as unknown as number, '#1baf7a', undefined, ['#a'])).toBe(stateColor(1, '#2a78d6', undefined, ['#a']));
+        expect(stateColor(1, undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor('true', undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor(true as unknown as number, undefined, ['#a'])).toBe(stateColor(1, undefined, ['#a']));
         // A colour set for True (the configuration's, the chart's) still wins.
-        expect(stateColor(1, '#123456', undefined, ['#a'], { True: '#2e7d32' })).toBe('#2e7d32');
+        expect(stateColor(1, undefined, ['#a'], { True: '#2e7d32' })).toBe('#2e7d32');
         // A named state keeps its place in the pen's states, whatever range is shown.
-        expect(stateColor(3, '#1', { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
+        expect(stateColor(3, { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
         // Text states keep one colour too, also when another state shows first.
-        expect(stateColor('Cleaning', '#1', undefined, ['#a', '#b', '#c'])).toBe(stateColor('Cleaning', '#1', undefined, ['#a', '#b', '#c']));
-        expect(stateColor(5, '#1', undefined, ['#a', '#b', '#c'])).toBe('#c');
+        expect(stateColor('Cleaning', undefined, ['#a', '#b', '#c'])).toBe(stateColor('Cleaning', undefined, ['#a', '#b', '#c']));
+        expect(stateColor(5, undefined, ['#a', '#b', '#c'])).toBe('#c');
     });
 });
 

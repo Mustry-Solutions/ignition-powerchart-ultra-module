@@ -51,7 +51,9 @@ activation, no fee per gateway.
   first day, then the last: a band previews the range, which runs to the end of
   the last day (shown as `24:00`). **Now** on To makes the range follow the clock
   (Live). A range relative to now (`now-8h`) stays relative when the chart is
-  saved or linked, and the picker says so; "Relative expression" swaps the date
+  saved or linked, and the picker says so; a typed time beside it (From
+  `2026-11-5 8:00` To now) stays that fixed time, written out in full
+  (`2026-11-05 08:00:00`); "Relative expression" swaps the date
   and time fields for Grafana-style expressions (`now-6h`, `now-1d/d` for
   yesterday 00:00, `now/w` for this week, `now/d+6h` for today 06:00). The last
   ranges you applied are listed under Recent. Enter applies, Escape cancels.
@@ -126,8 +128,10 @@ activation, no fee per gateway.
   Live values continue the line as they come, however far apart: a value that
   does not change is not sent again. When a pen's values come faster than the
   gateway passes them on (more than 5,000 between two live batches), the chart
-  reads the history of the range again a few seconds later for the ones skipped,
-  and says so when the history does not hold them. A tag with neither setting (on change, or a
+  reads the history of the range again a few seconds later for the ones skipped.
+  The mark goes only when that read is raw and its stored values reach across
+  the whole skipped time; otherwise the pen keeps it and the chart says the
+  history does not show that all of them were stored. A tag with neither setting (on change, or a
   deadband) has no gaps: a long time without a stored value is the value
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max
@@ -153,7 +157,9 @@ activation, no fee per gateway.
   any other value 16 bytes), naming the range. It works out only the
   calculated pens the file needs (the visible ones and what they use), at most
   20,000,000 calculated values in all. A range that starts after now has nothing
-  stored yet: the chart says so and asks the gateway for nothing.
+  stored yet: the chart says so and asks the gateway for nothing. The file names
+  and calculates its pens as they were when the export started, also when another
+  chart is opened while it runs; a switch of the chart's configuration stops it.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
 - **Period comparison**: the same pens a day, week or year earlier, or from
@@ -630,7 +636,8 @@ Other times…, where you add earlier start times, typed as in the time picker
 (`2026-11-20 08:00`, `now-3d`) or picked on a calendar. A chart compares with
 at most four periods at once, the preset counting as one. Each comparison
 reads the chart's span from its start, and its start lines up with the chart's
-start. A time that is not before the chart's start is refused.
+start. A time less than a second before the chart's start (or not before it), or
+a century or more before it, is refused, as a link would not keep it.
 
 A typed time is kept as its distance from the chart's start, so a live chart
 keeps comparing with the same stretch as it moves, and zoom and pan move the
@@ -976,8 +983,9 @@ when it has moved a twentieth of its span, not every second.
 Give a pen that follows the range `start` and `end` fields (epoch
 milliseconds or dates): the range its rows cover. The chart then knows when a
 binding has not caught up: an export writes `output` with the exact range it
-exports and waits a few seconds until they cover that whole range, to the
-millisecond (so pass `output.dataStart` and `output.end` on as read), and
+exports and waits a few seconds until they are exactly that range, `dataStart` to
+`end`, to the millisecond (so pass `output.dataStart` and `output.end` on as
+read: the rows of an earlier, wider read, before a zoom in, are not taken), and
 otherwise says so instead of writing old rows; the chart on screen allows a
 second either side; and a comparison only uses rows of the earlier period. A pen
 that gives neither is taken as complete. Give both or neither: a pen with only

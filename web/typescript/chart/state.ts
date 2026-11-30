@@ -4,7 +4,7 @@
  */
 
 import { limitsOf, PenLimits } from './limits';
-import { parseTime } from './timeRange';
+import { KEPT_ABSOLUTE, parseTime } from './timeRange';
 
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
@@ -269,7 +269,7 @@ export function penLimitNotice(source: PenLimitSource, total: number, max: numbe
     return `${what} and a chart here has at most ${max}: the first ${max} are shown.`;
 }
 
-const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
+const RELATIVE = /^now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?$/;
 
 /**
  * A kept From and To, when both read as time expressions that mean a time now (in UTC: a zone
@@ -279,8 +279,11 @@ function exprOf(x: unknown, now: number): { from: string; to: string } | undefin
     if (!isObj(x) || typeof x.from !== 'string' || typeof x.to !== 'string') return undefined;
     const from = x.from.slice(0, 60);
     const to = x.to.slice(0, 60);
-    if (!EXPR.test(from) || !EXPR.test(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
-    return parseTime(from, 'UTC', now) !== null && parseTime(to, 'UTC', now, true) !== null ? { from, to } : undefined;
+    const kept = (x: string) => RELATIVE.test(x) || KEPT_ABSOLUTE.test(x);
+    if (!kept(from) || !kept(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
+    // (An offset is checked where it is said, in the chart's zone; here only that the time is one.)
+    const time = (x: string) => x.replace(/ [+-]\d{2}:\d{2}$/, '');
+    return parseTime(time(from), 'UTC', now) !== null && parseTime(time(to), 'UTC', now, true) !== null ? { from, to } : undefined;
 }
 export const MAX_NOTES = 500;
 export const MAX_TRACES = 10;
@@ -375,7 +378,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             const colors: Record<string, string> = {};
             for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
                 const c = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined;
-                if (c && k.length > 0 && k.length <= 100) colors[k] = c;
+                // (No "__proto__" key, as for the axes below.)
+                if (c && k.length > 0 && k.length <= 100 && k !== '__proto__') colors[k] = c;
             }
             if (Object.keys(colors).length) pen.stateColors = colors;
         }
@@ -461,16 +465,28 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     };
 }
 
+/** The shortest offset of a comparison (a second: two closer than that read the same period), and the longest (a century). */
+export const MIN_COMPARE_SHIFT = 1000;
+export const MAX_COMPARE_SHIFT = 100 * 366 * DAY;
+
 /**
- * Offsets of comparisons from earlier starts: positive whole milliseconds less than a
- * century, each once, nearest first, at most `max`.
+ * Whether an offset is one a comparison may have: the one rule of the editor, a binding and a
+ * link alike, so a comparison the chart shows is never one its link drops.
+ */
+export function compareShiftOk(shift: number): boolean {
+    return Number.isFinite(shift) && shift >= MIN_COMPARE_SHIFT && shift < MAX_COMPARE_SHIFT;
+}
+
+/**
+ * Offsets of comparisons from earlier starts: whole milliseconds that compareShiftOk allows,
+ * each once, nearest first, at most `max`.
  */
 export function compareShiftsOf(raw: unknown, max: number): number[] {
     if (!Array.isArray(raw)) return [];
     const out: number[] = [];
     for (const x of raw) {
         const v = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : NaN;
-        if (v >= 1000 && v < 100 * 366 * DAY && !out.some((o) => Math.abs(o - v) < 1000)) out.push(v);
+        if (compareShiftOk(v) && !out.some((o) => Math.abs(o - v) < MIN_COMPARE_SHIFT)) out.push(v);
     }
     return out.sort((a, b) => a - b).slice(0, Math.max(0, max));
 }

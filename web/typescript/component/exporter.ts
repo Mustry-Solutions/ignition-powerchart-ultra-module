@@ -5,7 +5,7 @@
  * workflow (the output written and held for bound pens, their wait, the reads, the budgets and
  * the file) is `exportChart`, over the chart as the export started and a small host.
  */
-import { boundCovers, BoundPenDef, coverWords } from '../chart/boundPens';
+import { boundAnswers, BoundPenDef, coverWords } from '../chart/boundPens';
 import {
     buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT,
     readTooLarge, textSize, textTooLarge, xlsxEntries
@@ -47,6 +47,16 @@ interface Page {
 
 export class ExportTooLarge extends Error {}
 
+/**
+ * An export stopped because the chart switched to another configuration while it ran: nothing more
+ * is asked of the gateway under the old one, and no file is saved.
+ */
+export class ExportCancelled extends Error {
+    constructor() {
+        super('Export stopped: the chart switched to another configuration.');
+    }
+}
+
 /** An export of a range that starts after now: nothing is stored for it yet, so nothing is asked. */
 export class NothingStored extends Error {
     constructor() {
@@ -73,7 +83,8 @@ export interface BoundWaitHost {
  * A bound pen that follows the range may not have its rows for the range exported yet: waits a
  * little for its binding (up to BOUND_WAIT_MS), then refuses rather than export old rows. `used`:
  * the pens the file needs (visible ones and the inputs of visible calculations); `range`: the
- * export's, as props.output gave it to the bindings. A binding whose range is not one (a start
+ * export's, as props.output gave it to the bindings, which a binding that gives its range must give
+ * exactly (`boundAnswers`: from `dataStart` to `end`). A binding whose range is not one (a start
  * without an end, an end before its start) is waited for too, and refused with why. True when every
  * bound pen used has its rows; false when the chart went away meanwhile. Throws when one is not in
  * props.boundPens, or its binding is still behind.
@@ -81,8 +92,9 @@ export interface BoundWaitHost {
 export async function waitForBound(pens: PenState[], used: ReadonlySet<string>, range: OutputRange, host: BoundWaitHost): Promise<boolean> {
     const mine = pens.filter((p) => p.kind === 'bound' && used.has(p.id));
     const behind = () => mine.map((p) => ({ p, def: host.bound().find((b) => b.id === p.ref) }))
-        // (Exactly: a binding that read a moment less than the range exported is still behind.)
-        .filter((x) => x.def && !boundCovers(x.def, range.start, range.end, 0));
+        // (Exactly: a binding that read a moment less than the range exported is still behind, and
+        // one that answers a wider range an earlier read.)
+        .filter((x) => x.def && !boundAnswers(x.def, range));
     for (let waited = 0; behind().length && waited < BOUND_WAIT_MS; waited += BOUND_POLL_MS) {
         if (waited === 0) host.waiting();
         await host.sleep(BOUND_POLL_MS);
@@ -350,29 +362,65 @@ export function download(file: Blob, name: string): void {
 }
 
 /** What an export reads of the chart as it runs, and does to it. */
-export interface ExportHost extends BoundWaitHost {
+export interface ExportHost extends Omit<BoundWaitHost, 'name'> {
+    /** Calls `stop` once the chart switches to another configuration; returns what ends that. */
+    onSwitch(stop: () => void): () => void;
     /** props.output (ChartOutput): written with the export's range at once and held, then released. */
     output: { hold(range: OutputRange): void; release(): void };
     progress(text: string): void;
     save(file: Blob, name: string): void;
 }
 
-/** The chart as an export starts, with the range it captured (ChartOutput.capture): the file's and the bindings' range. */
+/**
+ * The chart as an export starts, with the range it captured (ChartOutput.capture): the file's and the
+ * bindings' range. `column` is asked once for every pen as the export starts (exportChart), so a
+ * chart opened or edited meanwhile names no column; `calculate` works over the pens' facts as they
+ * were then (the chart hands in a function over them).
+ */
 export type ExportStart = Omit<ExportChart, 'bound' | 'progress' | 'info'> & { info: Omit<ExportInfo, 'start' | 'end'>; range: OutputRange };
 
 /**
  * An export from start to file over one captured range: with a bound pen on the chart, props.output
  * names that range at once and is held while the export waits for the bound pens it uses
  * (`waitForBound`, against the same range), then released, also when the wait fails; the file is
- * made from the chart as it was when the export started (`exportRequest`), with the bound rows as
- * they are once the wait is over. A range that starts after now asks nothing (NothingStored). Null
- * when the chart went away meanwhile, else what the file holds; throws why it was refused or failed
- * (ExportTooLarge for a budget).
+ * made from the chart as it was when the export started (`exportRequest`, its columns named then),
+ * with the bound rows as they are once the wait is over. A range that starts after now asks nothing
+ * (NothingStored). Null when the chart went away meanwhile, else what the file holds; throws why it
+ * was refused or failed (ExportTooLarge for a budget), ExportCancelled as soon as the chart switches
+ * configuration (`onSwitch`): in its wait for bound pens, during a gateway request (its answer is
+ * not waited for) or between them, and before the file is saved.
  */
 export async function exportChart(x: ExportStart, host: ExportHost): Promise<string | null> {
     const { range, ...rest } = x;
     if (range.end <= range.start) throw new NothingStored();
-    const c: Omit<ExportChart, 'bound' | 'progress'> = { ...rest, info: { ...x.info, start: range.start, end: range.end } };
+    // (Every name the export says, in the file and in its messages, as the export starts.)
+    const columns = new Map(x.pens.map((p) => [p.id, x.column(p)] as const));
+    const column = (p: PenState) => columns.get(p.id) ?? { name: p.id, unit: '', source: '' };
+    let switched = false;
+    let stop: (e: Error) => void = () => undefined;
+    const stopped = new Promise<never>((_, reject) => { stop = reject; });
+    stopped.catch(() => undefined);
+    const off = host.onSwitch(() => {
+        switched = true;
+        stop(new ExportCancelled());
+    });
+    const still = () => {
+        if (switched) throw new ExportCancelled();
+    };
+    // (Nothing is asked under another configuration, and nothing waited for once the chart switched.)
+    const request = async <T>(op: string, payload: Record<string, unknown>): Promise<T> => {
+        still();
+        const answer = await Promise.race([x.request<T>(op, payload), stopped]);
+        still();
+        return answer;
+    };
+    const c: Omit<ExportChart, 'bound' | 'progress'> = { ...rest, column, request, info: { ...x.info, start: range.start, end: range.end } };
+    const waits: BoundWaitHost = { ...host, name: (p) => column(p).name, sleep: (ms) => Promise.race([host.sleep(ms), stopped]),
+        mounted: () => {
+            if (!host.mounted()) return false;
+            still();
+            return true;
+        } };
     const held = c.pens.some((p) => p.kind === 'bound');
     if (held) host.output.hold(range);
     let released = !held;
@@ -382,11 +430,16 @@ export async function exportChart(x: ExportStart, host: ExportHost): Promise<str
         host.output.release();
     };
     try {
-        if (!await waitForBound(c.pens, c.needed, range, host)) return null;
+        still();
+        if (!await waitForBound(c.pens, c.needed, range, waits)) return null;
         release();
         return await runExport(exportRequest({ ...c, bound: host.bound(), progress: (text) => host.progress(text) }),
-            (file, name) => host.save(file, name));
+            (file, name) => {
+                still();
+                host.save(file, name);
+            });
     } finally {
+        off();
         release();
     }
 }
