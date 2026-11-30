@@ -1,4 +1,4 @@
-import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart,
+import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart,
     withinPenLimit } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -127,5 +127,28 @@ describe('a chart over the pen limit', () => {
         expect(penLimitNotice('view', 30, 20)).toMatch(/^This view asks for 30 pens/);
         expect(penLimitNotice('saved', 30, 20)).toMatch(/^This saved chart has 30 pens/);
         expect(penLimitNotice('chart', 30, 20)).toMatch(/^This chart has 30 pens/);
+    });
+});
+
+describe('chart note ids from a link or a saved state', () => {
+    test('an id of a chart note\'s own form, used once, is kept; any other gets a new one', () => {
+        const s = normalizeState({ notes: [
+            { id: 'n1a', t: 1000, text: 'kept' },
+            // (A historian note's and a bound note's forms: the chart would take it for one of those.)
+            { id: 'h:x', t: 1000, text: 'historian form' },
+            { id: 'bound0', t: 1000, text: 'bound form' },
+            { id: 'n1a', t: 1000, text: 'used twice' },
+            { t: 1000, text: 'none' }
+        ] }, NOW);
+        const ids = s.notes.map((n) => n.id);
+        expect(ids[0]).toBe('n1a');
+        expect(new Set(ids).size).toBe(5);
+        for (const id of ids) expect(id).toMatch(/^n[0-9a-z]+$/);
+    });
+
+    test('a new note id is one no note has', () => {
+        const notes = [{ id: 'n1', t: 0, text: '' }, { id: 'n2', t: 0, text: '' }];
+        expect(newNoteId(notes, 1)).toBe('n3');
+        expect(newNoteId(notes, 36)).toBe('n10');
     });
 });

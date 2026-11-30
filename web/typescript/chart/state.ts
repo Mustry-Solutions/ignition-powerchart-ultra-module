@@ -167,6 +167,17 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
 }
 
+/** The form of a chart note's id: "n" and base-36 digits (newNoteId). */
+const NOTE_ID = /^n[0-9a-z]{1,20}$/;
+
+/** A chart note id no note on the chart has: "n" and `seed` in base 36, or the next number free. */
+export function newNoteId(notes: Note[], seed: number): string {
+    const used = new Set(notes.map((n) => n.id));
+    let k = Math.max(1, Math.floor(seed));
+    while (used.has(`n${k.toString(36)}`)) k++;
+    return `n${k.toString(36)}`;
+}
+
 /**
  * A pen id with the prefix of its kind (p for tags, c for calculations) that no pen has, and
  * none a calculation still refers to: a removed pen's id is never given to another, so a
@@ -358,7 +369,10 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     if (Array.isArray(raw.notes)) {
         for (const n of raw.notes.slice(0, MAX_NOTES)) {
             if (isObj(n) && typeof n.t === 'number' && Number.isFinite(n.t) && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
-                const note: Note = { id: str(n.id, 40) ?? `n${notes.length + 1}`, t: n.t, text: n.text.slice(0, 1000) };
+                // (Only an id of a chart note's own form, used once: the chart tells notes apart by id, a
+                // historian note's "h:" and a bound note's "bound" included.)
+                const id = typeof n.id === 'string' && NOTE_ID.test(n.id) && !notes.some((x) => x.id === n.id) ? n.id : newNoteId(notes, notes.length + 1);
+                const note: Note = { id, t: n.t, text: n.text.slice(0, 1000) };
                 if (typeof n.t2 === 'number' && Number.isFinite(n.t2) && n.t2 > n.t && n.t2 < MAX_TIME) {
                     note.t2 = n.t2;
                 }
