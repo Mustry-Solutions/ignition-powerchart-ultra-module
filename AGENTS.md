@@ -202,9 +202,12 @@ Perspective session.
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested (state, URL state, time
   model, the time picker's expressions and quick ranges, aggregation sizing,
-  series and live appends, bound pens, calculated pens and the pens a chart needs
-  (`calc.penDependencies`, for reads and exports alike), formats, time axis, axes
-  and plot layouts, trace layout, lanes, export and its size check, zip, the
+  series and live appends, bound pens (their rows as bound for an export, gap points
+  for the chart), calculated pens and the pens a chart needs (`calc.penDependencies`,
+  for exports, and `calc.penReads`, its split into history and bar reads), formats,
+  time axis, axes and plot layouts, trace layout, the readings the x-trace and the
+  phone readout both say (`readings.ts`, with the chart's facts handed in as a
+  `ReadingContext`), lanes, export and its size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
   `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
   `draw.ts`), plus small browser registries shared by the charts on a page (sync
@@ -212,10 +215,14 @@ Perspective session.
   `web/typescript/component/`: the React class component and its parts;
   `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
   and bars and keeps live values, with the request function and the chart's view
-  and state handed in (its races are Jest tested); `OverlayLoader.ts`, the same for
+  and state handed in (its races are Jest tested; a bar read names its stream,
+  `bars` or `compare0bars` to `compare3bars`, with the load's `loadId` and `seq`);
+  `OverlayLoader.ts`, the same for
   alarm periods and historian notes (with the notes range rule, `notesRange`);
   `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
-  the order of their answers, star clicks kept across a reload); `exporter.ts`, an
+  the order of their answers, star clicks kept across a reload; a clean display
+  reads no list); `errors.ts`, a failed request's text and code; `measure.ts`, text
+  widths from a canvas for the label fitting in `chart/names.ts`; `exporter.ts`, an
   export's reads (`readTags`, with its read and file budgets) and its file; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
