@@ -488,4 +488,59 @@ class HistoryRequestsTest {
         assertThrows(SecurityException.class, () -> HistoryRequests.allowedTags(access, core,
             List.of("[default]Line1/Flow0", "[default]Line1/Flow1"), Long.MAX_VALUE));
     }
+
+    // ----- a read stays pinned to the historian it was allowed on -----
+
+    /** Until a platform read is under way (held by {@code historian.hold}). */
+    private void untilRunning() throws InterruptedException {
+        long until = System.currentTimeMillis() + 5_000;
+        while (historian.running.get() == 0 && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    void aHistoryPenWhoseTagMovesToAnotherHistorianWhileItIsReadIsNotSent() throws Exception {
+        // (Both historians allowed: the data may have come from either, so it is not sent.)
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        historian.hold = new CountDownLatch(1);
+        var answer = requests(3, 10_000).history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
+        untilRunning();
+        historianOf.put("[default]Line1/Flow0", "Timescale");
+        historian.hold.countDown();
+        answer.get(10, TimeUnit.SECONDS);
+        JsonObject p0 = sent.get("p0");
+        assertEquals("error", p0.get("error").getAsString(), p0.toString());
+        assertTrue(p0.get("message").getAsString().contains("changed while it was read"), p0.toString());
+        assertFalse(p0.has("t"), p0.toString());
+        // (Read again: from the historian it is on now.)
+        requests(3, 10_000).history(access, "", 2, "", START, NOW, 5000, 100, pens(1)).get(10, TimeUnit.SECONDS);
+        assertTrue(sent.get("p0").has("t"), sent.get("p0").toString());
+    }
+
+    @Test
+    void aBarPenWhoseTagMovesToAnotherHistorianWhileItIsReadIsNotSent() throws Exception {
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        historian.hold = new CountDownLatch(1);
+        var answer = requests(3, 10_000).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum")));
+        untilRunning();
+        historianOf.put("[default]Line1/Flow0", "Timescale");
+        historian.hold.countDown();
+        JsonObject b0 = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens").getAsJsonObject("b0");
+        assertTrue(b0.get("message").getAsString().contains("changed while it was read"), b0.toString());
+        assertFalse(b0.has("t"), b0.toString());
+    }
+
+    @Test
+    void aReadIsPinnedToTheHistorianItWasAllowedOn() {
+        TagRef t = new TagRef("default", List.of("Line1", "Flow"));
+        HistoryRequests.Allowed core = new HistoryRequests.Allowed(t, "Core");
+        assertEquals(core, HistoryRequests.pinned(core, new HistoryRequests.Allowed(t, "core")));
+        assertThrows(HistoryRequests.Moved.class,
+            () -> HistoryRequests.pinned(core, new HistoryRequests.Allowed(t, "Timescale")));
+        // (Not read before, none being named: it stays unread, so the final check refuses it once they are.)
+        HistoryRequests.Allowed unread = new HistoryRequests.Allowed(t, null);
+        assertEquals(unread, HistoryRequests.pinned(unread, new HistoryRequests.Allowed(t, "Core")));
+    }
 }

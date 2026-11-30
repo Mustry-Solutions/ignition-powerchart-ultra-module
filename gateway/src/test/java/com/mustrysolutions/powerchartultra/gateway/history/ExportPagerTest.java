@@ -31,6 +31,9 @@ class ExportPagerTest {
         return new Rules(new PathRules(List.of(), List.of()), 400 * DAY, 400, 20, budget);
     }
 
+    /** The tags' historian as the tags say now. */
+    private final AtomicReference<String> historian = new AtomicReference<>("Core");
+
     private final Access access = new Access() {
         @Override
         public Rules rules() {
@@ -39,7 +42,7 @@ class ExportPagerTest {
 
         @Override
         public String historian(TagRef tag) {
-            return "Core";
+            return historian.get();
         }
 
         @Override
@@ -304,5 +307,32 @@ class ExportPagerTest {
         rules.set(core);
         assertThrows(HistoryService.TimedOut.class, () -> x.start(batched, List.of("[default]Line1/Flow"), START,
             START + DAY, 0));
+    }
+
+    @Test
+    void aPageOfATagMovedToAnotherHistorianSinceTheExportStartedIsNotSent() throws Exception {
+        rules.set(new Rules(new PathRules(List.of(), List.of("Core", "Timescale")), 400 * DAY, 400, 20, 1_000_000));
+        TestHistorian h = new TestHistorian().every(START, START + DAY, 60_000);
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        // (Moved after the export started: a page of the other historian never joins the file.)
+        historian.set("Timescale");
+        assertThrows(HistoryRequests.Moved.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        assertThrows(Errors.Invalid.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        // (Moved while a page is read: that page is not sent either.)
+        historian.set("Core");
+        String again = start(x, access, START + DAY);
+        TestHistorian moving = new TestHistorian().every(START, START + DAY, 60_000);
+        moving.hold = new java.util.concurrent.CountDownLatch(1);
+        Thread t = new Thread(() -> {
+            while (moving.running.get() == 0) {
+                Thread.onSpinWait();
+            }
+            historian.set("Timescale");
+            moving.hold.countDown();
+        });
+        t.start();
+        assertThrows(HistoryRequests.Moved.class, () -> x.page(again, 0, access, c -> new HistoryService(moving.manager(), c)));
+        t.join(5_000);
     }
 }
