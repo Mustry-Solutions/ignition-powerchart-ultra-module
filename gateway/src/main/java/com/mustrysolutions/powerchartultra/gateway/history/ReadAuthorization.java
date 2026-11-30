@@ -238,9 +238,28 @@ public final class ReadAuthorization {
 
     // ----- before a read -----
 
+    /**
+     * The times any chart shows, whatever its configuration allows, as the browser's time model has
+     * them ({@code EARLIEST}, {@code LATEST} and {@code MAX_SPAN} in {@code web/typescript/chart/timeModel.ts}):
+     * from 1 February 1970 UTC to 31 December 9999 UTC, at most 100 years (of 365 days).
+     */
+    public static final long EARLIEST = java.time.Instant.parse("1970-02-01T00:00:00Z").toEpochMilli();
+    public static final long LATEST = java.time.Instant.parse("9999-12-31T00:00:00Z").toEpochMilli();
+    public static final long MAX_SPAN = 100L * 365 * 86_400_000L;
+
+    /**
+     * The one check of a read's range, for every read (history, bars, export, notes, alarms), on the
+     * range asked for, before a read widens it (a bar's whole periods, a line's value before it):
+     * within the times any chart shows ({@link #EARLIEST} to {@link #LATEST}, at most
+     * {@link #MAX_SPAN}), also with no Maximum Range, and within the configuration's maximum range.
+     */
     public static void checkRange(Rules rules, long start, long end) {
         if (start <= 0 || end <= start) {
             throw new Errors.Invalid("The time range is not valid.");
+        }
+        if (start < EARLIEST || end > LATEST || end - start > MAX_SPAN) {
+            throw new Errors.Invalid("The time range is outside the times a chart shows: from 1 February 1970 to "
+                + "31 December 9999 (UTC), at most 100 years.");
         }
         // (Subtracted, not added: with no limit the maximum is Long.MAX_VALUE, which would wrap.)
         if (end - start - 60_000 > rules.maxRangeMillis()) {
