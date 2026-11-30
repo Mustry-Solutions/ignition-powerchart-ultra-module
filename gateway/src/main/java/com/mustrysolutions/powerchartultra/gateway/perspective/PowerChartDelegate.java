@@ -530,9 +530,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         u.add("roles", Json.array(new ArrayList<>(user.roles())));
         out.add("user", u);
         String name = sel.name();
-        Optional<Configurations.Active> found = services.configurations().find(name);
+        boolean notText = ConfigSelection.notText(name);
+        Optional<Configurations.Active> found = notText ? Optional.empty() : services.configurations().find(name);
         JsonObject c = new JsonObject();
-        c.addProperty("name", name);
+        c.addProperty("name", notText ? "" : name);
         c.addProperty("exists", found.isPresent());
         if (found.isPresent()) {
             Configurations.Active a = found.get();
@@ -565,8 +566,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 u.add("saveRoles", Json.array(cfg.saveRoles()));
             }
         } else {
-            c.addProperty("problem", "No PowerChart Ultra configuration named '" + name
-                + "'. Create it on the gateway under Services > PowerChart Ultra.");
+            c.addProperty("problem", notText ? ConfigSelection.NOT_TEXT : "No PowerChart Ultra configuration named '"
+                + name + "'. Create it on the gateway under Services > PowerChart Ultra.");
             u.addProperty("canSave", false);
             u.addProperty("canShare", false);
             u.addProperty("canStar", false);
