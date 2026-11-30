@@ -1,4 +1,5 @@
-import { HistorianNote, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
+import { HistorianNote, historianNotes, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
+import { PenState } from '../chart/state';
 
 const MIN = 60_000;
 const H = 60 * MIN;
@@ -113,6 +114,47 @@ describe('notes', () => {
         h.ops('notes')[1].resolve({ items: [note('old', T0 - 5 * MIN)], failed: [] });
         await settle();
         expect(h.state.hnotes.map((n) => n.id)).toEqual(['new']);
+    });
+
+    test('a note is stored on its tag (a change on the tag it is on, at its stored time), then shown at once', async () => {
+        const h = harness();
+        const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Valve', time: T0 - MIN, endTime: null });
+        const [save] = h.ops('notes.save');
+        expect(save.payload).toEqual({ path: '[default]Tank/Level', id: '', noteTime: 0, time: T0 - MIN, endTime: 0, text: 'Valve' });
+        save.resolve({ id: 'n1' });
+        await saved;
+        expect(h.state.hnotes).toEqual([{ id: 'n1', path: '[default]Tank/Level', type: 'note', time: T0 - MIN, text: 'Valve' }]);
+        // A change, picked on another pen: still on the tag the note is on.
+        const was = { ...note('n1', T0 - MIN), path: '[default]Other/Tag' };
+        const changed = h.loader.saveNote(was, '[default]Tank/Level', { text: 'Valve shut', time: T0 - 2 * MIN, endTime: T0 - MIN });
+        const change = h.ops('notes.save')[1];
+        expect(change.payload).toMatchObject({ path: '[default]Other/Tag', id: 'n1', noteTime: T0 - MIN, time: T0 - 2 * MIN, endTime: T0 - MIN });
+        change.resolve({ id: 'n1' });
+        await changed;
+        expect(h.state.hnotes.find((n) => n.id === 'n1')).toMatchObject({ type: 'range', endTime: T0 - MIN, text: 'Valve shut' });
+        // Removed: by its tag and time; gone at once.
+        const removed = h.loader.deleteNote(h.state.hnotes[0]);
+        expect(h.ops('notes.delete')[0].payload).toEqual({ path: '[default]Other/Tag', id: 'n1', time: T0 - 2 * MIN });
+        h.ops('notes.delete')[0].resolve({});
+        await removed;
+        expect(h.state.hnotes).toEqual([]);
+    });
+
+    test('a refused note write fails as the gateway says and shows nothing', async () => {
+        const h = harness();
+        const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'x', time: T0, endTime: null });
+        h.ops('notes.save')[0].reject(new Error('Your role may not add notes here.'));
+        await expect(saved).rejects.toThrow('Your role may not add notes here.');
+        expect(h.state.hnotes).toEqual([]);
+    });
+
+    test('historian notes are drawn on their tag\'s pen, in its colour', () => {
+        const pen = (id: string, path: string, color: string): PenState => ({ id, kind: 'tag', path, color, visible: true, axis: 'auto', line: 'linear' });
+        const pens = [pen('p1', '[default]Tank/Level', '#111'), pen('p2', '[default]TANK/LEVEL', '#222')];
+        expect(historianNotes([{ ...note('a', T0), endTime: T0 + MIN }, { ...note('b', T0), path: '[x]Gone' }], pens)).toEqual([
+            { id: 'h:a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' },
+            { id: 'h:b', t: T0, t2: undefined, text: 'b', color: undefined, penId: undefined }
+        ]);
     });
 
     test('an older read\'s answer is dropped; a failed tag is named', async () => {
