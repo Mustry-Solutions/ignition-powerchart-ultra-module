@@ -529,14 +529,18 @@ public final class ChartStore {
     /**
      * A user's stars, the newest first. The database may compare text without case (SQL
      * Server's and MySQL's usual collations), so it is asked for candidates and the user is
-     * matched here exactly, as chart owners are: "Alice" never sees the stars of "alice".
+     * matched here exactly, as chart owners are: "Alice" never sees the stars of "alice". An
+     * empty identity provider name is stored as NULL on Oracle, which no {@code = ''} finds: for
+     * that user NULL is asked for too.
      */
     public List<Star> stars(String source, String user) throws Exception {
+        boolean noSource = source == null || source.isEmpty();
         String sql = "SELECT chart_id, created_at, user_source, user_name FROM " + favouriteTable
-            + " WHERE user_source = ? AND user_name = ? ORDER BY created_at DESC";
+            + " WHERE " + (noSource ? "(user_source = ? OR user_source IS NULL)" : "user_source = ?")
+            + " AND user_name = ? ORDER BY created_at DESC";
         List<Star> out = new ArrayList<>();
         try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
-            ps.setString(1, source);
+            ps.setString(1, noSource ? "" : source);
             ps.setString(2, user);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {

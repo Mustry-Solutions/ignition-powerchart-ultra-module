@@ -392,4 +392,18 @@ class FavouritesTest {
         assertEquals(1, s.starCount(c.id()));
         assertEquals(List.of(c.id()), favouriteIds(s, BOB));
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aUserOfNoIdentityProviderNameFindsAStarItsDatabaseStoredAsNull(TestDb db) throws Exception {
+        // (Oracle stores an empty text as NULL: a star given under no identity provider name comes back so.)
+        ChartService s = service(db, "pcu_");
+        ChartUser plain = ChartUser.of("", "dave", List.of("Operator"));
+        ChartRecord c = Charts.create(s, BOB, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, plain, c.id(), true);
+        db.exec("UPDATE " + StoreSchema.favouriteTable("pcu_") + " SET user_source = NULL");
+        assertEquals(List.of(c.id()), favouriteIds(s, plain));
+        // (Never someone else's: a user of a named identity provider does not find it.)
+        assertTrue(Charts.favourites(s, ChartUser.of("default", "dave", List.of("Operator"))).isEmpty());
+    }
 }
