@@ -286,32 +286,59 @@ public final class Configurations {
     /**
      * Every configuration resource, enabled or not. (The handler hands over only the enabled
      * ones, but a disabled configuration still owns its chart table.) One that cannot be read
-     * is left out.
+     * (a hand-edited config.json with a limit that is no whole number, say) is left out: logged
+     * as a warning once per reason, and shown as faulted with why ({@link #status}).
      */
     public List<DecodedResource<ChartConfiguration>> resources() {
         List<DecodedResource<ChartConfiguration>> out = new ArrayList<>();
+        Map<String, String> notRead = new java.util.HashMap<>();
         for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
             try {
                 out.add(ChartConfiguration.META.getCodec().decode(r));
             } catch (Exception e) {
-                log.debugf("Configuration resource %s could not be read: %s", r.getResourceName(), e.getMessage());
+                String why = unreadableWhy(e);
+                String key = r.getResourceName().toLowerCase(Locale.ROOT);
+                notRead.put(key, why);
+                if (!why.equals(unreadable.get(key))) {
+                    log.warnf("Configuration '%s' could not be read, so it does not run: %s", r.getResourceName(), why);
+                }
             }
         }
+        unreadable = notRead;
         return out;
+    }
+
+    /** Configuration resources that could not be read, by name in lower case, with why. */
+    private volatile Map<String, String> unreadable = Map.of();
+
+    /** The innermost reason a resource could not be read (the codec wraps it). */
+    static String unreadableWhy(Throwable e) {
+        String why = e.getMessage();
+        for (Throwable c = e.getCause(); c != null && c != e; c = c.getCause()) {
+            if (c.getMessage() != null && !c.getMessage().isBlank()) {
+                why = c.getMessage();
+            }
+            if (c.getCause() == c) {
+                break;
+            }
+        }
+        return why == null || why.isBlank() ? e.getClass().getSimpleName() : why;
     }
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
-        // Every configuration that exists, enabled or not: one disabled for maintenance
-        // keeps its chart table; a renamed or deleted one hands it on.
-        java.util.Set<String> existing = new java.util.HashSet<>();
+        // Every configuration that exists, enabled or not, with the chart table it names: one
+        // disabled for maintenance keeps its chart table; a renamed or deleted one hands it on.
+        Map<String, String> existing = new java.util.HashMap<>();
         for (DecodedResource<ChartConfiguration> r : resources) {
-            existing.add(r.name().toLowerCase(Locale.ROOT));
+            existing.put(r.name().toLowerCase(Locale.ROOT), storageKey(r.config()));
         }
         for (DecodedResource<ChartConfiguration> r : resources()) {
-            existing.add(r.name().toLowerCase(Locale.ROOT));
+            existing.put(r.name().toLowerCase(Locale.ROOT), storageKey(r.config()));
         }
-        this.existingNames = existing;
+        // (One that cannot be read may name any table: it keeps what it owns.)
+        unreadable.keySet().forEach(n -> existing.putIfAbsent(n, null));
+        this.existingTables = existing;
         java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
@@ -382,8 +409,29 @@ public final class Configurations {
         return (c.databaseConnection() + "|" + c.tablePrefix()).toLowerCase(Locale.ROOT);
     }
 
-    /** Names of every configuration resource (enabled or not), for chart table ownership. */
-    private volatile java.util.Set<String> existingNames = java.util.Set.of();
+    /**
+     * Every configuration resource (enabled or not) by name in lower case, with the chart table it
+     * names ({@link #storageKey}; null when it cannot be read), for chart table ownership.
+     */
+    private volatile Map<String, String> existingTables = Map.of();
+
+    /**
+     * Whether the configuration {@code owner} recorded on a chart table keeps it from
+     * {@code self}, which stores in the table {@code key}: only while a configuration of that name
+     * exists and still names that table (or cannot be read). One renamed away (its name now on
+     * another configuration, with a table of its own) or deleted hands the table on.
+     */
+    public static boolean keepsTable(String owner, String self, String key, Map<String, String> tables) {
+        if (owner.equalsIgnoreCase(self)) {
+            return false;
+        }
+        String lower = owner.toLowerCase(Locale.ROOT);
+        if (!tables.containsKey(lower)) {
+            return false;
+        }
+        String theirs = tables.get(lower);
+        return theirs == null || theirs.equals(key);
+    }
 
     private Active build(String name, ChartConfiguration c) {
         try {
@@ -400,7 +448,7 @@ public final class Configurations {
         // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name,
-            n -> !n.equalsIgnoreCase(name) && existingNames.contains(n.toLowerCase(Locale.ROOT)));
+            n -> keepsTable(n, name, storageKey(c), existingTables));
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }
@@ -442,7 +490,10 @@ public final class Configurations {
     HealthCheck.Result status(String name) {
         Optional<DecodedResource<ChartConfiguration>> r = handler.findResource(name);
         if (r.isEmpty()) {
-            return null;
+            String why = name == null ? null : unreadable.get(name.toLowerCase(Locale.ROOT));
+            return why == null ? null : ConfigurationStatus.faulted("Its settings could not be read, so it does not "
+                + "run: " + why + (why.endsWith(".") ? "" : ".") + " Correct them in its config.json.",
+                Map.of(ConfigurationStatus.SAVES_CHARTS, false));
         }
         if (!r.get().enabled()) {
             return ConfigurationStatus.healthy("Disabled: charts that name it show why they cannot load.",

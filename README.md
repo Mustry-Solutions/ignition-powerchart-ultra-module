@@ -253,7 +253,11 @@ so they can be kept in Git and deployed like any other resource, and they have
 the platform's REST API at
 `/data/api/v1/resources/com.mustrysolutions.powerchartultra/configuration`
 (lists as JSON arrays, or as text with one entry per line). A configuration
-stored with a mistake still loads, and shows as faulted with the reason.
+stored with a mistake shows as faulted with the reason, with a warning in the
+gateway log: one whose settings break a rule still loads (and saves nothing until
+corrected), one whose `config.json` cannot be read at all (a limit that is no
+whole number, say) does not run. A renamed configuration keeps its chart table,
+also when its old name is given to a new configuration on another table.
 An upgrade keeps every configuration; a description that the earlier page
 kept as an attribute moves to the resource's own description on start.
 

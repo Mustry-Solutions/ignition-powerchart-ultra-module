@@ -135,4 +135,32 @@ class ConfigurationsTest {
         assertEquals("Favourites are unavailable: the table pcu_favourite could not be created: permission denied for "
             + "schema public. Saved charts work (2 saved charts).", r.message());
     }
+
+    @Test
+    void aRenamedConfigurationKeepsItsTableWhenItsOldNameIsTakenByAnotherTable() {
+        // (Plant, on pcu_, was disabled and renamed Site; a new Plant was made on pcn_. The table
+        // pcu_ still records Plant as its owner.)
+        java.util.Map<String, String> tables = java.util.Map.of("site", "db|pcu_", "plant", "db|pcn_");
+        assertFalse(Configurations.keepsTable("Plant", "Site", "db|pcu_", tables), "handed on to Site");
+        // (While Plant still names pcu_, it keeps it; deleted, it hands it on.)
+        assertTrue(Configurations.keepsTable("Plant", "Site", "db|pcu_", java.util.Map.of("plant", "db|pcu_")));
+        assertFalse(Configurations.keepsTable("Plant", "Site", "db|pcu_", java.util.Map.of("site", "db|pcu_")));
+        // (Two configurations that swapped names each take their own table.)
+        java.util.Map<String, String> swapped = java.util.Map.of("a", "db|t2_", "b", "db|t1_");
+        assertFalse(Configurations.keepsTable("A", "B", "db|t1_", swapped));
+        assertFalse(Configurations.keepsTable("B", "A", "db|t2_", swapped));
+        // (A configuration that cannot be read may name any table: it keeps what it owns.)
+        java.util.Map<String, String> unread = new java.util.HashMap<>();
+        unread.put("plant", null);
+        assertTrue(Configurations.keepsTable("Plant", "Site", "db|pcu_", unread));
+        assertFalse(Configurations.keepsTable("site", "Site", "db|pcu_", tables), "its own claim");
+    }
+
+    @Test
+    void aLimitThatIsNoWholeNumberSaysSoAsTheReasonItIsNotRead() {
+        Resource r = stored("{\"maxPens\": \"twelve\"}", null);
+        Exception e = assertThrows(Exception.class, () -> CODEC.decode(r));
+        assertEquals("A limit is a whole number, or empty for no limit: twelve", Configurations.unreadableWhy(e));
+        assertEquals("IllegalStateException", Configurations.unreadableWhy(new IllegalStateException()));
+    }
 }
