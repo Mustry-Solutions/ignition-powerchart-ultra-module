@@ -414,7 +414,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
   most: a user who may see more gets the 5,000 saved last, and the list says that
-  some were left out.
+  some were left out. A chart saved while the list is read moves to the newest, ahead
+  of where the list is: once the list has read more than 500, it reads the charts
+  saved since two minutes before it started once more, so such a chart is not left out.
 - A copied link carries the chart as shown: its pens (tag paths), range, chart
   notes and pinned x-traces travel in the link itself (the traces also for a saved
   chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a

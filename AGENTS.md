@@ -710,7 +710,10 @@ Protocol:
   read, checked against the grant once all are read, and it never says two things of one chart
   (`ChartService.Scan` asked before every statement after the first, before each batch of the
   counts and of the rows too: the deadline, and the grant, stale once the configuration's
-  permissions or the user's roles changed, so no batch starts past either); a write asks its
+  permissions or the user's roles changed, so no batch starts past either); a scan of more than
+  one page then reads the candidates saved since `ChartService.SAVED_MEANWHILE_MS` (2 minutes)
+  before the list started once more, newest first, and keeps the newest of both, each chart once
+  as last read, so a chart saved during the scan, which moves ahead of its cursor, is not skipped. A write asks its
   `ChartService.Guard` (`Authorization` again, the request's deadline) on the connection it
   writes with right before its statement, after every read it made, and an update or delete
   only writes the revision it checked. A delete names the revision the user confirmed and is

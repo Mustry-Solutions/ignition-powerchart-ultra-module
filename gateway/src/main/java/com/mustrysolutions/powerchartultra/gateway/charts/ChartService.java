@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -163,6 +165,12 @@ public final class ChartService {
     static final int LIST_PAGE = 500;
 
     /**
+     * How long before a list starts a chart saved since is read again once the scan has gone over
+     * more than one page: well past a save's time taken and its statement's 30 s.
+     */
+    static final long SAVED_MEANWHILE_MS = 2 * 60_000;
+
+    /**
      * The user's stars, then the candidates: for an admin every chart, else only those the user may
      * be able to open (not private, or their own), scanned newest first in pages of
      * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
@@ -177,8 +185,15 @@ public final class ChartService {
      * request's deadline, and what it was allowed (stale once that changed), so no batch starts
      * past the deadline or after the grant changed. When favourites are unavailable (their table
      * could not be created) the charts are read without them and the listing says why.
+     *
+     * <p>A chart saved while the scan goes on moves to the newest, ahead of where the scan is, so a
+     * scan of more than one page then reads the charts saved since {@link #SAVED_MEANWHILE_MS} before
+     * it started once more, newest first, and keeps the newest of both (each chart once, as last
+     * read): a chart that was there as the list started is never left out because it was saved
+     * meanwhile. (A scan of one page is one statement, which sees each chart once.)
      */
     public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
+        long started = clock.getAsLong();
         Statements statements = new Statements(scan);
         List<ChartStore.Star> stars = List.of();
         String problem = null;
@@ -198,9 +213,11 @@ public final class ChartService {
         try {
             ChartUser candidatesOf = permissions.isAdmin(user) ? null : user;
             ChartStore.After after = null;
+            int pages = 0;
             while (true) {
                 statements.next();
                 List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE);
+                pages++;
                 // (Newest first: the first ones the user may open are the newest. Nothing else is kept.)
                 for (ChartRecord r : page) {
                     if (open.size() > listed) {
@@ -214,6 +231,9 @@ public final class ChartService {
                     break;
                 }
                 after = ChartStore.After.of(page.get(page.size() - 1));
+            }
+            if (pages > 1) {
+                open = withSavedMeanwhile(user, candidatesOf, open, listed, started - SAVED_MEANWHILE_MS, statements);
             }
         } catch (ChartException e) {
             throw e;
@@ -255,6 +275,35 @@ public final class ChartService {
             }
         }
         return new Listing(stars, counts, problem, rows, open.size() > listed);
+    }
+
+    /**
+     * The charts the scan kept ({@code open}, newest first) with those saved after {@code since}
+     * read again, each chart once as last read: the newest {@code listed} the user may open and one
+     * more.
+     */
+    private List<ChartRecord> withSavedMeanwhile(ChartUser user, ChartUser candidatesOf, List<ChartRecord> open,
+            int listed, long since, Statements statements) throws Exception {
+        Map<String, ChartRecord> latest = new LinkedHashMap<>();
+        open.forEach(r -> latest.put(r.id(), r));
+        ChartStore.After after = null;
+        while (true) {
+            statements.next();
+            List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE, since);
+            for (ChartRecord r : page) {
+                latest.remove(r.id());
+                if (permissions.canRead(user, r)) {
+                    latest.put(r.id(), r);
+                }
+            }
+            if (page.size() < LIST_PAGE) {
+                break;
+            }
+            after = ChartStore.After.of(page.get(page.size() - 1));
+        }
+        return latest.values().stream()
+            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
+            .limit((long) listed + 1).collect(Collectors.toCollection(ArrayList::new));
     }
 
     /** The statements of one list: {@code scan} asked before each but the first. */
