@@ -304,6 +304,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         mounted: () => this.mounted,
         ready: () => this.state.phase === 'ready',
         shown: () => this.state,
+        blank: () => {
+            const now = Date.now();
+            return adaptChart(this.blankChart(now), this.limitsOf(), now).state;
+        },
         location: () => window.location,
         history: () => window.history,
         openChart: (id, state) => this.openChart(id, false, state),
@@ -557,8 +561,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The chart props.initial asks for, with every pen it names (see initialChart). */
     private viewChart(now: number): ChartState {
         const init = this.props.props.initial;
-        const spanMs = parseSpan(init.span);
-        const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
         const pens: PenState[] = [];
         for (const ip of init.pens) {
             if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
@@ -576,7 +578,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
         }
-        return { ...base, pens, live: init.live, stacked: init.stacked };
+        return { ...this.blankChart(now), pens };
+    }
+
+    /** The chart props.initial asks for without its pens: its span, Live and stacking. */
+    private blankChart(now: number): ChartState {
+        const init = this.props.props.initial;
+        const spanMs = parseSpan(init.span);
+        return { ...defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR), live: init.live, stacked: init.stacked };
     }
 
     /**
