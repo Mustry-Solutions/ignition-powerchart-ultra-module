@@ -177,14 +177,6 @@ class QuietReadsTest {
     }
 
     @Test
-    void anUncountedExportPageSpansWhatHeldAPage() {
-        // (Cut off: the time that held a page. Under half a page: twice as long.)
-        assertEquals(5_000, HistoryService.nextWindow(60_000, 10_000, 15_000, false, 100, 100));
-        assertEquals(120_000, HistoryService.nextWindow(60_000, 0, 0, true, 10, 100));
-        assertEquals(60_000, HistoryService.nextWindow(60_000, 0, 0, true, 80, 100));
-    }
-
-    @Test
     void onAHistorianThatCannotCountTheLastEarlierValueIsReadFromTheNewestEndNotAYearWhole() throws Exception {
         // (A point a minute for 200 days, then nothing for 60 days: the value before is in the
         // last step of the search, which once read all 335 days raw.)

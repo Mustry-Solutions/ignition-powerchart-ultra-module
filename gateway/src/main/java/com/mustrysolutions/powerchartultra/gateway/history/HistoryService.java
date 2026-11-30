@@ -455,68 +455,6 @@ public final class HistoryService {
             .build();
     }
 
-    /** What an export read gave: whether it kept every point after the skipped ones, and how many rows it read in all. */
-    public record ExportRead(boolean whole, long rows) {}
-
-    /**
-     * Raw points for an export: only what is stored in [start, end], no bounding or seed
-     * values. The first {@code skip} points at {@code start} (sent with the page before) are read
-     * through and not kept; of the rest at most {@code limit} are kept ({@code whole} false when
-     * there were more: read through, left out).
-     */
-    public ExportRead readExport(TagRef tag, long start, long end, int skip, int limit, Series out) throws Exception {
-        ExportWriter w = new ExportWriter(out, start, skip, limit);
-        run(tag, rawParams(tag, start, end, false), w);
-        return new ExportRead(!w.limited, w.rows);
-    }
-
-    /** The end of an export page, and whether the historian counted it. */
-    public record Page(long end, boolean counted) {}
-
-    /**
-     * The end of the next export page from {@code from}, at most {@code limit} points, starting
-     * from {@code span} (the time the last page spanned): halved while it holds too many, doubled
-     * (a few times) while it holds less than half a page, so a long export counts a few spans near
-     * the cursor rather than the whole rest of the range for every page. When the historian cannot
-     * count, {@code span} after {@code from} (every read goes to its end, the points past a page
-     * read through and left out, so a page reads about as much as it keeps).
-     */
-    public Page page(TagRef tag, long from, long end, int limit, long span) {
-        long to = Math.min(end, from + Math.max(1, span));
-        long count = countPoints(tag, from, to);
-        if (count < 0) {
-            return new Page(to, false);
-        }
-        for (int i = 0; i < 8 && count <= limit / 2 && to < end; i++) {
-            long wider = Math.min(end, from + Math.max(2 * (to - from), 1_000));
-            long c = countPoints(tag, from, wider);
-            if (c < 0 || c > limit) {
-                break;
-            }
-            to = wider;
-            count = c;
-        }
-        for (int i = 0; i < 48 && count > limit && to - from >= 2; i++) {
-            to = from + (to - from) / 2;
-            count = countPoints(tag, from, to);
-            if (count < 0) {
-                return new Page(to, false);
-            }
-        }
-        return new Page(to, count <= limit);
-    }
-
-    /**
-     * The window of the next uncounted export page: the time that held a page when this one was
-     * cut off, twice as long when it held less than half a page, else the same.
-     */
-    public static long nextWindow(long window, long from, long lastKept, boolean whole, int kept, int limit) {
-        if (!whole) {
-            return Math.max(1_000, lastKept - from);
-        }
-        return kept < limit / 2 ? Math.min(window * 2, Long.MAX_VALUE / 4) : window;
-    }
-
     /**
      * Mean, minimum and maximum per slice, with the count and share of good samples, in one
      * wide query. The mean is the plain mean of the stored samples, as the fallback computes
@@ -859,42 +797,6 @@ public final class HistoryService {
 
         @Override
         void point(long t, Object v, int q) {
-            if (out.size() >= limit) {
-                limited = true;
-                return;
-            }
-            out.add(t, v, q);
-        }
-    }
-
-    /**
-     * Tall rows of an export page: the first {@code skip} at {@code skipAt} read through (they went
-     * out with the page before), then at most {@code limit} kept, the rest read through. Every row
-     * is counted, kept or not.
-     */
-    static final class ExportWriter extends TallRows {
-        private final Series out;
-        private final long skipAt;
-        private final int skip;
-        private final int limit;
-        private int skipped;
-        boolean limited;
-        long rows;
-
-        ExportWriter(Series out, long skipAt, int skip, int limit) {
-            this.out = out;
-            this.skipAt = skipAt;
-            this.skip = skip;
-            this.limit = limit;
-        }
-
-        @Override
-        void point(long t, Object v, int q) {
-            rows++;
-            if (skipped < skip && t == skipAt) {
-                skipped++;
-                return;
-            }
             if (out.size() >= limit) {
                 limited = true;
                 return;

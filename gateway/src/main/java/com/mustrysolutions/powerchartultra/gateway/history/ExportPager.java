@@ -210,11 +210,11 @@ public final class ExportPager {
         }
         try {
             Series page = new Series(Series.Mode.RAW);
-            HistoryService.Page next = history.page(tag, from, x.end, PAGE + skip, span);
+            Page next = pageEnd(history, tag, from, x.end, PAGE + skip, span);
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
             // kept: a page keeps at most PAGE points however many share one timestamp.)
-            HistoryService.ExportRead read = history.readExport(tag, from, to, skip, PAGE, page);
+            ExportRead read = readPage(history, tag, from, to, skip, PAGE, page);
             boolean whole = read.whole();
             // (The historian's work is done whether or not this page goes out: counted at once.)
             synchronized (x) {
@@ -226,7 +226,7 @@ public final class ExportPager {
                 }
             }
             long nextSpan = next.counted() ? Math.max(1_000, to - from)
-                : HistoryService.nextWindow(span, from, page.size() > 0 ? page.time(page.size() - 1) : to,
+                : nextWindow(span, from, page.size() > 0 ? page.time(page.size() - 1) : to,
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
@@ -331,5 +331,106 @@ public final class ExportPager {
 
     int size() {
         return exports.size();
+    }
+
+    // ----- reading one page: its end, its points, the next window -----
+
+    /** What an export read gave: whether it kept every point after the skipped ones, and how many rows it read in all. */
+    record ExportRead(boolean whole, long rows) {}
+
+    /**
+     * Raw points for an export: only what is stored in [start, end], no bounding or seed
+     * values. The first {@code skip} points at {@code start} (sent with the page before) are read
+     * through and not kept; of the rest at most {@code limit} are kept ({@code whole} false when
+     * there were more: read through, left out).
+     */
+    static ExportRead readPage(HistoryService history, TagRef tag, long start, long end, int skip, int limit, Series out)
+            throws Exception {
+        ExportWriter w = new ExportWriter(out, start, skip, limit);
+        history.run(tag, HistoryService.rawParams(tag, start, end, false), w);
+        return new ExportRead(!w.limited, w.rows);
+    }
+
+    /** The end of an export page, and whether the historian counted it. */
+    record Page(long end, boolean counted) {}
+
+    /**
+     * The end of the next export page from {@code from}, at most {@code limit} points, starting
+     * from {@code span} (the time the last page spanned): halved while it holds too many, doubled
+     * (a few times) while it holds less than half a page, so a long export counts a few spans near
+     * the cursor rather than the whole rest of the range for every page. When the historian cannot
+     * count, {@code span} after {@code from} (every read goes to its end, the points past a page
+     * read through and left out, so a page reads about as much as it keeps).
+     */
+    static Page pageEnd(HistoryService history, TagRef tag, long from, long end, int limit, long span) {
+        long to = Math.min(end, from + Math.max(1, span));
+        long count = history.countPoints(tag, from, to);
+        if (count < 0) {
+            return new Page(to, false);
+        }
+        for (int i = 0; i < 8 && count <= limit / 2 && to < end; i++) {
+            long wider = Math.min(end, from + Math.max(2 * (to - from), 1_000));
+            long c = history.countPoints(tag, from, wider);
+            if (c < 0 || c > limit) {
+                break;
+            }
+            to = wider;
+            count = c;
+        }
+        for (int i = 0; i < 48 && count > limit && to - from >= 2; i++) {
+            to = from + (to - from) / 2;
+            count = history.countPoints(tag, from, to);
+            if (count < 0) {
+                return new Page(to, false);
+            }
+        }
+        return new Page(to, count <= limit);
+    }
+
+    /**
+     * The window of the next uncounted export page: the time that held a page when this one was
+     * cut off, twice as long when it held less than half a page, else the same.
+     */
+    static long nextWindow(long window, long from, long lastKept, boolean whole, int kept, int limit) {
+        if (!whole) {
+            return Math.max(1_000, lastKept - from);
+        }
+        return kept < limit / 2 ? Math.min(window * 2, Long.MAX_VALUE / 4) : window;
+    }
+
+    /**
+     * Tall rows of an export page: the first {@code skip} at {@code skipAt} read through (they went
+     * out with the page before), then at most {@code limit} kept, the rest read through. Every row
+     * is counted, kept or not.
+     */
+    static final class ExportWriter extends TallRows {
+        private final Series out;
+        private final long skipAt;
+        private final int skip;
+        private final int limit;
+        private int skipped;
+        boolean limited;
+        long rows;
+
+        ExportWriter(Series out, long skipAt, int skip, int limit) {
+            this.out = out;
+            this.skipAt = skipAt;
+            this.skip = skip;
+            this.limit = limit;
+        }
+
+        @Override
+        void point(long t, Object v, int q) {
+            rows++;
+            if (skipped < skip && t == skipAt) {
+                skipped++;
+                return;
+            }
+            if (out.size() >= limit) {
+                limited = true;
+                return;
+            }
+            out.add(t, v, q);
+        }
     }
 }

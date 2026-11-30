@@ -203,7 +203,8 @@ Perspective session.
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
   wait, and of the work threads for saved charts, browse, search and tag info
   (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
-  for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`) and
+  for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`, with what only
+  an export reads: a page's end by counts, its raw rows and the next window) and
   the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (the module's own refusals as
   `Errors.Told`, `Errors.Invalid` for a request that is not valid; any other failure's
   own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
