@@ -149,14 +149,9 @@ public final class HistoryService {
      * aggregated into {@code buckets} slices. Discrete pens are never averaged. The last
      * stored value before the start always leads, so a held value draws from the left edge.
      * With {@code gapAfter} (from the tag's history settings, see {@link Gaps}) a time longer
-     * than that without a stored value is a gap.
+     * than that without a stored value is a gap. On a historian of this {@code type} (how its
+     * share of good is given, see {@link HistorianType}).
      */
-    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
-            throws Exception {
-        return query(tag, start, end, rawLimit, buckets, discrete, gapAfter, HistorianType.UNKNOWN);
-    }
-
-    /** As {@link #query}, on a historian of this type (how its share of good is given, see {@link HistorianType}). */
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
             HistorianType type) throws Exception {
         Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type);
@@ -170,11 +165,6 @@ public final class HistoryService {
 
     /** A pen's series as read, whether it was bucketed here, and its last stored value's time (0: none). */
     record Read(Series series, boolean bucketed, long storedAt) {}
-
-    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter)
-            throws Exception {
-        return read(tag, start, end, rawLimit, buckets, discrete, gapAfter, HistorianType.UNKNOWN);
-    }
 
     Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
             HistorianType type) throws Exception {

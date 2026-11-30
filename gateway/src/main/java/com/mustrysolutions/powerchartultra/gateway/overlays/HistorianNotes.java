@@ -65,10 +65,6 @@ public final class HistorianNotes {
     private final HistoryService.Threads threads;
     private final long deadline;
 
-    public HistorianNotes(Store store) {
-        this(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
-    }
-
     /**
      * Notes whose every read and write takes its place on the query threads by the tag's historian
      * ({@code threads}, see {@code QueryThreads}), for a request answered at {@code deadline}: one
@@ -233,16 +229,9 @@ public final class HistorianNotes {
     /**
      * Stores a note on a tag ({@code target}: the tag and the historian it was allowed on): a point
      * note at {@code time}, or a range note to {@code endTime}. With an {@code id} the existing note
-     * is replaced. {@code guard} is asked right before the write (see {@link #written}). Returns the
-     * note's id.
-     */
-    public String save(Allowed target, String id, long time, Long endTime, String text, Guard guard) throws Exception {
-        return save(target, id, null, time, endTime, text, guard);
-    }
-
-    /**
-     * As above, a change keeping the type the note has ({@code type}, see {@link #typeKept}): a
-     * script's own type (say "batch") stays that, a note or range is stored as what it is now.
+     * is replaced, keeping the type it has ({@code type}, see {@link #typeKept}; null for a new
+     * one): a script's own type (say "batch") stays that, a note or range is stored as what it is
+     * now. {@code guard} is asked right before the write (see {@link #written}). Returns the note's id.
      */
     public String save(Allowed target, String id, String type, long time, Long endTime, String text, Guard guard)
             throws Exception {
@@ -283,14 +272,6 @@ public final class HistorianNotes {
             return (range ? AnnotationType.RANGE : AnnotationType.NOTE).getType();
         }
         return t;
-    }
-
-    /**
-     * Whether the note of this id is on this tag starting at {@code time}, as the tag's historian has
-     * it now (see {@link #found}).
-     */
-    public boolean holds(TagRef tag, String id, long time) {
-        return found(tag, id, time) != null;
     }
 
     /**
