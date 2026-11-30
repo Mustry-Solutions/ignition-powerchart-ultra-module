@@ -5,6 +5,25 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: review round 25
+
+- An unsaved chart's link to the second chart on a page (one that does not own the path) opens as
+  an unsaved chart. Before, it opened on the saved chart the recipient's `chartId` named, with the
+  link's state on top: Save then wrote that state onto the recipient's chart, and a recipient who
+  could not read that chart could not open the link. A link of an unsaved chart now says so in its
+  entry (`new`); a link made before reads as before, a second chart's entry without a saved chart
+  as unsaved.
+- Another chart on screen (opened, a link, New, browser Back and Forward, a switch of
+  configuration) closes the editors of the chart before: a calculated pen's draft no longer stays
+  open and adds or changes a pen of the chart Back went to, also when that chart has the same pen
+  ids. A submit from an editor of an earlier chart is refused.
+- Live values that come while a pen's history is still on its way are kept up to 20,000 points per
+  pen and 100,000 per chart. Past that they are dropped and read again as skipped live values are
+  (one history read a few seconds later, and the pen and a message say so when that read does not
+  show them stored). Before, up to 500 batches per pen were kept and older ones went unsaid.
+- A pen of the view's `initial.pens` with a name, unit, format or colour of another type (a number)
+  no longer stops the chart: it follows the rules of a link's pens.
+
 ### Gateway: review round 24
 
 - A chart table claimed before keys takes a configuration's key only when the name it records is
