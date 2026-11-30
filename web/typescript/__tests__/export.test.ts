@@ -217,6 +217,28 @@ describe('export reads', () => {
         expect(g.sent.filter((s) => s.op === 'export.page' && s.payload.pen === 1).length).toBeLessThanOrEqual(1);
     });
 
+    test('a limit lowered while the export runs holds the file to it from the page that says so', async () => {
+        // (Pages of 300 points; from the second page on the gateway charges them against 500.)
+        const sent: string[] = [];
+        let pages = 0;
+        const request = async <T>(op: string): Promise<T> => {
+            sent.push(op);
+            if (op === 'export.start') return { token: 'x', maxPoints: 1000 } as unknown as T;
+            pages++;
+            const from = (pages - 1) * 300;
+            return { t: Array.from({ length: 300 }, (_, i) => from + i), v: Array.from({ length: 300 }, () => 1),
+                done: pages >= 3, maxPoints: pages === 1 ? 1000 : 500 } as unknown as T;
+        };
+        const pens = [{ id: 'a', name: 'a', unit: '', source: '', kind: 'tag' }];
+        await expect(readTags({ tags: [tag('a')], pens, info, maxPoints: 1000, request, progress: () => undefined }))
+            .rejects.toThrow(new ExportTooLarge(fileTooLarge(500)));
+        expect(sent.filter((op) => op === 'export.page')).toHaveLength(2);
+        // (Hidden inputs fit: the file is checked against the lower limit afterwards.)
+        pages = 0;
+        const r = await readTags({ tags: [tag('a')], pens: [], info, maxPoints: 1000, request, progress: () => undefined });
+        expect(r.maxPoints).toBe(500);
+    });
+
     test('the gateway\'s refusal of too many points says so as one', async () => {
         const request = async <T>(op: string): Promise<T> => {
             if (op === 'export.start') return { token: 'x', maxPoints: 1000 } as unknown as T;

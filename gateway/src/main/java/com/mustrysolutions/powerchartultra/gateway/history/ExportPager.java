@@ -21,7 +21,8 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * by one deadline); the pager keeps each pen's cursor and the historian it was allowed on, and every
  * page is checked again against the configuration in force (tags, historian, range, pens and point
  * budget) before its read and right before it goes out, its tag's historian still the one the
- * export started on. The browser only asks for the next page.
+ * export started on; a page is charged against the limit of that last check, and says it
+ * ({@code maxPoints}). The browser only asks for the next page.
  *
  * <p>Two budgets: no tag gives more points than the configuration's export limit (a pen in the
  * file, or the input of a calculated one, which has a value at each of its input's timestamps,
@@ -171,9 +172,8 @@ public final class ExportPager {
         TagRef tag = x.tags.get(pen);
         // The configuration may have changed since the export started: every page is checked
         // against the one in force now (tags, range and point budget), before and after its read.
-        Rules rules;
         try {
-            rules = check(access, x, pen);
+            check(access, x, pen);
         } catch (Exception e) {
             exports.remove(token);
             throw e;
@@ -246,9 +246,11 @@ public final class ExportPager {
                     o.add("prior", p.toJson());
                 }
             }
-            // After every read of this page (the earlier value too): still allowed now.
+            // After every read of this page (the earlier value too): still allowed now, and charged
+            // against the rules of this check (a limit lowered while the page was read counts).
+            Rules after;
             try {
-                check(access, x, pen);
+                after = check(access, x, pen);
             } catch (Exception e) {
                 exports.remove(token);
                 throw e;
@@ -256,7 +258,7 @@ public final class ExportPager {
             // The page goes out: its points counted, its cursor moved, all at once (a page that
             // failed before here counted nothing and is read again whole, its earlier value too).
             synchronized (x) {
-                long budget = Math.min(x.budget, rules.exportLimit());
+                long budget = Math.min(x.budget, after.exportLimit());
                 if (x.usedPen[pen] + out.size() > budget) {
                     exports.remove(token);
                     throw new Errors.Invalid("More than " + budget + " points stored for " + tag.full()
@@ -287,6 +289,8 @@ public final class ExportPager {
                     x.cursor[pen] = last;
                 }
                 o.addProperty("done", x.done[pen]);
+                // (The limit this page was charged against: the browser checks the file's own count by it.)
+                o.addProperty("maxPoints", budget);
                 boolean all = true;
                 for (boolean d : x.done) {
                     all &= d;
