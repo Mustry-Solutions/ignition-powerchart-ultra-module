@@ -382,8 +382,9 @@ Perspective session.
     absolute edge kept with a relative one is kept as typed only in the form a link keeps,
     `KEPT_ABSOLUTE`, else as the instant it read as).
   - `aggregation.ts`: aggregation sizing.
-  - `series.ts`: series and live appends.
-  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
+  - `series.ts`: series and live appends, and a text value cut for the chart by the gateway's
+    rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
+  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
     start nor end, else a range or why it is none, `coverProblem`, which covers nothing; rows an
