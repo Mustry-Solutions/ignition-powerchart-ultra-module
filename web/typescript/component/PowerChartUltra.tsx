@@ -11,8 +11,7 @@ import {
     compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     parseCompareTimes, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, formatValue, validTimeZone } from '../chart/format';
-import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
+import { browserTimeZone, formatInput, formatLong, validTimeZone } from '../chart/format';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
@@ -29,7 +28,7 @@ import { LoadCount } from './LoadCount';
 import { HistorianNote, historianNotes, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
-import { hasDataIn, PenData, PenResult, windowOf } from '../chart/series';
+import { hasDataIn, PenResult } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     penLimit, PenState, sameChart
@@ -42,7 +41,7 @@ import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeR
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
-import { gapText, ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
+import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, Readout } from './Legend';
 import { compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
@@ -50,7 +49,8 @@ import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NoteP
 import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
-import { BoundRow, NoteRow, PenRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
+import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
+import { noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
@@ -1917,25 +1917,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** A step lane header's text widths: its key and its label (bold), 10 px. */
     private measureLane = { text: textMeasurer('10px sans-serif'), bold: textMeasurer('600 10px sans-serif') };
 
-    /**
-     * A pen's bars in its Pens tab row: how many, whether the last one is still filling, and its
-     * value when it reaches beyond the plot (its cap on the chart says it too).
-     */
-    private barStat(pen: PenState, d: PenData, layout: AxisLayout | null): PenRow['bars'] {
-        const ends = d.ends!;
-        const { start, end } = this.state.chart;
-        const now = Date.now();
-        // (The bars in view: the data may hold more, read for a wider range before.)
-        const shown = d.t.map((_, i) => i).filter((i) => ends[i] > start && d.t[i] < end);
-        const last = shown.length ? shown[shown.length - 1] : -1;
-        const running = last >= 0 && ends[last] > now && d.t[last] <= now;
-        const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));
-        const v = last >= 0 ? d.v[last] : null;
-        const beyond = running && axis && typeof v === 'number' && (v > axis.max || v < axis.min);
-        const format = this.facts().format(pen);
-        const unit = this.facts().shownUnit(pen);
-        return { count: shown.length, running,
-            beyond: beyond ? `${formatValue(v as number, pen.bars?.value === 'count' ? '' : format, unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
+    /** The Pens tab's rows (chart/penRows.ts). */
+    private penRows(data: Record<string, PenResult>, layout: AxisLayout | null): PenRow[] {
+        const chart = this.state.chart;
+        return penRows({ chart, data, layout, tz: this.tz, now: Date.now(), facts: this.facts(),
+            name: (pen) => fullLabel(this.labelOf(pen.id)), source: (pen) => this.penSource(pen), calcInputs: (pen) => this.calcInputs(pen) });
     }
 
     /** Flags for the notes on screen, at the top of the plot of each note's pen (chart/flags.ts). */
@@ -2143,55 +2129,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             loading: s.loading > 0, loaded: s.loaded, start: chart.start, end: chart.live ? Date.now() : chart.end, live: chart.live });
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
-        // Which plot each pen is drawn in, and the units on each plot, for the Pens tab.
-        const plotOf = new Map<string, number>();
-        const plotUnits = new Map<number, string[]>();
-        layout?.axes.forEach((a) => {
-            a.penIds.forEach((id) => plotOf.set(id, a.plot + 1));
-            const u = plotUnits.get(a.plot + 1) ?? [];
-            if (a.unit) u.push(a.unit);
-            plotUnits.set(a.plot + 1, u);
-        });
-        const penRows: PenRow[] = chart.pens.map((pen) => {
-            const r = data[pen.id];
-            const d = r?.data;
-            const info = pen.kind === 'tag' && pen.path ? s.tagInfo[pen.path.toLowerCase()] : undefined;
-            const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
-            // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
-            // holds its last earlier value, and says from when.
-            const fromAgg = pen.kind === 'calc' && this.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
-            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? gapText(d, w[0], { discrete: this.facts().discrete(pen), line: pen.line,
-                format: this.facts().format(pen), unit: this.facts().unit(pen), states: this.facts().states(pen) }, this.tz) : undefined;
-            // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
-            const discrete = this.facts().discrete(pen);
-            const labels = this.facts().states(pen);
-            const colors = discrete ? this.facts().stateColors(pen) : undefined;
-            const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v) => v !== null).map((v) => {
-                const key = formatValue(v, this.facts().format(pen), undefined, labels);
-                return { key, color: stateColor(v, pen.color, labels, STATE_PALETTE, colors), own: !!pen.stateColors && key in pen.stateColors };
-            }) : undefined;
-            const style = this.facts().style(pen);
-            return {
-                showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
-                // (Named as in the legend, the whole path under it.)
-                pen, name: fullLabel(this.labelOf(pen.id)), unit: this.facts().unit(pen), format: this.facts().format(pen), source: this.penSource(pen),
-                discrete: this.facts().discrete(pen), points: w[1] - w[0], aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
-                bars: d?.ends ? this.barStat(pen, d, layout) : undefined,
-                error: r?.error?.message ?? (info && 'error' in info ? info.error : undefined),
-                plot: pen.visible && !this.facts().discrete(pen) ? plotOf.get(pen.id) ?? 0 : 0,
-                plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ')
-            };
-        });
-        const noteRows: NoteRow[] = [
-            ...(s.showNotes ? s.hnotes : []).map((n) => {
-                const pen = notePen(n, this.state.chart.pens);
-                return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.shortLabel(pen) : n.path,
-                    color: pen?.color, historian: true };
-            }),
-            ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
-            // (Annotations from a binding, such as batches, are listed too; they are read only.)
-            ...this.boundNotes().map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
-        ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
+        const penRows = this.penRows(data, layout);
+        const rowsOfNotes = noteRows({ chart, historian: s.showNotes ? s.hnotes : [], bound: this.boundNotes(),
+            penOf: (n) => notePen(n, chart.pens), label: (pen) => this.shortLabel(pen) });
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.rows.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)
         const title = s.saved?.title ?? (p.readOnly && this.suggestedTitle() ? this.suggestedTitle() : 'Unsaved chart');
@@ -2296,7 +2236,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     {editor && box.placement !== 'takeover' && editor}
                     {s.panelOpen && s.phase === 'ready' && !clean && (
                         <SidePanel tab={s.tab} width={narrow ? Math.min(s.size.w, 340) : p.panel.width} readOnly={p.readOnly}
-                            onPaths={onPaths} onBound={onBound} pens={penRows} bound={boundRows} notes={noteRows} tz={this.tz}
+                            onPaths={onPaths} onBound={onBound} pens={penRows} bound={boundRows} notes={rowsOfNotes} tz={this.tz}
                             notesError={s.showNotes ? s.notesError : null} canNote={this.canNote()} plotCount={layout?.plots ?? 1}
                             charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}

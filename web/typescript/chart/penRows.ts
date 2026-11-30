@@ -1,0 +1,213 @@
+/**
+ * The Pens tab's rows and the notes list, made from what the chart knows: each pen's name, unit,
+ * format, how it is shown, its state colours, its points or bars in the range, the plot it is in
+ * and the units on that plot; each note on screen with the pen it is on. The chart hands in its
+ * facts (labels, tag info, the layout drawn); the side panel only draws the result. Pure.
+ */
+import { AxisLayout } from './axes';
+import { distinctStates, STATE_PALETTE, stateColor } from './discrete';
+import { formatValue } from './format';
+import { PenFacts } from './penFacts';
+import { gapText } from './readings';
+import { GAP, PenData, PenResult, windowOf } from './series';
+import { ShowAs } from './showAs';
+import { ChartState, Note, PenState } from './state';
+
+export interface PenRow {
+    pen: PenState;
+    /** How it is drawn now (a step lane, or a numeric style), for the "Show as" choice. */
+    showAs?: ShowAs;
+    /** A step lane's states with their colour, and whether the chart sets that colour itself. */
+    states?: Array<{ key: string; color: string; own: boolean }>;
+    name: string;
+    unit: string;
+    format: string;
+    source: string;
+    discrete: boolean;
+    error?: string;
+    points: number;
+    aggregated: boolean;
+    /** A calculated pen: "aggregated" means it is computed from aggregated inputs. */
+    calculated?: boolean;
+    /** No sample in the range: the time of the earlier value the pen holds. */
+    heldFrom?: string;
+    /** A discrete lane with its changes reduced to the chart width. */
+    reduced?: boolean;
+    /** Live values were skipped because they came too fast. */
+    overrun?: boolean;
+    /** Shown as one bar per period: how many bars, and whether the last one is still filling. */
+    bars?: { count: number; running: boolean;
+        /** The last one, still filling, beyond the plot: its value and where ("102,138.9, above the plot"). */
+        beyond?: string };
+    /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
+    plot: number;
+    /** Units on that plot, for its heading. */
+    plotUnits?: string;
+}
+
+/** A note in the list: from the pen's historian, or kept with the chart. */
+export interface NoteRow {
+    id: string;
+    t: number;
+    t2?: number;
+    text: string;
+    /** Name of the pen it is on; empty for a chart note. */
+    pen: string;
+    color?: string;
+    historian: boolean;
+    /** From a binding on the view (batches and such): shown, not changed here. */
+    readOnly?: boolean;
+}
+
+/** Which plot each pen is drawn in (1 = top), and the units on each plot, from the layout drawn. */
+export interface PlotGroups {
+    plotOf: Map<string, number>;
+    plotUnits: Map<number, string[]>;
+}
+
+export function plotGroups(layout: Pick<AxisLayout, 'axes'> | null): PlotGroups {
+    const plotOf = new Map<string, number>();
+    const plotUnits = new Map<number, string[]>();
+    layout?.axes.forEach((a) => {
+        a.penIds.forEach((id) => plotOf.set(id, a.plot + 1));
+        const u = plotUnits.get(a.plot + 1) ?? [];
+        if (a.unit) u.push(a.unit);
+        plotUnits.set(a.plot + 1, u);
+    });
+    return { plotOf, plotUnits };
+}
+
+/** The units on the plot a pen is drawn in, for its group's heading. */
+export function unitsOf(groups: PlotGroups, id: string): string {
+    return (groups.plotUnits.get(groups.plotOf.get(id) ?? 0) ?? []).join(', ');
+}
+
+/** The values a pen has in [start, end]: its points there that are not gap points. */
+export function pointsIn(d: PenData, start: number, end: number): number {
+    const [a, b] = windowOf(d.t, start, end);
+    if (!d.q) return b - a;
+    let n = 0;
+    for (let i = a; i < b; i++) if (d.q[i] !== GAP) n++;
+    return n;
+}
+
+/** What the rows are made from, beyond the pens. */
+export interface PenRowInput {
+    chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
+    data: Record<string, PenResult>;
+    /** The plots and axes as last drawn. */
+    layout: Pick<AxisLayout, 'axes'> | null;
+    tz: string;
+    now: number;
+    facts: Pick<PenFacts, 'discrete' | 'format' | 'unit' | 'shownUnit' | 'states' | 'stateColors' | 'style' | 'infoError'>;
+    /** The pen's name as the legend says it, in full. */
+    name(pen: PenState): string;
+    /** Where the pen comes from: its tag path, its binding, its expression. */
+    source(pen: PenState): string;
+    /** The ids of the pens a calculated pen reads. */
+    calcInputs(pen: PenState): string[];
+}
+
+/** The Pens tab's rows, one per pen in the chart's order. */
+export function penRows(input: PenRowInput): PenRow[] {
+    const { chart, data, layout, facts } = input;
+    const groups = plotGroups(layout);
+    return chart.pens.map((pen) => {
+        const r = data[pen.id];
+        const d = r?.data;
+        const w = d ? windowOf(d.t, chart.start, chart.end) : [0, 0];
+        const discrete = facts.discrete(pen);
+        const format = facts.format(pen);
+        const unit = facts.unit(pen);
+        const labels = facts.states(pen);
+        // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
+        // holds its last earlier value, and says from when.
+        const fromAgg = pen.kind === 'calc' && input.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
+        const heldFrom = d && w[1] === w[0] && w[0] > 0
+            ? gapText(d, w[0], { discrete, line: pen.line, format, unit, states: labels }, input.tz) : undefined;
+        // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
+        const colors = discrete ? facts.stateColors(pen) : undefined;
+        const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v) => v !== null).map((v) => {
+            const key = formatValue(v, format, undefined, labels);
+            return { key, color: stateColor(v, pen.color, labels, STATE_PALETTE, colors), own: !!pen.stateColors && key in pen.stateColors };
+        }) : undefined;
+        const style = facts.style(pen);
+        const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));
+        return {
+            showAs: discrete ? 'lane' as const : style !== 'line' ? style : pen.line === 'step' ? 'step' as const : 'line' as const, states,
+            // (Named as in the legend, the whole path under it.)
+            pen, name: input.name(pen), unit, format, source: input.source(pen), discrete,
+            // (Its values, not the gap points where its line breaks.)
+            points: d ? pointsIn(d, chart.start, chart.end) : 0,
+            aggregated: d?.mode === 'agg' || fromAgg, calculated: pen.kind === 'calc', heldFrom, reduced: !!d?.reduced, overrun: !!d?.overrun,
+            bars: d?.ends ? barSummary(d, { start: chart.start, end: chart.end, now: input.now, axis,
+                format: pen.bars?.value === 'count' ? '' : format, unit: facts.shownUnit(pen) }) : undefined,
+            error: r?.error?.message ?? facts.infoError(pen),
+            plot: pen.visible && !discrete ? groups.plotOf.get(pen.id) ?? 0 : 0,
+            plotUnits: unitsOf(groups, pen.id)
+        };
+    });
+}
+
+/** Where a pen's bars are summed up: the range on screen, now, its axis and how its values are said. */
+export interface BarView {
+    start: number;
+    end: number;
+    now: number;
+    axis?: Pick<AxisLayout['axes'][number], 'min' | 'max'>;
+    format: string;
+    unit: string;
+}
+
+/**
+ * A pen's bars in its Pens tab row: how many are in view, whether the last one is still filling,
+ * and its value when it reaches beyond the plot (its cap on the chart says it too).
+ */
+export function barSummary(d: PenData, view: BarView): NonNullable<PenRow['bars']> {
+    const ends = d.ends!;
+    const { start, end, now, axis } = view;
+    // (The bars in view: the data may hold more, read for a wider range before.)
+    const shown = d.t.map((_, i) => i).filter((i) => ends[i] > start && d.t[i] < end);
+    const last = shown.length ? shown[shown.length - 1] : -1;
+    const running = last >= 0 && ends[last] > now && d.t[last] <= now;
+    const v = last >= 0 ? d.v[last] : null;
+    const beyond = running && axis && typeof v === 'number' && (v > axis.max || v < axis.min);
+    return { count: shown.length, running,
+        beyond: beyond ? `${formatValue(v as number, view.format, view.unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
+}
+
+/** A note from a pen's historian, as the notes list is handed it. */
+export interface HistorianNoteIn {
+    id: string;
+    path: string;
+    time: number;
+    endTime?: number;
+    text: string;
+}
+
+export interface NoteRowInput {
+    chart: Pick<ChartState, 'start' | 'end' | 'notes'>;
+    /** Historian notes (none while they are not shown). */
+    historian: HistorianNoteIn[];
+    /** Annotations from a binding on the view: listed, read only. */
+    bound: Note[];
+    /** The pen a historian note is on, if it is on the chart. */
+    penOf(n: HistorianNoteIn): PenState | undefined;
+    /** A pen's shortest label that still tells it apart. */
+    label(pen: PenState): string;
+}
+
+/** The notes list: historian notes, the chart's own and a binding's, those that reach into the range. */
+export function noteRows(input: NoteRowInput): NoteRow[] {
+    const { chart } = input;
+    return [
+        ...input.historian.map((n) => {
+            const pen = input.penOf(n);
+            return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? input.label(pen) : n.path,
+                color: pen?.color, historian: true };
+        }),
+        ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
+        // (Annotations from a binding, such as batches, are listed too; they are read only.)
+        ...input.bound.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
+    ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
+}

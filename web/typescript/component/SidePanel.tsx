@@ -2,7 +2,7 @@ import * as React from 'react';
 import { PenState } from '../chart/state';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
-import { ShowAs } from '../chart/showAs';
+import type { NoteRow, PenRow } from '../chart/penRows';
 
 import { formatLong } from '../chart/format';
 import { starClass, starFailure, starIcon } from './Star';
@@ -33,52 +33,6 @@ export interface TagNode {
     folder: boolean;
     hasChildren: boolean;
     info?: TagNodeInfo;
-}
-
-export interface PenRow {
-    pen: PenState;
-    /** How it is drawn now (a step lane, or a numeric style), for the "Show as" choice. */
-    showAs?: ShowAs;
-    /** A step lane's states with their colour, and whether the chart sets that colour itself. */
-    states?: Array<{ key: string; color: string; own: boolean }>;
-    name: string;
-    unit: string;
-    format: string;
-    source: string;
-    discrete: boolean;
-    error?: string;
-    points: number;
-    aggregated: boolean;
-    /** A calculated pen: "aggregated" means it is computed from aggregated inputs. */
-    calculated?: boolean;
-    /** No sample in the range: the time of the earlier value the pen holds. */
-    heldFrom?: string;
-    /** A discrete lane with its changes reduced to the chart width. */
-    reduced?: boolean;
-    /** Live values were skipped because they came too fast. */
-    overrun?: boolean;
-    /** Shown as one bar per period: how many bars, and whether the last one is still filling. */
-    bars?: { count: number; running: boolean;
-        /** The last one, still filling, beyond the plot: its value and where ("102,138.9, above the plot"). */
-        beyond?: string };
-    /** The plot the pen is drawn in (1 = top); 0 for a step lane or a hidden pen. */
-    plot: number;
-    /** Units on that plot, for its heading. */
-    plotUnits?: string;
-}
-
-/** A note in the list: from the pen's historian, or kept with the chart. */
-export interface NoteRow {
-    id: string;
-    t: number;
-    t2?: number;
-    text: string;
-    /** Name of the pen it is on; empty for a chart note. */
-    pen: string;
-    color?: string;
-    historian: boolean;
-    /** From a binding on the view (batches and such): shown, not changed here. */
-    readOnly?: boolean;
 }
 
 export interface BoundRow {

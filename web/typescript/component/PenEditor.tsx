@@ -6,7 +6,8 @@ import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
 import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
 import { LimitsEditor } from './LimitsEditor';
 import { EditorSheet, SheetSection } from './Sheet';
-import { PenRow, penStat, stateStripes, toHex } from './SidePanel';
+import { penStat, stateStripes, toHex } from './SidePanel';
+import type { PenRow } from '../chart/penRows';
 
 export interface PenEditorProps {
     row: PenRow;
