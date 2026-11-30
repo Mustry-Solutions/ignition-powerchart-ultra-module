@@ -314,8 +314,16 @@ public final class ReadQueue {
             });
         }
 
-        /** A chart of the session shut down. */
+        /**
+         * A chart of the session shut down: the reads it left waiting (each no longer wanted once
+         * the chart stopped) leave the queue at once, so they no longer count against the gateway's
+         * waiting reads, then its use of the session's queue ends.
+         */
         public void release(String session) {
+            ReadQueue left = queues.get(session);
+            if (left != null) {
+                left.purge();
+            }
             queues.computeIfPresent(session, (k, q) -> {
                 synchronized (q) {
                     return --q.users <= 0 ? null : q;

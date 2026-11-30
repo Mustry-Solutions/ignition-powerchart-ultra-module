@@ -77,6 +77,33 @@ class ReadQueueTest {
     }
 
     @Test
+    void aChartThatShutsDownTakesItsWaitingReadsOutOfTheQueueAtOnce() {
+        // (Two charts of one session: one read running, the stopped chart's two waiting behind it
+        // and one of the other chart's.)
+        ManualPool pool = new ManualPool();
+        ReadQueue.Sessions s = new ReadQueue.Sessions(pool, 1);
+        ReadQueue q = s.acquire("s1");
+        s.acquire("s1");
+        java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        List<String> out = new ArrayList<>();
+        q.submit(() -> out.add("running"), () -> { });
+        q.submit(() -> out.add("a"), () -> { }, stopped::get, () -> out.add("a dropped"), Long.MAX_VALUE);
+        q.submit(() -> out.add("b"), () -> { }, stopped::get, () -> out.add("b dropped"), Long.MAX_VALUE);
+        q.submit(() -> out.add("other"), () -> { }, () -> false, () -> out.add("other dropped"), Long.MAX_VALUE);
+        assertEquals(3, s.waiting());
+        stopped.set(true);
+        s.release("s1");
+        // (Dropped now, not when the next read is queued or the running one ends.)
+        assertEquals(List.of("a dropped", "b dropped"), out);
+        assertEquals(1, s.waiting(), "the other chart's read still waits");
+        assertEquals(1, s.size());
+        while (!pool.given.isEmpty()) {
+            pool.runOne();
+        }
+        assertEquals(List.of("a dropped", "b dropped", "running", "other"), out);
+    }
+
+    @Test
     void waitingIsBoundedPerSessionAndOnTheWholeGateway() {
         ManualPool pool = new ManualPool();
         java.util.concurrent.atomic.AtomicInteger all = new java.util.concurrent.atomic.AtomicInteger();
