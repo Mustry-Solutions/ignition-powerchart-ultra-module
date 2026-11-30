@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import com.google.common.collect.ImmutableSet;
@@ -62,24 +63,36 @@ public final class TagAccess {
      * refused: it has no permissions to refuse by, and its stored history may outlive it.
      */
     public Set<String> unreadable(List<TagRef> refs, Clearance clearance, long deadline) throws Exception {
-        Set<String> out = new HashSet<>();
+        long left = deadline == Long.MAX_VALUE ? WAIT_MS : deadline - System.currentTimeMillis();
+        return unreadableAsync(refs, clearance).get(Math.max(1, Math.min(WAIT_MS, left)), TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * As {@link #unreadable}, without waiting: the same one read, answered when the tags answer.
+     * Nothing here bounds the wait; the caller does ({@link CompletableFuture#orTimeout}).
+     */
+    public CompletableFuture<Set<String>> unreadableAsync(List<TagRef> refs, Clearance clearance) {
         if (refs.isEmpty()) {
-            return out;
+            return CompletableFuture.completedFuture(new HashSet<>());
         }
         List<TagPath> paths = new ArrayList<>();
-        for (TagRef r : refs) {
-            paths.add(TagPathParser.parse(r.full()));
-        }
-        long left = deadline == Long.MAX_VALUE ? WAIT_MS : deadline - System.currentTimeMillis();
-        List<QualifiedValue> values = tags.readAsync(paths, clearance.context())
-            .get(Math.max(1, Math.min(WAIT_MS, left)), TimeUnit.MILLISECONDS);
-        for (int i = 0; i < refs.size(); i++) {
-            // (An answer missing for a tag counts as refused: never read past what was checked.)
-            if (i >= values.size() || denied(values.get(i))) {
-                out.add(key(refs.get(i)));
+        try {
+            for (TagRef r : refs) {
+                paths.add(TagPathParser.parse(r.full()));
             }
+            return tags.readAsync(paths, clearance.context()).thenApply(values -> {
+                Set<String> out = new HashSet<>();
+                for (int i = 0; i < refs.size(); i++) {
+                    // (An answer missing for a tag counts as refused: never read past what was checked.)
+                    if (values == null || i >= values.size() || denied(values.get(i))) {
+                        out.add(key(refs.get(i)));
+                    }
+                }
+                return out;
+            });
+        } catch (Exception e) {
+            return CompletableFuture.failedFuture(e);
         }
-        return out;
     }
 
     /** Whether a value is the platform's refusal of a read: {@code Bad_AccessDenied}, of the tag or of its provider. */
@@ -92,7 +105,8 @@ public final class TagAccess {
         return "Your security levels do not allow reading this tag: " + path;
     }
 
-    private static String key(TagRef t) {
+    /** A tag's key in what {@link #unreadable} answers: its full path in lower case. */
+    public static String key(TagRef t) {
         return t.full().toLowerCase(Locale.ROOT);
     }
 }
