@@ -182,11 +182,33 @@ public final class Configurations {
 
     /**
      * Why no configuration of this name runs, for a chart that names it: its name is shared but
-     * for case, or none has it.
+     * for case, it is disabled, it could not be read, or none has it.
      */
     public String notRunning(String name) {
-        String why = name == null ? null : ambiguous.get(name.trim().toLowerCase(Locale.ROOT));
-        return why != null ? why : notFound(name);
+        return notRunning(name, ambiguous, disabled, unreadable);
+    }
+
+    /**
+     * Why no configuration of this name runs, from the names shared but for case, the disabled
+     * records and those that could not be read (each by name in lower case). Why a record could not
+     * be read is the gateway page's to say: it may quote its file.
+     */
+    static String notRunning(String name, Map<String, String> ambiguous, Set<String> disabled,
+            Map<String, String> unreadable) {
+        String lower = name == null ? null : name.trim().toLowerCase(Locale.ROOT);
+        String why = lower == null ? null : ambiguous.get(lower);
+        if (why != null) {
+            return why;
+        }
+        if (lower != null && disabled.contains(lower)) {
+            return "The PowerChart Ultra configuration '" + name + "' is disabled. Enable it on the gateway under "
+                + "Services > PowerChart Ultra, or set the component's configuration prop.";
+        }
+        if (lower != null && unreadable.containsKey(lower)) {
+            return "The PowerChart Ultra configuration '" + name + "' could not be read, so it does not run: the "
+                + "gateway page says why (Services > PowerChart Ultra).";
+        }
+        return notFound(name);
     }
 
     /** Why no configuration of this name runs when none has it. */
@@ -226,11 +248,14 @@ public final class Configurations {
             }
         }
         unreadable = inv.unreadable();
+        disabled = inv.disabled();
         return inv;
     }
 
     /** Configuration resources that could not be read, by name in lower case, with why. */
     private volatile Map<String, String> unreadable = Map.of();
+    /** Configuration resources that are disabled, by name in lower case. */
+    private volatile Set<String> disabled = Set.of();
 
     /** The innermost reason a resource could not be read (the codec wraps it). */
     static String unreadableWhy(Throwable e) {
