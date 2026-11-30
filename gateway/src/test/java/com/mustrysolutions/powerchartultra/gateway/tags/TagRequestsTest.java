@@ -4,15 +4,32 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.inductiveautomation.ignition.common.browsing.Results;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
+import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import org.junit.jupiter.api.Test;
 
-/** Browse, search and tag info answer under the rules in force once the tags have been read. */
+/**
+ * Browse, search and tag info answer under the rules in force once the tags have been read, and by
+ * the tags' historians as the tags say now, never as cached.
+ */
 class TagRequestsTest {
 
     private final TagManager tags = TagBrowserTest.tags(10);
@@ -59,5 +76,132 @@ class TagRequestsTest {
             List.of("[default]Plant/Tag00001"), List.of(), false).getAsJsonObject("items");
         // (Allowed still: this provider has no such tag.)
         assertEquals("notFound", kept.getAsJsonObject("[default]Plant/Tag00001").get("error").getAsString());
+    }
+
+    // ----- the tags' historians as the tags say now -----
+
+    /** Property values by lower-case full path ({@code [default]Plant/Flow.historyProvider}); missing: Bad_NotFound. */
+    private final Map<String, Object> values = new ConcurrentHashMap<>();
+    /** Every property read, lower case, in order. */
+    private final List<String> reads = new CopyOnWriteArrayList<>();
+    /** Runs when a tag's alarms are read (its limits), before the answer. */
+    private volatile Runnable onAlarms = () -> { };
+
+    private void tag(String path, String historian) {
+        String p = path.toLowerCase(Locale.ROOT);
+        values.put(p + ".datatype", "Float8");
+        values.put(p + ".historyenabled", true);
+        values.put(p + ".historyprovider", historian);
+    }
+
+    private void historian(String path, String historian) {
+        values.put(path.toLowerCase(Locale.ROOT) + ".historyprovider", historian);
+    }
+
+    /** A folder of these tags, answered from {@link #values}. */
+    private TagManager live(List<NodeDescription> kids) {
+        return (TagManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagManager.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("browseAsync")) {
+                    return CompletableFuture.completedFuture(Results.of(kids));
+                }
+                if (method.getName().equals("readAsync")) {
+                    List<QualifiedValue> out = new ArrayList<>();
+                    for (Object o : (List<?>) args[0]) {
+                        String k = ((TagPath) o).toStringFull().toLowerCase(Locale.ROOT);
+                        reads.add(k);
+                        if (k.endsWith(".alarms")) {
+                            onAlarms.run();
+                        }
+                        Object v = values.get(k);
+                        out.add(v == null ? new BasicQualifiedValue(null, QualityCode.Bad_NotFound) : new BasicQualifiedValue(v));
+                    }
+                    return CompletableFuture.completedFuture(out);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    private static NodeDescription leaf(String name) {
+        return NodeDescription.newBuilder().name(name).objectType(TagObjectType.AtomicTag).build();
+    }
+
+    private static TagRequests.Rules historians(String... allowed) {
+        PathRules r = new PathRules(List.of(), List.of(allowed));
+        return () -> r;
+    }
+
+    private TagRequests liveRequests() {
+        TagManager t = live(List.of(leaf("Flow")));
+        return new TagRequests(t, () -> List.of("default"), new TagInfoReader(t));
+    }
+
+    @Test
+    void tagInfoReadsNoLimitsOfATagWhoseHistorianIsNoLongerAllowedThoughTheCacheSaysOtherwise() throws Exception {
+        tag("[default]Plant/Flow", "Core");
+        TagRequests r = liveRequests();
+        JsonObject first = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of(), false)
+            .getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("Core", first.get("historyProvider").getAsString());
+        // (The tag moves to a historian this chart may not read; its info is in the cache for a minute.)
+        historian("[default]Plant/Flow", "Other");
+        reads.clear();
+        JsonObject now = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"),
+            true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("forbidden", now.get("error").getAsString(), now.toString());
+        assertTrue(reads.stream().noneMatch(k -> k.endsWith(".alarms")), "its alarms were not read: " + reads);
+    }
+
+    @Test
+    void aTagWhoseHistorianChangesWhileItsLimitsAreReadIsRefusedOrSentWithoutThem() throws Exception {
+        tag("[default]Plant/Flow", "Core");
+        TagRequests r = liveRequests();
+        onAlarms = () -> historian("[default]Plant/Flow", "Other");
+        JsonObject gone = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"),
+            true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("forbidden", gone.get("error").getAsString(), gone.toString());
+        // (To another historian the chart may read: the info, with that historian, but not limits read under the first.)
+        historian("[default]Plant/Flow", "Core");
+        onAlarms = () -> historian("[default]Plant/Flow", "Core2");
+        r = liveRequests();
+        JsonObject moved = r.tagInfo(historians("Core", "Core2"), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertEquals("Core2", moved.get("historyProvider").getAsString(), moved.toString());
+        assertTrue(!moved.has("limits"), moved.toString());
+        // (Unchanged: its limits go with it.)
+        onAlarms = () -> { };
+        historian("[default]Plant/Flow", "Core");
+        JsonObject kept = r.tagInfo(historians("Core", "Core2"), 20, List.of("[default]Plant/Flow"),
+            List.of("[default]Plant/Flow"), false).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertTrue(kept.has("limits"), kept.toString());
+    }
+
+    @Test
+    void browseAndSearchLeaveOutATagMovedToAHistorianNotAllowedThoughTheCacheSaysOtherwise() throws Exception {
+        // (Every folder holds the tag Flow: the search finds it at the top of the provider.)
+        tag("[default]Plant/Flow", "Core");
+        tag("[default]Flow", "Core");
+        TagRequests r = liveRequests();
+        assertEquals(1, r.browse(historians("Core"), "[default]Plant").getAsJsonArray("items").size());
+        assertTrue(r.search(historians("Core"), "flow", r.searchArrived()).getAsJsonArray("items").size() > 0);
+        historian("[default]Plant/Flow", "Other");
+        historian("[default]Flow", "Other");
+        assertEquals(0, r.browse(historians("Core"), "[default]Plant").getAsJsonArray("items").size());
+        assertEquals(0, r.search(historians("Core"), "flow", r.searchArrived()).getAsJsonArray("items").size());
+    }
+
+    @Test
+    void aSearchOfAFolderCutAtItsLimitSaysItIsNotCompleteThoughNothingIsLeftToWalk() throws Exception {
+        // (One flat folder with more tags than a search walks; the only match lies past the cut.)
+        List<NodeDescription> kids = new ArrayList<>();
+        for (int i = 0; i < TagBrowser.SEARCH_MAX_NODES + 10; i++) {
+            kids.add(leaf(String.format("Tag%05d", i)));
+        }
+        kids.add(leaf("Zz_Match"));
+        TagManager t = live(kids);
+        TagRequests r = new TagRequests(t, () -> List.of("default"), new TagInfoReader(t));
+        JsonObject out = r.search(historians(), "match", r.searchArrived());
+        assertEquals(0, out.getAsJsonArray("items").size());
+        assertTrue(!out.get("complete").getAsBoolean(), out.get("complete").toString());
     }
 }

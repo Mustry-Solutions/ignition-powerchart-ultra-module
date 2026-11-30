@@ -67,7 +67,7 @@ public final class TagBrowser {
             }
         } else {
             for (String p : providers.get()) {
-                if (!p.equalsIgnoreCase("System")) {
+                if (!PathRules.system(p)) {
                     out.add(new Node("[" + p + "]", p, true, true, null));
                 }
             }
@@ -78,9 +78,12 @@ public final class TagBrowser {
     /** A folder's children as shown: at most a number of them, and whether there were more. */
     public record Listing(List<Node> items, boolean truncated) {}
 
-    /** Children of a folder the rules allow browsing: the first {@link #MAX_CHILDREN} by name, folders first. */
+    /**
+     * Children of a folder the rules allow browsing: the first {@link #MAX_CHILDREN} by name, folders
+     * first, each tag with its history settings as read from it now (see {@link TagInfoReader#histories}).
+     */
     public Listing children(String path) throws Exception {
-        return children(path, MAX_CHILDREN, BROWSE_WAIT_MS);
+        return children(path, MAX_CHILDREN, BROWSE_WAIT_MS, true);
     }
 
     /** Longest wait for one folder's children. */
@@ -90,9 +93,11 @@ public final class TagBrowser {
 
     /**
      * Children of a folder the rules allow browsing, at most {@code max} (folders first, each by
-     * name), waited for at most {@code waitMs}.
+     * name), waited for at most {@code waitMs}. With {@code freshHistory} each tag's history settings
+     * are read from it now; without, they may come from the cache (a search, which reads them again
+     * for its hits only).
      */
-    Listing children(String path, int max, long waitMs) throws Exception {
+    Listing children(String path, int max, long waitMs, boolean freshHistory) throws Exception {
         TagRef folder = PathRules.parse(path).orElseThrow(() -> new Errors.Invalid("Not a tag path: " + path));
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
             throw new SecurityException("This folder is outside the tags this chart may use.");
@@ -128,7 +133,8 @@ public final class TagBrowser {
         leaves.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         boolean truncated = folders.size() + leaves.size() > max;
         List<Node> out = new ArrayList<>(folders.subList(0, Math.min(folders.size(), max)));
-        out.addAll(describe(folder, leaves.subList(0, Math.min(leaves.size(), Math.max(0, max - out.size())))));
+        out.addAll(describe(folder, leaves.subList(0, Math.min(leaves.size(), Math.max(0, max - out.size()))),
+            freshHistory ? System.currentTimeMillis() + Math.max(1, waitMs) : 0));
         return new Listing(out, truncated);
     }
 
@@ -149,12 +155,20 @@ public final class TagBrowser {
         return rules.allowsTag(ref) && (i == null || !i.historyEnabled() || rules.allowsHistorian(i.historyProvider()));
     }
 
-    private List<Node> describe(TagRef folder, List<NodeDescription> leaves) throws Exception {
+    /**
+     * The tags as rows with their info, those whose historian the rules do not allow left out. With a
+     * {@code freshUntil} (not 0) their history settings are read from the tags now, waited for until
+     * then, and replace the cached ones.
+     */
+    private List<Node> describe(TagRef folder, List<NodeDescription> leaves, long freshUntil) throws Exception {
         List<TagRef> refs = new ArrayList<>();
         for (NodeDescription d : leaves) {
             refs.add(child(folder, d.getName()));
         }
         Map<String, TagInfo> info = infos.readAll(refs);
+        if (freshUntil != 0) {
+            info = withHistories(info, refs, freshUntil);
+        }
         List<Node> out = new ArrayList<>();
         for (TagRef r : refs) {
             TagInfo i = info.get(r.full().toLowerCase(Locale.ROOT));
@@ -164,6 +178,18 @@ public final class TagBrowser {
             out.add(new Node(r.full(), r.name(), false, false, i));
         }
         out.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+        return out;
+    }
+
+    /** The infos with each tag's history settings as read from it now. */
+    private Map<String, TagInfo> withHistories(Map<String, TagInfo> info, List<TagRef> refs, long until)
+            throws Exception {
+        Map<String, TagInfoReader.History> now = infos.histories(refs, until);
+        Map<String, TagInfo> out = new java.util.LinkedHashMap<>();
+        info.forEach((k, i) -> {
+            TagInfoReader.History h = now.get(k);
+            out.put(k, h == null ? i : i.withHistory(h));
+        });
         return out;
     }
 
@@ -222,8 +248,13 @@ public final class TagBrowser {
             String folder = todo.poll();
             List<Node> kids;
             try {
-                // (A folder is searched as far as the search goes, not only the part a folder shows.)
-                kids = children(folder, Math.max(1, SEARCH_MAX_NODES - visited), Math.min(BROWSE_WAIT_MS, left)).items();
+                // (A folder is searched as far as the search goes, not only the part a folder shows;
+                // one cut there was not searched whole.)
+                Listing l = children(folder, Math.max(1, SEARCH_MAX_NODES - visited), Math.min(BROWSE_WAIT_MS, left), false);
+                kids = l.items();
+                if (l.truncated()) {
+                    complete = false;
+                }
             } catch (java.util.concurrent.TimeoutException e) {
                 timedOut = System.currentTimeMillis() >= deadline;
                 complete = false;
@@ -245,12 +276,39 @@ public final class TagBrowser {
                 }
             }
             if (visited >= SEARCH_MAX_NODES || hits.size() >= SEARCH_MAX_RESULTS) {
-                complete = todo.isEmpty();
+                complete = complete && todo.isEmpty();
                 break;
             }
         }
-        return new Found(hits.stream().limit(SEARCH_MAX_RESULTS).toList(), complete && hits.size() < SEARCH_MAX_RESULTS,
-            timedOut);
+        List<Node> found = fresh(hits.stream().limit(SEARCH_MAX_RESULTS).toList(), deadline);
+        return new Found(found, complete && hits.size() < SEARCH_MAX_RESULTS, timedOut);
+    }
+
+    /** Longest the hits of a search that ran out of time still wait for their history settings. */
+    static final long HITS_WAIT_MS = 5_000;
+
+    /**
+     * The hits with each tag's history settings as read from it now (the walk may have read them from
+     * the cache), those whose historian the rules do not allow left out.
+     */
+    private List<Node> fresh(List<Node> hits, long deadline) throws Exception {
+        if (hits.isEmpty()) {
+            return hits;
+        }
+        List<TagRef> refs = new ArrayList<>();
+        for (Node n : hits) {
+            refs.add(PathRules.parse(n.path()).orElseThrow());
+        }
+        Map<String, TagInfoReader.History> now = infos.histories(refs,
+            Math.max(deadline, System.currentTimeMillis() + HITS_WAIT_MS));
+        List<Node> out = new ArrayList<>();
+        for (Node n : hits) {
+            TagInfoReader.History h = now.get(n.path().toLowerCase(Locale.ROOT));
+            if (h != null && h.allowedBy(rules)) {
+                out.add(new Node(n.path(), n.name(), n.folder(), n.hasChildren(), n.info() == null ? null : n.info().withHistory(h)));
+            }
+        }
+        return out;
     }
 
     /** A search a newer one of the same chart replaced. */
