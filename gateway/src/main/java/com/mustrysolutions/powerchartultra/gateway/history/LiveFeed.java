@@ -9,18 +9,23 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
+import com.inductiveautomation.ignition.common.tags.model.event.TagChangeEvent;
 import com.inductiveautomation.ignition.common.tags.model.event.TagChangeListener;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /**
  * Live values for one chart: subscribes to the pens' realtime tags through the session's
@@ -34,6 +39,11 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * when the set or the interval changes. Before each batch the guard (the configuration's
  * current rules) is asked again for every tag, so narrowing a configuration stops live values
  * at once.
+ *
+ * <p>Each subscription carries the session's security levels as they are when a value is handed
+ * over ({@link TagChangeListener#getSecurityContext}), so the platform checks the tag's read
+ * permissions for every value: one it refuses ({@code Bad_AccessDenied}) is never sent, and the
+ * pen stops as refused.
  *
  * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
  * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
@@ -55,6 +65,7 @@ public final class LiveFeed {
     private final Consumer<JsonObject> send;
     private final Predicate<TagRef> guard;
     private final java.util.function.IntSupplier maxPens;
+    private final Supplier<Clearance> clearance;
     private final java.util.function.LongSupplier clock;
     /** Taken while a message is numbered and sent, so messages leave in the order of their numbers. */
     private final Object sendLock = new Object();
@@ -76,19 +87,22 @@ public final class LiveFeed {
 
     private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
 
+    /** @param clearance the session's security levels now, which every value is checked under */
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
-            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens) {
-        this(tags, scheduler, send, guard, maxPens, System::currentTimeMillis);
+            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, Supplier<Clearance> clearance) {
+        this(tags, scheduler, send, guard, maxPens, clearance, System::currentTimeMillis);
     }
 
     LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
-            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, java.util.function.LongSupplier clock) {
+            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, Supplier<Clearance> clearance,
+            java.util.function.LongSupplier clock) {
         this.clock = clock;
         this.tags = tags;
         this.scheduler = scheduler;
         this.send = send;
         this.guard = guard;
         this.maxPens = maxPens;
+        this.clearance = clearance;
     }
 
     /**
@@ -153,7 +167,18 @@ public final class LiveFeed {
             try {
                 TagPath path = TagPathParser.parse(e.getValue().full());
                 Subscription[] holder = new Subscription[1];
-                TagChangeListener l = event -> offer(holder[0], event.getValue());
+                TagChangeListener l = new TagChangeListener() {
+                    @Override
+                    public void tagChanged(TagChangeEvent event) {
+                        offer(holder[0], event.getValue());
+                    }
+
+                    @Override
+                    public SecurityContext getSecurityContext() {
+                        Clearance c = clearance.get();
+                        return (c == null ? Clearance.NONE : c).context();
+                    }
+                };
                 holder[0] = new Subscription(e.getKey(), e.getValue(), path, l);
                 subs.put(e.getKey(), holder[0]);
                 added.add(holder[0]);
@@ -221,6 +246,14 @@ public final class LiveFeed {
     private synchronized void offer(Subscription sub, QualifiedValue qv) {
         if (qv == null || sub == null || stopped || subs.get(sub.key()) != sub) {
             return; // a value from a subscription that was replaced or stopped
+        }
+        if (TagAccess.denied(qv)) {
+            // (The session may not read this tag: nothing of it goes out, the pen stops as refused.)
+            subs.remove(sub.key());
+            pending.remove(sub.key());
+            unsubscribe(sub);
+            refused.add(sub.key());
+            return;
         }
         Series s = pending.computeIfAbsent(sub.key(), k -> new Series(Series.Mode.RAW));
         if (s.size() >= MAX_BUFFER) {

@@ -211,8 +211,9 @@ Perspective session.
   own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
   browse, search with its deadline and tag info with the limits merge (`TagRequests`; a
   tag's historian there read from the tag now, `TagInfoReader.histories`, never the cache),
-  over `TagBrowser`, `TagInfoReader` (capped caches), `TagLimits` and how often a tag
-  stores at most (`StoreRate`); `overlays/` notes reads and writes and alarms reads
+  over `TagBrowser`, `TagInfoReader` (capped caches, read as the gateway), `TagLimits` and how
+  often a tag stores at most (`StoreRate`), and whether the session may read a tag by its own read
+  permissions (`TagAccess`); `overlays/` notes reads and writes and alarms reads
   (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`) and notes as historian
   annotations (`HistorianNotes`, `TagHistoryManager.queryAnnotations`/`storeAnnotations`);
   the packages depend one way (`tags` on nothing of ours, `charts` on `tags`, `history`
@@ -325,19 +326,30 @@ Protocol:
   configuration selection it arrived under; what it may do is never kept across a wait.
   `perspective/Authorization` is the one step that says what it may do now: the selection
   still the component's (its generation), the configuration of that name as it is now
-  (rules, permissions, chart table, alarm journal) and the session's user now. It is asked
-  when a request starts, again after each read (a tag's historian read again), right before
+  (rules, permissions, chart table, alarm journal), the session's user now and its security
+  levels now (`tags/TagAccess.Clearance`, carried in the read rules). It is asked
+  when a request starts, again after each read (a tag's historian and its read permissions read
+  again), right before
   every write (a saved chart, a star, a note), and right before every answer that carries
   protected data goes out (each history pen, each pen of a bars answer as the answer is put
   together, an export page, notes, alarms, a saved chart, the chart list, browse, search,
   tag info, the share roles). That last check reads nothing, so nothing waits between it
   and the send or write, and the request checks its own object against it: the chart the
   user may read or change now (`SavedChartRequests`), each tag inside the roots and the
-  historian its data came from, the range actually read with a bar's whole edge periods
+  historian its data came from, the security levels its read permissions were checked under,
+  the range actually read with a bar's whole edge periods
   (`HistoryRequests.stillAllowed`, `publishable`, `OverlayRequests`, `ExportPager`), the
   folders and tags shown (`TagRequests`). A request whose chart table or user changed
   meanwhile is refused as `stale`; once the component switches configuration, nothing read
   under the old one is sent and export tokens are dropped.
+- **Tag read permissions.** A tag's own read permissions apply through `tags/TagAccess`, the one
+  check: a tag read under the session's security levels (`Bad_AccessDenied` is a refusal). History,
+  bars, export pages, notes (read and written) and alarms ask it through `HistoryRequests.allowedTag`
+  and `allowedTags` before and after each read; browse, search and tag info before reading and
+  after, with the same levels again right before the answer; a live subscription at once, and each
+  value as it comes (the listener's `getSecurityContext`, a refused value stops the pen). The
+  module's other tag reads (`TagInfoReader`) are made as the gateway, since a read without a
+  context is refused for such a tag.
 - **Historians.** A read of history, bars, an export page or notes reads its tag's
   historian before the read and again after it; its data goes out only when both name the
   same historian and the final check still allows that one (else `HistoryRequests.Moved`,
@@ -467,6 +479,17 @@ Protocol:
 - A network drop in Chromium (Playwright `context.setOffline`, 25 s) keeps the
   Perspective websocket open; component events the gateway fired meanwhile
   arrive all at once on reconnect, in order, none lost. Checked on 8.3.6.
+- A tag's read permissions (8.3.6, checked): a tag read under a `SecurityContext` whose levels do
+  not meet them answers `Bad_AccessDenied` ("Insufficient Read Permissions") for the value and every
+  property; `TagManager.readAsync(paths)` without a context uses the empty context, so it is refused
+  too, and `SecurityContext.systemContext()` reads everything. `browseAsync` lists such a tag under
+  every context. A subscription delivers `Bad_AccessDenied` unless the listener's
+  `getSecurityContext()` meets them (the default does not). The historian reads and annotations
+  (`TagHistoryManager`) check nothing. A Perspective session's levels are
+  `getWebAuthStatus().getSecurityLevels()`, made a context with `SecurityContext.fromSecurityLevels`
+  as Perspective's own tag browse tree does. A tag's Read Permissions are stored as
+  `{"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [{"name": "Roles",
+  "children": [{"name": "Operator", "children": []}]}]}]}`.
 - Read a component's property tree only on the session's execution queue
   (`session.queue().runOrSubmit`). From other threads the read fails.
 - `system.tag.storeTagHistory` does not reach the 8.3 Core historian; use

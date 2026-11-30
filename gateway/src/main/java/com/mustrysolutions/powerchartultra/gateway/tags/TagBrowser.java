@@ -23,7 +23,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The tag browser behind the side panel: folders and tags under the configuration's
- * browse roots, through the session's tag manager. Search walks the same tree, bounded.
+ * browse roots, through the session's tag manager, under the session's security levels: a
+ * folder or tag those levels may not read is not shown ({@link TagAccess}; the platform's
+ * browse lists it all the same). Search walks the same tree, bounded.
  */
 public final class TagBrowser {
 
@@ -50,12 +52,17 @@ public final class TagBrowser {
     private final Supplier<List<String>> providers;
     private final PathRules rules;
     private final TagInfoReader infos;
+    private final TagAccess.Clearance clearance;
+    private final TagAccess access;
 
-    public TagBrowser(TagManager tags, Supplier<List<String>> providers, PathRules rules, TagInfoReader infos) {
+    public TagBrowser(TagManager tags, Supplier<List<String>> providers, PathRules rules, TagInfoReader infos,
+            TagAccess.Clearance clearance) {
         this.tags = tags;
         this.providers = providers;
         this.rules = rules;
         this.infos = infos;
+        this.clearance = clearance;
+        this.access = new TagAccess(tags);
     }
 
     /** The top of the browser: the browse roots, or every tag provider but [System]. */
@@ -102,20 +109,33 @@ public final class TagBrowser {
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
             throw new SecurityException("This folder is outside the tags this chart may use.");
         }
-        Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE)
-            .get(Math.max(1, waitMs), TimeUnit.MILLISECONDS);
+        long until = System.currentTimeMillis() + Math.max(1, waitMs);
+        Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE,
+            clearance.context()).get(Math.max(1, waitMs), TimeUnit.MILLISECONDS);
         if (res.getResultQuality() != null && res.getResultQuality().isNotGood()) {
             throw new Errors.Told("Browse failed: " + res.getResultQuality());
         }
         List<Node> folders = new ArrayList<>();
         List<NodeDescription> leaves = new ArrayList<>();
+        List<NodeDescription> found = new ArrayList<>();
+        List<TagRef> refs = new ArrayList<>();
         for (NodeDescription d : res.getResults()) {
+            TagObjectType type = d.getObjectType();
+            TagRef ref = type == TagObjectType.Property || type == TagObjectType.UdtType ? null : child(folder, d.getName());
+            if (ref != null) {
+                found.add(d);
+                refs.add(ref);
+            }
+        }
+        // (What the session's security levels may not read is left out: one read for the folder's children.)
+        java.util.Set<String> refused = access.unreadable(refs, clearance, until);
+        for (NodeDescription d : found) {
             TagObjectType type = d.getObjectType();
             if (type == TagObjectType.Property || type == TagObjectType.UdtType) {
                 continue;
             }
             TagRef ref = child(folder, d.getName());
-            if (ref == null) {
+            if (ref == null || refused.contains(ref.full().toLowerCase(Locale.ROOT))) {
                 continue;
             }
             boolean isFolder = type == TagObjectType.Folder || type == TagObjectType.UdtInstance

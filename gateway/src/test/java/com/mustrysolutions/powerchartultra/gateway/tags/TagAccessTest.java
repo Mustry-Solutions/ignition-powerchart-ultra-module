@@ -1,0 +1,203 @@
+package com.mustrysolutions.powerchartultra.gateway.tags;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+
+import com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig;
+import com.inductiveautomation.ignition.common.browsing.Results;
+import com.inductiveautomation.ignition.common.gson.JsonArray;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
+import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
+import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.inductiveautomation.ignition.common.tags.model.TagPath;
+
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
+
+/**
+ * A tag's own read permissions decide what a session sees of it: the platform answers a read under
+ * security levels that may not read the tag with Bad_AccessDenied, its value and every property alike,
+ * and lists it in a browse all the same (both as 8.3.6 does). The module's own reads of tag settings
+ * are made as the gateway.
+ */
+class TagAccessTest {
+
+    static final Clearance OPERATOR = Clearance.of(SecurityLevelConfig.fromPaths(
+        new String[] {"Public"}, new String[] {"Authenticated", "Roles", "Operator"}));
+    static final Clearance ENGINEER = Clearance.of(SecurityLevelConfig.fromPaths(
+        new String[] {"Public"}, new String[] {"Authenticated", "Roles", "Engineer"}));
+
+    /** Names of tags (lower case, in any folder) only the Operator role may read. */
+    private final Set<String> secured = ConcurrentHashMap.newKeySet();
+    /** Property values by lower-case full path; missing: Bad_NotFound. */
+    private final Map<String, Object> values = new ConcurrentHashMap<>();
+    /** The security levels of the last read, and every property read (lower case). */
+    private final AtomicReference<SecurityContext> lastContext = new AtomicReference<>();
+    private final List<String> reads = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** A folder [default]Plant of Flow, Dose and a folder Lab, answered as the platform does. */
+    private TagManager platform() {
+        List<NodeDescription> kids = List.of(
+            NodeDescription.newBuilder().name("Flow").objectType(TagObjectType.AtomicTag).build(),
+            NodeDescription.newBuilder().name("Dose").objectType(TagObjectType.AtomicTag).build(),
+            NodeDescription.newBuilder().name("Lab").objectType(TagObjectType.Folder).hasChildren(true).build());
+        return (TagManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagManager.class},
+            (proxy, method, args) -> {
+                if (method.getName().equals("browseAsync")) {
+                    // (Listed whatever the security levels: the platform's browse does not leave a tag out.)
+                    return CompletableFuture.completedFuture(Results.of(kids));
+                }
+                if (method.getName().equals("readAsync")) {
+                    SecurityContext ctx = args.length > 1 ? (SecurityContext) args[1] : SecurityContext.emptyContext();
+                    lastContext.set(ctx);
+                    boolean operator = ctx.isSystem()
+                        || SecurityLevelConfig.find(ctx.getSecurityLevels(), "Authenticated", "Roles", "Operator").isPresent();
+                    List<QualifiedValue> out = new ArrayList<>();
+                    for (Object o : (List<?>) args[0]) {
+                        String k = ((TagPath) o).toStringFull().toLowerCase(Locale.ROOT);
+                        reads.add(k);
+                        String tag = k.contains(".") ? k.substring(0, k.lastIndexOf('.')) : k;
+                        if (secured.contains(tag.substring(tag.lastIndexOf('/') + 1)) && !operator) {
+                            out.add(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied));
+                            continue;
+                        }
+                        Object v = values.get(k);
+                        out.add(v == null ? new BasicQualifiedValue(null, QualityCode.Bad_NotFound) : new BasicQualifiedValue(v));
+                    }
+                    return CompletableFuture.completedFuture(out);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+    }
+
+    private void tag(String path, Object value) {
+        String p = path.toLowerCase(Locale.ROOT);
+        values.put(p, value);
+        values.put(p + ".datatype", "Float8");
+        values.put(p + ".historyenabled", true);
+        values.put(p + ".historyprovider", "Core");
+        values.put(p + ".engunit", "mg/l");
+    }
+
+    private static TagRef ref(String path) {
+        return PathRules.parse(path).orElseThrow();
+    }
+
+    /** Rules of one root, under the given security levels. */
+    private static TagRequests.Rules under(Clearance c) {
+        return new TagRequests.Rules() {
+            @Override
+            public PathRules now() {
+                return new PathRules(List.of("[default]Plant"), List.of());
+            }
+
+            @Override
+            public Clearance clearance() {
+                return c;
+            }
+        };
+    }
+
+    @Test
+    void aTagIsUnreadableWhenThePlatformRefusesItsReadUnderTheSessionsLevels() throws Exception {
+        secured.add("dose");
+        tag("[default]Plant/Dose", 4.2);
+        tag("[default]Plant/Flow", 110.0);
+        TagAccess access = new TagAccess(platform());
+        List<TagRef> refs = List.of(ref("[default]Plant/Dose"), ref("[default]Plant/Flow"), ref("[default]Plant/Gone"));
+        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, ENGINEER, Long.MAX_VALUE));
+        assertEquals(ENGINEER.levels(), lastContext.get().getSecurityLevels());
+        // (A tag that does not exist is not refused: its history may outlive it.)
+        assertEquals(Set.of(), access.unreadable(refs, OPERATOR, Long.MAX_VALUE));
+        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, Clearance.NONE, Long.MAX_VALUE));
+        assertTrue(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied)));
+        assertFalse(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_NotFound)));
+    }
+
+    @Test
+    void theModulesOwnReadsOfTagSettingsAreMadeAsTheGateway() throws Exception {
+        secured.add("dose");
+        tag("[default]Plant/Dose", 4.2);
+        TagInfo info = new TagInfoReader(platform()).read(ref("[default]Plant/Dose"));
+        assertTrue(lastContext.get().isSystem());
+        assertTrue(info.exists());
+    }
+
+    @Test
+    void browseAndSearchLeaveOutWhatTheSessionMayNotRead() throws Exception {
+        secured.add("dose");
+        tag("[default]Plant/Dose", 4.2);
+        tag("[default]Plant/Flow", 110.0);
+        TagManager tags = platform();
+        TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
+        JsonArray bob = requests.browse(under(ENGINEER), "[default]Plant").getAsJsonArray("items");
+        assertFalse(bob.toString().contains("Dose"), bob.toString());
+        assertTrue(bob.toString().contains("Flow"), bob.toString());
+        JsonArray alice = requests.browse(under(OPERATOR), "[default]Plant").getAsJsonArray("items");
+        assertTrue(alice.toString().contains("Dose"), alice.toString());
+        assertEquals(0, requests.search(under(ENGINEER), "dose", requests.searchArrived()).getAsJsonArray("items")
+            .size());
+        // (Every folder of this provider holds the same tags.)
+        assertFalse(requests.search(under(OPERATOR), "dose", requests.searchArrived()).getAsJsonArray("items")
+            .isEmpty());
+    }
+
+    @Test
+    void tagInfoOfATagTheSessionMayNotReadIsRefusedWithNothingReadFromIt() throws Exception {
+        secured.add("dose");
+        tag("[default]Plant/Dose", 4.2);
+        TagManager tags = platform();
+        TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
+        JsonObject bob = requests.tagInfo(under(ENGINEER), 20, List.of("[default]Plant/Dose"),
+            List.of("[default]Plant/Dose"), false).getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
+        assertEquals("forbidden", bob.get("error").getAsString(), bob.toString());
+        assertTrue(bob.get("message").getAsString().contains("security levels"), bob.toString());
+        assertFalse(bob.toString().contains("mg/l"), bob.toString());
+        // (Only its read permissions were asked: no setting and no limit of it read.)
+        assertTrue(reads.stream().noneMatch(r -> r.startsWith("[default]plant/dose.")), reads.toString());
+        JsonObject alice = requests.tagInfo(under(OPERATOR), 20, List.of("[default]Plant/Dose"), List.of(), false)
+            .getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
+        assertFalse(alice.has("error"), alice.toString());
+        assertEquals("mg/l", alice.get("unit").getAsString(), alice.toString());
+    }
+
+    @Test
+    void anAnswerReadWhileTheSessionsLevelsChangeIsRefused() {
+        tag("[default]Plant/Flow", 110.0);
+        TagManager tags = platform();
+        TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
+        AtomicReference<Clearance> levels = new AtomicReference<>(OPERATOR);
+        TagRequests.Rules changing = new TagRequests.Rules() {
+            @Override
+            public PathRules now() {
+                return new PathRules(List.of("[default]Plant"), List.of());
+            }
+
+            @Override
+            public Clearance clearance() {
+                // (Taken at the start; signed out by the time the answer is put together.)
+                return levels.getAndSet(ENGINEER);
+            }
+        };
+        assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant"));
+    }
+}

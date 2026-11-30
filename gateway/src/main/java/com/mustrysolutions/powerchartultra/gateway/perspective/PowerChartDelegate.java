@@ -54,6 +54,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagBrowser;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfo;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
@@ -100,6 +101,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private volatile String sessionId;
     private volatile LiveFeed live;
     private volatile TagInfoReader infos;
+    /** Whether the session may read a tag, by the tag's own read permissions (see {@link TagAccess}). */
+    private volatile TagAccess tagAccess;
     /** The platform's historian and identity provider resources, as the chart reads them. */
     private final PlatformResources platform;
 
@@ -109,7 +112,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
             .getNamedResource(type, name));
         this.authorization = new Authorization(selection, name -> services.configurations().find(name),
-            name -> services.configurations().notRunning(name), this::user, this::noticeActive);
+            name -> services.configurations().notRunning(name), this::user, this::clearance, this::noticeActive);
     }
 
     /**
@@ -127,9 +130,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     protected void onStartup() {
         TagManager tags = session().getTagManager();
         infos = new TagInfoReader(tags);
+        tagAccess = new TagAccess(tags);
         tagRequests = new TagRequests(tags, () -> services.context().getTagManager().getTagProviderNames(), infos);
         live = new LiveFeed(tags, services.scheduler(), msg -> fireEvent("live", msg), this::liveAllowed,
-            this::liveMaxPens);
+            this::liveMaxPens, this::clearance);
         sessionId = String.valueOf(session().getSessionId());
         reads = services.reads().acquire(sessionId);
         work = services.work().acquire(sessionId);
@@ -361,7 +365,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
             case "export.start" -> exportStart(req, sel, deadline);
-            case "live" -> live(req, sel);
+            case "live" -> live(req, sel, deadline);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
@@ -455,6 +459,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             roles, true);
     }
 
+    /**
+     * The session's security levels now, as Perspective gives them (Public, Authenticated, the
+     * user's roles, the security zones): what a tag's read permissions are checked against.
+     */
+    TagAccess.Clearance clearance() {
+        WebAuthStatus s = session().getWebAuthStatus();
+        return s == null ? TagAccess.Clearance.NONE : TagAccess.Clearance.of(s.getSecurityLevels());
+    }
+
     /** The configuration of the request's selection as it is now (see {@link Authorization#now}). */
     private Configurations.Active configuration(Selection sel) throws ChartException {
         return authorization.now(sel).active();
@@ -467,6 +480,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      */
     private OverlayRequests.Access access(Selection sel) {
         return authorization.reads(sel, new Authorization.Tags() {
+            @Override
+            public Set<String> unreadable(List<TagRef> tags, TagAccess.Clearance c, long deadline) throws Exception {
+                return tagAccess.unreadable(tags, c, deadline);
+            }
+
             @Override
             public String historian(TagRef tag, long deadline) throws Exception {
                 return infos.historyProvider(tag, deadline);
@@ -709,7 +727,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- live -----
 
-    private JsonObject live(JsonObject req, Selection sel) throws Exception {
+    private JsonObject live(JsonObject req, Selection sel, long deadline) throws Exception {
         Configurations.Active act = configuration(sel);
         ChartConfiguration cfg = act.config();
         List<JsonObject> pens = objects(req, "pens");
@@ -728,6 +746,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 refused.add(key);
             }
         }
+        // (And one the session's security levels may read: each value is checked again as it comes, see LiveFeed.)
+        Set<String> unreadable = tagAccess.unreadable(new ArrayList<>(want.values()), clearance(), deadline);
+        want.entrySet().removeIf(e -> {
+            if (unreadable.contains(e.getValue().full().toLowerCase(java.util.Locale.ROOT))) {
+                refused.add(e.getKey());
+                return true;
+            }
+            return false;
+        });
         long gen = lng(req, "gen", 0);
         boolean applied = live.set(want, lng(req, "interval", 500), gen, liveLoad(req));
         JsonObject out = new JsonObject();

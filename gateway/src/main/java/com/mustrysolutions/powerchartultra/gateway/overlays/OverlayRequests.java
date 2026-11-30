@@ -226,8 +226,9 @@ public final class OverlayRequests {
     }
 
     /**
-     * The paths the configuration allows now, at most its pen limit (their historians read
-     * together), each with the historian it was allowed on; one not allowed has no overlay to show.
+     * The paths the configuration allows now, at most its pen limit, that the session's security
+     * levels may read (one tag read), each with the historian it was allowed on (their historians
+     * read together); one not allowed has no overlay to show.
      */
     private static List<Allowed> allowed(Access access, List<String> paths, long start, long end, long deadline)
             throws Exception {
@@ -240,18 +241,25 @@ public final class OverlayRequests {
             }
             rules.paths().allowedTag(p).ifPresent(inside::add);
         }
+        java.util.Set<String> refused = inside.isEmpty() ? java.util.Set.of()
+            : access.unreadable(inside, rules.clearance(), deadline);
+        inside.removeIf(t -> refused.contains(key(t)));
         if (rules.paths().historians().isEmpty() || inside.isEmpty()) {
-            return inside.stream().map(t -> new Allowed(t, null)).toList();
+            return inside.stream().map(t -> new Allowed(t, null, rules.clearance())).toList();
         }
         Map<String, String> historians = access.historians(inside, deadline);
         List<Allowed> out = new ArrayList<>();
         for (TagRef t : inside) {
-            String h = historians.get(t.full().toLowerCase(java.util.Locale.ROOT));
+            String h = historians.get(key(t));
             if (rules.paths().allowsHistorian(h)) {
-                out.add(new Allowed(t, h));
+                out.add(new Allowed(t, h, rules.clearance()));
             }
         }
         return out;
+    }
+
+    private static String key(TagRef t) {
+        return t.full().toLowerCase(java.util.Locale.ROOT);
     }
 
     /**

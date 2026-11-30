@@ -18,6 +18,7 @@ import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.tags.browsing.NodeDescription;
 import com.inductiveautomation.ignition.common.tags.config.types.TagObjectType;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** A folder too big to show whole shows its first children by name, and says so. */
 class TagBrowserTest {
@@ -47,7 +48,8 @@ class TagBrowserTest {
     }
 
     private static TagBrowser browser(TagManager tags) {
-        return new TagBrowser(tags, () -> List.of("default"), new PathRules(List.of(), List.of()), new TagInfoReader(tags));
+        return new TagBrowser(tags, () -> List.of("default"), new PathRules(List.of(), List.of()), new TagInfoReader(tags),
+            Clearance.NONE);
     }
 
     @Test

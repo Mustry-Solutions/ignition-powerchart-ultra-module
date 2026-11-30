@@ -22,6 +22,7 @@ import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 class HistorianNotesTest {
 
@@ -30,7 +31,7 @@ class HistorianNotesTest {
 
     /** A tag as allowed with no historian named. */
     static Allowed at(TagRef tag) {
-        return new Allowed(tag, null);
+        return new Allowed(tag, null, Clearance.NONE);
     }
 
     /** A write that is always allowed. */
@@ -247,7 +248,7 @@ class HistorianNotesTest {
             }
         };
         HistorianNotes notes = new HistorianNotes(store, threads, System.currentTimeMillis() + 60_000);
-        Allowed onCore = new Allowed(FLOW, "Core");
+        Allowed onCore = new Allowed(FLOW, "Core", Clearance.NONE);
         notes.save(onCore, null, 1_000, null, "Filter changed", () -> steps.add("allowed"));
         assertEquals(List.of("place Core", "allowed", "left"), steps);
         assertEquals(1, store.stored.size());

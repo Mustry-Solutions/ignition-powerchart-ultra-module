@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import com.inductiveautomation.ignition.common.alarming.config.AlarmConfiguration;
 import com.inductiveautomation.ignition.common.alarming.config.AlarmDefinition;
 import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
@@ -20,8 +21,10 @@ import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
- * Reads the properties of tags the chart needs through the session's tag manager, so tag
- * security applies. Three reads, each only as wide as its use:
+ * Reads the properties of tags the chart needs through the session's tag manager, as the gateway
+ * (the system's security context): a tag's read permissions would otherwise answer every property
+ * with {@code Bad_AccessDenied} to a read without one. Who may see what was read is decided by
+ * {@link TagAccess}, before anything read here goes out. Three reads, each only as wide as its use:
  *
  * <ul>
  *   <li>{@link #readAll}: what browsing and pens show (name, unit, format, data type, history,
@@ -75,6 +78,11 @@ public final class TagInfoReader {
         this.tags = tags;
     }
 
+    /** A read of these paths as the gateway (see the class comment). */
+    private CompletableFuture<List<QualifiedValue>> readAsGateway(List<TagPath> paths) {
+        return tags.readAsync(paths, SecurityContext.systemContext());
+    }
+
     /** Forgets everything read, after a configuration change; reads under way are then not kept. */
     public void clear() {
         clearedAt = clock.get();
@@ -102,7 +110,7 @@ public final class TagInfoReader {
             for (String p : STORE_PROPS) {
                 paths.add(TagPathParser.parse(tag.full() + "." + p));
             }
-            List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
+            List<QualifiedValue> v = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
             if (v.size() == STORE_PROPS.length) {
                 gap = StoreRate.gapAfter(StoreRate.bound(val(v.get(0)), val(v.get(1)), val(v.get(2)), val(v.get(3)),
                     val(v.get(4)), val(v.get(5)), val(v.get(6)), val(v.get(7))));
@@ -143,7 +151,7 @@ public final class TagInfoReader {
      * {@link java.util.concurrent.TimeoutException} when it is not read by {@code deadline}.
      */
     public String historyProvider(TagRef tag, long deadline) throws Exception {
-        List<QualifiedValue> v = tags.readAsync(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
+        List<QualifiedValue> v = readAsGateway(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
             .get(waitFor(deadline), TimeUnit.MILLISECONDS);
         return v.isEmpty() ? "" : str(v.get(0));
     }
@@ -176,7 +184,7 @@ public final class TagInfoReader {
                 paths.add(TagPathParser.parse(r.full() + "." + p));
             }
         }
-        List<QualifiedValue> values = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
+        List<QualifiedValue> values = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < missing.size(); i++) {
             TagRef r = missing.get(i);
             int b = i * PROPS.length;
@@ -288,7 +296,7 @@ public final class TagInfoReader {
         for (TagRef r : refs) {
             paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
         }
-        List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
+        List<QualifiedValue> v = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
         }
@@ -379,7 +387,7 @@ public final class TagInfoReader {
             paths.add(TagPathParser.parse(r.full() + ".historyEnabled"));
             paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
         }
-        List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
+        List<QualifiedValue> v = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             int b = 2 * i;
             out.put(key(refs.get(i)), history(b < v.size() ? v.get(b) : null, b + 1 < v.size() ? v.get(b + 1) : null));
@@ -419,7 +427,7 @@ public final class TagInfoReader {
                 paths.add(TagPathParser.parse(r.full() + "." + p));
             }
         }
-        List<QualifiedValue> values = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
+        List<QualifiedValue> values = readAsGateway(paths).get(30, TimeUnit.SECONDS);
         // Every alarm of every tag (to MAX_ALARMS each), read in batches.
         List<String> owners = new ArrayList<>();
         List<String> names = new ArrayList<>();
@@ -455,7 +463,7 @@ public final class TagInfoReader {
         for (int from = 0; from < alarmPaths.size(); from += step) {
             List<TagPath> batch = alarmPaths.subList(from, Math.min(alarmPaths.size(), from + step));
             try {
-                read.addAll(tags.readAsync(new ArrayList<>(batch)).get(30, TimeUnit.SECONDS));
+                read.addAll(readAsGateway(new ArrayList<>(batch)).get(30, TimeUnit.SECONDS));
             } catch (Exception e) {
                 // (A batch that cannot be read counts as alarms that cannot be read: none of them set a level.)
                 for (int k = 0; k < batch.size(); k++) {
