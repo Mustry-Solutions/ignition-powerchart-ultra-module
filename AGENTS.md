@@ -269,7 +269,8 @@ Perspective session.
       each read; one rule for an activation not read (`byEvent`).
     - `HistorianNotes`: notes as historian annotations
       (`TagHistoryManager.queryAnnotations`/`storeAnnotations`, lists only, no paging in 8.3.6),
-      read per tag in windows newest first sized to what they hold (`nextWindow`), a note in two
+      read per tag in windows newest first sized to what they hold (`nextWindow`; the first a day,
+      or the whole range when shorter), a note in two
       windows kept once, a tag's older windows left unread once none could be kept, the read
       stopped at `READ_BUDGET` notes handed over; a changed note stored as an update of its id
       when only its text or type changed, else under a new id with the old one removed (`save`).
