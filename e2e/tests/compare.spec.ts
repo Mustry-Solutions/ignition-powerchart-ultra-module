@@ -250,3 +250,17 @@ test('a comparison less than a second before the chart\'s start is refused, as a
     await dialog.getByTestId('pcu-compare-add').click();
     await expect(dialog.getByTestId('pcu-compare-row')).toHaveCount(1);
 });
+
+test('a range wholly after now is empty until it starts, and yesterday\'s comparison of it shows', async ({ page }) => {
+    const root = await openChart(page);
+    await setRange(page, 'now+2h', 'now+4h');
+    await expect(root).toHaveAttribute('data-live', 'false');
+    await page.getByTestId('pcu-view').click();
+    await page.getByTestId('pcu-compare-day').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.4);
+    // The day before's values at that time, for both pens; nothing failed to load for the range itself.
+    await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: '1 day earlier' })).toHaveCount(2);
+    await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-toast')).toHaveCount(0);
+});
