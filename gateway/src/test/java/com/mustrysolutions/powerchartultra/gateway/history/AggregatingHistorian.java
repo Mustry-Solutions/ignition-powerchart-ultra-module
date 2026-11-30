@@ -1,0 +1,206 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
+import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryParams;
+import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
+
+/**
+ * A historian for tests that aggregates one tag's stored samples as a known historian does (see
+ * {@link HistorianType}), for the line reads ({@link HistoryService}) and the bar reads
+ * ({@link BarReader}) alike. Wide columns come in the order of the read's aliases.
+ *
+ * <ul>
+ *   <li>{@link Kind#TIMESCALEDB}, read in its source: Count and PctGood (0 to 100) from the
+ *       stored values, a sample good by its full code {@code >= 192} (so bad ones and Good codes
+ *       below 192 are left out, an uncertain one counted); Sum, Minimum, Maximum and Average of
+ *       every stored number, from UTC rollups for a slice of 5 minutes or more (each rollup in the
+ *       slice its start falls in, a late value not in its rollup yet); a slice with nothing stored
+ *       has no row (8.3.6, measured).</li>
+ *   <li>{@link Kind#CORE}, measured on 8.3.6: Count counts every sample, bad ones too, as Sum,
+ *       Minimum, Maximum and SimpleAverage take them; PctGood a fraction, weighed by time; a slice
+ *       with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075, Minimum 505, ...)
+ *       and a share of good of the value held through it (0 after a bad one).</li>
+ * </ul>
+ */
+final class AggregatingHistorian {
+
+    enum Kind { TIMESCALEDB, CORE }
+
+    record Sample(long t, double v, int q, boolean late) {}
+
+    static final long M = 60_000L;
+    static final long H = 3_600_000L;
+    static final int GOOD = QualityCode.Good.getCode();
+    static final int GOOD_UNSPECIFIED = QualityCode.Good_Unspecified.getCode();
+    static final int UNCERTAIN = QualityCode.Uncertain.getCode();
+    static final int BAD = QualityCode.Bad.getCode();
+
+    private final Kind kind;
+    final List<Sample> samples = new ArrayList<>();
+    /** The aggregate reads asked for: start, end, slices. */
+    final List<long[]> aggregateReads = new CopyOnWriteArrayList<>();
+    /** The raw reads asked for: from, to. */
+    final List<long[]> rawReads = new CopyOnWriteArrayList<>();
+    /** Rows written by raw reads. */
+    final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
+
+    AggregatingHistorian(Kind kind) {
+        this.kind = kind;
+    }
+
+    AggregatingHistorian add(long t, double v, int q) {
+        samples.add(new Sample(t, v, q, false));
+        return this;
+    }
+
+    /** One sample every {@code step} in [from, to), of value {@code v} and quality {@code q}. */
+    AggregatingHistorian every(long from, long to, long step, double v, int q) {
+        for (long t = from; t < to; t += step) {
+            add(t, v, q);
+        }
+        return this;
+    }
+
+    HistorianType type() {
+        return kind == Kind.TIMESCALEDB ? HistorianType.TIMESCALEDB : HistorianType.CORE;
+    }
+
+    /** Whether its Count and share take the sample as good. */
+    private boolean counted(Sample s) {
+        return kind == Kind.CORE || s.q() >= 192;
+    }
+
+    private static boolean good(Sample s) {
+        return s.q() >= 192 && QualityCode.getQualityFor(s.q()).isGood();
+    }
+
+    TagHistoryManager manager() {
+        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
+            (proxy, method, args) -> {
+                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
+                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
+                long from = p.getStartDate().getTime();
+                long to = p.getEndDate().getTime();
+                if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && p.getAliases().size() > 1) {
+                    aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
+                } else if (p.getReturnFormat() == ReturnFormat.Wide) {
+                    // (A count of the range.)
+                    w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
+                    long n = samples.stream().filter(s -> s.t() >= from && s.t() <= to && counted(s)).count();
+                    w.write(new Object[] {new Date(from), n}, new QualityCode[] {QualityCode.Good, QualityCode.Good});
+                } else {
+                    rawReads.add(new long[] {from, to});
+                    w.initialize(new String[] {"path", "value", "quality", "timestamp"},
+                        new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, samples.size());
+                    QualityCode[] q = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
+                    for (Sample s : samples) {
+                        if (s.t() >= from && s.t() <= to) {
+                            rawRows.incrementAndGet();
+                            w.write(new Object[] {"Line1/Flow", s.v(), s.q(), new Date(s.t())}, q);
+                        }
+                    }
+                }
+                w.finish();
+                return null;
+            });
+    }
+
+    private void aggregates(List<String> aliases, int n, long from, long to, StreamingDatasetWriter w) throws Exception {
+        long slice = (to - from) / n;
+        aggregateReads.add(new long[] {from, to, n});
+        long rollup = kind == Kind.CORE ? 0 : slice >= H ? H : slice >= 5 * M ? 5 * M : 0;
+        String[] columns = new String[aliases.size() + 1];
+        columns[0] = "t_stamp";
+        for (int i = 0; i < aliases.size(); i++) {
+            columns[i + 1] = aliases.get(i);
+        }
+        w.initialize(columns, null, true, n);
+        for (int k = 0; k < n; k++) {
+            long b = from + k * slice;
+            long end = b + slice;
+            long all = 0;
+            long ok = 0;
+            double sum = 0;
+            long inSum = 0;
+            double lo = Double.NaN;
+            double hi = Double.NaN;
+            for (Sample s : samples) {
+                if (s.t() >= b && s.t() < end && s.t() <= to) {
+                    all++;
+                    ok += counted(s) ? 1 : 0;
+                }
+                long at = rollup == 0 ? s.t() : Math.floorDiv(s.t(), rollup) * rollup;
+                boolean inRollup = rollup == 0 || !s.late();
+                if (at >= b && at < end && at >= from && at <= to && inRollup) {
+                    sum += s.v();
+                    inSum++;
+                    lo = Double.isNaN(lo) ? s.v() : Math.min(lo, s.v());
+                    hi = Double.isNaN(hi) ? s.v() : Math.max(hi, s.v());
+                }
+            }
+            long goodOnes = 0;
+            for (Sample s : samples) {
+                if (s.t() >= b && s.t() < end && s.t() <= to && good(s)) {
+                    goodOnes++;
+                }
+            }
+            Object[] row = new Object[columns.length];
+            QualityCode[] q = new QualityCode[columns.length];
+            Arrays.fill(q, QualityCode.Good);
+            row[0] = new Date(b);
+            if (all == 0 && inSum == 0) {
+                if (kind == Kind.TIMESCALEDB) {
+                    continue;
+                }
+                // (The Core historian's empty slice: count 0 beside numbers of no meaning, its share
+                // of good weighed by time from the value held: 1 after a good one, else 0.)
+                Sample held = null;
+                for (Sample s : samples) {
+                    if (s.t() < b && (held == null || s.t() >= held.t())) {
+                        held = s;
+                    }
+                }
+                double share = held != null && good(held) ? 1.0 : 0.0;
+                for (int i = 0; i < aliases.size(); i++) {
+                    row[i + 1] = switch (aliases.get(i)) {
+                        case "count" -> 0L;
+                        case "pctgood" -> share;
+                        case "sum" -> 5075.0;
+                        case "min" -> 505.0;
+                        case "max" -> 510.0;
+                        default -> 507.5;
+                    };
+                }
+                w.write(row, q);
+                continue;
+            }
+            for (int i = 0; i < aliases.size(); i++) {
+                String a = aliases.get(i);
+                Object v = switch (a) {
+                    case "sum" -> inSum == 0 ? null : sum;
+                    case "count" -> ok;
+                    case "min" -> inSum == 0 ? null : lo;
+                    case "max" -> inSum == 0 ? null : hi;
+                    case "avg" -> inSum == 0 ? null : sum / inSum;
+                    // (The Core historian's share is weighed by time; by sample here.)
+                    case "pctgood" -> all == 0 ? null : kind == Kind.TIMESCALEDB ? 100.0 * ok / all : (double) goodOnes / all;
+                    default -> throw new IllegalArgumentException(a);
+                };
+                row[i + 1] = v;
+                if (v == null) {
+                    q[i + 1] = QualityCode.Bad_NotFound;
+                }
+            }
+            w.write(row, q);
+        }
+    }
+}

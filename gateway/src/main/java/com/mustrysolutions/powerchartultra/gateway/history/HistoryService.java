@@ -522,7 +522,9 @@ public final class HistoryService {
      * wide query. The mean is the plain mean of the stored samples, as the fallback computes
      * it, and nothing is interpolated. A slice with nothing stored is left out, so the line
      * runs between its neighbours as raw data draws (a value that did not change is not
-     * stored again); a slice of only bad samples is a gap, a partly bad one uncertain.
+     * stored again); a slice of only bad samples is a gap, a partly bad one uncertain. Where the
+     * historian's Count leaves samples out ({@link HistorianType#zeroCountIsEmpty}), a slice it
+     * counts as 0 beside a mean is drawn uncertain: values whose quality its aggregates cannot tell.
      */
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
         return readAggregated(tag, start, end, buckets, HistorianType.UNKNOWN);
@@ -571,8 +573,139 @@ public final class HistoryService {
         // past range's last slice is judged like any other.
         long now = System.currentTimeMillis();
         boolean open = end > now - width;
-        run(tag, params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE, type));
+        WideWriter w = new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE, type, width);
+        run(tag, params, w);
+        return w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, SETTLE_LIMIT);
+    }
+
+    /** Most stored values read one by one to tell the quality of slices the aggregates leave unsure. */
+    static final long SETTLE_LIMIT = 200_000;
+    /** Most reads made for them (one per run of such slices side by side). */
+    static final int SETTLE_READS = 50;
+
+    /**
+     * The series with its unsure slices (a zero count beside a mean, see {@link WideWriter}) told
+     * by their stored values, read one by one within {@code limit} values ({@link #SETTLE_LIMIT}) and
+     * {@link #SETTLE_READS} reads: a slice with nothing stored is left out as any empty one, one of
+     * only bad values is a gap, any other drawn from its good and uncertain values (uncertain when
+     * some were not good). A slice not read within the budget stays as it was: drawn, uncertain.
+     */
+    Series settle(TagRef tag, Series agg, List<WideWriter.Unsure> unsure, long limit) throws Exception {
+        java.util.Map<Integer, Tally> told = new java.util.HashMap<>();
+        long budget = limit;
+        int reads = 0;
+        for (int i = 0; i < unsure.size() && budget > 0 && reads < SETTLE_READS;) {
+            int j = i + 1;
+            while (j < unsure.size() && unsure.get(j).from() == unsure.get(j - 1).to()) {
+                j++;
+            }
+            List<WideWriter.Unsure> part = unsure.subList(i, j);
+            SettleWriter sw = new SettleWriter(part, budget);
+            reads++;
+            try {
+                run(tag, rawParams(tag, part.get(0).from(), part.get(part.size() - 1).to() - 1, false), sw);
+            } catch (Stop e) {
+                throw e;
+            } catch (Exception e) {
+                // (Not told: these slices stay drawn as uncertain.)
+                sw.over = true;
+            }
+            budget -= sw.rows;
+            if (!sw.over) {
+                for (int k = 0; k < part.size(); k++) {
+                    told.put(part.get(k).index(), sw.tallies[k]);
+                }
+            }
+            i = j;
+        }
+        if (told.isEmpty()) {
+            return agg;
+        }
+        Series out = new Series(agg.mode());
+        java.util.Map<Integer, WideWriter.Unsure> byIndex = new java.util.HashMap<>();
+        unsure.forEach(u -> byIndex.put(u.index(), u));
+        for (int i = 0; i < agg.size(); i++) {
+            Tally t = told.get(i);
+            if (t == null) {
+                out.add(agg.time(i), agg.value(i), agg.min(i), agg.max(i), agg.quality(i));
+            } else if (t.good + t.uncertain > 0) {
+                out.add(agg.time(i), t.sum / (t.good + t.uncertain), t.lo, t.hi,
+                    t.bad + t.uncertain > 0 ? Series.UNCERTAIN : Series.GOOD);
+            } else if (t.bad > 0 || byIndex.get(i).noShare() && out.size() > 0
+                    && out.quality(out.size() - 1) != Series.BAD) {
+                // (Only bad values: a gap. Nothing stored with a share of good of 0: the gap starts, as WideWriter says.)
+                out.add(agg.time(i), null, null, null, Series.BAD);
+            }
+        }
         return out;
+    }
+
+    /** A slice's stored values as read one by one: how many of each quality, and the good and uncertain ones' sum and range. */
+    static final class Tally {
+        long good;
+        long uncertain;
+        long bad;
+        double sum;
+        Double lo;
+        Double hi;
+    }
+
+    /** Tall rows into the tallies of the unsure slices they fall in; past {@code limit} rows, read through unkept. */
+    static final class SettleWriter extends TallRows {
+        private final List<WideWriter.Unsure> slices;
+        final Tally[] tallies;
+        private final long limit;
+        long rows;
+        volatile boolean over;
+
+        SettleWriter(List<WideWriter.Unsure> slices, long limit) {
+            this.slices = slices;
+            this.limit = limit;
+            this.tallies = new Tally[slices.size()];
+            for (int i = 0; i < tallies.length; i++) {
+                tallies[i] = new Tally();
+            }
+        }
+
+        @Override
+        boolean dropping() {
+            return over || super.dropping();
+        }
+
+        @Override
+        void point(long t, Object v, int q) {
+            if (++rows > limit) {
+                over = true;
+                return;
+            }
+            int lo = 0;
+            int hi = slices.size() - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                WideWriter.Unsure u = slices.get(mid);
+                if (t < u.from()) {
+                    hi = mid - 1;
+                } else if (t >= u.to()) {
+                    lo = mid + 1;
+                } else {
+                    Tally x = tallies[mid];
+                    double d = Buckets.toDouble(v);
+                    if (q == Series.BAD || Double.isNaN(d)) {
+                        x.bad++;
+                        return;
+                    }
+                    if (q == Series.UNCERTAIN) {
+                        x.uncertain++;
+                    } else {
+                        x.good++;
+                    }
+                    x.sum += d;
+                    x.lo = x.lo == null ? d : Math.min(x.lo, d);
+                    x.hi = x.hi == null ? d : Math.max(x.hi, d);
+                    return;
+                }
+            }
+        }
     }
 
     /**
@@ -807,31 +940,58 @@ public final class HistoryService {
         return x > 1.0001 && x <= 100.0001 ? x / 100 : x;
     }
 
-    /** Wide rows: timestamp, avg, min, max, count, share of good samples. */
+    /**
+     * Wide rows: timestamp, avg, min, max, count, share of good samples. Where the historian's Count
+     * leaves samples out ({@link HistorianType#zeroCountIsEmpty} false), a slice counted as 0 beside
+     * a mean is unsure: drawn uncertain and listed ({@link #unsure}) for its stored values to tell.
+     */
     static final class WideWriter extends Writer {
         private final Series out;
         /** Slices starting after this one reach the range's end (and maybe beyond now). */
         private final long lastSliceFrom;
         private final HistorianType type;
+        private final long width;
+        /** Slices whose quality the aggregates cannot tell, in order. */
+        final List<Unsure> unsure = new java.util.ArrayList<>();
+
+        /**
+         * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
+         * its share of good was 0 and not marked bad (nothing stored then starts a gap).
+         */
+        record Unsure(int index, long from, long to, boolean noShare) {}
 
         WideWriter(Series out, long lastSliceFrom) {
-            this(out, lastSliceFrom, HistorianType.UNKNOWN);
+            this(out, lastSliceFrom, HistorianType.UNKNOWN, 1);
         }
 
-        WideWriter(Series out, long lastSliceFrom, HistorianType type) {
+        WideWriter(Series out, long lastSliceFrom, HistorianType type, long width) {
             this.out = out;
             this.lastSliceFrom = lastSliceFrom;
             this.type = type;
+            this.width = Math.max(1, width);
         }
 
         @Override
         void row(Object[] row, QualityCode[] qualities) {
             // A slice with nothing stored is left out (the line runs from the slice before
-            // to the one after, as raw data draws). The count decides, not the values: the
-            // Core historian returns arbitrary numbers marked good for an empty slice.
-            // (The Core historian counts bad samples too; its share of bad samples is no help
-            // here, as it reports one for empty slices as well.)
+            // to the one after, as raw data draws). The count decides, not the values, where the
+            // historian's Count counts every sample (see HistorianType): the Core historian
+            // returns arbitrary numbers marked good for an empty slice. (It counts bad samples
+            // too; its share of bad samples is no help here, as it reports one for empty slices
+            // as well.)
             if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
+                if (!type.zeroCountIsEmpty() && row[1] instanceof Number avg && Double.isFinite(avg.doubleValue())
+                        && column(qualities, 1) != Series.BAD) {
+                    // Values its Count left out (the TimescaleDB historian's leaves out bad samples
+                    // and Good codes below 192): of a quality the slice's aggregates cannot tell.
+                    // Drawn uncertain, never dropped as empty, until its stored values tell (see settle).
+                    long t = time(row[0]);
+                    boolean noShare = row.length > 5 && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
+                        && column(qualities, 5) != Series.BAD;
+                    unsure.add(new Unsure(out.size(), t, t + width, noShare));
+                    out.add(t, value(row[1]), number(row, 2, qualities), number(row, 3, qualities), Series.UNCERTAIN);
+                    return;
+                }
                 // Nothing stored here. After the series has begun, a share of good of exactly 0
                 // means the value held through the slice was bad: the gap starts (once). A share
                 // that is itself marked bad is no share at all (the TimescaleDB historian gives 0,
@@ -847,10 +1007,8 @@ public final class HistoryService {
             int q = column(qualities, 1);
             Object avg = q == Series.BAD ? null : value(row[1]);
             // A slice with bad data has no trustworthy minimum or maximum either.
-            Double lo = row.length > 2 && row[2] instanceof Number n && column(qualities, 2) != Series.BAD
-                ? n.doubleValue() : null;
-            Double hi = row.length > 3 && row[3] instanceof Number n && column(qualities, 3) != Series.BAD
-                ? n.doubleValue() : null;
+            Double lo = number(row, 2, qualities);
+            Double hi = number(row, 3, qualities);
             // The share of good samples (a fraction; some historians give a percentage):
             // none good is a gap, some bad makes the slice uncertain.
             if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
@@ -870,6 +1028,12 @@ public final class HistoryService {
                 hi = null;
             }
             out.add(t, avg, lo, hi, q);
+        }
+
+        /** A column's number, null when it has none or its quality is bad. */
+        private static Double number(Object[] row, int i, QualityCode[] qualities) {
+            return row.length > i && row[i] instanceof Number n && column(qualities, i) != Series.BAD
+                ? n.doubleValue() : null;
         }
     }
 }

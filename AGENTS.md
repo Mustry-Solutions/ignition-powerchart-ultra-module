@@ -186,10 +186,16 @@ Perspective session.
   stars); `ShareRoles` the roles to share with; `history/` history reads through
   `TagHistoryManager` (`HistoryService`, with its
   quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: the stored values on every historian within one counted
-  budget per pen, no historian's count or share of good trusted, above it the aggregates marked
-  `qualityMixed`, a period lacking an aggregate left out as `incomplete`), what is known of a
-  historian's aggregates by its type (`HistorianType`: the scale of its share of good, for lines,
-  and the slices its aggregates fit: its rollups, or slices on their own grid since 1970), the bucket
+  budget per pen, kept by the rows read too, no historian's count or share of good trusted, above
+  it the aggregates marked `qualityMixed`, a period lacking an aggregate or with a zero count beside
+  a number left out as `incomplete`), what is known of a historian's aggregates by its type
+  (`HistorianType`, the one home of it: the scale of its share of good, whether its Count counts
+  every sample, so that a zero count is an empty slice and Sum over Count a mean (the Core
+  historian's), else a zero count beside a number is values the Count left out, which a line tells
+  by their stored values within a budget (`HistoryService.settle`) and an average takes from the
+  historian's own average of a period read as one slice, and the slices its aggregates fit: its
+  rollups, or slices on their own grid since 1970; the test historian `AggregatingHistorian`
+  answers as the TimescaleDB and the Core historian do, for line and bar tests alike), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -369,11 +375,17 @@ Protocol:
   and a historian holding 2 of them has its new reads refused as `busy` with why, until one
   ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their
   tag's historian, alarms reads by their journal. A bar pen reads at most 2,000,000 stored
-  values one by one (counted first by the historian's Count; no historian's count or share of
+  values one by one (counted first by the historian's Count, and as the read gets them, whatever
+  their quality: a read past it keeps nothing and drains; no historian's count or share of
   good lets it leave a part unread, on any historian): above that, or
   when they cannot be counted, its bars are the historian's own aggregates, marked
   `qualityMixed` (they may include bad values), and a period with a slice the historian gives
-  no usable aggregate for has no bar, the answer marked `incomplete`.
+  no usable aggregate for, or a zero count beside a number, has no bar, the answer marked
+  `incomplete`; an average there is Sum over Count only where the Count counts what the Sum adds
+  (the Core historian), else the historian's own average of a whole period. A failed aggregate
+  read fails as it is (a reference); "gives no sums" is said only of a read that succeeded
+  without them. A line's slices the aggregates leave unsure are read one by one up to 200,000
+  values and 50 reads per pen (`HistoryService.SETTLE_LIMIT`), the rest drawn uncertain.
 - **Failures.** A storage or unknown failure is answered with a plain message and a
   reference; its own text is in the gateway log.
 
@@ -469,7 +481,9 @@ Protocol:
   and its Sum, Minimum, Maximum and Average count bad samples too (8.3.6, checked).
 - The TimescaleDB historian (its source): Count and PctGood of a slice from the stored values,
   a sample good when its `dataintegrity` (the full QualityCode) is 192 or more: Good_Unspecified (0)
-  and the other Good codes below 192 are not counted, an Uncertain one is;
+  and the other Good codes below 192 are not counted, an Uncertain one is (a slice of only bad
+  samples gives Count 0 and PctGood 0 beside a Sum and an Average of them, and a slice with nothing
+  stored no row at all, 8.3.6, measured);
   Sum, Minimum, Maximum and Average of a slice of 5 minutes or more from its rollups (5-minute
   buckets under an hour, hours above), on UTC, each in the slice its start falls in, the slices
   starting at the read's start, and a rollup starting at the read's end as one slice more. A
@@ -482,6 +496,13 @@ Protocol:
   Count, and every aggregate of a tag with deadband style Discrete, follow the read's own slices
   (8.3.6, measured with a value a second over 31 days). A slice starting on its own grid is the same
   window both ways (`HistorianType.alignedSlice`).
+- The Core historian's Count counts every sample, bad ones too (ten bad samples: Count 10, Sum of
+  them all), and a slice with nothing stored gives Count 0 beside numbers of no meaning (Sum 5075,
+  Minimum 505, SimpleAverage 507.5, all Good) with a share of good from the value held through it
+  (8.3.6, measured).
+- `system.historian.storeDataPoints` stores a Good_Unspecified (0) quality as Good (192), on the
+  Core and the TimescaleDB historian alike (8.3.6, measured): a value below 192 reaches the
+  TimescaleDB historian's table only by another route.
 - The Core historian gives a String tag's Count as text (`"4"`) and an empty
   slice's Count as no value with `Bad_NotFound`.
 - What a tag stores (8.3.6, checked): sample mode Periodic with a historical

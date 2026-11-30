@@ -4,18 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.lang.reflect.Proxy;
 import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
-import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
-import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryParams;
-import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
@@ -39,97 +32,15 @@ class TimescaleBarsTest {
     private static final int GOOD = QualityCode.Good.getCode();
     private static final int BAD = QualityCode.Bad.getCode();
 
-    record Sample(long t, double v, int q, boolean late) {}
-
-    private final List<Sample> samples = new ArrayList<>();
+    private final AggregatingHistorian historian = new AggregatingHistorian(AggregatingHistorian.Kind.TIMESCALEDB);
+    private final List<AggregatingHistorian.Sample> samples = historian.samples;
     /** The aggregate reads asked for: start, end, slices. */
-    private final List<long[]> aggregateReads = new CopyOnWriteArrayList<>();
+    private final List<long[]> aggregateReads = historian.aggregateReads;
     /** The raw reads asked for: from, to. */
-    private final List<long[]> rawReads = new CopyOnWriteArrayList<>();
+    private final List<long[]> rawReads = historian.rawReads;
 
     private void add(long t, double v, int q) {
-        samples.add(new Sample(t, v, q, false));
-    }
-
-    private static boolean good(Sample s) {
-        return s.q() >= 192;
-    }
-
-    private TagHistoryManager historian() {
-        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
-            (proxy, method, args) -> {
-                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
-                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
-                long from = p.getStartDate().getTime();
-                long to = p.getEndDate().getTime();
-                if (p.getAliases() != null && p.getAliases().contains("sum")) {
-                    aggregates(p, from, to, w);
-                } else if (p.getReturnFormat() == com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat.Wide) {
-                    // (A count of the stored values: every good one, as its Count gives.)
-                    w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
-                    long n = samples.stream().filter(s -> s.t() >= from && s.t() <= to && good(s)).count();
-                    w.write(new Object[] {new Date(from), n}, new QualityCode[] {QualityCode.Good, QualityCode.Good});
-                } else {
-                    rawReads.add(new long[] {from, to});
-                    w.initialize(new String[] {"path", "value", "quality", "timestamp"},
-                        new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, 2);
-                    for (Sample s : samples) {
-                        if (s.t() >= from && s.t() <= to) {
-                            w.write(new Object[] {"Line1/Flow", s.v(), s.q(), new Date(s.t())},
-                                new QualityCode[] {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good});
-                        }
-                    }
-                }
-                w.finish();
-                return null;
-            });
-    }
-
-    /** As the TimescaleDB historian answers sum, count, min, max, pctgood (and avg) per slice. */
-    private void aggregates(TagHistoryQueryParams p, long from, long to, StreamingDatasetWriter w) throws Exception {
-        int n = p.getReturnSize();
-        long slice = (to - from) / n;
-        aggregateReads.add(new long[] {from, to, n});
-        long rollup = slice >= H ? H : slice >= 5 * M ? 5 * M : 0;
-        boolean avg = p.getAliases().contains("avg");
-        w.initialize(avg ? new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood", "avg"}
-            : new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood"}, null, true, n);
-        for (long b = from; b <= to; b += slice) {
-            long end = b + slice;
-            int all = 0;
-            int ok = 0;
-            double sum = 0;
-            double lo = Double.NaN;
-            double hi = Double.NaN;
-            int inSum = 0;
-            for (Sample s : samples) {
-                if (s.t() >= b && s.t() < end && s.t() <= to) {
-                    all++;
-                    ok += good(s) ? 1 : 0;
-                }
-                // (From the stored values, or from the rollups whose start falls in this slice.)
-                long at = rollup == 0 ? s.t() : Math.floorDiv(s.t(), rollup) * rollup;
-                boolean inRollup = rollup == 0 || !s.late();
-                if (at >= b && at < end && at >= from && at <= to && inRollup) {
-                    sum += s.v();
-                    inSum++;
-                    lo = Double.isNaN(lo) ? s.v() : Math.min(lo, s.v());
-                    hi = Double.isNaN(hi) ? s.v() : Math.max(hi, s.v());
-                }
-            }
-            if (all == 0 && inSum == 0) {
-                continue;
-            }
-            Object pct = all == 0 ? null : 100.0 * ok / all;
-            List<Object> row = new ArrayList<>(List.of(new Date(b), sum, (long) ok, lo, hi));
-            row.add(pct);
-            if (avg) {
-                row.add(inSum == 0 ? null : sum / inSum);
-            }
-            QualityCode[] q = new QualityCode[row.size()];
-            java.util.Arrays.fill(q, QualityCode.Good);
-            w.write(row.toArray(), q);
-        }
+        historian.add(t, v, q);
     }
 
     private JsonObject bars(long[] edges, PeriodBars.Value value) throws Exception {
@@ -137,7 +48,7 @@ class TimescaleBarsTest {
     }
 
     private JsonObject bars(long[] edges, PeriodBars.Value value, long rawLimit) throws Exception {
-        return new BarReader(new HistoryService(historian()), BarReader.MEDIANS, HistorianType.TIMESCALEDB, rawLimit)
+        return new BarReader(new HistoryService(historian.manager()), BarReader.MEDIANS, HistorianType.TIMESCALEDB, rawLimit)
             .bars(TAG, edges, value);
     }
 
@@ -185,7 +96,7 @@ class TimescaleBarsTest {
     @Test
     void aValueStoredAfterItsRollupWasRefreshedIsInItsBar() throws Exception {
         for (int i = 0; i < 60; i++) {
-            samples.add(new Sample(DAY + i * M, 10, GOOD, i == 59));
+            samples.add(new AggregatingHistorian.Sample(DAY + i * M, 10, GOOD, i == 59));
         }
         JsonObject out = bars(new long[] {DAY, DAY + H, DAY + 2 * H}, PeriodBars.Value.SUM);
         assertEquals(1, rawReads.size(), out.toString());

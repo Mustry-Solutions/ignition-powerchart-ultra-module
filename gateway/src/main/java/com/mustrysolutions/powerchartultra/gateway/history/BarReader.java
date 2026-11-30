@@ -95,8 +95,11 @@ public final class BarReader {
     /**
      * Most stored values one bar pen reads one by one: above it (or when what it would read cannot
      * be counted) its bars come from the historian's aggregates instead, which may include bad
-     * values. The Core historian reads about 600,000 values a second on the dev stack (2,000,000
-     * in about 3.1 s, 8.3.6, measured), so this many stay well inside one platform read
+     * values. The budget is kept by the rows the read actually gets, not only by the historian's
+     * Count first (the TimescaleDB historian's leaves Good_Unspecified out): a read that gets more
+     * drops what it made, drains the rest unkept, and the aggregates are read instead. The Core
+     * historian reads about 600,000 values a second on the dev stack (2,000,000 in about 3.1 s,
+     * 8.3.6, measured), so this many stay well inside one platform read
      * ({@code HistoryService.TIMEOUT_S}) and the bars' 30-second refresh.
      */
     static final long RAW_LIMIT = 2_000_000;
@@ -106,15 +109,16 @@ public final class BarReader {
      * one, its bad values left out (a bar is made from good and uncertain values only).
      *
      * <p>Reading raw is bounded, one budget per pen ({@link #RAW_LIMIT}): the values are counted
-     * first, by the historian's Count of the range. A pen with more, or whose values cannot be
-     * counted, has its bars made from the historian's sum, count, minimum and maximum per slice as
-     * they are, bad values maybe in them (the Core historian sums, counts and takes the minimum and
-     * maximum of bad samples too; the TimescaleDB historian counts only what it takes for good and
-     * uncertain, by its own reading of the quality, and sums every sample, 8.3.6, checked): the
-     * answer says so ({@code qualityMixed}). No historian is trusted with its own count or share of
-     * good to leave any slice unread. A period with stored values in a slice the historian gives
-     * no usable aggregate for is left out, never a part of it summed: the answer says so
-     * ({@code incomplete}). Those slices are only as long as the historian's aggregates fit
+     * first, by the historian's Count of the range, and the raw read counts every row it gets,
+     * whatever its quality. A pen with more, or whose values cannot be counted, has its bars made
+     * from the historian's sum, count, minimum and maximum per slice as they are, bad values maybe
+     * in them (see {@link HistorianType}): the answer says so ({@code qualityMixed}). No historian
+     * is trusted with its own count or share of good to leave any slice unread. An average is Sum
+     * over Count only where the historian's Count counts what its Sum adds (the Core historian's);
+     * elsewhere it is the historian's own average of a period read as one slice, and a period of
+     * several slices has none. A period with stored values in a slice the historian gives no usable
+     * aggregate for, or a zero count beside a number (values its Count left out), is left out,
+     * never a part of it summed: the answer says so ({@code incomplete}). Those slices are only as long as the historian's aggregates fit
      * ({@link HistorianType#alignedSlice}): on the TimescaleDB historian, its rollups (on a chart in
      * Asia/Kolkata a day's bars are read in 45 minutes, not in days that cut its hours in two); on
      * any other, slices on multiples of their length since 1970 (the Core historian's windows for an
@@ -130,7 +134,9 @@ public final class BarReader {
             if (count >= 0 && count <= rawLimit) {
                 return raw(tag, edges, value, until);
             }
-            return fromAggregates(tag, edges, value, count);
+            return fromAggregates(tag, edges, value, count < 0
+                ? "This historian cannot count the values these bars would read"
+                : "These bars would read " + count + " stored values, more than the " + rawLimit + " read one by one");
         }
         if (count > PeriodBars.MEDIAN_LIMIT) {
             throw new Errors.Invalid("A median reads every stored value, and this range holds " + count
@@ -147,40 +153,40 @@ public final class BarReader {
         }
         try {
             PeriodBars out = new PeriodBars(edges, value, room);
-            history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
+            history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out, Long.MAX_VALUE));
             return out.toJson();
         } finally {
             medians.give(room);
         }
     }
 
-    /** Every stored value of the range read one by one into bars (counted first, within the budget). */
+    /**
+     * Every stored value of the range read one by one into bars (counted first, within the budget).
+     * A read that gets more rows than the budget drops what it made and drains the rest unkept;
+     * then the bars come from the aggregates.
+     */
     private JsonObject raw(TagRef tag, long[] edges, PeriodBars.Value value, long until) throws Exception {
         PeriodBars out = new PeriodBars(edges, value);
-        history.run(tag, HistoryService.rawParams(tag, edges[0], until, false), new BarWriter(out));
+        BarWriter w = new BarWriter(out, rawLimit);
+        history.run(tag, HistoryService.rawParams(tag, edges[0], until, false), w);
+        if (w.over) {
+            return fromAggregates(tag, edges, value, "These bars hold more than the " + rawLimit
+                + " stored values read one by one");
+        }
         return out.toJson();
     }
 
     /**
-     * Bars of a pen with too many stored values to read one by one ({@code count}, -1: not
-     * counted), from the historian's aggregates per slice as they are: marked {@code qualityMixed},
-     * as they may include bad values; a period with a slice that has none to use is left out
-     * ({@code incomplete}). Refused, with why, when the historian gives none for them.
+     * Bars of a pen with too many stored values to read one by one ({@code why} says so), from the
+     * historian's aggregates per slice as they are: marked {@code qualityMixed}, as they may
+     * include bad values; a period with a slice that has none to use is left out
+     * ({@code incomplete}). Refused, with why, when the read succeeds and gives no aggregates for
+     * them; a read that fails fails as it is (its text in the gateway log, under a reference).
      */
-    private JsonObject fromAggregates(TagRef tag, long[] edges, PeriodBars.Value value, long count) throws Exception {
+    private JsonObject fromAggregates(TagRef tag, long[] edges, PeriodBars.Value value, String why) throws Exception {
         PeriodBars out = new PeriodBars(edges, value);
-        boolean made;
-        try {
-            made = aggregated(tag, edges, out);
-        } catch (HistoryService.Stop e) {
-            throw e;
-        } catch (Exception e) {
-            made = false;
-        }
-        if (!made) {
-            throw new Errors.Invalid((count < 0 ? "This historian cannot count the values these bars would read"
-                : "These bars would read " + count + " stored values, more than the " + rawLimit + " read one by one")
-                + ", and it gives no sums per period for them: pick a shorter range or longer bars.");
+        if (!aggregated(tag, edges, out)) {
+            throw new Errors.Invalid(why + ", and it gives no sums per period for them: pick a shorter range or longer bars.");
         }
         JsonObject json = out.toJson();
         json.addProperty("qualityMixed", true);
@@ -189,11 +195,12 @@ public final class BarReader {
 
     /**
      * The historian's aggregates per slice into bars, bad values maybe in them; false when it gave
-     * none to use (no bar, and not because nothing was stored).
+     * none to use (no bar, and not because nothing was stored, nor because some were left out as
+     * values its aggregates cannot account for).
      */
     private boolean aggregated(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         SliceWriter w = sliceRead(tag, edges, out);
-        return w != null && w.rows > 0 && (out.shown() > 0 || w.empty == w.rows);
+        return w != null && w.rows > 0 && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0);
     }
 
     /**
@@ -212,11 +219,17 @@ public final class BarReader {
             return null;
         }
         QualifiedPath p = HistoryService.qualified(tag);
-        List<Aggregate> modes = List.of(AggregationMode.Sum, AggregationMode.Count, AggregationMode.Minimum,
-            AggregationMode.Maximum);
+        List<Aggregate> modes = new java.util.ArrayList<>(List.of(AggregationMode.Sum, AggregationMode.Count,
+            AggregationMode.Minimum, AggregationMode.Maximum));
+        List<String> aliases = new java.util.ArrayList<>(List.of("sum", "count", "min", "max"));
+        if (out.value() == PeriodBars.Value.AVERAGE && !type.countMatchesSum()) {
+            // (Its Sum over its Count is no mean: its own plain mean of each slice.)
+            modes.add(AggregationMode.SimpleAverage);
+            aliases.add("avg");
+        }
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
             .paths(java.util.Collections.nCopies(modes.size(), p))
-            .aliases(List.of("sum", "count", "min", "max"))
+            .aliases(aliases)
             .aggregationModes(modes)
             .aggregationMode(AggregationMode.Sum)
             .startDate(new Date(from))
@@ -225,7 +238,7 @@ public final class BarReader {
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
-        SliceWriter w = new SliceWriter(out);
+        SliceWriter w = new SliceWriter(out, type, slice);
         history.run(tag, params, w);
         return w;
     }
@@ -240,46 +253,80 @@ public final class BarReader {
         return Periods.commonSlice(edges, HistoryService.COUNT_SLICE_MS, MAX_BAR_SLICES);
     }
 
-    /** Tall rows into bars, nothing kept but what a median needs; only those in [from, until). */
-    private static final class BarWriter extends TallRows {
+    /**
+     * Tall rows into bars, nothing kept but what a median needs. Every row the read gets is
+     * counted, whatever its quality: past {@code limit} it is {@link #over}, and the rest is read
+     * through unkept (never stopped, so the platform logs nothing).
+     */
+    static final class BarWriter extends TallRows {
         private final PeriodBars bars;
-        private final long from;
-        private final long until;
+        private final long limit;
+        long rows;
+        volatile boolean over;
 
-        BarWriter(PeriodBars bars) {
-            this(bars, Long.MIN_VALUE, Long.MAX_VALUE);
+        BarWriter(PeriodBars bars, long limit) {
+            this.bars = bars;
+            this.limit = limit;
         }
 
-        BarWriter(PeriodBars bars, long from, long until) {
-            this.bars = bars;
-            this.from = from;
-            this.until = until;
+        @Override
+        boolean dropping() {
+            return over || super.dropping();
         }
 
         @Override
         void point(long t, Object v, int q) {
-            if (t >= from && t < until) {
-                bars.add(t, v, q);
+            if (++rows > limit) {
+                over = true;
+                return;
             }
+            bars.add(t, v, q);
         }
     }
 
     /**
-     * Wide rows of sum, count, minimum and maximum per slice into bars, as they are (bad values
+     * Wide rows of sum, count, minimum and maximum per slice (and the historian's own average,
+     * {@code avg}, where its Sum over its Count is no mean) into bars, as they are (bad values
      * maybe in them); empty slices left out. A slice is empty only when its count says so: 0, or
      * no count with {@code Bad_NotFound} (how the Core historian answers a slice with nothing
-     * stored). A slice whose count cannot be read otherwise (none, text that is no number, another
-     * bad quality), or that lacks a good aggregate the bar's value needs, may hold stored values
-     * it cannot add: its period is left out ({@link PeriodBars#leaveOut}).
+     * stored), and, where the historian's Count leaves samples out
+     * ({@link HistorianType#zeroCountIsEmpty}), no number beside it. A zero count beside a number
+     * is ambiguous: values the Count left out. Such a slice, one whose count cannot be read
+     * otherwise (none, text that is no number, another bad quality), or one that lacks a good
+     * aggregate the bar's value needs, may hold stored values it cannot add: its period is left
+     * out ({@link PeriodBars#leaveOut}). An average on a historian whose Count does not match its
+     * Sum is its own average of a period read as one slice; a period of several slices has none.
      */
     static final class SliceWriter extends HistoryService.Writer {
         private final PeriodBars bars;
+        private final HistorianType type;
+        /** The length of each slice read. */
+        private final long slice;
+        private int avg = 5;
         int rows;
         /** Slices known to hold nothing. */
         int empty;
+        /**
+         * Slices left out for what their aggregates say, not for one missing: a zero count beside a
+         * number, or a mean that cannot be combined with another part of its period.
+         */
+        int unsure;
 
+        /** On a historian whose Count counts every sample (as the Core historian's). */
         SliceWriter(PeriodBars bars) {
+            this(bars, HistorianType.CORE, 0);
+        }
+
+        SliceWriter(PeriodBars bars, HistorianType type, long slice) {
             this.bars = bars;
+            this.type = type;
+            this.slice = slice;
+        }
+
+        @Override
+        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
+            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
+            avg = index("avg", 5);
         }
 
         @Override
@@ -292,18 +339,37 @@ public final class BarReader {
                 return;
             }
             long c = count(row, qualities);
-            if (c == 0) {
-                empty++;
-                return;
-            }
             double sum = number(row, 1, qualities);
             double lo = number(row, 3, qualities);
             double hi = number(row, 4, qualities);
-            if (c > 0 && usable(sum, lo, hi)) {
-                bars.addSlice(t, sum, c, lo, hi);
-            } else {
+            double mean = number(row, avg, qualities);
+            if (c == 0) {
+                if (type.zeroCountIsEmpty() || !(Double.isFinite(lo) || Double.isFinite(hi) || Double.isFinite(mean)
+                        || Double.isFinite(sum) && sum != 0)) {
+                    empty++;
+                    return;
+                }
+                // (Values its Count left out, of a quality its aggregates cannot tell: no part of the period summed.)
+                unsure++;
+                bars.leaveOut(t);
+                return;
+            }
+            if (c > 0 && bars.value() == PeriodBars.Value.AVERAGE && !type.countMatchesSum()) {
+                if (!Double.isFinite(mean)) {
+                    // (No average of its own for the slice: no part of the period summed.)
+                    bars.leaveOut(t);
+                } else if (bars.isPeriod(t, slice)) {
+                    bars.addMean(t, mean, c, lo, hi);
+                } else {
+                    // (Its Sum over its Count is no mean, and its slices have no common denominator.)
+                    unsure++;
+                    bars.leaveOut(t);
+                }
+            } else if (c < 0 || !usable(sum, lo, hi)) {
                 // (Values stored, or maybe, and nothing to count them by: no part of the period summed.)
                 bars.leaveOut(t);
+            } else {
+                bars.addSlice(t, sum, c, lo, hi);
             }
         }
 

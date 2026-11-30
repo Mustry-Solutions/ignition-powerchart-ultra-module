@@ -96,8 +96,11 @@ activation, no fee per gateway.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
   one is uncertain); uncertain values are marked in the x-trace.
-  (A historian whose Count aggregate counts only good samples shows an all-bad
-  slice of a long range the same way; the Core historian counts every sample.)
+  (A historian whose Count aggregate leaves samples out, as the TimescaleDB
+  historian's leaves out bad ones and Good codes below 192, gives such a slice a
+  count of 0 beside its numbers: the gateway reads its stored values to tell,
+  up to 200,000 of them per pen, and draws a slice it could not tell as uncertain,
+  never as empty. The Core historian counts every sample.)
   Data point markers appear when points are sparse (or always, or never).
 - **Gaps**: a time with nothing stored is a break in the line, the band, the
   markers and a step lane, when the tag says how often it stores. A value that
@@ -595,7 +598,9 @@ A bar is drawn across its whole period, under the line pens. The period that has
 or the right edge, fades out towards that edge, as it goes on outside the view.
 
 The gateway reads the bars from every stored value, on every historian, bad ones left out: up
-to 2,000,000 stored values per pen (counted first by the historian's Count; the Core historian
+to 2,000,000 stored values per pen (counted first by the historian's Count, and again as they are
+read, whatever their quality: a read that gets more than that, because the historian's Count left
+some out, keeps none of them and the bars come from the aggregates instead; the Core historian
 reads about 600,000 a second on the dev stack, so 2,000,000 take about 3 s), and up to 2,000,000
 values per read for a median. No historian's own count or share of good decides that part of a
 range can be taken from its aggregates instead: the Core historian counts and sums bad samples
@@ -605,15 +610,19 @@ historian that cannot count its values, the bars are the historian's own Sum, Co
 Maximum per period, or per slice that fits every period exactly (an hour for days on the days the
 clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes), added up,
 which may count bad values: the pen's legend tooltip and the bar's x-trace then say "These bars
-may include bad-quality values". On the TimescaleDB historian those of 5 minutes or more come from
+may include bad-quality values". An average is the Sum over the Count only on the Core historian,
+whose Count counts what its Sum adds; on the TimescaleDB historian (its Count leaves out what its
+Sum adds) and on any other historian it is the historian's own average of a period read as one
+slice, and a period read in several slices has no average bar. On the TimescaleDB historian those of 5 minutes or more come from
 rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it starts in,
 so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly bars are
 read in half hours, a day's bars in 45 minutes. On any other historian the slices start on a
 whole multiple of their own length since 1970 (UTC), as the Core historian takes an analog tag's
 Sum, Minimum and Maximum in such windows whatever the read's start: a day's bars in Brussels are
 read in hours (a day there starts at 23:00 or 22:00 UTC), in Kolkata in half hours. A period with values in a slice the historian
-gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality)
-then has no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
+gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality, or
+a count of 0 beside a sum, values its Count left out) then has no bar, rather than the total of the
+rest of it; the legend tooltip says "Some periods
 have no bar". At most
 5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period
 beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
