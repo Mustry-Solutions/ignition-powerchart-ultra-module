@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { HistoryLoader, LIVE_HELD_CHART, LIVE_HELD_PEN, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 import { LIVE_LATE_MS } from '../component/LiveSubscription';
 
 const MIN = 60_000;
@@ -451,7 +451,7 @@ describe('live values', () => {
         expect(h.state.data.p1.data!.v).toEqual([0, 1, 99]);
     });
 
-    test('an update called twice (React StrictMode) keeps each batch once: the last 500 before the history come', async () => {
+    test('an update called twice (React StrictMode) keeps each batch once: every batch held before the history comes', async () => {
         const h = harness();
         h.loader.syncLive();
         h.loader.schedule(true);
@@ -461,8 +461,91 @@ describe('live values', () => {
         for (let i = 0; i < 600; i++) h.loader.onLive({ p1: raw([T0 + 1000 + i], [i]) }, live.payload.gen, []);
         h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [3]));
         const t = h.state.data.p1.data!.t;
-        expect(t).toHaveLength(501);
-        expect(t[1]).toBe(T0 + 1000 + 100);
+        expect(t).toHaveLength(601);
+        expect(t[1]).toBe(T0 + 1000);
+        expect(h.state.data.p1.data!.overrun).toBeUndefined();
+    });
+
+    /** Live values of `n` points from `from`, one a millisecond. */
+    const batch = (from: number, n: number) => raw(Array.from({ length: n }, (_, i) => from + i), Array.from({ length: n }, (_, i) => i % 7));
+
+    test('values held for a pen past its budget are dropped and read again once; a read that holds them takes the mark away', async () => {
+        const h = harness();
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const gen = h.ops('live')[0].payload.gen;
+        const read = h.ops('history')[0];
+        // Five batches of 5,000 values while the pen's history is slow to come: past LIVE_HELD_PEN.
+        for (let i = 0; i < 5; i++) h.loader.onLive({ p1: batch(T0 + 1000 + i * 5000, 5000) }, gen, [], [], i + 1);
+        expect(4 * 5000).toBeLessThanOrEqual(LIVE_HELD_PEN);
+        expect(5 * 5000).toBeGreaterThan(LIVE_HELD_PEN);
+        // The next batch, after the dropped ones: where the skipped time ends.
+        h.loader.onLive({ p1: batch(T0 + 30_000, 10) }, gen, [], [], 6);
+        // The history comes: what was held after the drop is drawn, the dropped values are not, and the pen says so.
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [3]));
+        read.resolve({});
+        await settle();
+        const d = h.state.data.p1.data!;
+        expect(d.t).toHaveLength(11);
+        expect(d.t[1]).toBe(T0 + 30_000);
+        expect(d.overrun).toBe(true);
+        // One read again for them, LIVE_SKIPPED_READ_MS after the drop (a minute after it started, on the clock the values came by).
+        jest.setSystemTime(T0 + MIN - LIVE_SKIPPED_READ_MS);
+        h.state.chart = { start: T0 - 9 * MIN, end: T0 + MIN, live: true };
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        const again = h.ops('history');
+        expect(again).toHaveLength(2);
+        h.loader.onSeries(again[1].payload.seq, 'p1', raw([T0 - MIN, T0 + 1000, T0 + 15_000, T0 + 30_000], [1, 0, 4, 0]));
+        again[1].resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.overrun).toBeUndefined();
+        expect(h.state.data.p1.data!.t).toContain(T0 + 15_000);
+        expect(h.said.toasts).toEqual([]);
+    });
+
+    test('dropped held values the history read again does not show stored are said once', async () => {
+        const h = harness();
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const gen = h.ops('live')[0].payload.gen;
+        for (let i = 0; i < 5; i++) h.loader.onLive({ p1: batch(T0 + 1000 + i * 5000, 5000) }, gen, [], [], i + 1);
+        h.loader.onLive({ p1: batch(T0 + 30_000, 10) }, gen, [], [], 6);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        const again = h.ops('history')[1];
+        // (The historian has not stored them.)
+        h.loader.onSeries(again.payload.seq, 'p1', raw([T0 - MIN], [1]));
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.overrun).toBe(true);
+        expect(h.said.toasts).toEqual(['Live values of p1 came faster than the chart can take: some were skipped, '
+            + 'and the history read again does not show that all of them were stored.']);
+    });
+
+    test('the chart\'s budget: past it the pen holding the most has its held values dropped, the others keep theirs', async () => {
+        const ids = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'];
+        const h = harness({ pens: ids.map((id) => ({ id, path: `[default]${id}`, discrete: false })) });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const gen = h.ops('live')[0].payload.gen;
+        const read = h.ops('history')[0];
+        // Each pen within its own budget, all six together past the chart's; p4 holds the most.
+        h.loader.onLive(Object.fromEntries(ids.map((id) => [id, batch(T0 + 1000, id === 'p4' ? 18_000 : 17_000)])), gen, [], [], 1);
+        expect(5 * 17_000 + 18_000).toBeGreaterThan(LIVE_HELD_CHART);
+        expect(5 * 17_000).toBeLessThanOrEqual(LIVE_HELD_CHART);
+        for (const id of ids) h.loader.onSeries(read.payload.seq, id, raw([T0 - 5 * MIN], [3]));
+        read.resolve({});
+        await settle();
+        expect(h.state.data.p4.data!.t).toHaveLength(1);
+        expect(h.state.data.p4.data!.overrun).toBe(true);
+        for (const id of ids.filter((x) => x !== 'p4')) {
+            expect(h.state.data[id].data!.t).toHaveLength(17_001);
+            expect(h.state.data[id].data!.overrun).toBeUndefined();
+        }
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        expect(h.ops('history')).toHaveLength(2);
     });
 
     test('live subscriptions count from 1 per load, and a batch of another load is dropped', async () => {
