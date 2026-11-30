@@ -205,6 +205,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             return false;
         }
         Configurations.Active act = a.get();
+        if (act.invalid()) {
+            return false;
+        }
         noticeActive(act);
         // Live values are tag reads: the browse roots decide, not the historians, and
         // nothing here blocks the shared live scheduler.
@@ -560,9 +563,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             ChartPermissions p = a.permissions();
             c.addProperty("savesCharts", a.charts() != null);
             if (a.problem() != null) {
-                // (A database's own text is for the gateway page, where it is shown; the chart says where to look.)
-                c.addProperty("problem", a.charts() == null ? a.problem() : "The chart database of configuration '"
-                    + a.name() + "' cannot be used just now: the gateway page (Services > PowerChart Ultra) says why.");
+                // (A database's own text, another configuration or chart table: for the gateway page,
+                // where it is shown; the chart says where to look. Why its settings are not valid it says.)
+                c.addProperty("problem", a.chartProblem());
             }
             // (Unset limits go as null: no limit.)
             c.addProperty("maxPens", cfg.maxPens());

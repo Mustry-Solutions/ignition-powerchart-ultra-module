@@ -43,13 +43,35 @@ public final class Configurations {
     /**
      * A configuration as it runs. {@code charts} is null when it has no database connection. Its
      * path rules, permissions and read rules are made once, when it is built, not for every use
-     * (the live feed asks for every subscribed tag on every batch).
+     * (the live feed asks for every subscribed tag on every batch). {@code invalid}: its settings
+     * did not validate ({@code problem} says why), so a chart may do nothing under it.
      */
     public record Active(String name, ChartConfiguration config, ChartService charts, String problem,
-            PathRules pathRules, ChartPermissions permissions, HistoryRequests.Rules readRules) {
+            PathRules pathRules, ChartPermissions permissions, HistoryRequests.Rules readRules, boolean invalid) {
 
         public Active(String name, ChartConfiguration config, ChartService charts, String problem) {
-            this(name, config, charts, problem, made(config::pathRules), config.permissions(), made(config::readRules));
+            this(name, config, charts, problem, made(config::pathRules), config.permissions(), made(config::readRules),
+                false);
+        }
+
+        /** A configuration whose settings did not validate, for this reason: shown, refused on every use. */
+        public static Active invalid(String name, ChartConfiguration config, String problem) {
+            return new Active(name, config, null, problem, made(config::pathRules), config.permissions(),
+                made(config::readRules), true);
+        }
+
+        /**
+         * What a chart user is told of its {@code problem} (null when it has none): why its settings
+         * are not valid as they are, any other problem (a database's own text, another
+         * configuration or chart table it shares) only as "the gateway page says why".
+         */
+        public String chartProblem() {
+            if (problem == null || invalid) {
+                return problem;
+            }
+            return (charts == null ? "Saving charts is off in configuration '" + name + "' just now"
+                : "The chart database of configuration '" + name + "' cannot be used just now")
+                + ": the gateway page (Services > PowerChart Ultra) says why.";
         }
 
         /** (A configuration that is not valid, a browse root that is no tag path: refused with why on every use, as before.) */
@@ -488,7 +510,7 @@ public final class Configurations {
             c.validate();
         } catch (IllegalArgumentException e) {
             log.warnf("Configuration '%s' is not valid: %s", name, e.getMessage());
-            return new Active(name, c, null, e.getMessage());
+            return Active.invalid(name, c, e.getMessage());
         }
         if (!c.savesCharts()) {
             return new Active(name, c, null, null);

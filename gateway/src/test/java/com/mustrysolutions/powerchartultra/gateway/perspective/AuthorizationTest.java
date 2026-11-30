@@ -146,4 +146,40 @@ class AuthorizationTest {
         assertThrows(ConfigSelection.Changed.class, () -> auth.charts(sel).now());
         assertThrows(ConfigSelection.Changed.class, () -> auth.tags(sel).now());
     }
+
+    @Test
+    void aConfigurationWhoseSettingsDidNotValidateIsRefusedWithWhyOnEveryUse() {
+        Selection sel = start();
+        // (A browse root edited by hand into something that is no tag path.)
+        ChartConfiguration c = new ChartConfiguration("db", "pcu_", "Administrator", List.of(), List.of(), List.of(),
+            List.of("no tag path"), 20, 7, "Journal", null, List.of());
+        String why = assertThrows(IllegalArgumentException.class, c::validate).getMessage();
+        active.set(Configurations.Active.invalid("default", c, why));
+        ChartException e = assertThrows(ChartException.class, () -> auth.now(sel));
+        assertEquals(ChartException.Code.NOT_CONFIGURED, e.code());
+        assertEquals(why, e.getMessage());
+        assertEquals(why, active.get().chartProblem());
+        // (Never a failure the gateway log has the details of: reads, saved charts and tags are refused alike.)
+        assertThrows(SecurityException.class, () -> auth.reads(sel, tags).rules());
+        assertEquals(why, assertThrows(ChartException.class, () -> auth.charts(sel).now()).getMessage());
+        assertEquals(why, assertThrows(ChartException.class, () -> auth.tags(sel).now()).getMessage());
+    }
+
+    @Test
+    void aChartUserIsToldOnlyThatTheGatewayPageSaysWhyOfAnotherConfigurationOrChartTable() {
+        Selection sel = start();
+        ChartConfiguration c = config("Administrator", List.of(), List.of(), "Journal", "db").config();
+        // (A chart table another configuration keeps, as the store says it.)
+        active.set(new Configurations.Active("default", c, null, "This chart table (pcu_charts) belongs to "
+            + "configuration 'Site', which may reach the same database."));
+        String told = assertThrows(ChartException.class, () -> auth.charts(sel).now()).getMessage();
+        assertFalse(told.contains("Site"), told);
+        assertFalse(told.contains("pcu_charts"), told);
+        assertTrue(told.contains("the gateway page"), told);
+        assertEquals(told, active.get().chartProblem());
+        // (A database's own text, likewise.)
+        active.set(new Configurations.Active("default", c, new ChartService(null, c.permissions()),
+            "Database connection 'db': Connection refused: dbhost.internal:5432"));
+        assertFalse(active.get().chartProblem().contains("dbhost"), active.get().chartProblem());
+    }
 }
