@@ -33,7 +33,8 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         }),
         view,
         state: () => state,
-        update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
+        // (Called twice, as React's StrictMode does: an update has no effects of its own.)
+        update: (fn, done) => { fn(state); const p = fn(state); if (p) Object.assign(state, p); done?.(); },
         generation: () => gen,
         mounted: () => true,
         penName: (id) => id,
@@ -184,6 +185,20 @@ describe('live values', () => {
         expect(h.state.data.p1).toBeUndefined();
         h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [3]));
         expect(h.state.data.p1.data!.t).toEqual([T0 - 5 * MIN, T0 + 1000]);
+    });
+
+    test('an update called twice (React StrictMode) keeps each batch once: the last 500 before the history come', async () => {
+        const h = harness();
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const live = h.ops('live')[0];
+        const read = h.ops('history')[0];
+        for (let i = 0; i < 600; i++) h.loader.onLive({ p1: raw([T0 + 1000 + i], [i]) }, live.payload.gen, []);
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [3]));
+        const t = h.state.data.p1.data!.t;
+        expect(t).toHaveLength(501);
+        expect(t[1]).toBe(T0 + 1000 + 100);
     });
 
     test('live subscriptions count from 1 per load, and a batch of another load is dropped', async () => {
