@@ -2,7 +2,6 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -57,8 +56,13 @@ public record ChartUser(String source, String userName, String displayName, Set<
         }
     }
 
-    /** Whether this user owns a chart stored with the given owner. */
+    /**
+     * Whether this user owns a chart stored with the given owner. An empty identity provider name is
+     * one value, whether the session has it empty or the database gave it back as NULL (Oracle stores
+     * an empty text so), as the chart list asks for it ({@code ChartStore.candidates}) and a star is
+     * matched ({@code ChartStore.samePrincipal}).
+     */
     public boolean owns(String ownerSource, String ownerUser) {
-        return authenticated && Objects.equals(source, ownerSource) && userName.equals(ownerUser);
+        return authenticated && source.equals(ownerSource == null ? "" : ownerSource) && userName.equals(ownerUser);
     }
 }
