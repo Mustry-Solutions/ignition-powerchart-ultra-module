@@ -386,4 +386,29 @@ class SavedChartRequestsTest {
             + ",\"patch\":{\"title\":\"Renamed\"}}"));
         assertEquals("Renamed", s.open(ALICE, c.id()).chart().title());
     }
+
+    @Test
+    void theChartListListsTheNewestAtMostAndSaysWhenItLeftChartsOut() throws Exception {
+        ChartService s = service();
+        java.util.List<String> made = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            made.add(Charts.create(s, BOB, "Chart " + i, i % 2 == 0 ? "A" : "B", Visibility.EVERYONE, List.of(), "{}").id());
+        }
+        Charts.create(s, BOB, "Bob's own", "", Visibility.PRIVATE, List.of(), "{}");
+        SavedChartRequests three = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
+            Long.MAX_VALUE, System::currentTimeMillis, 3);
+        JsonObject out = three.handle("charts.list", json("{}"));
+        assertTrue(out.get("truncated").getAsBoolean(), out.toString());
+        java.util.List<String> listed = new java.util.ArrayList<>();
+        out.getAsJsonArray("items").forEach(e -> listed.add(e.getAsJsonObject().get("id").getAsString()));
+        // (The three saved last, in the list's own order: by folder, then title.)
+        assertEquals(List.of(made.get(2), made.get(4), made.get(3)), listed);
+        // (All of them fit: nothing said.)
+        SavedChartRequests five = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
+            Long.MAX_VALUE, System::currentTimeMillis, 5);
+        JsonObject all = five.handle("charts.list", json("{}"));
+        assertFalse(all.has("truncated"), all.toString());
+        assertEquals(5, all.getAsJsonArray("items").size());
+        assertEquals(5_000, SavedChartRequests.MAX_LISTED);
+    }
 }

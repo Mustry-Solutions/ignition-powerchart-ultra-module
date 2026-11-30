@@ -213,11 +213,13 @@ Perspective session.
     - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
       every claim and the owner's key (`claimOf`, `ownClaim`: its key, else from before keys its
       name; `upgradedClaim`, the one way to a claim); the chart list reads candidates only (not
-      private, the user's own, the starred; an admin all), checked exactly in `ChartService`.
+      private, the user's own (an empty owner source or NULL for a user of no identity provider
+      name, as the stars), the starred; an admin all), checked exactly in `ChartService`.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
-    - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars).
+    - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
+      a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more).
     - `ShareRoles`: the roles to share with.
     - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends.
     - `ChartRecord`: a saved chart as stored. `ReadStatus`: what opening a saved chart came to,
