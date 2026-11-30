@@ -192,6 +192,15 @@ export interface BoundRange {
     source?: string;
 }
 
+/**
+ * Whether a bound range is a fixed one given with its instants, as a Time Range writes it: From
+ * and To both absolute times (no "now"), with a start before its end that a Date holds.
+ */
+export function fixedBound(r: BoundRange): boolean {
+    return !!r.from && !!r.to && !isRelative(r.from) && !isRelative(r.to) && typeof r.start === 'number' && typeof r.end === 'number'
+        && validInstant(r.start) && validInstant(r.end) && r.end > r.start;
+}
+
 /** The zone a bound range's From and To are said in: its own when it names a valid one, else the chart's. */
 export function boundZone(r: BoundRange, tz: string): string {
     return r.timeZone && validTimeZone(r.timeZone) ? r.timeZone : tz;
@@ -206,6 +215,9 @@ export function boundZone(r: BoundRange, tz: string): string {
  */
 export function boundRange(r: BoundRange, tz: string, now: number):
     { start: number; end: number; live: boolean; expr?: RangeExpr } | null {
+    // (A fixed range: the instants it was written with, as From and To said without an offset can
+    // be either time of the hour that comes twice in autumn, and may then read as no range at all.)
+    if (fixedBound(r)) return { start: r.start!, end: r.end!, live: false };
     if (r.from || r.to) {
         const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', boundZone(r, tz), now);
         if (!res.ok) return null;
