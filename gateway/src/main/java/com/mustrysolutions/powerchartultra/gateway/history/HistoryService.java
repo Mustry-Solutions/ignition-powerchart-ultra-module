@@ -62,6 +62,14 @@ public final class HistoryService {
         Threads NONE = (tag, deadline) -> () -> { };
 
         AutoCloseable enter(TagRef tag, long deadline);
+
+        /**
+         * A place by the historian already read for the tag ({@code historian}, null when it was not
+         * read): taken at once, nothing read. By the tag when no historian is given.
+         */
+        default AutoCloseable enter(TagRef tag, String historian, long deadline) {
+            return enter(tag, deadline);
+        }
     }
 
     public HistoryService(TagHistoryManager history) {
@@ -102,7 +110,7 @@ public final class HistoryService {
 
     /** The request's deadline passed: the read was not started or its rows were dropped, nothing logged. */
     public static final class TimedOut extends Stop {
-        TimedOut() {
+        public TimedOut() {
             super("The historian did not answer in time.");
         }
     }

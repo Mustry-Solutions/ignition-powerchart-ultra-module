@@ -144,8 +144,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             // historian, alarms by their journal.)
             @Override
             public HistorianNotes notes(long deadline) {
-                return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()), PowerChartDelegate.this::place,
-                    deadline);
+                return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()), places, deadline);
             }
 
             @Override
@@ -710,6 +709,22 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private AutoCloseable place(TagRef tag, long until) {
         return services.queryThreads().enter(historianOf(tag), until);
     }
+
+    /**
+     * Places on the query threads by the tag's historian as last read from it, or by the historian
+     * a request already read for the tag (a note write: taken at once, nothing read).
+     */
+    private final HistoryService.Threads places = new HistoryService.Threads() {
+        @Override
+        public AutoCloseable enter(TagRef tag, long until) {
+            return place(tag, until);
+        }
+
+        @Override
+        public AutoCloseable enter(TagRef tag, String historian, long until) {
+            return historian == null ? place(tag, until) : services.queryThreads().enter(historian, until);
+        }
+    };
 
     /** The tag's historian as last read from it (for sharing the query threads, not for any check). */
     private String historianOf(TagRef tag) {
