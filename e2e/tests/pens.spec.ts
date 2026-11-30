@@ -137,8 +137,15 @@ test('alarm overlay and notes', async ({ page }) => {
     await preset(page, '1d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toBeVisible({ timeout: 30_000 });
-    // And it can be changed and removed again.
+    // And it can be changed (the gateway finds it on its tag at its time first) and removed again.
     await page.getByTestId('pcu-note-item').filter({ hasText: text }).locator('button').click();
+    const changed = `${text} (cleaned)`;
+    await page.getByTestId('pcu-note-text').fill(changed);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+    const item = page.getByTestId('pcu-note-item').filter({ hasText: changed });
+    await expect(item).toContainText('Tank/Level');
+    await item.locator('button').click();
     await page.getByTestId('pcu-note-delete').click();
     await page.getByTestId('pcu-note-delete-confirm').click();
     await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toHaveCount(0);
