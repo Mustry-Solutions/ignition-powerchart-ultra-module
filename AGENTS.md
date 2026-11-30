@@ -458,9 +458,13 @@ Perspective session.
     address goes on screen through the component's one path for it (`showLinked`: within the
     limits now, reads reset, the notice), at the start, for a pasted link and for browser Back
     and Forward alike (an address write the browser refuses leaves the address as it is, and
-    the chart change goes on, `setAddress`); for the chart that owns the path, the saved chart
-    its route names counts first, also while its `chartId` binding has not come yet
-    (`requestedChartId`).
+    the chart change goes on, `setAddress`); the one owner of which saved chart the chart is
+    asked for, at the start, on a change of its `chartId` (`reroute`), a switch of configuration
+    and a pasted link (`requestedChartId`): for the chart that owns the path, the saved chart
+    its route names counts first, also while its `chartId` binding has not come yet; for any
+    other, the saved chart a link's entry named as it read it, while its entry in the address
+    still names it and no other chart was shown (`linkedId`), also over a `chartId` binding
+    that comes after it opened).
   - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
     hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in

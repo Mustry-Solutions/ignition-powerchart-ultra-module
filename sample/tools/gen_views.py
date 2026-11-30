@@ -407,13 +407,17 @@ def switch_page():
 def pair_page():
     """Two full charts, each with its own urlKey, on one saved chart's page (/pair/:chartId): the
     first ("main") opens the chart in the path, and two buttons switch its configuration; the second
-    ("side") keeps its saved chart in its own entry of the address, never in the path."""
+    ("side") keeps its saved chart in its own entry of the address, never in the path, and opens the
+    chart typed in the field (its chartId binding, which can come after a link opened it)."""
+    side_id = {"type": "ia.input.text-field", "version": 0, "meta": {"name": "sideId"}, "position": {"basis": "240px"},
+               "props": {"text": "", "placeholder": "Saved chart id for the side chart"}}
     bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
            "props": {"direction": "row", "alignItems": "center",
                      "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
            "children": [label("label", "Main chart's configuration:"), config_button("useDefault", "default"),
                         config_button("useRestricted", "restricted"),
-                        label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}})]}
+                        label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}}),
+                        label("sideLabel", "Side chart:"), side_id]}
 
     def full(name, key, pens, chart_id):
         c = chart({"configuration": "default", "chartUrl": "/pair/{chartId}", "newChartUrl": "/pair", "urlKey": key,
@@ -427,6 +431,7 @@ def pair_page():
                                  "[default]PowerChartDemo/Line1/Pressure", "[default]PowerChartDemo/Line1/Mode"], True)
     main["propConfig"]["props.configuration"] = {"binding": {"type": "property", "config": {"path": "view.custom.configuration"}}}
     side = full("side", "side", ["[default]PowerChartDemo/Tank/Level"], False)
+    side["propConfig"]["props.chartId"] = {"binding": {"type": "property", "config": {"path": "/root/bar/sideId.props.text"}}}
     return {"custom": {"configuration": "default"}, "params": {"chartId": ""},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}},
             "props": {"defaultSize": {"width": 1280, "height": 900}},

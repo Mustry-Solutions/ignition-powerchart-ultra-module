@@ -354,3 +354,74 @@ test('Back past a pasted link on a two-chart page takes the second chart back to
     await page.getByTestId('pcu-dialog-ok').click();
     await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
 });
+
+test('a link\'s saved chart in the second chart stays, with its state, when that chart\'s chartId binding comes after it opened', async ({ browser }) => {
+    test.setTimeout(150_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page, '/pair');
+    await signIn(page, 'alice');
+    await openChart(page, '/pair');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const side = roots.nth(1);
+    const save = async (title: string) => {
+        await side.getByTestId('pcu-save').click();
+        await page.getByTestId('pcu-dialog-title').fill(title);
+        await page.getByTestId('pcu-vis-private').check();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+        await expect.poll(() => entryOf(page.url(), 'side')?.chart).toBeTruthy();
+        return String(entryOf(page.url(), 'side')!.chart);
+    };
+    // Two saved charts of the side chart's: A, and B over a day, then B changed to a week, not saved.
+    const titleA = unique('E2E side A');
+    const titleB = unique('E2E side B');
+    const a = await save(titleA);
+    await side.getByTestId('pcu-chart-menu').click();
+    await side.getByTestId('pcu-new').click();
+    await expect(side.getByTestId('pcu-title-text')).not.toHaveText(titleA);
+    await pick(page, side, 'Last 24 hours');
+    const b = await save(titleB);
+    expect(b).not.toBe(a);
+    await pick(page, side, 'Last 7 days');
+    await expect(side.getByTestId('pcu-changed')).toBeVisible();
+    await expect.poll(() => entryOf(page.url(), 'side')?.span).toBe(7 * 86_400_000);
+    const link = `${page.url().split('#')[0].replace(/\/pair\/.*$/, '/pair')}#side=${/[#&]side=([^&]*)/.exec(new URL(page.url()).hash)![1]}`;
+
+    // The link opens on a page whose side chart has no chartId yet: B with the week on top.
+    const other = await context.newPage();
+    await other.goto(link);
+    const side2 = other.getByTestId('pcu-root').nth(1);
+    await expect(side2.getByTestId('pcu-title-text')).toHaveText(titleB, { timeout: 60_000 });
+    await expect(side2).toHaveAttribute('data-span', String(7 * 86_400_000));
+    await expect(side2.getByTestId('pcu-changed')).toBeVisible();
+    // Then its chartId binding comes, asking for A: the link's chart stays, with its state.
+    await other.locator('input[placeholder="Saved chart id for the side chart"]').fill(a);
+    await other.keyboard.press('Enter');
+    await expect(side2).toHaveAttribute('data-chart-id', a);
+    await other.waitForTimeout(3000);
+    await expect(side2.getByTestId('pcu-title-text')).toHaveText(titleB);
+    await expect(side2).toHaveAttribute('data-span', String(7 * 86_400_000));
+    expect(entryOf(other.url(), 'side')?.chart).toBe(b);
+    // Once the user shows another chart (New), the link no longer counts: a chartId that comes then opens.
+    await side2.getByTestId('pcu-chart-menu').click();
+    await side2.getByTestId('pcu-new').click();
+    await expect(side2.getByTestId('pcu-title-text')).not.toHaveText(titleB);
+    await other.locator('input[placeholder="Saved chart id for the side chart"]').fill(b);
+    await other.keyboard.press('Enter');
+    await expect(side2.getByTestId('pcu-title-text')).toHaveText(titleB, { timeout: 30_000 });
+    await expect(side2).toHaveAttribute('data-span', String(86_400_000));
+    await other.close();
+
+    for (const id of [a, b]) {
+        await page.locator('input[placeholder="Saved chart id for the side chart"]').fill(id);
+        await page.keyboard.press('Enter');
+        await expect(side.getByTestId('pcu-title-text')).toHaveText(id === a ? titleA : titleB, { timeout: 30_000 });
+        await side.getByTestId('pcu-chart-menu').click();
+        await side.getByTestId('pcu-delete').click();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+    }
+    await context.close();
+});
