@@ -104,7 +104,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
-        Services services = new Services(context, configurations, requests, queries, scheduler,
+        Services services = new Services(context, configurations, requests, scheduler,
             reads, new ReadQueue.Sessions(work, ReadQueue.RUNNING), queryThreads);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();

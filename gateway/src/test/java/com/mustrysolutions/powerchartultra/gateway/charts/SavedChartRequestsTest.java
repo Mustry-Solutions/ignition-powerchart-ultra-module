@@ -68,7 +68,7 @@ class SavedChartRequestsTest {
         AtomicLong clock = new AtomicLong(1000);
         AtomicInteger ids = new AtomicInteger();
         store = new ChartStore("pcu_", source, db);
-        return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of()), clock::incrementAndGet,
+        return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(), List.of()), clock::incrementAndGet,
             () -> "chart" + ids.incrementAndGet());
     }
 
@@ -178,7 +178,7 @@ class SavedChartRequestsTest {
     private void adminRoleChanged(String storage) {
         SavedChartRequests.Grant g = grant.get();
         grant.set(new SavedChartRequests.Grant(new ChartService(store, new ChartPermissions("Supervisor", List.of(),
-            List.of())), storage, g.user(), g.maxPens(), g.rules()));
+            List.of(), List.of())), storage, g.user(), g.maxPens(), g.rules()));
     }
 
     @Test

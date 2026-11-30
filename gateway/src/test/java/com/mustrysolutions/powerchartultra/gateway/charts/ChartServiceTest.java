@@ -37,7 +37,7 @@ class ChartServiceTest {
     }
 
     static ChartService open(TestDb db) {
-        return service(db, new ChartPermissions("Administrator", List.of(), List.of()));
+        return service(db, new ChartPermissions("Administrator", List.of(), List.of(), List.of()));
     }
 
     @ParameterizedTest
@@ -112,7 +112,7 @@ class ChartServiceTest {
     @ParameterizedTest
     @MethodSource("databases")
     void sharingNeedsAShareRole(TestDb db) throws Exception {
-        ChartService s = service(db, new ChartPermissions("Administrator", List.of(), List.of("Lead")));
+        ChartService s = service(db, new ChartPermissions("Administrator", List.of(), List.of("Lead"), List.of()));
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
             () -> Charts.create(s, ALICE, "x", "", Visibility.EVERYONE, List.of(), "{}")).code());
         ChartRecord c = Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
@@ -125,7 +125,7 @@ class ChartServiceTest {
     @ParameterizedTest
     @MethodSource("databases")
     void saveRolesLimitWhoSaves(TestDb db) throws Exception {
-        ChartService s = service(db, new ChartPermissions("Administrator", List.of("Engineer"), List.of()));
+        ChartService s = service(db, new ChartPermissions("Administrator", List.of("Engineer"), List.of(), List.of()));
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
             () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}")).code());
         Charts.create(s, BOB, "x", "", Visibility.PRIVATE, List.of(), "{}");
@@ -270,7 +270,7 @@ class ChartServiceTest {
                 });
         };
         ChartService s = new ChartService(new ChartStore("pcu_", source, db, "default", n -> false),
-            new ChartPermissions("Administrator", List.of(), List.of()));
+            new ChartPermissions("Administrator", List.of(), List.of(), List.of()));
         ChartRecord c = Charts.create(s, ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.list(s, ALICE);
         Charts.star(s, BOB, c.id(), true);

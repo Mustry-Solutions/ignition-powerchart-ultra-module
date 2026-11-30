@@ -20,7 +20,7 @@ class ChartPermissionsTest {
             v, roles, "{}", 1, 1, owner.userName(), 1, deletedAt);
     }
 
-    final ChartPermissions open = new ChartPermissions("Administrator", List.of(), List.of());
+    final ChartPermissions open = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
 
     @Test
     void ownerReadsAndEditsTheirPrivateChart() {
@@ -74,7 +74,7 @@ class ChartPermissionsTest {
 
     @Test
     void saveAndShareRolesRestrict() {
-        ChartPermissions p = new ChartPermissions("Administrator", List.of("Engineer"), List.of("Lead"));
+        ChartPermissions p = new ChartPermissions("Administrator", List.of("Engineer"), List.of("Lead"), List.of());
         assertFalse(p.canSave(ALICE));
         assertTrue(p.canSave(BOB));
         assertFalse(p.canShare(BOB));
@@ -89,7 +89,7 @@ class ChartPermissionsTest {
 
     @Test
     void anOwnerWhoLostSaveRightsCannotEditAnyMore() {
-        ChartPermissions p = new ChartPermissions("Administrator", List.of("Engineer"), List.of());
+        ChartPermissions p = new ChartPermissions("Administrator", List.of("Engineer"), List.of(), List.of());
         ChartRecord c = chart(ALICE, Visibility.PRIVATE, List.of(), 0);
         assertTrue(p.canRead(ALICE, c));
         assertFalse(p.canEdit(ALICE, c));
@@ -106,7 +106,7 @@ class ChartPermissionsTest {
 
     @Test
     void blankAdminRoleMakesNobodyAdmin() {
-        ChartPermissions p = new ChartPermissions("", List.of(), List.of());
+        ChartPermissions p = new ChartPermissions("", List.of(), List.of(), List.of());
         assertFalse(p.isAdmin(ChartUser.of("default", "x", List.of(""))));
     }
 
@@ -114,7 +114,7 @@ class ChartPermissionsTest {
     void notesFollowNoteRolesElseSaveRoles() {
         assertTrue(open.canNote(ALICE));
         assertFalse(open.canNote(ChartUser.ANONYMOUS));
-        ChartPermissions saveOnly = new ChartPermissions("Administrator", List.of("Engineer"), List.of());
+        ChartPermissions saveOnly = new ChartPermissions("Administrator", List.of("Engineer"), List.of(), List.of());
         assertFalse(saveOnly.canNote(ALICE));
         assertTrue(saveOnly.canNote(BOB));
         ChartPermissions noteRoles = new ChartPermissions("Administrator", List.of("Engineer"), List.of(), List.of("Operator"));
