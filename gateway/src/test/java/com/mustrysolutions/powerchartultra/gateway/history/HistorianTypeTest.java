@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-/** What is known of a historian's aggregates: the scale of its share of good, and the slices its rollups fit. */
+/** What is known of a historian's aggregates: the scale of its share of good, and the slices its aggregates fit. */
 class HistorianTypeTest {
 
     private static final long M = 60_000L;
@@ -65,7 +65,31 @@ class HistorianTypeTest {
         long odd = UTC_HOUR + 150_000;
         assertEquals(4 * M, ts.alignedSlice(odd, H));
         assertTrue(ts.aligned(odd, 4 * M));
-        // (A historian without rollups: any slice.)
-        assertEquals(24 * H, HistorianType.UNKNOWN.alignedSlice(odd, 24 * H));
+    }
+
+    @Test
+    void anyOtherHistoriansSlicesLieOnMultiplesOfTheirLengthSince1970() {
+        // (The Core historian's windows for an analog tag, measured on 8.3.6.)
+        HistorianType core = HistorianType.of("CoreHistorian");
+        long utcDay = 20_000L * 24 * H;
+        assertTrue(core.aligned(utcDay, 24 * H));
+        assertEquals(24 * H, core.alignedSlice(utcDay, 24 * H));
+        // A day in Brussels in winter, from 23:00 UTC: whole hours, not UTC days cut at 01:00.
+        assertFalse(core.aligned(utcDay - H, 24 * H));
+        assertEquals(H, core.alignedSlice(utcDay - H, 24 * H));
+        // In summer (22:00 UTC): two hours. In Kolkata (18:30 UTC): half an hour.
+        assertEquals(2 * H, core.alignedSlice(utcDay - 2 * H, 24 * H));
+        assertEquals(30 * M, core.alignedSlice(utcDay - 5 * H - 30 * M, 24 * H));
+        // A week from Monday 00:00 in Brussels (day 20,003 is a Monday; weeks since 1970 start on Thursdays): hours.
+        long monday = 20_003L * 24 * H - H;
+        assertEquals(H, core.alignedSlice(monday, 7 * 24 * H));
+        // Whatever the slice, the one found divides it and starts on its own grid.
+        for (long from : new long[] {utcDay + 150_000, utcDay - 45 * M, utcDay + 7 * M}) {
+            for (long slice : new long[] {5 * M, 45 * M, H, 24 * H}) {
+                long s = core.alignedSlice(from, slice);
+                assertEquals(0, slice % s);
+                assertTrue(core.aligned(from, s), from + " " + slice + " " + s);
+            }
+        }
     }
 }

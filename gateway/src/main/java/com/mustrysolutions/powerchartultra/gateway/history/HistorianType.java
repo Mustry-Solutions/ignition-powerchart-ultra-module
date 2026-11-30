@@ -16,13 +16,16 @@ import java.util.Locale;
  *
  * <p>Any other historian: its share is read as a fraction, or as a percentage when above 1 (the
  * Core historian gives a fraction, weighed by time: 0.0099997 for one good sample of a hundred
- * stored evenly, checked on 8.3.6), and its aggregates are taken to be made of the slice's own
- * stored values. No historian's count or share of good decides which values a bar reads (see
+ * stored evenly, checked on 8.3.6), and its aggregates are read only in slices that start on a
+ * whole multiple of their length since 1970 (UTC). The Core historian takes an analog tag's Sum,
+ * Minimum, Maximum and SimpleAverage in such windows whatever the read's start (its Count, and a
+ * discrete tag's aggregates, in the read's own slices, 8.3.6, measured): a slice so placed is the
+ * same window either way. No historian's count or share of good decides which values a bar reads (see
  * {@link BarReader}).
  */
 public final class HistorianType {
 
-    /** A historian nothing is known of: a share weighed by time, read as a fraction or a percentage. */
+    /** A historian nothing is known of: a share as a fraction or a percentage, slices on multiples of their length. */
     public static final HistorianType UNKNOWN = new HistorianType(false, 0, 0);
 
     /** The Mustry TimescaleDB historian ({@code timescaledb-historian}). */
@@ -52,11 +55,15 @@ public final class HistorianType {
 
     /**
      * Whether its aggregates of slices this long, from {@code from}, are each made of what was stored
-     * in the slice only: no rollup that reaches over a slice's edge. Always for a historian without
-     * rollups, and for slices too short for them.
+     * in the slice only: for a historian with rollups, no rollup that reaches over a slice's edge
+     * (always for slices too short for them); for any other, slices on whole multiples of their
+     * length since 1970.
      */
     boolean aligned(long from, long slice) {
-        if (fine == 0 || slice < fine) {
+        if (fine == 0) {
+            return Math.floorMod(from, slice) == 0;
+        }
+        if (slice < fine) {
             return true;
         }
         long rollup = slice >= coarse ? coarse : fine;
@@ -65,12 +72,17 @@ public final class HistorianType {
 
     /**
      * The longest slice that divides {@code slice} and is {@link #aligned} from {@code from} (so it
-     * fits every period {@code slice} fits): {@code slice} itself when it is, else one of whole
-     * 5-minute buckets, else one too short for any rollup.
+     * fits every period {@code slice} fits): {@code slice} itself when it is; for a historian with
+     * rollups one of whole 5-minute buckets, else one too short for any rollup; for any other the
+     * longest that divides both {@code slice} and the time {@code from} lies past a multiple of it
+     * (an hour for days from 23:00 UTC, as in Brussels in winter; half an hour in Kolkata).
      */
     long alignedSlice(long from, long slice) {
         if (aligned(from, slice)) {
             return slice;
+        }
+        if (fine == 0) {
+            return Periods.gcd(slice, Math.floorMod(from, slice));
         }
         if (Math.floorMod(from, fine) == 0) {
             for (long s = (coarse - 1) / fine * fine; s >= fine; s -= fine) {
