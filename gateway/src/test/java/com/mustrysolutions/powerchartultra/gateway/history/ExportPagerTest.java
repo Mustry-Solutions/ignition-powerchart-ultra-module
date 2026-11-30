@@ -131,6 +131,31 @@ class ExportPagerTest {
     }
 
     @Test
+    void aLimitLoweredWhileAPageIsReadChargesThatPageAndTheAnswerSaysTheLimit() throws Exception {
+        TestHistorian h = new TestHistorian().every(START, START + DAY, 60_000);
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        // (The configuration changes while the page's points are read: the limit goes down to 1,000.)
+        h.fails = p -> {
+            if (p.getReturnSize() < 0) {
+                rules.set(rules(1_000));
+            }
+            return false;
+        };
+        Errors.Invalid e = assertThrows(Errors.Invalid.class,
+            () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        assertTrue(e.getMessage().contains("More than 1000 points"), e.getMessage());
+        assertEquals(0, x.size());
+        // A page within the limit says the limit it was charged against.
+        h.fails = p -> false;
+        rules.set(rules(5_000));
+        String next = start(x, access, START + DAY);
+        rules.set(rules(2_000));
+        JsonObject o = x.page(next, 0, access, c -> new HistoryService(h.manager(), c));
+        assertEquals(2_000, o.get("maxPoints").getAsLong());
+    }
+
+    @Test
     void theLimitCountsEachTagNotTheInputsTogether() throws Exception {
         // Two hidden inputs of one calculated pen, 800 points each, with a limit of 1,000: the
         // file has 800 rows, so the reads are not refused (the browser counts the file itself).

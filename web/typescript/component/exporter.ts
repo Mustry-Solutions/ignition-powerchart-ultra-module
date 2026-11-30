@@ -31,6 +31,8 @@ interface Page {
     q?: number[];
     done: boolean;
     prior?: { t: number[]; v: Array<number | string | null>; q?: number[] };
+    /** The export limit this page was charged against (a configuration changed meanwhile may have lowered it). */
+    maxPoints?: number;
 }
 
 export class ExportTooLarge extends Error {}
@@ -176,6 +178,10 @@ async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: st
             throw new Error(`${name}: ${s.error?.message ?? 'the gateway sent no points'}`);
         }
         push(s.data);
+        // (The gateway's limit as it was when this page went out: the file is held to the lowest.)
+        if (typeof page.maxPoints === 'number' && Number.isFinite(page.maxPoints)) {
+            count.maxPoints = count.maxPoints === null ? page.maxPoints : Math.min(count.maxPoints, page.maxPoints);
+        }
         count.read += s.data.t.length;
         if (column) count.columns += s.data.t.length;
         if (count.read > MAX_EXPORT_CELLS) throw new ExportTooLarge(readTooLarge());
@@ -209,7 +215,8 @@ function tooLarge(e: unknown): unknown {
 
 /**
  * The raw points of the export's tag pens (shown ones and inputs of calculated ones), and the
- * export limit in force (the gateway's word on it, when it says one).
+ * export limit in force (the gateway's word on it, when it says one: at the start, then with each
+ * page, the lowest of them).
  */
 export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' | 'maxPoints' | 'request' | 'progress'>):
     Promise<{ raw: Record<string, PenData>; maxPoints: number | null }> {
@@ -236,6 +243,7 @@ export async function readTags(r: Pick<ExportRequest, 'tags' | 'pens' | 'info' |
                 throw tooLarge(e);
             }
         }
+        maxPoints = count.maxPoints;
     }
     return { raw, maxPoints };
 }
