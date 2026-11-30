@@ -3,7 +3,7 @@
  * next, one coloured segment per state, with the state's text. Pure.
  */
 import { BAD, GAP, PenData, Value } from './series';
-import { formatValue } from './format';
+import { formatValue, stateName } from './format';
 
 export interface Segment {
     start: number;
@@ -68,10 +68,10 @@ export const FALSE_COLOR = '#c8c7c1';
  * Colour of a state, the same whatever range is shown and whatever the pen's place on the chart:
  * off/false/0 is a quiet grey, on/true/1 a deep teal, a state named in the pen's states its place
  * in that list, other numbers their value and other text a hash of it, each into the palette.
- * (The pen colour is kept as a parameter for callers; a boolean no longer takes the pen's colour, which made True blue
- * on one chart and green on the next.)
+ * (Never the pen's colour: a boolean took it once, which made True blue on one chart and green
+ * on the next.)
  */
-export function stateColor(v: Value, _penColor: string, states: Record<string, string> | undefined, palette: string[],
+export function stateColor(v: Value, states: Record<string, string> | undefined, palette: string[],
     colors?: StateColors): string {
     // A colour set for the state (by its value or its label) comes first.
     const set = colorFor(v, states, colors);
@@ -98,7 +98,7 @@ export type StateColors = Record<string, string> | Array<Record<string, string>>
  */
 export function colorFor(v: Value, states: Record<string, string> | undefined, colors: StateColors | undefined): string | undefined {
     if (!colors || v === null) return undefined;
-    const want = [String(v), states?.[String(v)]].filter((x): x is string => x !== undefined).map((x) => x.trim().toLowerCase());
+    const want = [String(v), stateName(states, String(v))].filter((x): x is string => x !== undefined).map((x) => x.trim().toLowerCase());
     // (Booleans also by the words a lane shows for them.)
     if (v === true as unknown as Value || v === 1 || v === '1') want.push('true', 'on');
     if (v === false as unknown as Value || v === 0 || v === '0') want.push('false', 'off');

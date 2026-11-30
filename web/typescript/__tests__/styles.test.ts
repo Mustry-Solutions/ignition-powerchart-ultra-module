@@ -33,9 +33,21 @@ describe('state colours', () => {
     });
 
     test('a set colour wins over the automatic one; a state without one keeps its automatic colour', () => {
-        expect(stateColor('Cleaning', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' })).toBe('#2f6fb0');
-        expect(stateColor('Auto', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' }))
-            .toBe(stateColor('Auto', '#2a78d6', undefined, STATE_PALETTE));
+        expect(stateColor('Cleaning', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' })).toBe('#2f6fb0');
+        expect(stateColor('Auto', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' }))
+            .toBe(stateColor('Auto', undefined, STATE_PALETTE));
+    });
+
+    test('a state named like an object property is a state like any other', () => {
+        // (Own keys only: "constructor" is in no states map unless it holds it.)
+        expect(colorFor('constructor', {}, { Auto: '#2e7d32' })).toBeUndefined();
+        expect(colorFor('toString', { 1: 'Auto' }, [{ Auto: '#2e7d32' }])).toBeUndefined();
+        expect(stateColor('constructor', {}, STATE_PALETTE, { constructor: '#2e7d32' })).toBe('#2e7d32');
+        expect(() => stateColor('__proto__', {}, STATE_PALETTE, [{}])).not.toThrow();
+        const s = normalizeState(JSON.parse('{"pens": [{"id": "a", "kind": "tag", "path": "[default]A", "color": "#2a78d6", '
+            + '"stateColors": {"__proto__": "#2e7d32", "Auto": "#2E7D32"}}]}'), 1000);
+        expect(Object.keys(s.pens[0].stateColors!)).toEqual(['Auto']);
+        expect(Object.getPrototypeOf(s.pens[0].stateColors)).toBe(Object.prototype);
     });
 
     test('a binding sets colours in its states map, beside the labels', () => {

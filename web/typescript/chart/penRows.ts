@@ -129,7 +129,7 @@ export function penRows(input: PenRowInput): PenRow[] {
         const colors = discrete ? facts.stateColors(pen) : undefined;
         const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v) => v !== null).map((v) => {
             const key = formatValue(v, format, undefined, labels);
-            return { key, color: stateColor(v, pen.color, labels, STATE_PALETTE, colors), own: !!pen.stateColors && key in pen.stateColors };
+            return { key, color: stateColor(v, labels, STATE_PALETTE, colors), own: !!pen.stateColors && Object.prototype.hasOwnProperty.call(pen.stateColors, key) };
         }) : undefined;
         const style = facts.style(pen);
         const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));

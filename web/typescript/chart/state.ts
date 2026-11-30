@@ -378,7 +378,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             const colors: Record<string, string> = {};
             for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
                 const c = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined;
-                if (c && k.length > 0 && k.length <= 100) colors[k] = c;
+                // (No "__proto__" key, as for the axes below.)
+                if (c && k.length > 0 && k.length <= 100 && k !== '__proto__') colors[k] = c;
             }
             if (Object.keys(colors).length) pen.stateColors = colors;
         }
