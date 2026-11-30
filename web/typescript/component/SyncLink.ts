@@ -75,8 +75,9 @@ export class SyncLink {
     private staleRanges: string[] = [];
     private rangeSource: RangeSource | null = null;
     /**
-     * The expression last taken from the group, with the zone it is worked out in there (the
-     * sharing chart's): while the chart keeps that expression, it moves it on in that zone.
+     * The expression last taken from the group or brought back from the zoom history, with the zone
+     * it is worked out in there (the sharing chart's, the one it was kept with): while the chart
+     * keeps that expression, it moves it on in that zone.
      */
     private taken: { expr: RangeExpr; zone: string } | null = null;
 
@@ -90,6 +91,15 @@ export class SyncLink {
     /** The chart now shows `chart`, standing for `full` (cut to its maximum range, or null: all of it). */
     clipTo(chart: ChartState, full: SharedTime | null): void {
         this.clip = full ? clipOf(chart, full) : null;
+    }
+
+    /**
+     * The chart now shows a range from its zoom history (Back, Reset): `chart`, standing for `full`
+     * (timeModel.restore), whose expression goes on in the zone it was kept with.
+     */
+    restored(chart: ChartState, full: SharedTime): void {
+        this.clipTo(chart, full);
+        this.taken = chart.expr && full.zone ? { expr: chart.expr, zone: full.zone } : null;
     }
 
     /** The range shown is cut to the configuration's maximum range (the group's or the Time Range's is longer). */
@@ -257,6 +267,14 @@ export class SyncLink {
      */
     private zoneOf(c: ChartState): string {
         if (this.taken && c.expr === this.taken.expr) return this.taken.zone;
+        return this.ownZone();
+    }
+
+    /**
+     * The zone of an expression the chart picked itself: a bound Time Range's, else the chart's own
+     * (also that of a range kept without one, such as a saved chart's, when Reset brings it back).
+     */
+    ownZone(): string {
         const r = this.host.props().range;
         return r && (r.from || r.to) ? boundZone(r, this.host.tz()) : this.host.tz();
     }

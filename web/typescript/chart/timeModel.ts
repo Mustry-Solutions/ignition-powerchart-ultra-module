@@ -5,7 +5,7 @@
  */
 import { BAR_SETTLE_MS } from './bars';
 import { ChartState, DAY, defaultState, HOUR, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
-import { parseTime, resolveRange, spanWords } from './timeRange';
+import { parseTime, RangeExpr, resolveRange, spanWords } from './timeRange';
 
 export const MIN_SPAN = 1000;
 
@@ -158,29 +158,56 @@ export function zoomOut<T extends Range & { spanLock: boolean }>(state: T, now: 
     return { ...zoom({ ...state, spanLock: false }, 2, 0.5, now, maxRange), spanLock: state.spanLock };
 }
 
+/**
+ * A range as the zoom history keeps it and a sync group shares it: its ends and Live, and a range
+ * kept relative to now (now-8h, Today so far) with the zone that expression is worked out in, so
+ * it comes back meaning the same hours.
+ */
+export interface KeptRange {
+    start: number;
+    end: number;
+    live: boolean;
+    /** A range kept relative to now, as the chart that kept it had it. */
+    expr?: RangeExpr;
+    /** The zone the expression is worked out in (absent: the chart's own when it comes back). */
+    zone?: string;
+}
+
+/** A chart's range as kept (a copy); `zone`: the one its expression is worked out in. */
+export function keptRange(c: KeptRange, zone = c.zone): KeptRange {
+    return c.expr ? { start: c.start, end: c.end, live: c.live, expr: { ...c.expr }, ...(zone ? { zone } : {}) }
+        : { start: c.start, end: c.end, live: c.live };
+}
+
+/** The same kept range: its ends, Live, expression and zone. */
+export function sameKept(a: KeptRange, b: KeptRange): boolean {
+    return a.start === b.start && a.end === b.end && a.live === b.live && (a.expr?.from ?? null) === (b.expr?.from ?? null)
+        && (a.expr?.to ?? null) === (b.expr?.to ?? null) && (a.expr ? a.zone ?? null : null) === (b.expr ? b.zone ?? null : null);
+}
+
 /** Zoom and pan history: Back returns to the previous range, Reset to the first. */
 export interface RangeHistory {
-    stack: Range[];
-    home: Range | null;
+    stack: KeptRange[];
+    home: KeptRange | null;
 }
 
 export const MAX_HISTORY = 50;
 
-export function emptyHistory(home: Range | null = null): RangeHistory {
-    return { stack: [], home };
+export function emptyHistory(home: KeptRange | null = null): RangeHistory {
+    return { stack: [], home: home ? keptRange(home) : null };
 }
 
-export function pushHistory(h: RangeHistory, current: Range): RangeHistory {
+export function pushHistory(h: RangeHistory, current: KeptRange): RangeHistory {
     const top = h.stack[h.stack.length - 1];
-    if (top && top.start === current.start && top.end === current.end && top.live === current.live) {
+    if (top && sameKept(top, current)) {
         return h;
     }
-    const stack = [...h.stack, { start: current.start, end: current.end, live: current.live }];
+    const stack = [...h.stack, keptRange(current)];
     return { ...h, stack: stack.slice(-MAX_HISTORY) };
 }
 
 /** The previous range and the history without it; null when there is nothing to go back to. */
-export function popHistory(h: RangeHistory): { range: Range; history: RangeHistory } | null {
+export function popHistory(h: RangeHistory): { range: KeptRange; history: RangeHistory } | null {
     if (h.stack.length === 0) {
         return null;
     }
@@ -188,16 +215,38 @@ export function popHistory(h: RangeHistory): { range: Range; history: RangeHisto
 }
 
 /**
- * Restores a range from history; a live range comes back live at now. Within the chart's
- * maximum range: a longer one keeps its end and loses the start (the history of a sync group
- * keeps the group's range, which may be longer than this chart allows).
+ * A kept range as it is now: its expression worked out again in its zone (`tz` when it names
+ * none), keeping the expression and the zone it came with; a live range without one ends now with its span; a
+ * fixed one as it was. An expression that no longer reads as a range goes.
  */
-export function restore<T extends Range>(state: T, r: Range, now: number, maxRange = Infinity): T {
-    const start = Math.max(r.start, r.end - Math.max(MIN_SPAN, maxRange));
-    if (r.live) {
-        return goToNow(withRange(state, start, r.end, true), now);
+export function rangeNow(r: KeptRange, now: number, tz: string): KeptRange {
+    if (r.expr) {
+        const x = resolveRange(r.expr.from, r.expr.to, r.zone ?? tz, now);
+        if (x.ok) return { start: x.start, end: x.end, live: x.live, expr: { ...r.expr }, ...(r.zone ? { zone: r.zone } : {}) };
     }
-    return withRange(state, start, r.end, false);
+    const span = r.end - r.start;
+    return r.live ? { start: now - span, end: now, live: true } : { start: r.start, end: r.end, live: false };
+}
+
+/** A range from the zoom history on the chart (restore), and the whole range it stands for now. */
+export interface Restored<T> {
+    chart: T;
+    full: KeptRange;
+}
+
+/**
+ * Restores a range from history (Back, Reset): as it is now (rangeNow: "Today so far" still starts
+ * at midnight in its zone, a live range comes back live at now), with its expression. Within the
+ * chart's maximum range: a longer one keeps its end and loses the start (the history of a sync
+ * group keeps the group's range, which may be longer than this chart allows); `full` is the range
+ * whole. `tz`: the zone of an expression kept without one.
+ */
+export function restore<T extends Range & { expr?: RangeExpr }>(state: T, r: KeptRange, now: number, maxRange: number,
+    tz: string): Restored<T> {
+    const full = rangeNow(r, now, tz);
+    const start = Math.max(full.start, full.end - Math.max(MIN_SPAN, maxRange));
+    const chart: T = { ...withRange(state, start, full.end, full.live), expr: full.expr ? { ...full.expr } : undefined };
+    return { chart, full };
 }
 
 /**
