@@ -555,7 +555,7 @@ times… or from Chart settings.
 | `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), in `timeZone` when it has one (else the chart's), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
 | `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own: of two charts with the same key only the first keeps it, and the other stays out of the URL (the Designer warns on it). Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
 | `syncGroup` | `""` | Charts on a page with the same group share their time (see *Synchronised charts*). Empty: not synchronised. |
-| `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
+| `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). Not written in the Designer, which saves every prop a component holds with the view. |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
 
@@ -823,6 +823,9 @@ picker moves every chart; bind queries to its `start` and `end`.
 | `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
 | `value` | | Written by the component: all of the above together with its `timeZone` and `source` (its id, new each time it shows), for a chart's `range`. A chart bound to it works From and To out in that zone, so it reads the same hours as the picker and the queries bound to `start` and `end`, also when the chart shows another zone. |
 
+In the Designer the Time Range writes none of these (the Designer saves every prop a
+component holds with the view): a chart bound to it follows it in a session.
+
 The sample project's `/dashboard` page shows it: one time range above four clean charts.
 
 ## Synchronised charts
@@ -950,9 +953,11 @@ when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch
 milliseconds or dates): the range its rows cover. The chart then knows when a
-binding has not caught up: an export waits a few seconds for it and otherwise
-says so instead of writing old rows, and a comparison only uses rows of the
-earlier period. A pen without them is taken as complete.
+binding has not caught up: an export waits a few seconds until they cover its
+whole range, to the millisecond (so pass `output.dataStart` and `output.end` on as
+read), and otherwise says so instead of writing old rows; the chart on screen
+allows a second either side; and a comparison only uses rows of the earlier
+period. A pen without them is taken as complete.
 
 Include the last row before `dataStart` as well (and, for a line, the first
 after `end`): the chart starts a step or a line at the left edge from it.

@@ -129,23 +129,33 @@ export function openChartGone(id: string, items: Array<{ id: string }>, favourit
     return 'ask';
 }
 
-/** The saved chart a Delete confirmation is about, as it was when the dialog opened. */
-export interface DeleteTarget {
+/** The saved chart a dialog about it (Save, Save a copy, Rename, Share, Revert, Delete) is about, as it was when it opened. */
+export interface SavedTarget {
     id: string;
     title: string;
     revision: number;
 }
 
-/** What a Delete confirmation asks about: the saved chart on screen now, null without one. */
-export function deleteTarget(saved: DeleteTarget | null): DeleteTarget | null {
+/** What a dialog opened now is about: the saved chart on screen now, null without one. */
+export function savedTarget(saved: SavedTarget | null): SavedTarget | null {
     return saved ? { id: saved.id, title: saved.title, revision: saved.revision } : null;
 }
 
+/** The chart a dialog was opened on: the chart generation then (see `stillAsked`) and its saved chart, if any. */
+export interface Asked {
+    gen: number;
+    chart: SavedTarget | null;
+}
+
 /**
- * Whether a Delete confirmation still asks about the saved chart on screen: the same chart at the
- * same revision. Once another chart is on screen, or the chart was saved again (a Save on its way
- * when the dialog opened), the user never confirmed deleting what is there now: the dialog closes.
+ * Whether a dialog still asks about the chart on screen: the same chart generation (no other chart
+ * was opened, made new, brought back by browser Back or Forward or pasted since) and the same
+ * saved chart at the same revision, or still none. Once another chart is on screen, or the chart
+ * was saved again (a Save on its way when the dialog opened), what the user typed or confirmed was
+ * about a chart that is no longer there: the dialog closes, and is never applied to another.
  */
-export function deleteStillAsked(target: DeleteTarget, saved: { id: string; revision: number } | null): boolean {
-    return !!saved && saved.id === target.id && saved.revision === target.revision;
+export function stillAsked(asked: Asked, gen: number, saved: { id: string; revision: number } | null): boolean {
+    if (asked.gen !== gen) return false;
+    if (!asked.chart) return !saved;
+    return !!saved && saved.id === asked.chart.id && saved.revision === asked.chart.revision;
 }

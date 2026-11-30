@@ -5,7 +5,7 @@
  * "now" follows the clock (live). Rounding works in the chart's time zone: "now/d" is
  * today 00:00 as From and tomorrow 00:00 as To. Pure.
  */
-import { formatInput, fromInputValue, fromWallTime, MONTHS, validInstant, validTimeZone, wallTime } from './format';
+import { formatInput, fromInputValue, fromWallTime, MONTHS, startOfDay, validInstant, validTimeZone, wallTime } from './format';
 // (Not from state.ts, which reads expressions with parseTime.)
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -18,48 +18,79 @@ const UNIT_WORDS: Record<Unit, [string, string]> = {
     M: ['month', 'months'], y: ['year', 'years']
 };
 
-/** The start of the unit (second to year, weeks from Monday) that holds t, in the zone. */
-export function startOf(t: number, unit: Unit, tz: string): number {
-    const w = wallTime(t, tz);
-    const at = (year: number, month: number, day: number, hour = 0, minute = 0, second = 0) =>
-        fromWallTime({ year, month, day, hour, minute, second, ms: 0 }, tz);
+/** A calendar date. */
+interface Day {
+    year: number;
+    month: number;
+    day: number;
+}
+
+/** The date `n` days after (or before) a date. */
+function addDays(d: Day, n: number): Day {
+    const x = new Date(Date.UTC(d.year, d.month - 1, d.day + n));
+    return { year: x.getUTCFullYear(), month: x.getUTCMonth() + 1, day: x.getUTCDate() };
+}
+
+/** The date `n` months after (or before) a date, its day kept within that month (31 March less a month: 28 or 29 February). */
+function addMonths(d: Day, n: number): Day {
+    const months = d.year * 12 + (d.month - 1) + n;
+    const year = Math.floor(months / 12);
+    const month = months - 12 * year + 1;
+    return { year, month, day: Math.min(d.day, new Date(Date.UTC(year, month, 0)).getUTCDate()) };
+}
+
+/** The first day of the calendar unit (day, week from Monday, month, year) that holds the date. */
+function firstDay(d: Day, weekday: number, unit: 'd' | 'w' | 'M' | 'y'): Day {
     switch (unit) {
-        case 's': return at(w.year, w.month, w.day, w.hour, w.minute, w.second);
-        case 'm': return at(w.year, w.month, w.day, w.hour, w.minute);
-        case 'h': return at(w.year, w.month, w.day, w.hour);
-        case 'd': return at(w.year, w.month, w.day);
-        case 'w': {
-            const back = (w.weekday + 6) % 7; // Monday is the first day
-            const d = new Date(Date.UTC(w.year, w.month - 1, w.day - back));
-            return at(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
-        }
-        case 'M': return at(w.year, w.month, 1);
-        case 'y': return at(w.year, 1, 1);
+        case 'd': return d;
+        case 'w': return addDays(d, -((weekday + 6) % 7)); // Monday is the first day
+        case 'M': return { ...d, day: 1 };
+        case 'y': return { year: d.year, month: 1, day: 1 };
     }
 }
 
-/** t moved by n units: clock units by their length, days and longer by the calendar. */
+const dayStart = (d: Day, tz: string) => startOfDay(d.year, d.month, d.day, tz);
+
+/**
+ * The start of the unit (second to year, weeks from Monday) that holds t, in the zone. A day,
+ * week, month or year starts when its first day starts (`startOfDay`, the gateway's rule): its
+ * midnight, the earlier one where midnight happens twice, the first instant after the skip where
+ * the clocks skip it. With `next`, the start of the unit after it: the calendar date moved on
+ * first, then its start found.
+ */
+export function startOf(t: number, unit: Unit, tz: string, next = false): number {
+    const w = wallTime(t, tz);
+    const at = (hour: number, minute = 0, second = 0) =>
+        fromWallTime({ year: w.year, month: w.month, day: w.day, hour, minute, second, ms: 0 }, tz);
+    switch (unit) {
+        case 's': return at(w.hour, w.minute, w.second) + (next ? 1000 : 0);
+        case 'm': return at(w.hour, w.minute) + (next ? 60_000 : 0);
+        case 'h': return at(w.hour) + (next ? HOUR : 0);
+        default: {
+            const first = firstDay(w, w.weekday, unit);
+            if (!next) return dayStart(first, tz);
+            const after = unit === 'd' ? addDays(first, 1) : unit === 'w' ? addDays(first, 7) : addMonths(first, unit === 'M' ? 1 : 12);
+            return dayStart(after, tz);
+        }
+    }
+}
+
+/**
+ * t moved by n units: clock units by their length, days and longer by the calendar, keeping the
+ * time of day. The start of a day stays the start of a day (on a day whose midnight the clocks
+ * skip, that start is not at 00:00).
+ */
 export function add(t: number, n: number, unit: Unit, tz: string): number {
     const fixed = FIXED[unit];
     if (fixed && unit !== 'd' && unit !== 'w') {
         return t + n * fixed;
     }
     const w = wallTime(t, tz);
-    let { year, month, day } = w;
-    if (unit === 'M' || unit === 'y') {
-        // (The year and month first, then the day kept within that month: now-1y on 29 February
-        // 2024 is 28 February 2023, now-1M on 31 March is 29 February in a leap year.)
-        const months = year * 12 + (month - 1) + (unit === 'M' ? n : 12 * n);
-        year = Math.floor(months / 12);
-        month = months - 12 * year + 1;
-        day = Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate());
-    } else {
-        const d = new Date(Date.UTC(year, month - 1, day + (unit === 'w' ? 7 * n : n)));
-        year = d.getUTCFullYear();
-        month = d.getUTCMonth() + 1;
-        day = d.getUTCDate();
-    }
-    return fromWallTime({ year, month, day, hour: w.hour, minute: w.minute, second: w.second, ms: w.ms }, tz);
+    // (The year and month first, then the day kept within that month: now-1y on 29 February
+    // 2024 is 28 February 2023, now-1M on 31 March is 29 February in a leap year.)
+    const d = unit === 'M' || unit === 'y' ? addMonths(w, unit === 'M' ? n : 12 * n) : addDays(w, unit === 'w' ? 7 * n : n);
+    if (t === dayStart(w, tz)) return dayStart(d, tz);
+    return fromWallTime({ ...d, hour: w.hour, minute: w.minute, second: w.second, ms: w.ms }, tz);
 }
 
 /**
@@ -87,23 +118,22 @@ function timeOf(text: string, tz: string, now: number, roundUp: boolean): number
         shift(rel[1]);
         if (rel[2]) {
             const u = rel[2] as Unit;
-            t = startOf(t, u, tz);
-            // (Rounded up only when nothing follows: "now/d" as To is midnight tonight.)
-            if (roundUp && !rel[3]?.trim()) t = add(t, 1, u, tz);
+            // (Rounded up only when nothing follows: "now/d" as To is the start of tomorrow.)
+            t = startOf(t, u, tz, roundUp && !rel[3]?.trim());
             shift(rel[3] ?? '');
         }
         return t;
     }
-    // 24:00 ends a day: the next day 00:00 (as the calendar shows a range of whole days).
-    const midnight = /^(\d{4})-(\d{1,2})-(\d{1,2})[T ]+24:00(?::00)?$/.exec(s);
-    if (midnight) {
-        const t = fromInputValue(`${midnight[1]}-${midnight[2]}-${midnight[3]} 00:00:00`, tz);
-        return t === null ? null : add(t, 1, 'd', tz);
-    }
-    const date = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
-    if (date) {
-        const t = fromInputValue(`${date[1]}-${date[2]}-${date[3]} 00:00:00`, tz);
-        return t === null ? null : roundUp ? add(t, 1, 'd', tz) : t;
+    // A day's edges, as the calendar picks them: a date, its 00:00 (its start, also where the
+    // clocks skip midnight) and its 24:00 (the start of the next day); as To, a bare date ends
+    // with its day.
+    const edge = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ]+(00:00|24:00)(?::00)?)?$/.exec(s);
+    if (edge) {
+        const day = { year: +edge[1], month: +edge[2], day: +edge[3] };
+        // (A day the month does not have, 30 February, is no time.)
+        if (fromInputValue(`${edge[1]}-${edge[2]}-${edge[3]} 12:00`, tz) === null) return null;
+        const end = edge[4] === '24:00' || (!edge[4] && roundUp);
+        return dayStart(end ? addDays(day, 1) : day, tz);
     }
     return fromInputValue(s, tz);
 }
