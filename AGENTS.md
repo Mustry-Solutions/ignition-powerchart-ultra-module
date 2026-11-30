@@ -282,8 +282,10 @@ Perspective session.
       request (info, history settings, limits and their alarms) waits until its deadline at most.
     - `TagInfo`: what the chart shows of a tag (names, unit, format, data type, history, range,
       limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
-    - `TagAccess`: whether the session may read a tag by its own read permissions, and the
-      lower-case tag key of the tag reads' answers (`key`).
+    - `TagAccess`: whether the session may read a tag by its own read permissions, granted only
+      when the tag's provider answered its name (`PROBE`) under the session's levels (`refusalOf`:
+      Good allows, `Bad_AccessDenied` refuses, `Bad_NotFound` is no refusal, anything else refuses
+      with why, `undecided`), and the lower-case tag key of the tag reads' answers (`key`).
   - `overlays/`:
     - `OverlayRequests`: notes reads and writes and alarms reads.
     - `AlarmOverlay`: the alarm journal overlay's platform reads (journal, status, an event by
@@ -537,7 +539,13 @@ Protocol:
   meanwhile is refused as `stale`; once the component switches configuration, nothing read
   under the old one is sent and export tokens are dropped.
 - **Tag read permissions.** A tag's own read permissions apply through `tags/TagAccess`, the one
-  check: a tag read under the session's security levels (`Bad_AccessDenied` is a refusal). History,
+  check: a read of the tag's name under the session's security levels, which the provider answers
+  from the tag's configuration, never its value (a device that is down makes the value bad, not
+  the name). Good allows; `Bad_AccessDenied` refuses; `Bad_NotFound` (a retired tag, or a provider
+  gone) is no refusal, as before, since there are no permissions to refuse by and the tag's history
+  may outlive it; any other answer (a remote provider down answers `Bad_NotConnected` for every
+  path, no answer at all) means the provider could not establish the permission and refuses, with
+  why, also when no historians are named; no answer in time refuses the request. History,
   bars, export pages, notes (read and written) and alarms ask it through `ReadAuthorization.allowedTag`
   and `allowedTags` before and after each read. One rule (`history/ReadAuthorization`): a permission
   result holds for the levels it was read under (a read whose levels changed while it was pending is
@@ -706,7 +714,14 @@ Protocol:
   `getSecurityContext()` meets them (the default does not). The historian reads and annotations
   (`TagHistoryManager`) check nothing. A Perspective session's levels are
   `getWebAuthStatus().getSecurityLevels()`, made a context with `SecurityContext.fromSecurityLevels`
-  as Perspective's own tag browse tree does. A tag's Read Permissions are stored as
+  as Perspective's own tag browse tree does. A property the provider answers from the tag's
+  configuration (`name`, `tagType`, `dataType`, `enabled`, `valueSource`) is Good whatever the
+  value is: an OPC tag whose item is not there (value `Error`), a disabled tag (`Bad_Disabled`), an
+  expression error (`Error_TypeConversion`); a tag or a provider that is not there answers
+  `Bad_NotFound` for every property; a remote tag provider whose gateway is not connected
+  answers `Bad_NotConnected` ("Remote tag provider '<gateway>/<provider>' is unavailable.") for the
+  value and every property, under every context, the system's too (8.3.6, measured; the remote
+  provider's `provUnavailable` in `RemoteTagProvider`). A tag's Read Permissions are stored as
   `{"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [{"name": "Roles",
   "children": [{"name": "Operator", "children": []}]}]}]}`.
 - The Designer saves a view from its browser: each component's props as they are there

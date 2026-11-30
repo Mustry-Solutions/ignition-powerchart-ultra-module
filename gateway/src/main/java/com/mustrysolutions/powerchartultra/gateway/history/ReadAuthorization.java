@@ -3,7 +3,6 @@ package com.mustrysolutions.powerchartultra.gateway.history;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -73,10 +72,11 @@ public final class ReadAuthorization {
     /** The tags' own read permissions, read without waiting (see {@link TagAccess#unreadableAsync}). */
     public interface Permissions {
         /**
-         * Of these tags, the ones {@code clearance} may not read by their own read permissions, by
-         * lower-case full path ({@link TagAccess#key}), read from the tags now. The caller bounds the wait.
+         * Of these tags, the ones {@code clearance} may not read by their own read permissions, or
+         * whose provider could not establish that, by lower-case full path ({@link TagAccess#key}),
+         * each with why, read from the tags now. The caller bounds the wait.
          */
-        CompletableFuture<Set<String>> unreadable(List<TagRef> tags, Clearance clearance);
+        CompletableFuture<Map<String, String>> unreadable(List<TagRef> tags, Clearance clearance);
     }
 
     /** What the chart may read now, and what its tags say. */
@@ -148,10 +148,21 @@ public final class ReadAuthorization {
 
     // ----- the permission pass -----
 
-    /** One permission read: the tags refused (by {@link TagAccess#key}) under the levels it was read under. */
-    public record Pass(Clearance clearance, Set<String> refused) {
+    /**
+     * One permission read: the tags refused (by {@link TagAccess#key}, each with why) under the
+     * levels it was read under.
+     */
+    public record Pass(Clearance clearance, Map<String, String> refused) {
         public boolean refuses(TagRef t) {
-            return refused.contains(key(t));
+            return refused.containsKey(key(t));
+        }
+
+        /** A {@link SecurityException} saying why the pass refuses the tag, when it does. */
+        public void check(TagRef t) {
+            String why = refused.get(key(t));
+            if (why != null) {
+                throw new SecurityException(why);
+            }
         }
 
         /**
@@ -159,9 +170,7 @@ public final class ReadAuthorization {
          * when the pass refuses it.
          */
         public Allowed cleared(Allowed a) {
-            if (refuses(a.tag())) {
-                throw new SecurityException(TagAccess.refusal(a.tag().full()));
-            }
+            check(a.tag());
             return new Allowed(a.tag(), a.historian(), clearance);
         }
     }
@@ -182,7 +191,7 @@ public final class ReadAuthorization {
     private static CompletableFuture<Pass> recheck(Permissions permissions, Supplier<Clearance> levels, List<TagRef> tags,
             long until, int attempts) {
         Clearance under;
-        CompletableFuture<Set<String>> read;
+        CompletableFuture<Map<String, String>> read;
         long left = Math.min(MOST_MS, until - System.currentTimeMillis());
         try {
             if (left <= 0) {
@@ -204,7 +213,7 @@ public final class ReadAuthorization {
                 }
                 // (Still other levels after the last attempt: the pass holds for its own, so the
                 // final check, which compares them, refuses.)
-                return CompletableFuture.completedFuture(new Pass(under, Set.copyOf(refused)));
+                return CompletableFuture.completedFuture(new Pass(under, Map.copyOf(refused)));
             });
     }
 
@@ -214,7 +223,7 @@ public final class ReadAuthorization {
     /** As {@link #recheck}, waited for on this thread (a read's own query thread) until {@code deadline}. */
     public static Pass passNow(Access access, List<TagRef> tags, long deadline) throws Exception {
         if (tags.isEmpty()) {
-            return new Pass(access.rules().clearance(), Set.of());
+            return new Pass(access.rules().clearance(), Map.of());
         }
         CompletableFuture<Pass> pass = recheck(access, () -> access.rules().clearance(), tags, deadline);
         try {
@@ -316,9 +325,7 @@ public final class ReadAuthorization {
         }
         Pass pass = passNow(access, tags, deadline);
         for (TagRef t : tags) {
-            if (pass.refuses(t)) {
-                throw new SecurityException(TagAccess.refusal(t.full()));
-            }
+            pass.check(t);
         }
         List<Allowed> out = new ArrayList<>();
         if (rules.paths().historians().isEmpty()) {

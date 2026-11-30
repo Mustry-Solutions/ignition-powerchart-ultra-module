@@ -321,8 +321,9 @@ class LiveFeedTest {
             .fromPaths(new String[] {"Authenticated", "Roles", "Operator"}));
         LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
             asked.add(context);
+            // (The permission read asks each tag's name, see TagAccess.)
             return CompletableFuture.completedFuture(paths.stream().<QualifiedValue>map(p -> denied.contains(
-                p.toStringFull()) ? new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied, new Date())
+                p.toStringFull().replaceFirst("\\.name$", "")) ? new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied, new Date())
                 : new BasicQualifiedValue(1.0, QualityCode.Good, new Date())).toList());
         }), scheduler, sent::add, t -> true, () -> 10, () -> operator);
         Map<String, TagRef> pens = new LinkedHashMap<>();

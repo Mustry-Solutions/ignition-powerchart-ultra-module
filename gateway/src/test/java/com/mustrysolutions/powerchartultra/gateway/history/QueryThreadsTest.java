@@ -82,8 +82,8 @@ class QueryThreadsTest {
         Rules rules = new Rules(new PathRules(List.of(), List.of()), 7 * 86_400_000L, 7, 20, 1_000_000);
         Access access = new Access() {
             @Override
-            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
-                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
+            public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of());
             }
 
             @Override

@@ -53,6 +53,12 @@ class TagAccessTest {
     /** The security levels of the last read, and every property read (lower case). */
     private final AtomicReference<SecurityContext> lastContext = new AtomicReference<>();
     private final List<String> reads = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Providers that are down, as a remote provider is when its gateway is not connected: every path answers Bad_NotConnected. */
+    private final Set<String> down = ConcurrentHashMap.newKeySet();
+    /** When set, the platform answers each read with this many values fewer than asked. */
+    private volatile int short1 = 0;
+    /** When set, a read is never answered. */
+    private volatile boolean silent;
 
     /** A folder [default]Plant of Flow, Dose and a folder Lab, answered as the platform does. */
     private TagManager platform() {
@@ -67,6 +73,9 @@ class TagAccessTest {
                     return CompletableFuture.completedFuture(Results.of(kids));
                 }
                 if (method.getName().equals("readAsync")) {
+                    if (silent) {
+                        return new CompletableFuture<>();
+                    }
                     SecurityContext ctx = args.length > 1 ? (SecurityContext) args[1] : SecurityContext.emptyContext();
                     lastContext.set(ctx);
                     boolean operator = ctx.isSystem()
@@ -75,15 +84,23 @@ class TagAccessTest {
                     for (Object o : (List<?>) args[0]) {
                         String k = ((TagPath) o).toStringFull().toLowerCase(Locale.ROOT);
                         reads.add(k);
+                        String provider = k.substring(1, k.indexOf(']'));
+                        if (down.contains(provider)) {
+                            // (As 8.3.6's remote provider answers, its own text naming the other gateway.)
+                            out.add(new BasicQualifiedValue(null, QualityCode.Bad_NotConnected.derive(
+                                "Remote tag provider 'site-b/" + provider + "' is unavailable.")));
+                            continue;
+                        }
                         String tag = k.contains(".") ? k.substring(0, k.lastIndexOf('.')) : k;
                         if (secured.contains(tag.substring(tag.lastIndexOf('/') + 1)) && !operator) {
                             out.add(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied));
                             continue;
                         }
                         Object v = values.get(k);
-                        out.add(v == null ? new BasicQualifiedValue(null, QualityCode.Bad_NotFound) : new BasicQualifiedValue(v));
+                        out.add(v instanceof QualityCode q ? new BasicQualifiedValue(null, q)
+                            : v == null ? new BasicQualifiedValue(null, QualityCode.Bad_NotFound) : new BasicQualifiedValue(v));
                     }
-                    return CompletableFuture.completedFuture(out);
+                    return CompletableFuture.completedFuture(out.subList(0, Math.max(0, out.size() - short1)));
                 }
                 throw new UnsupportedOperationException(method.getName());
             });
@@ -92,6 +109,7 @@ class TagAccessTest {
     private void tag(String path, Object value) {
         String p = path.toLowerCase(Locale.ROOT);
         values.put(p, value);
+        values.put(p + ".name", path.substring(path.lastIndexOf('/') + 1));
         values.put(p + ".datatype", "Float8");
         values.put(p + ".historyenabled", true);
         values.put(p + ".historyprovider", "Core");
@@ -124,11 +142,11 @@ class TagAccessTest {
         tag("[default]Plant/Flow", 110.0);
         TagAccess access = new TagAccess(platform());
         List<TagRef> refs = List.of(ref("[default]Plant/Dose"), ref("[default]Plant/Flow"), ref("[default]Plant/Gone"));
-        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, ENGINEER, Long.MAX_VALUE));
+        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, ENGINEER, Long.MAX_VALUE).keySet());
         assertEquals(ENGINEER.levels(), lastContext.get().getSecurityLevels());
         // (A tag that does not exist is not refused: its history may outlive it.)
-        assertEquals(Set.of(), access.unreadable(refs, OPERATOR, Long.MAX_VALUE));
-        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, Clearance.NONE, Long.MAX_VALUE));
+        assertEquals(Set.of(), access.unreadable(refs, OPERATOR, Long.MAX_VALUE).keySet());
+        assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, Clearance.NONE, Long.MAX_VALUE).keySet());
         assertTrue(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied)));
         assertFalse(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_NotFound)));
     }
@@ -172,8 +190,9 @@ class TagAccessTest {
         assertEquals("forbidden", bob.get("error").getAsString(), bob.toString());
         assertTrue(bob.get("message").getAsString().contains("security levels"), bob.toString());
         assertFalse(bob.toString().contains("mg/l"), bob.toString());
-        // (Only its read permissions were asked: no setting and no limit of it read.)
-        assertTrue(reads.stream().noneMatch(r -> r.startsWith("[default]plant/dose.")), reads.toString());
+        // (Only its read permissions were asked, by its name: no setting and no limit of it read.)
+        assertTrue(reads.stream().noneMatch(r -> r.startsWith("[default]plant/dose.") && !r.equals("[default]plant/dose.name")),
+            reads.toString());
         JsonObject alice = requests.tagInfo(under(OPERATOR), 20, List.of("[default]Plant/Dose"), List.of(), false, Long.MAX_VALUE)
             .getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
         assertFalse(alice.has("error"), alice.toString());
@@ -199,5 +218,130 @@ class TagAccessTest {
             }
         };
         assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant", Long.MAX_VALUE));
+    }
+
+    // ----- a read is granted only when the provider verifiably answered under the session's levels -----
+
+    @Test
+    void theProviderIsAskedForTheTagsNameNotItsValueSoABadValueIsNoRefusal() throws Exception {
+        // (A device that is down: the value is bad, the provider answers the tag's configuration fine.)
+        tag("[default]Plant/Flow", QualityCode.Bad_NotConnected);
+        TagAccess access = new TagAccess(platform());
+        assertEquals(Map.of(), access.unreadable(List.of(ref("[default]Plant/Flow")), OPERATOR, Long.MAX_VALUE));
+        assertEquals(List.of("[default]plant/flow.name"), reads);
+    }
+
+    @Test
+    void eachOutcomeOfTheNameRead() {
+        TagRef t = ref("[default]Plant/Flow");
+        // (Allowed: the provider answered.)
+        assertEquals(null, TagAccess.refusalOf(t, new BasicQualifiedValue("Flow")));
+        // (Refused by the tag's read permissions.)
+        assertEquals(TagAccess.refusal("[default]Plant/Flow"),
+            TagAccess.refusalOf(t, new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied)));
+        assertEquals(TagAccess.refusal("[default]Plant/Flow"),
+            TagAccess.refusalOf(t, new BasicQualifiedValue(null, QualityCode.Bad_Unauthorized)));
+        // (No such tag or provider: nothing to refuse by, its history may outlive it.)
+        assertEquals(null, TagAccess.refusalOf(t, new BasicQualifiedValue(null, QualityCode.Bad_NotFound)));
+        // (Anything else: the provider could not say, so refused with why.)
+        for (QualityCode q : List.of(QualityCode.Bad_NotConnected, QualityCode.Bad_GatewayCommOff, QualityCode.Bad_Stale,
+                QualityCode.Bad_Disabled, QualityCode.Error_TimeoutExpired, QualityCode.Uncertain)) {
+            String why = TagAccess.refusalOf(t, new BasicQualifiedValue(null, q));
+            assertTrue(why != null && why.contains("could not say") && why.contains(q.getName()), q + ": " + why);
+        }
+        assertTrue(TagAccess.refusalOf(t, null).contains("no answer"));
+    }
+
+    @Test
+    void aTagOfARemoteProviderThatIsDownIsRefusedWithWhyNeverReadAsAllowed() throws Exception {
+        down.add("remote");
+        tag("[default]Plant/Flow", 110.0);
+        TagAccess access = new TagAccess(platform());
+        Map<String, String> refused = access.unreadable(List.of(ref("[remote]Plant/Dose"), ref("[default]Plant/Flow")),
+            OPERATOR, Long.MAX_VALUE);
+        assertEquals(Set.of("[remote]plant/dose"), refused.keySet());
+        String why = refused.get("[remote]plant/dose");
+        assertTrue(why.contains("Bad_NotConnected") && why.contains("[remote]Plant/Dose"), why);
+        // (The provider's own text, which names another gateway, stays out.)
+        assertFalse(why.contains("site-b"), why);
+    }
+
+    @Test
+    void aRemoteProviderThatIsDownRefusesItsTagsReadAlsoWithNoAllowedHistorians() {
+        down.add("remote");
+        TagAccess access = new TagAccess(platform());
+        com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules rules =
+            new com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules(
+                new PathRules(List.of(), List.of()), 86_400_000L, 1, 20, 1_000_000).under(OPERATOR);
+        var a = new com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access() {
+            @Override
+            public CompletableFuture<Map<String, String>> unreadable(List<TagRef> tags, Clearance c) {
+                return access.unreadableAsync(tags, c);
+            }
+
+            @Override
+            public com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules rules() {
+                return rules;
+            }
+
+            @Override
+            public String historian(TagRef tag, long deadline) {
+                return "Core";
+            }
+
+            @Override
+            public boolean discrete(TagRef tag, long deadline) {
+                return false;
+            }
+
+            @Override
+            public long gapAfter(TagRef tag, long deadline) {
+                return 0;
+            }
+        };
+        SecurityException e = assertThrows(SecurityException.class, () -> com.mustrysolutions.powerchartultra.gateway
+            .history.ReadAuthorization.allowedTag(a, rules, "[remote]Plant/Dose", System.currentTimeMillis() + 5_000));
+        assertTrue(e.getMessage().contains("could not say"), e.getMessage());
+    }
+
+    @Test
+    void tagInfoOfATagWhoseProviderIsDownSaysWhy() throws Exception {
+        down.add("remote");
+        TagManager tags = platform();
+        TagRequests requests = new TagRequests(tags, () -> List.of("default", "remote"), new TagInfoReader(tags));
+        TagRequests.Rules rules = new TagRequests.Rules() {
+            @Override
+            public PathRules now() {
+                return new PathRules(List.of(), List.of());
+            }
+
+            @Override
+            public Clearance clearance() {
+                return OPERATOR;
+            }
+        };
+        JsonObject item = requests.tagInfo(rules, 20, List.of("[remote]Plant/Dose"), List.of(), false, Long.MAX_VALUE)
+            .getAsJsonObject("items").getAsJsonObject("[remote]Plant/Dose");
+        assertEquals("forbidden", item.get("error").getAsString(), item.toString());
+        assertTrue(item.get("message").getAsString().contains("Bad_NotConnected"), item.toString());
+    }
+
+    @Test
+    void aTagTheProviderGaveNoAnswerForIsRefused() throws Exception {
+        tag("[default]Plant/Flow", 110.0);
+        tag("[default]Plant/Dose", 4.2);
+        short1 = 1;
+        Map<String, String> refused = new TagAccess(platform()).unreadable(
+            List.of(ref("[default]Plant/Flow"), ref("[default]Plant/Dose")), OPERATOR, Long.MAX_VALUE);
+        assertEquals(Set.of("[default]plant/dose"), refused.keySet());
+        assertTrue(refused.get("[default]plant/dose").contains("no answer"));
+    }
+
+    @Test
+    void aProviderThatDoesNotAnswerInTimeRefusesTheRead() {
+        silent = true;
+        TagAccess access = new TagAccess(platform());
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> access.unreadable(List.of(ref("[default]Plant/Flow")),
+            OPERATOR, System.currentTimeMillis() + 200));
     }
 }

@@ -146,8 +146,8 @@ class TagRequestsTest {
                         if (k.endsWith(".historyprovider")) {
                             onHistory.run();
                         }
-                        // (A tag's own path is read only for its read permissions, see TagAccess.)
-                        if (denied.contains(k)) {
+                        // (A tag's name is read only for its read permissions, see TagAccess.)
+                        if (k.endsWith(".name") && denied.contains(k.substring(0, k.length() - ".name".length()))) {
                             out.add(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied));
                             continue;
                         }
@@ -305,7 +305,7 @@ class TagRequestsTest {
     void tagInfoWhoseTagProviderDoesNotAnswerEndsByTheRequestsDeadline() throws Exception {
         tag("[default]Plant/Flow", "Core");
         // (Its permissions, its info, its history settings, its limits: each one not answered in turn.)
-        for (String hung : List.of("[default]plant/flow", "[default]plant/flow.datatype",
+        for (String hung : List.of("[default]plant/flow.name", "[default]plant/flow.datatype",
                 "[default]plant/flow.historyprovider", "[default]plant/flow.alarms")) {
             hangs = k -> k.equals(hung);
             TagRequests r = liveRequests();

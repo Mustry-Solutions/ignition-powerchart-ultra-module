@@ -5,6 +5,19 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: provider-checked tag permissions, a request kept to who sent it, review round 19
+
+- A tag's read permissions are granted only when its tag provider verifiably answered under the
+  session's security levels: the gateway reads the tag's name, not its value. A tag on a remote
+  tag provider that is down (`Bad_NotConnected`), or one the provider gave no answer for, is
+  refused with why instead of read as allowed, also when the configuration names no historians.
+  A tag whose device is down is still read; a tag that no longer exists still is too.
+- A request keeps the user who sent it (identity provider and username, as the session had them
+  when the request arrived) with its configuration selection and deadline. A saved chart, a star,
+  a note and both writes of a note move are refused as stale once another user signed in on the
+  session (or the user signed out) while the request waited: a delayed Save on a shared station is
+  never stored for the next operator.
+
 ### Gateway: owner table upgrades, moved notes, range bounds, queues, chart list
 
 - A configuration's chart table is brought up to date (the owner table's new columns added) and the

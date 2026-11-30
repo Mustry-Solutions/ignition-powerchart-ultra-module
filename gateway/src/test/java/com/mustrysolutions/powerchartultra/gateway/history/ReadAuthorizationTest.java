@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -23,6 +24,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Pas
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.Refusals;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** The one rule of every read: a permission pass holds for the levels it was read under, and the last check compares them. */
@@ -66,7 +68,7 @@ class ReadAuthorizationTest {
     }
 
     /** Permission reads that wait until the test answers them, each under the levels it was made under. */
-    private record Read(Clearance under, CompletableFuture<Set<String>> answer) {}
+    private record Read(Clearance under, CompletableFuture<Map<String, String>> answer) {}
 
     @Test
     void aPassIsReadAgainUnderLevelsThatChangedWhileItWasPendingAndHoldsForThose() throws Exception {
@@ -81,11 +83,11 @@ class ReadAuthorizationTest {
         assertEquals(OPERATOR, reads.get(0).under());
         // (The operator loses the role while the read is pending: its answer holds for OPERATOR only.)
         levels.set(ENGINEER);
-        reads.get(0).answer().complete(Set.of());
+        reads.get(0).answer().complete(Map.of());
         assertFalse(pass.isDone());
         assertEquals(2, reads.size());
         assertEquals(ENGINEER, reads.get(1).under());
-        reads.get(1).answer().complete(Set.of("[default]plant/dose"));
+        reads.get(1).answer().complete(Refusals.of(Set.of("[default]plant/dose")));
         Pass p = pass.get(1, TimeUnit.SECONDS);
         assertEquals(ENGINEER, p.clearance());
         assertTrue(p.refuses(DOSE));
@@ -103,7 +105,7 @@ class ReadAuthorizationTest {
         // (Every time the levels are asked, they are others.)
         Pass p = ReadAuthorization.recheck((tags, c) -> {
             reads.incrementAndGet();
-            return CompletableFuture.completedFuture(Set.of());
+            return CompletableFuture.completedFuture(Map.of());
         }, () -> asked.getAndIncrement() % 2 == 0 ? OPERATOR : ENGINEER, List.of(DOSE),
             System.currentTimeMillis() + 5_000).get(1, TimeUnit.SECONDS);
         assertEquals(ReadAuthorization.ATTEMPTS, reads.get());
@@ -125,14 +127,14 @@ class ReadAuthorizationTest {
         AtomicInteger reads = new AtomicInteger();
         assertTrue(ReadAuthorization.recheck((tags, c) -> {
             reads.incrementAndGet();
-            return CompletableFuture.completedFuture(Set.of());
+            return CompletableFuture.completedFuture(Map.of());
         }, () -> OPERATOR, List.of(DOSE), System.currentTimeMillis() - 1).isCompletedExceptionally());
         assertEquals(0, reads.get());
     }
 
     @Test
     void levelsThatCannotBeToldFailThePass() {
-        CompletableFuture<Pass> pass = ReadAuthorization.recheck((tags, c) -> CompletableFuture.completedFuture(Set.of()),
+        CompletableFuture<Pass> pass = ReadAuthorization.recheck((tags, c) -> CompletableFuture.completedFuture(Map.of()),
             () -> {
                 throw new SecurityException("This chart's configuration no longer exists.");
             }, List.of(DOSE), System.currentTimeMillis() + 1_000);

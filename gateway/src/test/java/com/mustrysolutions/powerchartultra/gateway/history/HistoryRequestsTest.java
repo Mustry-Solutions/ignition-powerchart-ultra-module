@@ -85,8 +85,8 @@ class HistoryRequestsTest {
 
     private final Access access = new Access() {
         @Override
-        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
-            java.util.function.Supplier<java.util.Set<String>> answer = () -> {
+        public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+            java.util.function.Supplier<java.util.Map<String, String>> answer = () -> {
                 java.util.Set<String> out = new java.util.HashSet<>();
                 for (TagRef t : tags) {
                     String k = t.full().toLowerCase(java.util.Locale.ROOT);
@@ -94,7 +94,7 @@ class HistoryRequestsTest {
                         out.add(k);
                     }
                 }
-                return out;
+                return com.mustrysolutions.powerchartultra.gateway.tags.Refusals.of(out);
             };
             permissionReads.add(clearance);
             // (Answered as the tags are when the read answers: a pending read sees what changed meanwhile.

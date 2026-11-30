@@ -3,7 +3,6 @@ package com.mustrysolutions.powerchartultra.gateway.perspective;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -49,7 +48,7 @@ final class Authorization {
     /** What the chart's tags say, for the checks of history reads; each read waits until {@code deadline} at most. */
     interface Tags {
         /** Of these tags, those {@code clearance} may not read, without waiting (see {@link TagAccess#unreadableAsync}). */
-        CompletableFuture<Set<String>> unreadable(List<TagRef> tags, Clearance clearance);
+        CompletableFuture<Map<String, String>> unreadable(List<TagRef> tags, Clearance clearance);
 
         String historian(TagRef tag, long deadline) throws Exception;
 
@@ -170,7 +169,7 @@ final class Authorization {
             }
 
             @Override
-            public CompletableFuture<Set<String>> unreadable(List<TagRef> list, Clearance c) {
+            public CompletableFuture<Map<String, String>> unreadable(List<TagRef> list, Clearance c) {
                 return tags.unreadable(list, c);
             }
 
