@@ -1,0 +1,60 @@
+package com.mustrysolutions.powerchartultra.gateway;
+
+import java.security.SecureRandom;
+
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+/**
+ * Failures as the browser is told of them. A message written here for the person at the chart
+ * ({@link Told}, and the module's own refusals) goes out as it is; the text of any other exception
+ * (a database's, a historian's: it can name hosts and tables) stays in the gateway log, and the
+ * browser gets a plain message with a short reference to the log entry ({@link #logged}).
+ */
+public final class Errors {
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private Errors() {
+    }
+
+    /** A failure whose message is the module's own, written for the person at the chart. */
+    public static class Told extends RuntimeException {
+        public Told(String message) {
+            super(message);
+        }
+    }
+
+    /** The exception's message, or its kind when it has none (for the gateway log, or a message of the module's own). */
+    public static String messageOf(Throwable e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    }
+
+    /** An item's error as the browser reads it (a pen, a tag): {@code {error, message}}. */
+    public static JsonObject error(String code, String message) {
+        JsonObject e = new JsonObject();
+        e.addProperty("error", code);
+        e.addProperty("message", message == null ? "" : message);
+        return e;
+    }
+
+    /**
+     * Logs the failure in full under a short reference and gives the message the browser gets
+     * instead of the exception's own: what failed, and the reference.
+     */
+    public static String logged(LoggerEx log, String what, Throwable e) {
+        String ref = reference();
+        log.warn(what + " (reference " + ref + "): " + messageOf(e), e);
+        return what + ". The gateway log has the details (reference " + ref + ").";
+    }
+
+    /** Eight letters and digits, enough to find one entry in the gateway log. */
+    static String reference() {
+        String chars = "abcdefghijkmnpqrstuvwxyz23456789";
+        StringBuilder b = new StringBuilder(8);
+        for (int i = 0; i < 8; i++) {
+            b.append(chars.charAt(RANDOM.nextInt(chars.length())));
+        }
+        return b.toString();
+    }
+}

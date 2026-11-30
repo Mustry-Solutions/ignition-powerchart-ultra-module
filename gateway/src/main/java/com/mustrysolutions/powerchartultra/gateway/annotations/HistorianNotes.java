@@ -13,8 +13,12 @@ import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annotation;
 import com.inductiveautomation.ignition.common.sqltags.history.annotations.AnnotationType;
 import com.inductiveautomation.ignition.common.sqltags.history.annotations.TypeFilter;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
@@ -25,6 +29,8 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * a chart shows in every other chart and script, and the other way round.
  */
 public final class HistorianNotes {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Notes");
 
     /** Most notes returned for one read; older ones in the range are dropped first. */
     public static final int MAX_NOTES = 1000;
@@ -74,7 +80,9 @@ public final class HistorianNotes {
             } catch (RuntimeException e) {
                 JsonObject f = new JsonObject();
                 f.addProperty("path", tag.full());
-                f.addProperty("message", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                // (Its own text stays in the log: a historian's message can name hosts and tables.)
+                log.debugf("Notes of %s could not be read: %s", tag.full(), e.toString());
+                f.addProperty("message", "This tag's historian could not give its notes.");
                 failed.add(f);
                 continue;
             }
@@ -173,7 +181,7 @@ public final class HistorianNotes {
         }
         for (QualifiedValue q : results) {
             if (q != null && q.getQuality() != null && !q.getQuality().isGood()) {
-                throw new IllegalStateException("The historian did not store the note: " + q.getQuality());
+                throw new Errors.Told("The historian did not store the note: " + q.getQuality());
             }
         }
     }

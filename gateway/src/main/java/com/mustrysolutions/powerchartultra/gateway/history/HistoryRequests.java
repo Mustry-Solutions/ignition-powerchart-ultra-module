@@ -15,7 +15,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
 
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
 /**
@@ -39,6 +42,8 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * when read or as timed out at its deadline.
  */
 public final class HistoryRequests {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".History");
 
     /**
      * Deadline of one history or bars request: after the platform's own wait for one read
@@ -501,12 +506,13 @@ public final class HistoryRequests {
 
     /** A pen's error as the browser reads it. */
     public static JsonObject error(String code, String message) {
-        JsonObject e = new JsonObject();
-        e.addProperty("error", code);
-        e.addProperty("message", message);
-        return e;
+        return Errors.error(code, message);
     }
 
+    /**
+     * A pen's failure as the browser reads it: the module's own refusals as they are, any other
+     * exception (a historian's) as a plain message, logged in full under a reference.
+     */
     static JsonObject errorOf(Exception e) {
         if (e instanceof HistoryService.Superseded) {
             return error("stale", e.getMessage());
@@ -520,6 +526,10 @@ public final class HistoryRequests {
         if (e instanceof HistoryService.Busy) {
             return error("busy", e.getMessage());
         }
-        return error("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        if (e instanceof Errors.Told || e instanceof IllegalArgumentException
+                || e instanceof com.mustrysolutions.powerchartultra.gateway.charts.ChartException) {
+            return error("error", Errors.messageOf(e));
+        }
+        return error("error", Errors.logged(log, "The historian read failed", e));
     }
 }

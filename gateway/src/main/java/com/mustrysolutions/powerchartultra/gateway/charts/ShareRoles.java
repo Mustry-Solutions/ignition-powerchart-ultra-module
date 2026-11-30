@@ -7,6 +7,9 @@ import java.util.Optional;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 /**
  * The roles a user may pick from when sharing a chart: the roles of the user source behind the
@@ -18,6 +21,8 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
  * says so, and the roles are typed by hand. Pure: the lookups are handed in.
  */
 public final class ShareRoles {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
     /** Most roles offered. */
     static final int MAX = 200;
@@ -60,8 +65,9 @@ public final class ShareRoles {
             return new Result(List.of(), "Identity provider '" + idp + "' has no user source on this gateway to list "
                 + "roles from: type the roles to share with.");
         } catch (Exception e) {
-            return new Result(List.of(), "The roles to share with could not be listed ("
-                + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()) + "): type them.");
+            // (The user source's own text stays in the log.)
+            log.debugf("The roles to share with could not be listed: %s", e.toString());
+            return new Result(List.of(), "The roles to share with could not be listed: type them.");
         }
     }
 

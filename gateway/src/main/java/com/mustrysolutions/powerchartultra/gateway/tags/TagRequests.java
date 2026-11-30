@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
@@ -99,7 +100,7 @@ public final class TagRequests {
         for (String p : paths) {
             Optional<TagRef> t = rules.allowedTag(p);
             if (t.isEmpty()) {
-                items.add(p, error("forbidden", "This tag is outside the tags this chart may use."));
+                items.add(p, Errors.error("forbidden", "This tag is outside the tags this chart may use."));
             } else {
                 ok.add(t.get());
             }
@@ -129,9 +130,9 @@ public final class TagRequests {
             String k = key(t);
             TagInfo i = info.get(k);
             if (i == null || !i.exists()) {
-                items.add(t.full(), error("notFound", "This tag does not exist."));
+                items.add(t.full(), Errors.error("notFound", "This tag does not exist."));
             } else if (i.historyEnabled() && !rules.allowsHistorian(i.historyProvider())) {
-                items.add(t.full(), error("forbidden", "This tag's historian is not allowed here."));
+                items.add(t.full(), Errors.error("forbidden", "This tag's historian is not allowed here."));
             } else {
                 TagInfoReader.LimitInfo l = limits.get(k);
                 items.add(t.full(), (l == null ? i : i.withLimits(l)).toJson());
@@ -146,10 +147,4 @@ public final class TagRequests {
         return t.full().toLowerCase(Locale.ROOT);
     }
 
-    private static JsonObject error(String code, String message) {
-        JsonObject e = new JsonObject();
-        e.addProperty("error", code);
-        e.addProperty("message", message);
-        return e;
-    }
 }

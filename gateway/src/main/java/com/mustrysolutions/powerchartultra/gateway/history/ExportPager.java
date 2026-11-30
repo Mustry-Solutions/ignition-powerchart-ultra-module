@@ -11,6 +11,7 @@ import java.util.function.Function;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
@@ -235,7 +236,7 @@ public final class ExportPager {
                 // A page of only skipped points cannot advance: a timestamp holds more points
                 // than an export page.
                 exports.remove(token);
-                throw new IllegalStateException("Too many points stored at one timestamp to export.");
+                throw new Errors.Told("Too many points stored at one timestamp to export.");
             } else {
                 long last = out.time(out.size() - 1);
                 int same = 0;

@@ -10,6 +10,10 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 
@@ -19,6 +23,8 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * leave this class for a user who may not read it.
  */
 public final class ChartService {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
     public static final int MAX_TITLE = 200;
     public static final int MAX_FOLDER = 200;
@@ -458,8 +464,8 @@ public final class ChartService {
         return state;
     }
 
+    /** A failure of the chart database: its own text in the gateway log, a plain message with a reference to it. */
     private static ChartException storage(String what, Exception e) {
-        String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        return new ChartException(Code.STORAGE, "Could not " + what + ": " + reason, e);
+        return new ChartException(Code.STORAGE, Errors.logged(log, "Could not " + what + " on the chart database", e), e);
     }
 }

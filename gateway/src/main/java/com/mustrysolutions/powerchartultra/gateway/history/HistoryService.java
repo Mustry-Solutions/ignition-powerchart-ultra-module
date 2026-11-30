@@ -19,6 +19,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFl
 import com.inductiveautomation.ignition.common.util.Flags;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
 /**
@@ -586,7 +587,7 @@ public final class HistoryService {
             if (pastDeadline()) {
                 throw new TimedOut();
             }
-            throw new IllegalStateException("The historian did not answer within " + TIMEOUT_S + " s.");
+            throw new Errors.Told("The historian did not answer within " + TIMEOUT_S + " s.");
         }
         Exception e = w.error.get();
         if (e != null) {

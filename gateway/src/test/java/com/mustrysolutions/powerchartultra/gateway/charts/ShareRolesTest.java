@@ -52,7 +52,8 @@ class ShareRolesTest {
         ShareRoles.Result failed = ShareRoles.of(ChartUser.of("x", "alice", List.of()), name -> {
             throw new IllegalStateException("user source down");
         }, providers(Map.of()));
-        assertTrue(failed.problem().contains("user source down"), failed.problem());
+        // (The user source's own text stays in the gateway log.)
+        assertEquals("The roles to share with could not be listed: type them.", failed.problem());
     }
 
     @Test
