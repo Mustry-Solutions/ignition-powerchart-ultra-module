@@ -875,7 +875,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
         state: () => this.state,
-        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof LoaderState> | null),
+        update: (fn, done) => this.setState((s) => fn(s) as Pick<State, keyof LoaderState> | null, done),
         generation: () => this.chartGen,
         mounted: () => this.mounted,
         penName: (id) => {

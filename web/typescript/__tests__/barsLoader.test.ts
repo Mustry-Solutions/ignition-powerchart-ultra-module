@@ -30,7 +30,7 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
         sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
     });
     const view = () => ({ chart: state.chart, pens: [{ id: 'h1', path: '[default]Tank/Level', discrete: false }], bars, width: 800, comparisons, maxRange: Infinity, tz: 'UTC' });
-    const update = (fn: (s: any) => any) => { const p = fn(state); if (p) Object.assign(state, p); };
+    const update = (fn: (s: any) => any, done?: () => void) => { const p = fn(state); if (p) Object.assign(state, p); done?.(); };
     const barsHost: BarsHost = { request, view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
