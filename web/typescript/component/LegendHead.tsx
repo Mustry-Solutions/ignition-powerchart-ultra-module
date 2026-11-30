@@ -10,6 +10,7 @@ import { formatShort } from '../chart/format';
 import { AlarmEvent, alarmColor } from '../chart/options';
 import { Swatch } from './Legend';
 import { plural } from './SidePanel';
+import { CompareError } from '../chart/legend';
 
 /** Bringing a comparison forward: pointed at (null: let go), tapped (again: lets go). */
 export interface CompareFocus {
@@ -102,7 +103,7 @@ export interface LegendHeadProps {
     compareListOpen: boolean;
     toggleCompareList(): void;
     /** Comparisons whose earlier bars could not be read for some pens: the pens' names, and why. */
-    compareErrors: Array<{ key: string; label: string; names: string; why: string }>;
+    compareErrors: CompareError[];
     /** The alarm count and its list; an error instead; null: no alarms on this chart. */
     alarms: null | { error: string } | { list: AlarmEvent[]; truncated: boolean; open: boolean; toggle(): void; penOf(a: AlarmEvent): string;
         show(start: number, end: number, active: boolean): void };
