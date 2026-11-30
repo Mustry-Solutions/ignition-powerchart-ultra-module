@@ -5,24 +5,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
-import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /**
  * A {@code live} request from arrival to subscription: the pens' tags inside the configuration's
@@ -36,23 +31,18 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  */
 final class LiveRequests {
 
-    /** The session's read permissions of tags (see {@link TagAccess#unreadableAsync}). */
-    interface Permissions {
-        CompletableFuture<Set<String>> unreadable(List<TagRef> tags, Clearance clearance);
-    }
-
     /** The chart's live feed (see {@link LiveFeed#set(Map, long, long, String)}). */
     interface Feed {
         boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId);
     }
 
     private final Authorization authorization;
-    private final Permissions permissions;
+    private final ReadAuthorization.Permissions permissions;
     private final Executor executor;
     private final Feed feed;
 
     /** @param executor where the subscription is made once the permission read answered (it never blocks) */
-    LiveRequests(Authorization authorization, Permissions permissions, Executor executor, Feed feed) {
+    LiveRequests(Authorization authorization, ReadAuthorization.Permissions permissions, Executor executor, Feed feed) {
         this.authorization = authorization;
         this.permissions = permissions;
         this.executor = executor;
@@ -73,25 +63,13 @@ final class LiveRequests {
     private CompletableFuture<JsonObject> checked(Selection sel, Map<String, String> pens, Configurations.Active act,
             long gen, long intervalMs, String loadId, long deadline) {
         Map<String, TagRef> inside = inside(pens, act, null);
-        Clearance levels = authorization.clearance();
-        long left = deadline - System.currentTimeMillis();
-        if (left <= 0) {
-            return CompletableFuture.failedFuture(new HistoryService.TimedOut(TOO_LATE));
-        }
-        CompletableFuture<Set<String>> read;
-        try {
-            read = permissions.unreadable(new ArrayList<>(inside.values()), levels);
-        } catch (RuntimeException e) {
-            read = CompletableFuture.failedFuture(e);
-        }
-        return read.orTimeout(left, TimeUnit.MILLISECONDS)
-            .exceptionallyCompose(e -> CompletableFuture.failedFuture(unwrap(e) instanceof TimeoutException
-                ? new HistoryService.TimedOut(TOO_LATE) : unwrap(e)))
-            .thenComposeAsync(unreadable -> {
+        // (One permission pass, paired with the levels it was read under: ReadAuthorization.)
+        return ReadAuthorization.recheck(permissions, authorization::clearance, new ArrayList<>(inside.values()), deadline)
+            .thenComposeAsync(pass -> {
                 try {
                     // (Asked again now: the read took its time.)
                     Configurations.Active now = authorization.now(sel).active();
-                    if (!levels.equals(authorization.clearance())) {
+                    if (!pass.clearance().equals(authorization.clearance())) {
                         return checked(sel, pens, now, gen, intervalMs, loadId, deadline);
                     }
                     limit(pens, now);
@@ -101,7 +79,7 @@ final class LiveRequests {
                         // (A tag the read did not cover, as the roots changed meanwhile, counts as unread.)
                         TagRef read0 = inside.get(e.getKey());
                         if (read0 == null || !read0.full().equalsIgnoreCase(e.getValue().full())
-                                || unreadable.contains(TagAccess.key(e.getValue()))) {
+                                || pass.refuses(e.getValue())) {
                             refused.add(e.getKey());
                             return true;
                         }
@@ -119,8 +97,6 @@ final class LiveRequests {
                 }
             }, executor);
     }
-
-    private static final String TOO_LATE = "The tags' read permissions could not be read in time. Try again in a moment.";
 
     private static void limit(Map<String, String> pens, Configurations.Active act) {
         if (pens.size() > act.config().penLimit()) {
@@ -140,9 +116,5 @@ final class LiveRequests {
             }
         }
         return out;
-    }
-
-    private static Throwable unwrap(Throwable t) {
-        return t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
     }
 }

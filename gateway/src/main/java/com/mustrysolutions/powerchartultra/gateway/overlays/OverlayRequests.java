@@ -14,8 +14,9 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Allowed;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -36,7 +37,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 public final class OverlayRequests {
 
     /** What the chart may do with overlays now: every call resolves it afresh. */
-    public interface Access extends HistoryRequests.Access {
+    public interface Access extends ReadAuthorization.Access {
         /** The session's user now, and what the configuration in force now lets them do. */
         Writer writer();
 
@@ -66,7 +67,7 @@ public final class OverlayRequests {
     /** The notes on the pens' tags over [start, end]; a tag not allowed has none. Answered by {@code until}, the request's deadline. */
     public CompletableFuture<JsonObject> notes(Access access, List<String> paths, long start, long end, long until) {
         Rules rules = access.rules();
-        HistoryRequests.checkRange(rules, start, end);
+        ReadAuthorization.checkRange(rules, start, end);
         checkCount(rules, paths);
         return requests.queued(access, until, (cancelled, deadline) -> {
             List<Allowed> tags = allowed(access, paths, start, end, deadline);
@@ -80,7 +81,7 @@ public final class OverlayRequests {
     public CompletableFuture<JsonObject> alarms(Access access, List<String> paths, long start, long end, long until)
             throws ChartException {
         Rules rules = access.rules();
-        HistoryRequests.checkRange(rules, start, end);
+        ReadAuthorization.checkRange(rules, start, end);
         checkCount(rules, paths);
         journal(access);
         return requests.queued(access, until, (cancelled, deadline) -> {
@@ -176,11 +177,11 @@ public final class OverlayRequests {
      */
     private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime,
             long deadline) throws Exception {
-        Allowed a = HistoryRequests.allowedTag(access, access.rules(), path, deadline);
+        Allowed a = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
         String type = null;
         if (id != null) {
             type = existing(notes, a.tag(), id, noteTime).getType();
-            a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path, deadline));
+            a = ReadAuthorization.pinned(a, ReadAuthorization.allowedTag(access, access.rules(), path, deadline));
         }
         return new NoteTag(a, type);
     }
@@ -196,7 +197,7 @@ public final class OverlayRequests {
      */
     private static void mayWrite(Access access, Allowed tag) throws ChartException {
         mayNote(access.writer());
-        HistoryRequests.stillAllowed(access.rules(), tag);
+        ReadAuthorization.stillAllowed(access.rules(), tag);
     }
 
     /**
@@ -233,7 +234,7 @@ public final class OverlayRequests {
     private static List<Allowed> allowed(Access access, List<String> paths, long start, long end, long deadline)
             throws Exception {
         Rules rules = access.rules();
-        HistoryRequests.checkRange(rules, start, end);
+        ReadAuthorization.checkRange(rules, start, end);
         List<TagRef> inside = new ArrayList<>();
         for (String p : paths) {
             if (inside.size() >= rules.maxPens()) {
@@ -241,18 +242,17 @@ public final class OverlayRequests {
             }
             rules.paths().allowedTag(p).ifPresent(inside::add);
         }
-        java.util.Set<String> refused = inside.isEmpty() ? java.util.Set.of()
-            : access.unreadable(inside, rules.clearance(), deadline);
-        inside.removeIf(t -> refused.contains(key(t)));
+        ReadAuthorization.Pass pass = ReadAuthorization.passNow(access, inside, deadline);
+        inside.removeIf(pass::refuses);
         if (rules.paths().historians().isEmpty() || inside.isEmpty()) {
-            return inside.stream().map(t -> new Allowed(t, null, rules.clearance())).toList();
+            return inside.stream().map(t -> new Allowed(t, null, pass.clearance())).toList();
         }
         Map<String, String> historians = access.historians(inside, deadline);
         List<Allowed> out = new ArrayList<>();
         for (TagRef t : inside) {
             String h = historians.get(key(t));
             if (rules.paths().allowsHistorian(h)) {
-                out.add(new Allowed(t, h, rules.clearance()));
+                out.add(new Allowed(t, h, pass.clearance()));
             }
         }
         return out;
@@ -269,15 +269,15 @@ public final class OverlayRequests {
     private static void stillAllowed(Access access, List<Allowed> tags, long start, long end, long deadline)
             throws Exception {
         List<Allowed> after = tags.isEmpty() ? List.of()
-            : HistoryRequests.allowedTags(access, access.rules(), tags.stream().map(a -> a.tag().full()).toList(), deadline);
+            : ReadAuthorization.allowedTags(access, access.rules(), tags.stream().map(a -> a.tag().full()).toList(), deadline);
         List<Allowed> pinned = new ArrayList<>();
         for (int i = 0; i < after.size(); i++) {
-            pinned.add(HistoryRequests.pinned(tags.get(i), after.get(i)));
+            pinned.add(ReadAuthorization.pinned(tags.get(i), after.get(i)));
         }
         Rules now = access.rules();
-        HistoryRequests.checkRange(now, start, end);
+        ReadAuthorization.checkRange(now, start, end);
         for (Allowed a : pinned) {
-            HistoryRequests.stillAllowed(now, a);
+            ReadAuthorization.stillAllowed(now, a);
         }
     }
 }

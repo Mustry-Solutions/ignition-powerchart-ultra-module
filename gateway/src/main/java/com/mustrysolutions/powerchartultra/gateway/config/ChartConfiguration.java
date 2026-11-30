@@ -20,7 +20,7 @@ import com.inductiveautomation.ignition.gateway.web.nav.FormFieldType;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.TablePrefix;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
@@ -296,8 +296,8 @@ public record ChartConfiguration(
     }
 
     /** What the history reads of a chart under this configuration may do. */
-    public HistoryRequests.Rules readRules() {
-        return new HistoryRequests.Rules(pathRules(), maxRangeMillis(), maxRangeDays, penLimit(), exportLimit());
+    public ReadAuthorization.Rules readRules() {
+        return new ReadAuthorization.Rules(pathRules(), maxRangeMillis(), maxRangeDays, penLimit(), exportLimit());
     }
 
     /** The most points in one export; with Maximum Export Points empty, {@link #LIMIT_MAX_EXPORT_POINTS}. */

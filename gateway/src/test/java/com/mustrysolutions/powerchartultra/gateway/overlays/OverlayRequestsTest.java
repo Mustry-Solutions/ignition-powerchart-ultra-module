@@ -31,7 +31,8 @@ import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
@@ -94,10 +95,10 @@ class OverlayRequestsTest {
 
     private final OverlayRequests.Access access = new OverlayRequests.Access() {
         @Override
-        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
             java.util.Set<String> out = new java.util.HashSet<>();
             tags.stream().map(t -> t.full().toLowerCase(java.util.Locale.ROOT)).filter(denied::contains).forEach(out::add);
-            return out;
+            return java.util.concurrent.CompletableFuture.completedFuture(out);
         }
 
         @Override
@@ -452,7 +453,7 @@ class OverlayRequestsTest {
         store.onQuery = () -> historian.set("Timescale");
         var change = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Changed");
         var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
-        assertTrue(e.getCause() instanceof HistoryRequests.Moved, e.toString());
+        assertTrue(e.getCause() instanceof ReadAuthorization.Moved, e.toString());
         assertEquals("Level probe cleaned", store.stored.get(0).getData());
     }
 
@@ -465,7 +466,7 @@ class OverlayRequestsTest {
         store.onQuery = () -> historian.set("Timescale");
         var out = o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1);
         var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
-        assertTrue(e.getCause() instanceof HistoryRequests.Moved, e.toString());
+        assertTrue(e.getCause() instanceof ReadAuthorization.Moved, e.toString());
         // (Read again, from the one historian it is on now: sent.)
         assertEquals(1, o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1)
             .get(5, TimeUnit.SECONDS).getAsJsonArray("items").size());

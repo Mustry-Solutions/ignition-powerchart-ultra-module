@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -47,11 +46,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * permissions for every value: one it refuses ({@code Bad_AccessDenied}) is never sent, and the
  * pen stops as refused. A tag's read permissions can be tightened between a value and its batch,
  * so before a batch goes out its tags are read once more under the session's levels then (one
- * read for all of them, {@link TagAccess#unreadableAsync}, waited for by no thread): a pen the
- * levels may no longer read stops as refused, its values unsent. One batch is checked at a time;
- * a check that does not answer within {@link #CHECK_MS} drops its values, its pens are reported
- * failed (the browser subscribes them again) and its message number is skipped, so the browser
- * reads its range again.
+ * pass for all of them, {@link ReadAuthorization#recheck}, waited for by no thread): a pen the
+ * levels may no longer read stops as refused, its values unsent. The pass holds for the levels it
+ * was read under: when the session's levels at the send are others (a role lost while the pass
+ * was pending), nothing of the batch goes out. One batch is checked at a time; a check that does
+ * not answer within {@link ReadAuthorization#CHECK_MS}, or whose levels changed, drops its values,
+ * its pens are reported failed (the browser subscribes them again, under its levels then) and
+ * its message number is skipped, so the browser reads its range again.
  *
  * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
  * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
@@ -67,9 +68,6 @@ public final class LiveFeed {
 
     /** Longest time without a message while anything is subscribed: an empty one goes out then. */
     public static final long HEARTBEAT_MS = 5000;
-
-    /** Longest wait for the permission read of a batch's tags: past it, the batch is dropped. */
-    static final long CHECK_MS = 5000;
 
     private final TagManager tags;
     private final TagAccess access;
@@ -193,8 +191,7 @@ public final class LiveFeed {
 
                     @Override
                     public SecurityContext getSecurityContext() {
-                        Clearance c = clearance.get();
-                        return (c == null ? Clearance.NONE : c).context();
+                        return levelsNow().context();
                     }
                 };
                 holder[0] = new Subscription(e.getKey(), e.getValue(), path, l);
@@ -314,28 +311,22 @@ public final class LiveFeed {
                 }
             }
             if (h == null) {
-                publish(null, null, false);
+                publish(null, null);
                 return;
             }
-            Clearance c = clearance.get();
-            CompletableFuture<Set<String>> read;
-            try {
-                read = access.unreadableAsync(check, c == null ? Clearance.NONE : c);
-            } catch (RuntimeException e) {
-                read = CompletableFuture.failedFuture(e);
-            }
+            CompletableFuture<ReadAuthorization.Pass> read = ReadAuthorization.recheck(access::unreadableAsync,
+                clearance, check, System.currentTimeMillis() + ReadAuthorization.CHECK_MS);
             if (read.isDone()) {
                 // (Answered already, as a cached read can be: sent from here, the scheduler.)
-                Set<String> unreadable = read.exceptionally(e -> null).join();
-                publish(h, unreadable, unreadable == null);
+                publish(h, read.exceptionally(e -> null).join());
                 return;
             }
-            read.orTimeout(CHECK_MS, TimeUnit.MILLISECONDS).whenComplete((unreadable, error) -> {
+            read.whenComplete((pass, error) -> {
                 // (Sent from the scheduler, as every batch is; the read's own thread is the tags'.)
                 try {
-                    scheduler.execute(() -> publish(h, unreadable, error != null));
+                    scheduler.execute(() -> publish(h, pass));
                 } catch (RuntimeException e) {
-                    publish(h, unreadable, error != null);
+                    publish(h, pass);
                 }
             });
         } catch (RuntimeException e) {
@@ -343,8 +334,11 @@ public final class LiveFeed {
         }
     }
 
-    /** Numbers and sends the next message, with the values of {@code h} once checked; one at a time, in number order. */
-    private void publish(Held h, Set<String> unreadable, boolean unchecked) {
+    /**
+     * Numbers and sends the next message, with the values of {@code h} once checked ({@code pass},
+     * null when it failed or did not answer in time); one at a time, in number order.
+     */
+    private void publish(Held h, ReadAuthorization.Pass pass) {
         synchronized (sendLock) {
             try {
                 JsonObject msg;
@@ -356,7 +350,7 @@ public final class LiveFeed {
                         held = null;
                     }
                     try {
-                        msg = next(h, unreadable, unchecked);
+                        msg = next(h, pass);
                     } catch (RuntimeException e) {
                         requeue(h);
                         throw e;
@@ -436,13 +430,14 @@ public final class LiveFeed {
     /**
      * The next message, numbered, or null when there is nothing to send and no heartbeat is due.
      * {@code h}: a checked batch, its values sent for the pens still subscribed as they were and
-     * readable ({@code unreadable} by {@link TagAccess#key}); {@code unchecked}: its check did
-     * not answer, so nothing of it goes out.
+     * readable by {@code pass}, while the session holds the levels the pass was read under; else
+     * (no pass, or other levels now) nothing of it goes out.
      */
-    private synchronized JsonObject next(Held h, Set<String> unreadable, boolean unchecked) {
+    private synchronized JsonObject next(Held h, ReadAuthorization.Pass pass) {
         if (stopped) {
             return null;
         }
+        boolean unchecked = pass == null || !pass.clearance().equals(levelsNow());
         JsonObject series = new JsonObject();
         JsonArray stoppedKeys = new JsonArray();
         JsonArray failedKeys = new JsonArray();
@@ -458,7 +453,7 @@ public final class LiveFeed {
                 if (unchecked) {
                     stopPen(was, failed);
                     skip = true;
-                } else if (unreadable == null || unreadable.contains(TagAccess.key(was.tag()))) {
+                } else if (pass.refuses(was.tag())) {
                     stopPen(was, refused);
                 } else {
                     series.add(e.getKey(), e.getValue().toJson());
@@ -498,6 +493,16 @@ public final class LiveFeed {
         }
         lastSent = now;
         return msg;
+    }
+
+    /** The session's levels now; none when they cannot be told. */
+    private Clearance levelsNow() {
+        try {
+            Clearance c = clearance.get();
+            return c == null ? Clearance.NONE : c;
+        } catch (RuntimeException e) {
+            return Clearance.NONE;
+        }
     }
 
     public synchronized void stop() {

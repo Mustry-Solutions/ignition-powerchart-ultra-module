@@ -14,8 +14,8 @@ import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
@@ -37,8 +37,8 @@ class ExportPagerTest {
 
     private final Access access = new Access() {
         @Override
-        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-            return java.util.Set.of();
+        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
         }
 
         @Override
@@ -272,8 +272,8 @@ class ExportPagerTest {
         rules.set(core);
         Access batched = new Access() {
             @Override
-            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-                return java.util.Set.of();
+            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
             }
 
             @Override
@@ -311,8 +311,8 @@ class ExportPagerTest {
         // (The allowed historians change while the tags are read: no export starts.)
         Access changing = new Access() {
             @Override
-            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-                return java.util.Set.of();
+            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
             }
 
             @Override
@@ -399,7 +399,7 @@ class ExportPagerTest {
         String token = start(x, access, START + DAY);
         // (Moved after the export started: a page of the other historian never joins the file.)
         historian.set("Timescale");
-        assertThrows(HistoryRequests.Moved.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        assertThrows(ReadAuthorization.Moved.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
         assertThrows(Errors.Invalid.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
         // (Moved while a page is read: that page is not sent either.)
         historian.set("Core");
@@ -414,7 +414,7 @@ class ExportPagerTest {
             moving.hold.countDown();
         });
         t.start();
-        assertThrows(HistoryRequests.Moved.class, () -> x.page(again, 0, access, c -> new HistoryService(moving.manager(), c)));
+        assertThrows(ReadAuthorization.Moved.class, () -> x.page(again, 0, access, c -> new HistoryService(moving.manager(), c)));
         t.join(5_000);
     }
 

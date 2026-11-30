@@ -22,8 +22,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig;
@@ -70,6 +70,12 @@ class HistoryRequestsTest {
     /** Tags the session may not read (lower-case paths), and the security levels it holds now. */
     private final java.util.Set<String> denied = ConcurrentHashMap.newKeySet();
     private final AtomicReference<Clearance> levels = new AtomicReference<>(OPERATOR);
+    /** Tags refused to one set of levels only (lower-case paths). */
+    private final Map<Clearance, java.util.Set<String>> deniedTo = new ConcurrentHashMap<>();
+    /** While set, permission reads of several tags answer only once it completes (a check still pending). */
+    private volatile CompletableFuture<Void> permissionsWait;
+    /** The levels each permission read was made under, in order. */
+    private final List<Clearance> permissionReads = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static final Clearance OPERATOR = Clearance.of(SecurityLevelConfig.fromPaths(
         new String[] {"Authenticated", "Roles", "Operator"}));
     private static final Clearance ENGINEER = Clearance.of(SecurityLevelConfig.fromPaths(
@@ -77,14 +83,23 @@ class HistoryRequestsTest {
 
     private final Access access = new Access() {
         @Override
-        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-            java.util.Set<String> out = new java.util.HashSet<>();
-            for (TagRef t : tags) {
-                if (denied.contains(t.full().toLowerCase(java.util.Locale.ROOT))) {
-                    out.add(t.full().toLowerCase(java.util.Locale.ROOT));
+        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+            java.util.function.Supplier<java.util.Set<String>> answer = () -> {
+                java.util.Set<String> out = new java.util.HashSet<>();
+                for (TagRef t : tags) {
+                    String k = t.full().toLowerCase(java.util.Locale.ROOT);
+                    if (denied.contains(k) || deniedTo.getOrDefault(clearance, java.util.Set.of()).contains(k)) {
+                        out.add(k);
+                    }
                 }
-            }
-            return out;
+                return out;
+            };
+            permissionReads.add(clearance);
+            // (Answered as the tags are when the read answers: a pending read sees what changed meanwhile.
+            // Only reads of several tags wait: a bars answer's last pass, not each pen's own.)
+            CompletableFuture<Void> wait = permissionsWait;
+            return wait == null || tags.size() < 2 ? CompletableFuture.completedFuture(answer.get())
+                : wait.thenApply(v -> answer.get());
         }
 
         @Override
@@ -402,10 +417,10 @@ class HistoryRequestsTest {
         Rules seven = rules(List.of(), 7);
         long[] day = Periods.edges(at("2026-11-10T10:00"), at("2026-11-11T10:00"), java.time.ZoneId.of("Europe/Brussels"),
             1, Periods.Unit.DAY, 100);
-        HistoryRequests.checkBarRead(seven, day);
+        ReadAuthorization.checkBarRead(seven, day);
         long[] month = Periods.edges(at("2026-11-10T10:00"), at("2026-11-11T10:00"), java.time.ZoneId.of("Europe/Brussels"),
             1, Periods.Unit.MONTH, 100);
-        assertThrows(Errors.Invalid.class, () -> HistoryRequests.checkBarRead(seven, month));
+        assertThrows(Errors.Invalid.class, () -> ReadAuthorization.checkBarRead(seven, month));
     }
 
     @Test
@@ -546,19 +561,19 @@ class HistoryRequestsTest {
 
     @Test
     void aTagWhoseHistorianWasNotReadIsRefusedOnceHistoriansAreNamed() {
-        HistoryRequests.Allowed unread = new HistoryRequests.Allowed(new TagRef("default", List.of("Line1", "Flow")), null, Clearance.NONE);
-        HistoryRequests.stillAllowed(rules(List.of(), 7), unread);
-        assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of(), List.of("Core"), 7), unread));
-        assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of("[default]Line2"), 7), unread));
+        ReadAuthorization.Allowed unread = new ReadAuthorization.Allowed(new TagRef("default", List.of("Line1", "Flow")), null, Clearance.NONE);
+        ReadAuthorization.stillAllowed(rules(List.of(), 7), unread);
+        assertThrows(SecurityException.class, () -> ReadAuthorization.stillAllowed(rules(List.of(), List.of("Core"), 7), unread));
+        assertThrows(SecurityException.class, () -> ReadAuthorization.stillAllowed(rules(List.of("[default]Line2"), 7), unread));
     }
 
     @Test
     void theHistoriansOfManyTagsAreReadTogetherAndEachChecked() throws Exception {
         historianOf.put("[default]Line1/Flow1", "Timescale");
         Rules core = rules(List.of(), List.of("Core"), 7);
-        var ok = HistoryRequests.allowedTags(access, core, List.of("[default]Line1/Flow0"), Long.MAX_VALUE);
+        var ok = ReadAuthorization.allowedTags(access, core, List.of("[default]Line1/Flow0"), Long.MAX_VALUE);
         assertEquals("Core", ok.get(0).historian());
-        assertThrows(SecurityException.class, () -> HistoryRequests.allowedTags(access, core,
+        assertThrows(SecurityException.class, () -> ReadAuthorization.allowedTags(access, core,
             List.of("[default]Line1/Flow0", "[default]Line1/Flow1"), Long.MAX_VALUE));
     }
 
@@ -608,13 +623,13 @@ class HistoryRequestsTest {
     @Test
     void aReadIsPinnedToTheHistorianItWasAllowedOn() {
         TagRef t = new TagRef("default", List.of("Line1", "Flow"));
-        HistoryRequests.Allowed core = new HistoryRequests.Allowed(t, "Core", Clearance.NONE);
-        assertEquals(core, HistoryRequests.pinned(core, new HistoryRequests.Allowed(t, "core", Clearance.NONE)));
-        assertThrows(HistoryRequests.Moved.class,
-            () -> HistoryRequests.pinned(core, new HistoryRequests.Allowed(t, "Timescale", Clearance.NONE)));
+        ReadAuthorization.Allowed core = new ReadAuthorization.Allowed(t, "Core", Clearance.NONE);
+        assertEquals(core, ReadAuthorization.pinned(core, new ReadAuthorization.Allowed(t, "core", Clearance.NONE)));
+        assertThrows(ReadAuthorization.Moved.class,
+            () -> ReadAuthorization.pinned(core, new ReadAuthorization.Allowed(t, "Timescale", Clearance.NONE)));
         // (Not read before, none being named: it stays unread, so the final check refuses it once they are.)
-        HistoryRequests.Allowed unread = new HistoryRequests.Allowed(t, null, Clearance.NONE);
-        assertEquals(unread, HistoryRequests.pinned(unread, new HistoryRequests.Allowed(t, "Core", Clearance.NONE)));
+        ReadAuthorization.Allowed unread = new ReadAuthorization.Allowed(t, null, Clearance.NONE);
+        assertEquals(unread, ReadAuthorization.pinned(unread, new ReadAuthorization.Allowed(t, "Core", Clearance.NONE)));
     }
 
     @Test
@@ -647,25 +662,100 @@ class HistoryRequestsTest {
         assertEquals("forbidden", sent.get("p0").get("error").getAsString(), sent.get("p0").toString());
         assertFalse(sent.get("p0").has("t"));
 
+        // The session loses the role while the read runs: the pass after it is read under the
+        // levels then, which may not read the tag.
         denied.clear();
         sent.clear();
+        deniedTo.put(ENGINEER, java.util.Set.of("[default]line1/flow0"));
         historian.hold = new CountDownLatch(1);
         answer = requests(3, 10_000).history(access, "", 2, "", START, NOW, 5000, 100, pens(1));
         untilRunning();
         levels.set(ENGINEER);
         historian.hold.countDown();
         answer.get(10, TimeUnit.SECONDS);
-        assertTrue(sent.get("p0").get("message").getAsString().contains("security levels changed"),
-            sent.get("p0").toString());
+        assertEquals("forbidden", sent.get("p0").get("error").getAsString(), sent.get("p0").toString());
+        assertTrue(sent.get("p0").get("message").getAsString().contains("security levels"), sent.get("p0").toString());
         assertFalse(sent.get("p0").has("t"));
+        assertEquals(ENGINEER, permissionReads.get(permissionReads.size() - 1));
+
+        // Levels that changed but still read the tag: it goes out, checked under the levels it is sent under.
+        deniedTo.clear();
+        levels.set(OPERATOR);
+        sent.clear();
+        historian.hold = new CountDownLatch(1);
+        answer = requests(3, 10_000).history(access, "", 3, "", START, NOW, 5000, 100, pens(1));
+        untilRunning();
+        levels.set(ENGINEER);
+        historian.hold.countDown();
+        answer.get(10, TimeUnit.SECONDS);
+        assertTrue(sent.get("p0").has("t"), sent.get("p0").toString());
+    }
+
+    // ----- a bars answer waits for all its pens: their tags read again once they are in -----
+
+    @Test
+    void aBarPenWhoseReadPermissionsAreTightenedWhileAnotherPenIsSlowIsNotSent() throws Exception {
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        CountDownLatch second = new CountDownLatch(1);
+        var answer = barsWithTheSecondPenStillChecking(second, "hour");
+        untilRead(1);
+        // (b0 is read and checked; an admin tightens its Read Permissions while b1 is still out.)
+        denied.add("[default]line1/flow0");
+        second.countDown();
+        JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        assertEquals("forbidden", out.getAsJsonObject("b0").get("error").getAsString(), out.toString());
+        assertTrue(out.getAsJsonObject("b0").get("message").getAsString().contains("security levels"), out.toString());
+        assertFalse(out.getAsJsonObject("b0").has("t"), out.toString());
+        assertTrue(out.getAsJsonObject("b1").has("t"), out.toString());
+        // (Read in one pass for both pens, under the session's levels then.)
+        assertEquals(OPERATOR, permissionReads.get(permissionReads.size() - 1));
+    }
+
+    @Test
+    void aBarsAnswersLastPassIsReadAgainUnderLevelsThatChangedWhileItWasPending() throws Exception {
+        rules.set(rules(List.of(), List.of("Core", "Timescale"), 7));
+        permissionsWait = new CompletableFuture<>();
+        deniedTo.put(ENGINEER, java.util.Set.of("[default]line1/flow0"));
+        var answer = requests(3, 10_000).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum")));
+        long until = System.currentTimeMillis() + 5_000;
+        while (permissionReads.stream().filter(c -> c == OPERATOR).count() < 5 && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        // (Both pens read and checked under OPERATOR; the last pass, also under OPERATOR, is pending.)
+        Thread.sleep(100);
+        assertFalse(answer.isDone());
+        levels.set(ENGINEER);
+        permissionsWait.complete(null);
+        JsonObject out = answer.get(10, TimeUnit.SECONDS).getAsJsonObject("pens");
+        // (Read again under ENGINEER, which may not read Flow0.)
+        assertEquals(ENGINEER, permissionReads.get(permissionReads.size() - 1));
+        assertEquals("forbidden", out.getAsJsonObject("b0").get("error").getAsString(), out.toString());
+        assertTrue(out.getAsJsonObject("b1").has("t"), out.toString());
+    }
+
+    @Test
+    void aBarsAnswerWhoseLastPassDoesNotAnswerInTimeSendsNoData() throws Exception {
+        permissionsWait = new CompletableFuture<>();
+        long before = System.currentTimeMillis();
+        JsonObject out = requests(3, 10_000).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"))).get(15, TimeUnit.SECONDS)
+            .getAsJsonObject("pens");
+        assertTrue(System.currentTimeMillis() - before >= ReadAuthorization.CHECK_MS - 100);
+        for (String k : List.of("b0", "b1")) {
+            assertEquals("timeout", out.getAsJsonObject(k).get("error").getAsString(), out.toString());
+            assertFalse(out.getAsJsonObject(k).has("t"), out.toString());
+        }
     }
 
     @Test
     void theLastCheckRefusesATagFoundReadableUnderOtherSecurityLevels() {
         TagRef t = new TagRef("default", List.of("Line1", "Flow"));
-        HistoryRequests.stillAllowed(rules(List.of(), 7).under(OPERATOR), new HistoryRequests.Allowed(t, null, OPERATOR));
-        assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of(), 7).under(ENGINEER),
-            new HistoryRequests.Allowed(t, null, OPERATOR)));
+        ReadAuthorization.stillAllowed(rules(List.of(), 7).under(OPERATOR), new ReadAuthorization.Allowed(t, null, OPERATOR));
+        assertThrows(SecurityException.class, () -> ReadAuthorization.stillAllowed(rules(List.of(), 7).under(ENGINEER),
+            new ReadAuthorization.Allowed(t, null, OPERATOR)));
     }
 
     @Test

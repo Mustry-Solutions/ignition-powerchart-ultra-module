@@ -49,8 +49,8 @@ class AuthorizationTest {
 
     private final Authorization.Tags tags = new Authorization.Tags() {
         @Override
-        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-            return java.util.Set.of();
+        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
         }
 
         @Override
