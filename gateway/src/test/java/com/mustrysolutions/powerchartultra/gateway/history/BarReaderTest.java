@@ -393,6 +393,18 @@ class BarReaderTest {
     }
 
     @Test
+    void aSinglePeriodWithheldForASliceTheHistorianGaveNoRowForIsAnEmptyIncompleteAnswer() throws Exception {
+        // (One day read in slices of two hours; the historian gives no row for one of them.)
+        long[] edges = {T0, T0 + 24 * H};
+        JsonObject out = new BarReader(new HistoryService(slicesExcept(T0 + 4 * H, Long.MAX_VALUE)), BarReader.MEDIANS,
+            HistorianType.UNKNOWN, 1).bars(TAG, edges, PeriodBars.Value.SUM);
+        // (No bar rather than the sum of 11 of its 12 slices, and said so: not "gives no sums".)
+        assertEquals(0, out.getAsJsonArray("v").size(), out.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("incomplete").getAsBoolean(), out.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("qualityMixed").getAsBoolean(), out.toString());
+    }
+
+    @Test
     void aSliceStartingAfterNowIsNoSliceMissed() throws Exception {
         // (Four hourly bars from two hours ago: the slice still to come has no row.)
         long now = System.currentTimeMillis();
