@@ -1,0 +1,97 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.lang.reflect.Proxy;
+import java.util.Date;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
+import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryParams;
+import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
+import org.junit.jupiter.api.Test;
+
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+
+/** Bars from the historian's slices: what an unknown count and an empty slice each mean. */
+class BarReaderTest {
+
+    private static final long H = 3_600_000L;
+    private static final long T0 = 472_222L * H;
+    private static final TagRef TAG = new TagRef("default", List.of("Line1", "Flow"));
+    private static final QualityCode[] GOOD = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good,
+        QualityCode.Good, QualityCode.Good};
+
+    /** The raw reads asked for, as [from, to]. */
+    private final List<long[]> rawReads = new CopyOnWriteArrayList<>();
+
+    /**
+     * A historian whose slices are: [T0, T0+H) sum 10 of 2 values, [T0+H, T0+2H) values stored
+     * (5 and 7) but no count it can give, [T0+2H, T0+3H) empty (no count, Bad_NotFound, as the Core
+     * historian answers), [T0+3H, T0+4H) sum 4 of 1 value.
+     */
+    private TagHistoryManager historian() {
+        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
+            (proxy, method, args) -> {
+                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
+                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
+                long from = p.getStartDate().getTime();
+                long to = p.getEndDate().getTime();
+                if (p.getAliases() != null && p.getAliases().size() == 5) {
+                    w.initialize(new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood"},
+                        new Class<?>[] {Date.class, Double.class, Long.class, Double.class, Double.class, Double.class}, true, 4);
+                    w.write(new Object[] {new Date(T0), 10.0, 2L, 4.0, 6.0, 100.0}, GOOD);
+                    w.write(new Object[] {new Date(T0 + H), 12.0, null, 5.0, 7.0, 100.0}, new QualityCode[] {
+                        QualityCode.Good, QualityCode.Good, QualityCode.Bad_Failure, QualityCode.Good, QualityCode.Good,
+                        QualityCode.Good});
+                    w.write(new Object[] {new Date(T0 + 2 * H), null, null, null, null, null}, new QualityCode[] {
+                        QualityCode.Good, QualityCode.Bad_NotFound, QualityCode.Bad_NotFound, QualityCode.Bad_NotFound,
+                        QualityCode.Bad_NotFound, QualityCode.Bad_NotFound});
+                    w.write(new Object[] {new Date(T0 + 3 * H), 4.0, 1L, 4.0, 4.0, 100.0}, GOOD);
+                } else {
+                    rawReads.add(new long[] {from, to});
+                    w.initialize(new String[] {"path", "value", "quality", "timestamp"},
+                        new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, 2);
+                    for (long[] point : new long[][] {{T0 + H + 60_000, 5}, {T0 + H + 120_000, 7}}) {
+                        if (point[0] >= from && point[0] <= to) {
+                            w.write(new Object[] {"Line1/Flow", (double) point[1], 192, new Date(point[0])}, GOOD);
+                        }
+                    }
+                }
+                w.finish();
+                return null;
+            });
+    }
+
+    @Test
+    void aSliceWhoseCountIsUnknownIsReadRawAndAnEmptyOneIsNot() throws Exception {
+        // (Two bars: three hours, then one; slices of an hour fit both.)
+        long[] edges = {T0, T0 + 3 * H, T0 + 4 * H};
+        JsonObject out = new BarReader(new HistoryService(historian())).bars(TAG, edges, PeriodBars.Value.SUM);
+        assertEquals(1, rawReads.size(), "only the slice whose count is unknown is read raw");
+        assertEquals(T0 + H, rawReads.get(0)[0]);
+        assertEquals(T0 + 2 * H, rawReads.get(0)[1]);
+        // (10 from the first slice's sum, 5 and 7 read raw; the empty slice adds nothing.)
+        assertEquals(22.0, out.getAsJsonArray("v").get(0).getAsDouble(), 1e-9, out.toString());
+        assertEquals(4, out.getAsJsonArray("counts").get(0).getAsLong(), out.toString());
+        assertEquals(4.0, out.getAsJsonArray("v").get(1).getAsDouble(), 1e-9, out.toString());
+    }
+
+    @Test
+    void aCountIsZeroOnlyWhenTheHistorianSaysSo() {
+        QualityCode[] notFound = {QualityCode.Good, QualityCode.Good, QualityCode.Bad_NotFound};
+        QualityCode[] failed = {QualityCode.Good, QualityCode.Good, QualityCode.Bad_Failure};
+        Object[] none = {new Date(T0), null, null, null, null, null};
+        assertEquals(0, BarReader.SliceWriter.count(none, notFound));
+        assertEquals(-1, BarReader.SliceWriter.count(none, failed));
+        assertEquals(-1, BarReader.SliceWriter.count(none, null));
+        assertEquals(0, BarReader.SliceWriter.count(new Object[] {new Date(T0), 0.0, 0L, null, null, null}, GOOD));
+        assertEquals(-1, BarReader.SliceWriter.count(new Object[] {new Date(T0), 0.0, 0L, null, null, null}, failed));
+        // (The Core historian's count of a String tag is text.)
+        assertEquals(4, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "4", null, null, null}, GOOD));
+        assertEquals(-1, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "many", null, null, null}, GOOD));
+    }
+}

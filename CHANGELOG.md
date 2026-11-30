@@ -47,6 +47,9 @@ All notable changes to PowerChart Ultra. The format follows
 - Bars: a bar's sum, average, count, minimum and maximum are made from good and uncertain values
   only. The historians' own aggregates count bad samples too (the Core historian sums and counts
   them, the TimescaleDB historian sums them), so slices with bad samples are read raw.
+- Bars: a slice whose count the historian cannot give (no count, or one marked bad) is read raw
+  instead of being taken as empty, so a bar never leaves out stored values silently. A slice is
+  empty only when its count is 0 or, as the Core historian answers, missing with `Bad_NotFound`.
 - Bars: where the periods fall is one fixed rule, so a pan never changes what a finished bar holds.
   Minutes and hours start again at every midnight (a day the clocks change has 23 or 25 hourly
   bars, and a period that does not divide the day ends short at midnight); days, weeks and months
