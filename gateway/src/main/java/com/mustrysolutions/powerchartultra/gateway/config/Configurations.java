@@ -1,10 +1,24 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import com.codahale.metrics.health.HealthCheck;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -77,7 +91,7 @@ public final class Configurations {
             return readRules != null ? readRules : config.readRules();
         }
 
-        private static <T> T made(java.util.function.Supplier<T> rules) {
+        private static <T> T made(Supplier<T> rules) {
             try {
                 return rules.get();
             } catch (IllegalArgumentException e) {
@@ -127,7 +141,7 @@ public final class Configurations {
 
     /** Records the keys of configurations that do not run on their claims ({@link TableOwnership#recordKeys}). */
     private void recordKeys() {
-        ownership.recordKeys(inventory(handler.getResources()), new java.util.HashSet<>(active.keySet()));
+        ownership.recordKeys(inventory(handler.getResources()), new HashSet<>(active.keySet()));
     }
 
     public void shutdown() {
@@ -139,7 +153,7 @@ public final class Configurations {
         handler.shutdown();
         active.clear();
         probes.clear();
-        java.util.concurrent.ExecutorService p = prober;
+        ExecutorService p = prober;
         if (p != null) {
             p.shutdownNow();
         }
@@ -244,8 +258,8 @@ public final class Configurations {
             }
         });
         this.ambiguous = twice;
-        java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        Map<String, String> keys = new java.util.HashMap<>();
+        Set<Active> built = Collections.newSetFromMap(new IdentityHashMap<>());
+        Map<String, String> keys = new HashMap<>();
         for (DecodedResource<ChartConfiguration> r : inv.runnable()) {
             String name = r.name();
             String key = Inventory.key(r.resource());
@@ -256,7 +270,7 @@ public final class Configurations {
             // shared table say, is built again so it recovers once the cause is gone), under the
             // same key (one given on upgrade is claimed with).
             if (previous != null && previous.config().equals(c) && (previous.charts() != null || !c.savesCharts())
-                    && java.util.Objects.equals(builtKeys.get(name.toLowerCase(Locale.ROOT)), key)) {
+                    && Objects.equals(builtKeys.get(name.toLowerCase(Locale.ROOT)), key)) {
                 next.put(name.toLowerCase(Locale.ROOT), previous);
                 keys.put(name.toLowerCase(Locale.ROOT), key);
                 continue;
@@ -276,10 +290,10 @@ public final class Configurations {
         });
         // Two configurations on one chart table would share charts under different admin
         // and save roles: neither stores charts until one of them changes. Nothing is moved.
-        Map<String, List<Active>> byTable = new java.util.HashMap<>();
+        Map<String, List<Active>> byTable = new HashMap<>();
         for (Active a : next.values()) {
             if (a.config().savesCharts()) {
-                byTable.computeIfAbsent(storageKey(a.config()), k -> new java.util.ArrayList<>()).add(a);
+                byTable.computeIfAbsent(storageKey(a.config()), k -> new ArrayList<>()).add(a);
             }
         }
         for (List<Active> same : byTable.values()) {
@@ -289,7 +303,7 @@ public final class Configurations {
             List<String> names = same.stream().map(Active::name).sorted().toList();
             for (Active a : same) {
                 String problem = "Shares its chart table with configuration(s) " + names.stream()
-                    .filter(n -> !n.equals(a.name())).map(n -> "'" + n + "'").collect(java.util.stream.Collectors.joining(", "))
+                    .filter(n -> !n.equals(a.name())).map(n -> "'" + n + "'").collect(Collectors.joining(", "))
                     + " (same database connection and table prefix). Saving, opening and links to saved charts are off until each uses its own table prefix.";
                 log.warnf("Configuration '%s': %s", a.name(), problem);
                 // (Settings that did not validate stay refused with why: its own problem goes first.)
@@ -409,11 +423,11 @@ public final class Configurations {
      */
     static final class Probes {
         private final Map<String, Active> active;
-        private final java.util.function.LongSupplier clock;
+        private final LongSupplier clock;
         private final Map<String, Probe> results = new ConcurrentHashMap<>();
 
         /** Over {@code active}, the running configurations by lower-case name. */
-        Probes(Map<String, Active> active, java.util.function.LongSupplier clock) {
+        Probes(Map<String, Active> active, LongSupplier clock) {
             this.active = active;
             this.clock = clock;
         }
@@ -422,7 +436,7 @@ public final class Configurations {
          * Runs {@code check} on {@code act} and keeps its result for the configuration it is of,
          * if that is still the one running under its name. Returns the result either way.
          */
-        TestResult run(Active act, java.util.function.Function<Active, Checked> check) {
+        TestResult run(Active act, Function<Active, Checked> check) {
             Checked c = check.apply(act);
             if (c.of().charts() != null) {
                 results.compute(key(c.of()), (k, old) -> active.get(k) == c.of()
@@ -447,8 +461,8 @@ public final class Configurations {
     }
 
     private final Probes probes = new Probes(active, System::currentTimeMillis);
-    private final java.util.Set<String> probing = ConcurrentHashMap.newKeySet();
-    private volatile java.util.concurrent.ExecutorService prober;
+    private final Set<String> probing = ConcurrentHashMap.newKeySet();
+    private volatile ExecutorService prober;
 
     /**
      * A configuration's status for the gateway page. The database is checked in the background
@@ -514,7 +528,7 @@ public final class Configurations {
                     probing.remove(key);
                 }
             });
-        } catch (java.util.concurrent.RejectedExecutionException e) {
+        } catch (RejectedExecutionException e) {
             probing.remove(key);
         }
     }
@@ -527,9 +541,9 @@ public final class Configurations {
         probes.run(act, this::check);
     }
 
-    private synchronized java.util.concurrent.ExecutorService executor() {
+    private synchronized ExecutorService executor() {
         if (prober == null || prober.isShutdown()) {
-            prober = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            prober = Executors.newSingleThreadExecutor(r -> {
                 Thread t = new Thread(r, "powerchart-ultra-config-status");
                 t.setDaemon(true);
                 return t;
