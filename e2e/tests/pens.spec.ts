@@ -271,3 +271,59 @@ test('a note near the newest end of a chart as long as its configuration allows 
     await page.getByTestId('pcu-note-delete-confirm').click();
     await expect(item).toHaveCount(0);
 });
+
+for (const [route, historian] of [['/trends', 'Core'], ['/timescale', 'TimescaleDB']] as const) {
+    test(`a historian note changed and moved on the ${historian} historian is there once after a reload, as changed`, async ({ page }) => {
+        // (The Core historian stored a changed note as a second one: after a reload both were listed.)
+        await openChart(page, route);
+        await signIn(page, 'alice');
+        await preset(page, '7d');
+        const base = unique('Edited note');
+        await page.getByTestId('pcu-note').click();
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+        await page.getByTestId('pcu-note-text').fill(`${base} first`);
+        await page.getByTestId('pcu-dialog-ok').click();
+        await openTab(page, 'pens');
+        const ours = page.getByTestId('pcu-note-item').filter({ hasText: base });
+        const reread = async () => {
+            // (Both historians store notes in batches: read back a little later, in a new session.)
+            await page.waitForTimeout(5000);
+            await page.reload();
+            await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+            await preset(page, '7d');
+            await openTab(page, 'pens');
+        };
+        await reread();
+        await expect(ours).toHaveCount(1, { timeout: 30_000 });
+        // Its text changed.
+        await ours.locator('button').click();
+        await page.getByTestId('pcu-note-text').fill(`${base} second`);
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+        await reread();
+        await expect(ours).toHaveCount(1, { timeout: 30_000 });
+        await expect(ours).toContainText(`${base} second`);
+        await expect(page.getByTestId('pcu-note-item').filter({ hasText: `${base} first` })).toHaveCount(0);
+        // Moved an hour earlier, its text changed again.
+        await ours.locator('button').click();
+        const time = page.getByTestId('pcu-note-time');
+        const was = await time.inputValue();
+        const earlier = new Date(Date.parse(`${was.replace(' ', 'T')}Z`) - 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+        await time.fill(earlier);
+        await page.getByTestId('pcu-note-text').fill(`${base} moved`);
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+        await reread();
+        await expect(ours).toHaveCount(1, { timeout: 30_000 });
+        await expect(ours).toContainText(`${base} moved`);
+        await expect(ours).toContainText(earlier.slice(11, 16));
+        // Removed again, so runs do not pile notes up.
+        await ours.locator('button').click();
+        await page.getByTestId('pcu-note-delete').click();
+        await page.getByTestId('pcu-note-delete-confirm').click();
+        await expect(ours).toHaveCount(0);
+        await reread();
+        await expect(ours).toHaveCount(0);
+    });
+}

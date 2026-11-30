@@ -366,7 +366,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "browse" -> tagRequests.browse(authorization.tags(sel), str(req, "path"), deadline);
             case "search" -> tagRequests.search(authorization.tags(sel), str(req, "query", ""), search, deadline);
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
-                strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
+                strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false), deadline);
             case "export.start" -> exportStart(req, sel, deadline);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
@@ -431,6 +431,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             replyError(id, "busy", e.getMessage());
         } else if (e instanceof HistoryService.TimedOut) {
             replyError(id, "timeout", e.getMessage());
+        } else if (e instanceof java.util.concurrent.TimeoutException) {
+            // (A tag read that did not end by the request's deadline: browse, search or tag info.)
+            replyError(id, "timeout", "The tag provider did not answer in time.");
         } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
                 || e instanceof ConfigSelection.Changed) {
             replyError(id, "stale", e.getMessage());

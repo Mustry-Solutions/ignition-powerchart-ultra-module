@@ -184,7 +184,8 @@ Perspective session.
     `IllegalArgumentException` too, in the gateway log under a reference).
   - `config/`:
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once) and
-      DBTableSchema setup; chart table ownership from every configuration record, disabled ones
+      DBTableSchema setup; the database checks of the status and Test Connection (`Probes`), each
+      kept only for the very configuration it checked while that one still runs; chart table ownership from every configuration record, disabled ones
       too, a table passed on only once its owner verifiably left it (`keepsTable`).
     - `Inventory`: one snapshot of every record, with the update over it, from which the running
       configurations, the names shared but for case and the owners are decided (an owner that
@@ -207,8 +208,9 @@ Perspective session.
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
     - `BarReader`: bar reads over it: the stored values on every historian within one counted
       budget per pen, kept by the rows read too, no historian's count or share of good trusted;
-      above it the aggregates marked `qualityMixed`, a period lacking an aggregate or with a zero
-      count beside a number left out as `incomplete`.
+      above it the aggregates marked `qualityMixed`, a period lacking an aggregate, with a zero
+      count beside a number or with a planned slice the historian gave no row for (unless it
+      `omitsEmptySlices`; a slice starting after now is not missed) left out as `incomplete`.
     - `HistorianType`: the one home of what is known of a historian's aggregates by its type: the
       scale of its share of good; whether its Count counts every sample, so that a zero count is
       an empty slice and Sum over Count a mean (the Core historian's), else a zero count beside a
@@ -246,7 +248,8 @@ Perspective session.
       historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
       permission pass of what browse and search collected, `stillReadable`).
     - `TagBrowser`: what browse and search collect.
-    - `TagInfoReader`: tag info, capped caches, read as the gateway.
+    - `TagInfoReader`: tag info, capped caches, read as the gateway; every read of a tag info
+      request (info, history settings, limits and their alarms) waits until its deadline at most.
     - `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, and the
       lower-case tag key of the tag reads' answers (`key`).
@@ -260,7 +263,11 @@ Perspective session.
       open, by event id or in windows earliest first (`clearsAfter`), the deadline checked before
       each read; one rule for an activation not read (`byEvent`).
     - `HistorianNotes`: notes as historian annotations
-      (`TagHistoryManager.queryAnnotations`/`storeAnnotations`).
+      (`TagHistoryManager.queryAnnotations`/`storeAnnotations`, lists only, no paging in 8.3.6),
+      read per tag in windows newest first sized to what they hold (`nextWindow`), a note in two
+      windows kept once, a tag's older windows left unread once none could be kept, the read
+      stopped at `READ_BUDGET` notes handed over; a changed note stored as an update of its id
+      when only its text or type changed, else under a new id with the old one removed (`save`).
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -513,8 +520,8 @@ Protocol:
 - **Notes.** A note is changed or removed only after the note of that id is read from that
   tag's historian at the note's time (a change names it as `noteTime`), the tag's historian
   read again, and the user and rules checked. A notes read keeps the newest 1,000 over every
-  tag as it reads (`truncated` says some were left out) and starts no tag's read past its
-  deadline.
+  tag as it reads (`truncated` says some were left out), reads each tag in windows newest first,
+  stops at 50,000 notes handed over and starts no window's read past its deadline.
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on
@@ -530,7 +537,9 @@ Protocol:
 - **Timeouts.** Every chart database statement gives up after 30 s. A tag read made within a
   read on the query threads (a tag's historian, data type and store rate, and the historian its
   place on the query threads is taken by) waits until that request's deadline at most, so none
-  keeps a query thread past it unseen by `QueryThreads`. A tag search ends after
+  keeps a query thread past it unseen by `QueryThreads`. Every tag read of a tag info request
+  (read permissions, info, history settings, limits) waits until its deadline at most, and no
+  answer is put together past it. A tag search ends after
   30 s with what it found, and a newer search of the chart stops the one before. Timeouts
   are staggered: one platform read 90 s, a history request 120 s (from its arrival, the one deadline its reads and queue wait share), the browser 150 s
   (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
@@ -607,6 +616,11 @@ Protocol:
 - `system.historian.storeAnnotations(paths, starts, ends, types, data)` returns
   one QualityCode, not a list. The Core historian stores annotations through
   store and forward, so a read right after the write can miss it for a moment.
+- `TagHistoryManager.storeAnnotations` stores an annotation as a new one, also one with the
+  storage id of a stored note, unless it is deleted or marked as updated (`Annotation.Builder
+  .lastUpdated`); the Core historian then lists both. Its update (by storage id) changes only the
+  type and the text, never the start or end; the TimescaleDB historian upserts by id either way
+  (8.3.6, read in the Historian module and the TimescaleDB historian's source).
 - `system.util.getModules()` reports a running module's State as `ACTIVE`.
 - A module install or upgrade (Modules page, or `/data/api/v1/modules/upload` then `install`) and
   a module's disable or enable (`toggle-state`) take effect only at the next gateway start: the

@@ -168,13 +168,13 @@ class TagAccessTest {
         TagManager tags = platform();
         TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
         JsonObject bob = requests.tagInfo(under(ENGINEER), 20, List.of("[default]Plant/Dose"),
-            List.of("[default]Plant/Dose"), false).getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
+            List.of("[default]Plant/Dose"), false, Long.MAX_VALUE).getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
         assertEquals("forbidden", bob.get("error").getAsString(), bob.toString());
         assertTrue(bob.get("message").getAsString().contains("security levels"), bob.toString());
         assertFalse(bob.toString().contains("mg/l"), bob.toString());
         // (Only its read permissions were asked: no setting and no limit of it read.)
         assertTrue(reads.stream().noneMatch(r -> r.startsWith("[default]plant/dose.")), reads.toString());
-        JsonObject alice = requests.tagInfo(under(OPERATOR), 20, List.of("[default]Plant/Dose"), List.of(), false)
+        JsonObject alice = requests.tagInfo(under(OPERATOR), 20, List.of("[default]Plant/Dose"), List.of(), false, Long.MAX_VALUE)
             .getAsJsonObject("items").getAsJsonObject("[default]Plant/Dose");
         assertFalse(alice.has("error"), alice.toString());
         assertEquals("mg/l", alice.get("unit").getAsString(), alice.toString());

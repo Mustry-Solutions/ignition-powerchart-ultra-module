@@ -128,10 +128,10 @@ public final class OverlayRequests {
             NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime, deadline);
             Allowed tag = found.tag();
             // (A change keeps a type of a script's own: its text corrected, it is still that.)
-            String type = HistorianNotes.typeKept(found.type(), endTime > 0);
+            String type = HistorianNotes.typeKept(found.note() == null ? null : found.note().getType(), endTime > 0);
             String saved;
             try {
-                saved = notes.save(tag, change ? id : null, type, time, endTime > 0 ? endTime : null, text,
+                saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
                     () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
@@ -179,16 +179,16 @@ public final class OverlayRequests {
     private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime,
             long deadline) throws Exception {
         Allowed a = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
-        String type = null;
+        Annotation note = null;
         if (id != null) {
-            type = existing(notes, a.tag(), id, noteTime).getType();
+            note = existing(notes, a.tag(), id, noteTime);
             a = ReadAuthorization.pinned(a, ReadAuthorization.allowedTag(access, access.rules(), path, deadline));
         }
-        return new NoteTag(a, type);
+        return new NoteTag(a, note);
     }
 
-    /** A note's tag as {@link #noteTag} allowed it, and the type of the note found there (null: none). */
-    private record NoteTag(Allowed tag, String type) {
+    /** A note's tag as {@link #noteTag} allowed it, and the note found there (null: none asked for). */
+    private record NoteTag(Allowed tag, Annotation note) {
     }
 
     /**

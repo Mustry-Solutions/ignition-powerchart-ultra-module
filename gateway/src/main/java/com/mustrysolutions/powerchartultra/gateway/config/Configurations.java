@@ -560,9 +560,57 @@ public final class Configurations {
     static final long PROBE_MILLIS = 15_000;
 
     /** The last database check of a configuration, kept with the configuration it checked. */
-    private record Probe(Active of, long at, TestResult result) {}
+    record Probe(Active of, long at, TestResult result) {}
 
-    private final Map<String, Probe> probes = new ConcurrentHashMap<>();
+    /** A check's result, with the configuration it is of: the one checked, or the copy the check put in its place. */
+    record Checked(Active of, TestResult result) {}
+
+    /**
+     * The database checks of the running configurations. A check runs on one configuration as it
+     * was when the check started, and its result is kept for that very configuration only, and
+     * only while it is still the one running under its name: a configuration changed while its
+     * database is checked (another database, a delete) never shows the result of the one before.
+     */
+    static final class Probes {
+        private final Map<String, Active> active;
+        private final java.util.function.LongSupplier clock;
+        private final Map<String, Probe> results = new ConcurrentHashMap<>();
+
+        /** Over {@code active}, the running configurations by lower-case name. */
+        Probes(Map<String, Active> active, java.util.function.LongSupplier clock) {
+            this.active = active;
+            this.clock = clock;
+        }
+
+        /**
+         * Runs {@code check} on {@code act} and keeps its result for the configuration it is of,
+         * if that is still the one running under its name. Returns the result either way.
+         */
+        TestResult run(Active act, java.util.function.Function<Active, Checked> check) {
+            Checked c = check.apply(act);
+            if (c.of().charts() != null) {
+                results.compute(key(c.of()), (k, old) -> active.get(k) == c.of()
+                    ? new Probe(c.of(), clock.getAsLong(), c.result()) : old);
+            }
+            return c.result();
+        }
+
+        /** The last check kept for {@code act} itself; null when none was (or one of another configuration). */
+        Probe of(Active act) {
+            Probe p = results.get(key(act));
+            return p != null && p.of() == act ? p : null;
+        }
+
+        void clear() {
+            results.clear();
+        }
+
+        private static String key(Active a) {
+            return a.name().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private final Probes probes = new Probes(active, System::currentTimeMillis);
     private final java.util.Set<String> probing = ConcurrentHashMap.newKeySet();
     private volatile java.util.concurrent.ExecutorService prober;
 
@@ -600,10 +648,7 @@ public final class Configurations {
                 + "not saved.", Map.of(ConfigurationStatus.SAVES_CHARTS, false));
         }
         String key = act.name().toLowerCase(Locale.ROOT);
-        Probe p = probes.get(key);
-        if (p != null && p.of() != act) {
-            p = null;
-        }
+        Probe p = probes.of(act);
         if (p == null || System.currentTimeMillis() - p.at() > PROBE_MILLIS) {
             probeLater(key);
         }
@@ -643,7 +688,7 @@ public final class Configurations {
         if (act == null) {
             return;
         }
-        test(act.name());
+        probes.run(act, this::check);
     }
 
     private synchronized java.util.concurrent.ExecutorService executor() {
@@ -660,36 +705,39 @@ public final class Configurations {
     /** Outcome of checking a configuration's database (the gateway page's Test Connection). */
     public record TestResult(boolean ok, String message, int charts) {}
 
-    /** Checks the tables of a configuration again and counts its saved charts; the status shows the result. */
+    /**
+     * Checks the tables of a configuration again and counts its saved charts; the status shows the
+     * result while that configuration runs unchanged (see {@link Probes}).
+     */
     public TestResult test(String name) {
-        TestResult r = check(name);
-        find(name).filter(a -> a.charts() != null).ifPresent(now ->
-            probes.put(now.name().toLowerCase(Locale.ROOT), new Probe(now, System.currentTimeMillis(), r)));
-        return r;
-    }
-
-    private TestResult check(String name) {
         Optional<Active> a = find(name);
         if (a.isEmpty()) {
             String twice = name == null ? null : ambiguous.get(name.trim().toLowerCase(Locale.ROOT));
             return new TestResult(false, twice != null ? twice : "No enabled configuration named '" + name + "'.", 0);
         }
-        Active act = a.get();
+        return probes.run(a.get(), this::check);
+    }
+
+    /** Checks the tables of this configuration as it is; a problem it had is cleared on success, on it only. */
+    private Checked check(Active act) {
         if (act.charts() == null) {
-            return act.problem() != null ? new TestResult(false, act.problem(), 0)
-                : new TestResult(false, "No database connection set: charts can be explored but not saved.", 0);
+            return new Checked(act, act.problem() != null ? new TestResult(false, act.problem(), 0)
+                : new TestResult(false, "No database connection set: charts can be explored but not saved.", 0));
         }
         try {
             act.charts().ensureStorage();
             int n = act.charts().countLive();
+            Active of = act;
             if (act.problem() != null) {
                 // Only if nothing replaced it meanwhile (an edit or delete during the test).
-                active.replace(act.name().toLowerCase(Locale.ROOT), act,
-                    new Active(act.name(), act.config(), act.charts(), null));
+                Active cleared = new Active(act.name(), act.config(), act.charts(), null);
+                if (active.replace(act.name().toLowerCase(Locale.ROOT), act, cleared)) {
+                    of = cleared;
+                }
             }
-            return tablesResult(n, act.charts().favouritesProblem());
+            return new Checked(of, tablesResult(n, act.charts().favouritesProblem()));
         } catch (Exception e) {
-            return new TestResult(false, databaseProblem(act.config().databaseConnection(), e), 0);
+            return new Checked(act, new TestResult(false, databaseProblem(act.config().databaseConnection(), e), 0));
         }
     }
 

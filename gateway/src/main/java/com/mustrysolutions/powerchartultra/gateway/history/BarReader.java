@@ -179,7 +179,9 @@ public final class BarReader {
      * elsewhere it is the historian's own average of a period read as one slice, and a period of
      * several slices has none. A period with stored values in a slice the historian gives no usable
      * aggregate for, or a zero count beside a number (values its Count left out), is left out,
-     * never a part of it summed: the answer says so ({@code incomplete}). Those slices are only as long as the historian's aggregates fit
+     * never a part of it summed, and so is one with a slice the historian gave no row for (unless
+     * it leaves out the slices with nothing stored, {@link HistorianType#omitsEmptySlices}): the
+     * answer says so ({@code incomplete}). Those slices are only as long as the historian's aggregates fit
      * ({@link HistorianType#alignedSlice}): on the TimescaleDB historian, its rollups (on a chart in
      * Asia/Kolkata a day's bars are read in 45 minutes, not in days that cut its hours in two); on
      * any other, slices on multiples of their length since 1970 (the Core historian's windows for an
@@ -277,6 +279,9 @@ public final class BarReader {
         if (w != null && w.rows == 0) {
             return type.omitsEmptySlices();
         }
+        if (w != null) {
+            w.leaveOutMissing();
+        }
         return w != null && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0);
     }
 
@@ -314,7 +319,9 @@ public final class BarReader {
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
-        SliceWriter w = new SliceWriter(out, type, slice);
+        // (A slice that starts after now holds nothing yet, as the raw read reads up to now only.)
+        long until = Math.min(to, System.currentTimeMillis() + 1);
+        SliceWriter w = new SliceWriter(out, type, plan, until);
         history.run(tag, params, w);
         return w;
     }
@@ -382,14 +389,25 @@ public final class BarReader {
      * aggregate the bar's value needs, may hold stored values it cannot add: its period is left
      * out ({@link PeriodBars#leaveOut}). An average on a historian whose Count does not match its
      * Sum is its own average of a period read as one slice; a period of several slices has none.
+     * A planned slice the historian gave no row for is a slice with nothing stored only where it
+     * leaves those out ({@link HistorianType#omitsEmptySlices}); elsewhere its period is left out
+     * too ({@link #leaveOutMissing}), never the sum of the slices it did give.
      */
     static final class SliceWriter extends HistoryService.Writer {
         private final PeriodBars bars;
         private final HistorianType type;
+        /** The slices asked for (null: none tracked). */
+        private final HistorianType.Slices plan;
         /** The length of each slice read. */
         private final long slice;
+        /** Slices starting at or after this time are not missed: nothing is stored there yet. */
+        private final long until;
+        /** The planned slices a row came for. */
+        private final java.util.BitSet seen = new java.util.BitSet();
         private int avg = 5;
         int rows;
+        /** Planned slices with no row, their periods left out. */
+        int missing;
         /** Slices known to hold nothing. */
         int empty;
         /**
@@ -400,13 +418,34 @@ public final class BarReader {
 
         /** On a historian whose Count counts every sample (as the Core historian's). */
         SliceWriter(PeriodBars bars) {
-            this(bars, HistorianType.CORE, 0);
+            this(bars, HistorianType.CORE, null, Long.MAX_VALUE);
         }
 
-        SliceWriter(PeriodBars bars, HistorianType type, long slice) {
+        SliceWriter(PeriodBars bars, HistorianType type, HistorianType.Slices plan, long until) {
             this.bars = bars;
             this.type = type;
-            this.slice = slice;
+            this.plan = plan;
+            this.slice = plan == null ? 0 : plan.slice();
+            this.until = until;
+        }
+
+        /**
+         * Leaves out the period of each planned slice the historian gave no row for, unless it
+         * leaves out the slices with nothing stored: one it should have answered and did not may
+         * hold values, and a period summed without it would be short of them.
+         */
+        void leaveOutMissing() {
+            if (plan == null || type.omitsEmptySlices()) {
+                return;
+            }
+            for (int k = seen.nextClearBit(0); k < plan.count(); k = seen.nextClearBit(k + 1)) {
+                long t = plan.from() + k * slice;
+                if (t >= until) {
+                    break;
+                }
+                missing++;
+                bars.leaveOut(t);
+            }
         }
 
         @Override
@@ -423,6 +462,12 @@ public final class BarReader {
                 // (A slice outside the bars: the TimescaleDB historian gives one from the range's end.)
                 rows--;
                 return;
+            }
+            if (plan != null) {
+                long k = Math.floorDiv(t - plan.from(), slice);
+                if (k >= 0 && k < plan.count()) {
+                    seen.set((int) k);
+                }
             }
             long c = count(row, qualities);
             double sum = number(row, 1, qualities);
