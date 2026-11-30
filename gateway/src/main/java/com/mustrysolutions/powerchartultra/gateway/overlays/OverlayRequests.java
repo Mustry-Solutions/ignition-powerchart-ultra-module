@@ -26,8 +26,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * <p>Nothing allowed earlier is kept across the wait: {@link Access} is asked before a request is
  * queued (to refuse at once what is not allowed), when its turn comes, and right before its answer
  * goes out or its note is written. That last check reads nothing: the tags' historians are read
- * first, then the session's user, their permissions, the alarm journal and the rules are resolved
- * as they are at that moment.
+ * first (each still the one it was read from), then the session's user, their permissions, the
+ * alarm journal and the rules are resolved as they are at that moment. A note is changed or
+ * removed only on the tag its historian has it on.
  */
 public final class OverlayRequests {
 
@@ -65,8 +66,8 @@ public final class OverlayRequests {
         HistoryRequests.checkRange(rules, start, end);
         checkCount(rules, paths);
         return requests.queued(access, (cancelled, deadline) -> {
-            List<TagRef> tags = allowed(access, paths, start, end, deadline);
-            JsonObject out = readers.notes(deadline).query(tags, start, end);
+            List<Allowed> tags = allowed(access, paths, start, end, deadline);
+            JsonObject out = readers.notes(deadline).query(tags(tags), start, end);
             stillAllowed(access, tags, start, end, deadline);
             return out;
         });
@@ -81,8 +82,8 @@ public final class OverlayRequests {
         journal(access);
         return requests.queued(access, (cancelled, deadline) -> {
             String journal = journal(access);
-            List<TagRef> tags = allowed(access, paths, start, end, deadline);
-            JsonObject out = readers.alarms(journal, tags, start, end, deadline);
+            List<Allowed> tags = allowed(access, paths, start, end, deadline);
+            JsonObject out = readers.alarms(journal, tags(tags), start, end, deadline);
             stillAllowed(access, tags, start, end, deadline);
             // (Read from the journal the configuration names now, or not sent.)
             if (!journal.equals(access.alarmJournal())) {
@@ -103,19 +104,26 @@ public final class OverlayRequests {
     /**
      * Adds or changes a note on a pen's tag; answered with its id. Written on the read queue like
      * the notes are read (a historian's store can be slow too), at most until the deadline: a write
-     * not started by then never starts.
+     * not started by then never starts. A change ({@code id} given) names the note's stored time
+     * ({@code noteTime}): the note of that id must be on that tag at that time (see
+     * {@link #existing}), so a note id is never trusted alone.
      */
-    public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long time, long endTime,
-            String text) throws ChartException {
+    public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long noteTime, long time,
+            long endTime, String text) throws ChartException {
         mayNote(access.writer());
         if (time <= 0) {
             throw new ChartException(Code.INVALID, "A note needs a time.");
         }
+        boolean change = id != null && !id.isBlank();
+        if (change && noteTime <= 0) {
+            throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
+        }
         return requests.queued(access, (cancelled, deadline) -> {
-            TagRef tag = noteTag(access, path);
+            HistorianNotes notes = readers.notes(deadline);
+            TagRef tag = noteTag(access, notes, path, change ? id : null, noteTime);
             String saved;
             try {
-                saved = readers.notes(deadline).save(tag, id, time, endTime > 0 ? endTime : null, text);
+                saved = notes.save(tag, change ? id : null, time, endTime > 0 ? endTime : null, text);
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -125,14 +133,18 @@ public final class OverlayRequests {
         });
     }
 
-    /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes. */
+    /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that id at that time on that tag. */
     public CompletableFuture<JsonObject> deleteNote(Access access, String path, String id, long time)
             throws ChartException {
         mayNote(access.writer());
+        if (id == null || id.isBlank() || time <= 0) {
+            throw new ChartException(Code.INVALID, "Which note to remove: its id and time.");
+        }
         return requests.queued(access, (cancelled, deadline) -> {
-            TagRef tag = noteTag(access, path);
+            HistorianNotes notes = readers.notes(deadline);
+            TagRef tag = noteTag(access, notes, path, id, time);
             try {
-                readers.notes(deadline).delete(tag, id, time);
+                notes.delete(tag, id, time);
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -148,14 +160,34 @@ public final class OverlayRequests {
     }
 
     /**
-     * The note's tag, right before the write: its historian read from the tag, then the user, their
-     * permissions and the rules as they are now.
+     * The note's tag, right before the write: its historian read from the tag; for a change or a
+     * removal ({@code id}), the note of that id read from that tag at {@code noteTime}
+     * ({@link #existing}) and the tag's historian read again (still the same one); then the user,
+     * their permissions and the rules as they are now, with nothing read in between.
      */
-    private static TagRef noteTag(Access access, String path) throws Exception {
+    private static TagRef noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
+            throws Exception {
         Allowed a = HistoryRequests.allowedTag(access, access.rules(), path);
+        if (id != null) {
+            existing(notes, a.tag(), id, noteTime);
+            a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path));
+        }
         mayNote(access.writer());
         HistoryRequests.stillAllowed(access.rules(), a);
         return a.tag();
+    }
+
+    /**
+     * The note of this id is on this tag at this time, as its historian has it now: else it is
+     * refused. A historian may store notes by their id alone (the TimescaleDB historian removes a
+     * note by its id, and a change by id can move it to another tag), so an id the browser sends is
+     * only ever written on the tag it was found on.
+     */
+    private static void existing(HistorianNotes notes, TagRef tag, String id, long time) throws ChartException {
+        if (!notes.holds(tag, id, time)) {
+            throw new ChartException(Code.NOT_FOUND, "This note is not on this tag (it was removed, or is not "
+                + "stored yet): nothing was changed. Read the notes again, or try again in a moment.");
+        }
     }
 
     /** As many paths as tag info takes at most (each costs a tag read). */
@@ -165,11 +197,15 @@ public final class OverlayRequests {
         }
     }
 
+    private static List<TagRef> tags(List<Allowed> allowed) {
+        return allowed.stream().map(Allowed::tag).toList();
+    }
+
     /**
      * The paths the configuration allows now, at most its pen limit (their historians read
-     * together); one not allowed has no overlay to show.
+     * together), each with the historian it was allowed on; one not allowed has no overlay to show.
      */
-    private static List<TagRef> allowed(Access access, List<String> paths, long start, long end, long deadline)
+    private static List<Allowed> allowed(Access access, List<String> paths, long start, long end, long deadline)
             throws Exception {
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, start, end);
@@ -181,29 +217,34 @@ public final class OverlayRequests {
             rules.paths().allowedTag(p).ifPresent(inside::add);
         }
         if (rules.paths().historians().isEmpty() || inside.isEmpty()) {
-            return inside;
+            return inside.stream().map(t -> new Allowed(t, null)).toList();
         }
         Map<String, String> historians = access.historians(inside, deadline);
-        List<TagRef> out = new ArrayList<>();
+        List<Allowed> out = new ArrayList<>();
         for (TagRef t : inside) {
-            if (rules.paths().allowsHistorian(historians.get(t.full().toLowerCase(java.util.Locale.ROOT)))) {
-                out.add(t);
+            String h = historians.get(t.full().toLowerCase(java.util.Locale.ROOT));
+            if (rules.paths().allowsHistorian(h)) {
+                out.add(new Allowed(t, h));
             }
         }
         return out;
     }
 
     /**
-     * Before the answer goes out: every tag read is still allowed (its historian read again, then
-     * the rules resolved now), and the range too.
+     * Before the answer goes out: every tag read is still allowed (its historian read again, still
+     * the one it was read from, then the rules resolved now), and the range too.
      */
-    private static void stillAllowed(Access access, List<TagRef> tags, long start, long end, long deadline)
+    private static void stillAllowed(Access access, List<Allowed> tags, long start, long end, long deadline)
             throws Exception {
         List<Allowed> after = tags.isEmpty() ? List.of()
-            : HistoryRequests.allowedTags(access, access.rules(), tags.stream().map(TagRef::full).toList(), deadline);
+            : HistoryRequests.allowedTags(access, access.rules(), tags.stream().map(a -> a.tag().full()).toList(), deadline);
+        List<Allowed> pinned = new ArrayList<>();
+        for (int i = 0; i < after.size(); i++) {
+            pinned.add(HistoryRequests.pinned(tags.get(i), after.get(i)));
+        }
         Rules now = access.rules();
         HistoryRequests.checkRange(now, start, end);
-        for (Allowed a : after) {
+        for (Allowed a : pinned) {
             HistoryRequests.stillAllowed(now, a);
         }
     }

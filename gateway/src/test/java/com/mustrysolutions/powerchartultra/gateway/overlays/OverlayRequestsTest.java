@@ -131,11 +131,15 @@ class OverlayRequestsTest {
     private final AtomicReference<String> readFrom = new AtomicReference<>();
 
     private OverlayRequests overlays(ReadQueue q, long timeoutMs) {
+        return overlays(q, timeoutMs, slowStore);
+    }
+
+    private OverlayRequests overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes) {
         HistoryRequests h = new HistoryRequests((c, d) -> null, q, timer, () -> false, (l, s, k, j) -> { }, timeoutMs);
         return new OverlayRequests(h, new OverlayRequests.Readers() {
             @Override
             public HistorianNotes notes(long deadline) {
-                return new HistorianNotes(slowStore);
+                return new HistorianNotes(notes);
             }
 
             @Override
@@ -202,7 +206,7 @@ class OverlayRequestsTest {
     @Test
     void aNoteIsWrittenOnTheQueueNotByTheCaller() throws Exception {
         long before = System.nanoTime();
-        var out = overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, "[default]Line1/Flow", "", NOW, 0,
+        var out = overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0,
             "Filter changed");
         assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "the caller is back at once");
         hold.countDown();
@@ -235,7 +239,7 @@ class OverlayRequestsTest {
     void aUserWhoMayNotNoteIsRefusedBeforeAnythingIsQueued() {
         permissions.set(new ChartPermissions("Administrator", List.of(), List.of(), List.of("Engineer")));
         assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000).saveNote(access,
-            "[default]Line1/Flow", "", NOW, 0, "x"));
+            "[default]Line1/Flow", "", 0, NOW, 0, "x"));
     }
 
     // ----- what changes while a request waits applies to it -----
@@ -245,7 +249,7 @@ class OverlayRequestsTest {
         OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000);
         o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
         untilQueried(1);
-        return o.saveNote(access, "[default]Line1/Flow", "", NOW, 0, "Filter changed");
+        return o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
     }
 
     @Test
@@ -310,5 +314,94 @@ class OverlayRequestsTest {
         hold.countDown();
         var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof SecurityException, e.toString());
+    }
+
+    // ----- a note is changed only on the tag it is on -----
+
+    /** Notes kept per tag, with a hook that runs at the next notes read. */
+    private final class Notes extends HistorianNotesTest.FakeStore {
+        Runnable onQuery;
+
+        @Override
+        public List<Annotation> query(QualifiedPath path, Date start, Date end) {
+            Runnable r = onQuery;
+            onQuery = null;
+            if (r != null) {
+                r.run();
+            }
+            return super.query(path, start, end).stream()
+                .filter(a -> !a.getRangeStart().after(end) && !(a.getRangeEnd() == null ? a.getRangeStart() : a.getRangeEnd())
+                    .before(start)).toList();
+        }
+    }
+
+    private static final TagRef LEVEL = new TagRef("default", List.of("Line1", "Level"));
+
+    /** A note on Line1/Level, stored at {@code NOW}: its id. */
+    private static String levelNote(Notes store) {
+        return new HistorianNotes(store).save(LEVEL, null, NOW, null, "Level probe cleaned");
+    }
+
+    @Test
+    void aNoteIdOfAnotherTagIsNeitherChangedNorRemoved() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        // (Alice may note on Line1/Flow; the id she sends is the note of Line1/Level.)
+        var change = o.saveNote(access, "[default]Line1/Flow", id, NOW, NOW, 0, "Mine now");
+        var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.NOT_FOUND, e.toString());
+        var remove = o.deleteNote(access, "[default]Line1/Flow", id, NOW);
+        e = assertThrows(ExecutionException.class, () -> remove.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.NOT_FOUND, e.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals("Level probe cleaned", store.stored.get(0).getData());
+        assertEquals(HistoryService.qualified(LEVEL), store.stored.get(0).getPath());
+    }
+
+    @Test
+    void aNoteIsChangedAndRemovedOnTheTagAndAtTheTimeItIsOn() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        // (Not at the time it is stored at: refused.)
+        var wrongTime = o.saveNote(access, "[default]Line1/Level", id, NOW - 60_000, NOW, 0, "Moved");
+        assertThrows(ExecutionException.class, () -> wrongTime.get(5, TimeUnit.SECONDS));
+        assertEquals("Level probe cleaned", store.stored.get(0).getData());
+        // (A change without the note's time is refused before anything is queued.)
+        assertThrows(ChartException.class, () -> o.saveNote(access, "[default]Line1/Level", id, 0, NOW, 0, "x"));
+        assertEquals(id, o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Cleaned twice")
+            .get(5, TimeUnit.SECONDS).get("id").getAsString());
+        assertEquals("Cleaned twice", store.stored.get(0).getData());
+        o.deleteNote(access, "[default]Line1/Level", id, NOW + 1_000).get(5, TimeUnit.SECONDS);
+        assertEquals(0, store.stored.size());
+    }
+
+    @Test
+    void aNoteWhoseTagMovesToAnotherHistorianWhileItIsLookedUpIsNotWritten() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        store.onQuery = () -> historian.set("Timescale");
+        var change = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Changed");
+        var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryRequests.Moved, e.toString());
+        assertEquals("Level probe cleaned", store.stored.get(0).getData());
+    }
+
+    @Test
+    void notesReadWhileTheirTagMovesToAnotherHistorianAreNotSent() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
+        Notes store = new Notes();
+        levelNote(store);
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        store.onQuery = () -> historian.set("Timescale");
+        var out = o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1);
+        var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryRequests.Moved, e.toString());
+        // (Read again, from the one historian it is on now: sent.)
+        assertEquals(1, o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1)
+            .get(5, TimeUnit.SECONDS).getAsJsonArray("items").size());
     }
 }
