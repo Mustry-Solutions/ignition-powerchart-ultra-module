@@ -253,10 +253,7 @@ public final class ChartService {
 
     /** The rights given right before a write are still for the user it started for. */
     private static Rights sameUser(Rights r, ChartUser user) throws ChartException {
-        if (!r.user().source().equals(user.source()) || !r.user().userName().equals(user.userName())
-                || r.user().authenticated() != user.authenticated()) {
-            throw new ChartException(Code.STALE, "You signed in or out while this request waited. Try again.");
-        }
+        r.user().requireSame(user);
         return r;
     }
 

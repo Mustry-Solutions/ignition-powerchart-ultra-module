@@ -193,7 +193,7 @@ public final class TagBrowser {
         }
         List<Node> out = new ArrayList<>();
         for (TagRef r : refs) {
-            TagInfo i = info.get(r.full().toLowerCase(Locale.ROOT));
+            TagInfo i = info.get(TagAccess.key(r));
             if (i != null && !i.history().allowedBy(rules)) {
                 continue;
             }
@@ -318,8 +318,9 @@ public final class TagBrowser {
         Map<String, TagInfoReader.History> now = infos.histories(refs,
             Math.max(deadline, System.currentTimeMillis() + HITS_WAIT_MS));
         List<Node> out = new ArrayList<>();
-        for (Node n : hits) {
-            TagInfoReader.History h = now.get(n.path().toLowerCase(Locale.ROOT));
+        for (int k = 0; k < hits.size(); k++) {
+            Node n = hits.get(k);
+            TagInfoReader.History h = now.get(TagAccess.key(refs.get(k)));
             if (h != null && h.allowedBy(rules)) {
                 out.add(new Node(n.path(), n.name(), n.folder(), n.hasChildren(), n.info() == null ? null : n.info().withHistory(h)));
             }
