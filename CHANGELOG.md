@@ -31,6 +31,15 @@ All notable changes to PowerChart Ultra. The format follows
   historian's whole edge slice after it is empty (it started at that slice before).
 - Count bars count stored text values too (good and uncertain); sum, average, median, minimum and
   maximum of a text tag are refused with why instead of showing no bars.
+- The alarm overlay reads the journal in windows of bounded time, newest first, at most 50,000
+  rows over all of them, and looks up a later clear by the alarm's event id (or in bounded windows
+  past 16 alarms), the request's deadline checked before each read: a chattering alarm no longer
+  has one read load weeks of journal rows.
+- An alarm active from before the week the overlay reads, acknowledged in the range and cleared
+  after it, is shown (it was dropped: its acknowledgement alone did not count as an activation
+  when its clear was looked up).
+- Bars of a range with nothing stored on the TimescaleDB historian are empty instead of failing
+  with "it gives no sums per period": that historian answers no Count row for such a range.
 
 ### Browser: Back keeps Today so far, exports work out only what they need, refused live pens
 
