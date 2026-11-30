@@ -10,6 +10,10 @@ All notable changes to PowerChart Ultra. The format follows
 - A bound pen's text value of more than 256 characters is cut on the chart as the gateway cuts a
   tag's (its length and the CRC-32 of the whole value after it), so two long values that differ
   only further on stay two states; an export writes it whole.
+- Bars and comparison bars of a pen that said busy or timed out (or whose whole read did) are
+  read again on their own after 10 s, then up to a minute, also on a fixed range whose bars have
+  all settled; the other pens' bars stay. Before, such a pen kept its error until the chart
+  changed.
 - An Excel export with a text value longer than the 32,767 characters an Excel cell holds is
   refused before download, naming the pen and the time, and says a CSV keeps the whole value
   (before, Excel had to repair the file).
