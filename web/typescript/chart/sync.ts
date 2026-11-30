@@ -7,7 +7,7 @@
  */
 import { ChartState } from './state';
 import { pickRange, RangeHistory } from './timeModel';
-import { RangeExpr } from './timeRange';
+import { RangeExpr, resolveRange } from './timeRange';
 
 /** The time a group shares. */
 export interface SharedTime {
@@ -229,8 +229,53 @@ export interface FromTo {
 export interface RangeSource {
     /** Its id, written in its value as `source`: a chart writes back only to the Time Range its range names. */
     readonly id: string;
-    /** Shows this time and writes it to its props (unless it shows it already); From and To as written. */
-    reflect(t: SharedTime): FromTo;
+    /**
+     * Shows this time and writes it to its props (unless it shows it already); From and To as
+     * written, and the zone written with them (an expression's own, see pickerZone).
+     */
+    reflect(t: SharedTime): FromTo & { timeZone?: string };
+}
+
+/**
+ * A Time Range component's range: what it shows, and the zone its expression is worked out in
+ * when that is not the component's own (`zone`: an expression a chart in another zone wrote back,
+ * such as Today in Brussels on a picker in UTC).
+ */
+export interface PickerTime {
+    start: number;
+    end: number;
+    live: boolean;
+    expr?: RangeExpr;
+    zone?: string;
+}
+
+/** The zone a Time Range's expression is worked out in, and written with its value: the one it came with, else its own. */
+export function pickerZone(t: PickerTime, tz: string): string {
+    return t.expr && t.zone ? t.zone : tz;
+}
+
+/**
+ * A chart's time as a Time Range takes it: its expression kept with the zone it means on the
+ * chart, so the picker, its clock and its value go on meaning the same hours.
+ */
+export function reflectedTime(t: SharedTime, tz: string): PickerTime {
+    const out: PickerTime = { start: t.start, end: t.end, live: t.live };
+    if (t.expr) {
+        out.expr = { ...t.expr };
+        if (t.zone && t.zone !== tz) out.zone = t.zone;
+    }
+    return out;
+}
+
+/**
+ * A live Time Range as the clock moves on: its expression worked out again in its zone (one that
+ * no longer reads as a range: the last 8 hours), else the same span up to now.
+ */
+export function tickTime(t: PickerTime, tz: string, now: number, maxRange: number): PickerTime {
+    if (!t.expr) return { start: now - (t.end - t.start), end: now, live: t.live };
+    const r = resolveRange(t.expr.from, t.expr.to, pickerZone(t, tz), now, maxRange);
+    if (!r.ok) return { start: now - 8 * 3_600_000, end: now, live: true, expr: { from: 'now-8h', to: 'now' } };
+    return { start: r.start, end: r.end, live: r.live, ...(r.expr ? { expr: r.expr, ...(t.zone ? { zone: t.zone } : {}) } : {}) };
 }
 
 /** An id for a Time Range component, new on each mount (an older page's value never names a new one). */
