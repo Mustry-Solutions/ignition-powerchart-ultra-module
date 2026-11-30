@@ -413,3 +413,40 @@ test.describe('a group whose Time Range is in another zone than its charts', () 
         }).toPass({ timeout: 15_000 });
     });
 });
+
+test.describe('what a Time Range writes for its bindings', () => {
+    test.use({ timezoneId: 'UTC' });
+
+    test('a fixed range to the millisecond, then Live on its 90 s: now-90s, never rounded to minutes, and the bound chart shows 90 s', async ({ page }) => {
+        const { line1 } = await charts(page);
+        const value = () => page.evaluate(() => {
+            const client = (window as any).__client;
+            const find = (x: any): any => {
+                if (!x) return null;
+                if (String(x.def?.type ?? '') === 'mustrysolutions.powerchartultra.timerange') return x;
+                for (const k of x.childComponents ? [...x.childComponents] : []) {
+                    const f = find(k);
+                    if (f) return f;
+                }
+                return null;
+            };
+            const tr = [...client.page.views.values()].map((v: any) => find(v.root)).find((x: any) => !!x);
+            const v = JSON.parse(JSON.stringify(tr.props.read('value') ?? {}));
+            return { from: v.from as string, to: v.to as string, live: v.live as boolean };
+        });
+        const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+        const picker = page.getByTestId('pcu-timerange');
+        await picker.getByTestId('pcu-range').click();
+        if (!(await page.getByTestId('pcu-tp-from').isVisible())) await page.getByTestId('pcu-tp-mode').click();
+        await page.getByTestId('pcu-tp-from').fill(`${day} 08:00:00.250`);
+        await page.getByTestId('pcu-tp-to').fill(`${day} 08:01:30.250`);
+        await page.getByTestId('pcu-tp-apply').click();
+        await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+        await expect.poll(value).toEqual({ from: `${day} 08:00:00.250`, to: `${day} 08:01:30.250`, live: false });
+        await expect(line1).toHaveAttribute('data-span', '90000');
+        await picker.getByTestId('pcu-live').click();
+        await expect.poll(value).toEqual({ from: 'now-90s', to: 'now', live: true });
+        await expect(line1).toHaveAttribute('data-live', 'true');
+        await expect(line1).toHaveAttribute('data-span', '90000');
+    });
+});
