@@ -64,6 +64,12 @@ export interface SavedState {
     saved: SavedChart | null;
 }
 
+/** The roles a chart can be shared with (those of the user source behind the user's identity provider), or why there are none. */
+export interface ShareRoles {
+    roles: string[];
+    problem?: string;
+}
+
 /** Where a star click was: the chart says what it did only for the one beside its title. */
 export type StarFrom = 'list' | 'title' | 'replay';
 
@@ -244,6 +250,22 @@ export class SavedCharts {
         return this.about(saved.id, async () => {
             await this.host.request('charts.delete', { id: saved.id });
         });
+    }
+
+    // ----- sharing -----
+
+    /**
+     * The roles to share with, asked when a dialog that shares opens. `fallback`: what an older
+     * gateway, which does not know this request, sent with init.
+     */
+    async shareRoles(fallback: ShareRoles | null): Promise<ShareRoles> {
+        try {
+            const r = await this.host.request<{ roles?: unknown; problem?: unknown }>('charts.shareRoles', {});
+            const roles = Array.isArray(r?.roles) ? r.roles.filter((x): x is string => typeof x === 'string') : [];
+            return typeof r?.problem === 'string' && r.problem ? { roles, problem: r.problem } : { roles };
+        } catch (e) {
+            return fallback ?? { roles: [], problem: `The roles to share with could not be listed: ${errorText(e)}` };
+        }
     }
 
     // ----- stars -----
