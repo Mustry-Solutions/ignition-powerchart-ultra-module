@@ -77,18 +77,11 @@ final class Authorization {
 
     /**
      * @param configurations the configuration of a name as it is now
+     * @param notRunning     why no configuration of a name runs (none has it, or its name is shared but for case)
      * @param user           the session's user now
      * @param clearance      the session's security levels now
      * @param noticed        told of every configuration used (to forget what was read under another)
      */
-    Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
-            Supplier<ChartUser> user, Supplier<Clearance> clearance, Consumer<Configurations.Active> noticed) {
-        this(selection, configurations, name -> "No PowerChart Ultra configuration named '" + name + "'. Create it on "
-            + "the gateway under Services > PowerChart Ultra, or set the component's configuration prop.", user,
-            clearance, noticed);
-    }
-
-    /** @param notRunning why no configuration of a name runs (none has it, or its name is shared but for case) */
     Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
             Function<String, String> notRunning, Supplier<ChartUser> user, Supplier<Clearance> clearance,
             Consumer<Configurations.Active> noticed) {
