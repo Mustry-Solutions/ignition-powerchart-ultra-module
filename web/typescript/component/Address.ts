@@ -266,12 +266,28 @@ export class Address {
         const loc = this.host.location();
         const hash = this.urlOn() ? withStateInHash(loc.hash, encoded, this.host.props().urlKey) : loc.hash;
         // (A chart out of the address has nothing there: browser Back on the page leaves it as it is.)
+        const was = this.lastHash;
         this.lastHash = this.urlOn() ? encoded : null;
-        if (hash !== loc.hash) {
-            const h = this.host.history();
-            h.replaceState(h.state, '', loc.pathname + loc.search + hash);
-        }
+        // (Refused: the address stays as it was, and so does what this chart last wrote there.)
+        if (hash !== loc.hash && !this.setAddress(false, loc.pathname + loc.search + hash)) this.lastHash = was;
     };
+
+    /**
+     * Writes the address (a new entry with `push`), false when the browser refuses (too many
+     * writes in a short time, an address past its longest): the address then stays as it is, and
+     * the chart change that asked for it goes on.
+     */
+    private setAddress(push: boolean, url: string): boolean {
+        const h = this.host.history();
+        try {
+            if (push) h.pushState(h.state, '', url);
+            else h.replaceState(h.state, '', url);
+            return true;
+        } catch (e) {
+            console.warn('PowerChart Ultra: the browser did not take the new address', e);
+            return false;
+        }
+    }
 
     /**
      * The chart's entry as the address keeps it and its link carries it (one rule for both,
@@ -293,9 +309,7 @@ export class Address {
         if (!path || path === loc.pathname) return;
         // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
         const url = path + loc.search + (this.urlOn() ? withStateInHash(loc.hash, null, this.host.props().urlKey) : loc.hash);
-        const h = this.host.history();
-        if (push) h.pushState(h.state, '', url);
-        else h.replaceState(h.state, '', url);
+        this.setAddress(push, url);
     }
 
     /**
@@ -315,8 +329,7 @@ export class Address {
         const loc = this.host.location();
         const hash = withStateInHash(loc.hash, null, this.host.props().urlKey);
         if (hash === loc.hash) return;
-        const h = this.host.history();
-        h.replaceState(h.state, '', loc.pathname + loc.search + hash);
+        this.setAddress(false, loc.pathname + loc.search + hash);
     }
 
     /**

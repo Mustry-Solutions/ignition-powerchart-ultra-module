@@ -22,6 +22,13 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
     const shown: { chart: ChartState; saved: { id: string; state: ChartState } | null } = { chart: defaultState(T0), saved: null };
     const asked: string[] = [];
     let ready = true;
+    // (A browser that refuses address writes: WebKit after too many, an address past its longest.)
+    let refuse = false;
+    const write = (kind: string, url?: string | URL | null) => {
+        if (refuse) throw new DOMException('Attempt to use history.replaceState() more than 100 times per 10 seconds', 'SecurityError');
+        entries.push(`${kind} ${url}`);
+        go(String(url));
+    };
     const host: AddressHost = {
         props: () => props,
         pageScope: () => page,
@@ -33,8 +40,8 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
         location: () => loc,
         history: () => ({
             state: null,
-            pushState: (_s: unknown, _t: string, url?: string | URL | null) => { entries.push(`push ${url}`); go(String(url)); },
-            replaceState: (_s: unknown, _t: string, url?: string | URL | null) => { entries.push(`replace ${url}`); go(String(url)); }
+            pushState: (_s: unknown, _t: string, url?: string | URL | null) => write('push', url),
+            replaceState: (_s: unknown, _t: string, url?: string | URL | null) => write('replace', url)
         }),
         openChart: (id, state) => asked.push(`open ${id}${state ? ' with state' : ''}`),
         // (As the chart does: a new chart with the address left as it is has no saved chart's route.)
@@ -45,7 +52,7 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
     };
     const address = new Address(host);
     address.claim();
-    return { address, props, loc, entries, shown, asked, setReady: (r: boolean) => { ready = r; } };
+    return { address, props, loc, entries, shown, asked, setReady: (r: boolean) => { ready = r; }, setRefuse: (r: boolean) => { refuse = r; } };
 }
 
 beforeEach(() => {
@@ -111,6 +118,28 @@ describe('reading the address', () => {
 });
 
 describe('writing the address', () => {
+    test('a write the browser refuses leaves the address as it is; the chart goes on, and the next change is written', () => {
+        const h = harness();
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+        h.setRefuse(true);
+        h.shown.chart = withPen(defaultState(T0));
+        expect(() => { h.address.scheduleUrl(); jest.advanceTimersByTime(0); }).not.toThrow();
+        expect(h.loc.hash).toBe('');
+        // Opening a saved chart: its path is refused too, and nothing is thrown at the chart.
+        expect(() => h.address.navigate('abc', true)).not.toThrow();
+        expect(h.loc.pathname).toBe(`${BASE}/trends`);
+        expect(warn).toHaveBeenCalled();
+        h.setRefuse(false);
+        h.address.navigate('abc', true);
+        expect(h.loc.pathname).toBe(`${BASE}/trends/abc`);
+        h.shown.chart = withPen(defaultState(T0, 3_600_000));
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(1_000);
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        warn.mockRestore();
+        h.address.release();
+    });
+
     test('a changed chart goes into the fragment under its key, quick changes at most every 400 ms', () => {
         const h = harness();
         h.shown.chart = withPen(defaultState(T0));
