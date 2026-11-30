@@ -86,7 +86,7 @@ class AggregateMeaningTest {
             .every(DAY, DAY + H, M, 6, GOOD_UNSPECIFIED);
         HistoryService history = new HistoryService(h.manager());
         Series agg = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(agg, Long.MAX_VALUE, HistorianType.TIMESCALEDB, H, Long.MAX_VALUE);
+        WideWriter w = new WideWriter(agg, Long.MAX_VALUE, HistorianType.TIMESCALEDB, H, Long.MAX_VALUE);
         history.run(TAG, aggregateParams(DAY, DAY + H), w);
         assertEquals(1, w.unsure.size());
         // (Ten values allowed, sixty stored: not told, so as the aggregates say, uncertain.)

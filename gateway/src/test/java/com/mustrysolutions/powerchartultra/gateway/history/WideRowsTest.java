@@ -18,7 +18,7 @@ class WideRowsTest {
     void anEmptySliceWithNoGoodShareStartsAGap() {
         // (Core historian: the value held through the slice was bad, its share of good is 0, marked good.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE);
         w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
         w.write(row(10, null, 0, 0.0), new QualityCode[] {G, G, G, G, G, G});
         assertEquals(2, out.size());
@@ -29,7 +29,7 @@ class WideRowsTest {
     void anEmptySliceWhoseShareIsItselfBadIsNoGap() {
         // (TimescaleDB historian: nothing stored, the share of good 0 marked Bad_Stale.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE);
         QualityCode stale = QualityCode.Bad_Stale;
         w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
         w.write(row(10, null, 0, 0.0), new QualityCode[] {G, stale, stale, stale, G, stale});
@@ -43,11 +43,11 @@ class WideRowsTest {
     void aSliceWithAnyGoodSampleIsDrawnUncertainAndOnlyAZeroShareIsAGap() {
         // (One good reading among 4,000 on the TimescaleDB historian's percentage: 0.025 %.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.TIMESCALEDB, 10,
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE, HistorianType.TIMESCALEDB, 10,
             Long.MAX_VALUE);
         w.write(row(0, 4.0, 4000, 0.025), new QualityCode[] {G, G, G, G, G, G});
         // (On the Core historian's time-weighted fraction: a good value held for a moment.)
-        HistoryService.WideWriter core = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 10,
+        WideWriter core = new WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 10,
             Long.MAX_VALUE);
         core.write(row(10, 5.0, 4000, 0.0002), new QualityCode[] {G, G, G, G, G, G});
         // (A share of exactly 0: no good sample, a gap.)
@@ -64,7 +64,7 @@ class WideRowsTest {
     @Test
     void aShareTheHistorianMarksBadSaysNothingOfTheSlice() {
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE);
         w.write(row(0, 4.0, 5, 0.0), new QualityCode[] {G, G, G, G, G, QualityCode.Bad_Stale});
         assertEquals(1, out.size());
         assertEquals(4.0, ((Number) out.value(0)).doubleValue(), 1e-9);
@@ -76,7 +76,7 @@ class WideRowsTest {
         // (Core historian, 8.3.6 as measured: the slice holding the fault is partly good, the
         // whole edge slice after it empty with a share of 0; the bad value was stored at 1,300.)
         Series out = new Series(Series.Mode.AGGREGATED);
-        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 1000,
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 1000,
             Long.MAX_VALUE);
         w.write(row(0, 3.5, 23, 1.0), new QualityCode[] {G, G, G, G, G, G});
         w.write(row(1000, 3.6, 22, 0.92), new QualityCode[] {G, G, G, G, G, G});
