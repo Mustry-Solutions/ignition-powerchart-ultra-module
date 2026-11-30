@@ -103,14 +103,23 @@ export function compact(state: ChartState): Record<string, unknown> {
 }
 
 /**
+ * Whether two states are the same as the address keeps them: the same chart (sameChart) with the
+ * same pinned x-traces, which a link carries though they never mark a chart Changed.
+ */
+export function sameInAddress(a: ChartState, b: ChartState): boolean {
+    const traces = (s: ChartState) => [...s.traces].sort((x, y) => x - y).join(',');
+    return sameChart(a, b) && traces(a) === traces(b);
+}
+
+/**
  * The state a chart keeps in the address, and its link carries: a saved chart's while it differs
- * from the saved one; an unsaved chart's when it has pens or differs otherwise from the view's own
- * empty chart (`blank`): chart notes, a range picked, a setting changed. Else none, so a page
- * opened and left as it is keeps a clean address.
+ * from the saved one, its pinned x-traces too; an unsaved chart's when it has pens or differs
+ * otherwise from the view's own empty chart (`blank`): chart notes, a range picked, a setting
+ * changed, a trace pinned. Else none, so a page opened and left as it is keeps a clean address.
  */
 export function keptState(chart: ChartState, saved: ChartState | null, blank: ChartState): ChartState | null {
-    if (saved) return sameChart(chart, saved) ? null : chart;
-    return chart.pens.length || !sameChart(chart, blank) ? chart : null;
+    if (saved) return sameInAddress(chart, saved) ? null : chart;
+    return chart.pens.length || !sameInAddress(chart, blank) ? chart : null;
 }
 
 export function encodeState(state: ChartState): string {

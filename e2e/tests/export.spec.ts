@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import { expect, openChart, preset, test } from './helpers';
+import { expect, openChart, preset, setRange, test } from './helpers';
 
 test('CSV export has tag paths with units and real timestamps', async ({ page }) => {
     await openChart(page);
@@ -50,4 +50,13 @@ test('a long export is read page by page with every stored point, each once', as
         gap = Math.max(gap, flow[i] - flow[i - 1]);
     }
     expect(gap).toBeLessThan(150_000);
+});
+
+test('an export of a range that starts after now says nothing is stored yet', async ({ page }) => {
+    await openChart(page);
+    await setRange(page, 'now+1d', 'now+2d');
+    await page.getByTestId('pcu-export').click();
+    await page.getByTestId('pcu-export-csv').click();
+    await expect(page.getByTestId('pcu-toast')).toHaveText('Nothing to export: this range starts after now, so nothing is stored for it yet.');
+    await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
 });

@@ -28,7 +28,7 @@ const record = (id: string, revision = 1) => ({ id, title: id, folder: '', visib
 function harness(over: { source?: string; store?: ReturnType<typeof storage> } = {}) {
     const state: SavedState = {
         user: { authenticated: true, canStar: true, userName: 'bob', source: over.source ?? 'default' },
-        charts: [summary('a')], chartsError: null, favourites: [], favouritesProblem: null, starStatus: {}, saved: null
+        charts: [summary('a')], chartsError: null, favourites: [], favouritesProblem: null, chartsTruncated: false, starStatus: {}, saved: null
     };
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], lost: [] as string[] };
@@ -130,6 +130,21 @@ describe('stars', () => {
 });
 
 describe('the list', () => {
+    test('a list the gateway cut says so until a whole one comes; the saved chart on screen missing from it is asked about, not taken as gone', async () => {
+        const h = harness();
+        h.state.saved = savedOf(h, 'b');
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], favourites: [], truncated: true });
+        await settle();
+        expect(h.state.chartsTruncated).toBe(true);
+        expect(h.said.lost).toEqual([]);
+        expect(h.ops('charts.open').map((x) => x.payload.id)).toEqual(['b']);
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [summary('a'), summary('b')], favourites: [] });
+        await settle();
+        expect(h.state.chartsTruncated).toBe(false);
+    });
+
     test('an answer to an older list than the one shown is not shown, nor is its failure', async () => {
         const h = harness();
         void h.charts.load();

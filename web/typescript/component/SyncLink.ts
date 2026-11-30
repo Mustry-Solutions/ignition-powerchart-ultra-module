@@ -245,14 +245,17 @@ export class SyncLink {
     }
 
     /**
-     * A bound range in a word: From, To, their zone and the Time Range that wrote them (with its
-     * start and end when it is fixed, see fixedBound: the same From and To said twice in autumn's
-     * repeated hour are two ranges), or start and end.
+     * A bound range in a word: From, To, the zone they are worked out in (their own, else the
+     * chart's, so a change of the chart's zone moves a range said in words without one, see
+     * boundZone) and the Time Range that wrote them (with its start and end when it is fixed, see
+     * fixedBound: the same From and To said twice in autumn's repeated hour are two ranges), or
+     * start and end.
      */
     private keyOf(r: BoundRange): string {
         const text = !!(r.from || r.to);
         const at = fixedBound(r) ? [r.start, r.end] : [];
-        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone, r.source, ...at] : [undefined, undefined, r.start, r.end]);
+        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, boundZone(r, this.host.tz()), r.source, ...at]
+            : [undefined, undefined, r.start, r.end]);
     }
 
     /**

@@ -46,6 +46,12 @@ export interface BoundPenDef {
      * query of the visible range. The chart then knows when the rows have not caught up.
      */
     covers?: { start: number; end: number };
+    /**
+     * Why the range the binding gives is not one (a start without an end, an end before its start,
+     * a value that is no time): not a pen without a range, so neither the chart nor an export takes
+     * its rows as covering anything. Absent when the binding gives a range or gives neither.
+     */
+    coverProblem?: string;
     /** Rows further apart than this (ms) have a gap between them; absent when the binding gives none. */
     gapAfter?: number;
     /**
@@ -276,18 +282,37 @@ function s(x: unknown): string {
     return typeof x === 'string' ? x : x === undefined || x === null ? '' : String(x);
 }
 
-function coverOf(start: unknown, end: unknown): { start: number; end: number } | undefined {
+/**
+ * The range a binding gives for its rows (`start`, `end`): none when it gives neither (null counts
+ * as not given), else the range, or why what it gives is not a range.
+ */
+export function coverOf(start: unknown, end: unknown): { covers?: { start: number; end: number }; coverProblem?: string } {
+    const given = (x: unknown) => x !== undefined && x !== null;
+    if (!given(start) && !given(end)) return {};
+    if (!given(start) || !given(end)) {
+        return { coverProblem: `it gives ${given(start) ? 'a start but no end' : 'an end but no start'} for its rows` };
+    }
     const a = parseTime(start);
     const b = parseTime(end);
-    return a !== null && b !== null && a > 0 && b >= a ? { start: a, end: b } : undefined;
+    if (a === null || a <= 0) return { coverProblem: 'its start is not a time' };
+    if (b === null || b <= 0) return { coverProblem: 'its end is not a time' };
+    if (b < a) return { coverProblem: 'its end is before its start' };
+    return { covers: { start: a, end: b } };
+}
+
+/** What a bound pen whose range is not one says, for the chart and an export alike (`named` false: after the pen's name). */
+export function coverWords(b: Pick<BoundPenDef, 'id' | 'coverProblem'>, named = true): string {
+    const why = `${b.coverProblem}, so the range its rows cover is not known. Give both start and end, or neither.`;
+    return named ? `Bound pen '${b.id}': ${why}` : why;
 }
 
 /**
- * Whether a bound pen's rows cover [start, end] (always, when it does not say). The chart on
- * screen allows `slack` (a second) either side; an export none (`slack` 0): it writes rows only for
- * a range the binding says it read whole.
+ * Whether a bound pen's rows cover [start, end]: always when it gives no range, never when the
+ * range it gives is not one (`coverProblem`). The chart on screen allows `slack` (a second) either
+ * side; an export none (`slack` 0): it writes rows only for a range the binding says it read whole.
  */
 export function boundCovers(def: BoundPenDef, start: number, end: number, slack = 1000): boolean {
+    if (def.coverProblem) return false;
     return !def.covers || (def.covers.start <= start + slack && def.covers.end >= end - slack);
 }
 
@@ -355,7 +380,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             data,
             rows: rows.data,
             skipped,
-            covers: coverOf(o.start, o.end),
+            ...coverOf(o.start, o.end),
             ...(gapAfter ? { gapAfter } : {}),
             ...(boundLimitsOf(o.limits) ? { limits: boundLimitsOf(o.limits) } : {})
         });

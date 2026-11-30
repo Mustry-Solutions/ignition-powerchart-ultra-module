@@ -324,11 +324,14 @@ Perspective session.
     `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested, one module per line:
-  - `state.ts`: state, with the cut of a chart to the pen limit (`withinPenLimit`), chart note
+  - `state.ts`: state, with the cut of a chart to the pen limit (`withinPenLimit`), pen ids only
+    of the form `newPenId` makes (`PEN_ID`: another gets a new id, its calculations following
+    it, so no `__proto__` keys a record), chart note
     ids of their own form, used once (`newNoteId`), and a tag path as the gateway's `PathRules`
     reads it, held so from where a chart state is built (`tagPath`).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
-    `keptState`; an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`).
+    `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
+    an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`).
   - `timeModel.ts`: the time model, with a fixed range's final read after its end
     (`finalReadDue`), a view's empty chart as of the time the chart on screen was made from it,
     for the address (`viewBlank`), a chart snapshot as it opens under the configuration now
@@ -346,7 +349,9 @@ Perspective session.
   - `series.ts`: series and live appends.
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
-    guessed) and a binding's annotations (`parseAnnotations`).
+    guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
+    start nor end, else a range or why it is none, `coverProblem`, which covers nothing) and a
+    binding's annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
@@ -418,14 +423,17 @@ Perspective session.
   - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
     hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
-    that Time Range's zone; an expression taken from the group, or brought back by Back and
+    that Time Range's zone, or the chart's for words without one, a change of which moves it
+    (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
     live values, with the request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
     are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
-    the same again; a pen the live subscription refused says so).
+    the same again; a pen the live subscription refused says so; a `truncated` live batch reads
+    the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
+    skipped are said once when that read does not hold them, `skipped`).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
@@ -453,6 +461,10 @@ Perspective session.
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.
+  - `ChartOutput.ts`: a plain class with a host for props.output: the range bindings read
+    (`outputRange`, from as far back as a comparison needs), sampled while live (`liveStep`), held
+    at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
+    that same range), and the end a range-bound pen should cover (`coverWanted`).
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render.
   - `props.ts`: the component's props, read from the property tree, and whether it is drawn in the
     Designer (`inDesigner`), where neither component writes its props: the Designer saves every
@@ -463,7 +475,8 @@ Perspective session.
     View, Export and chart menus.
   - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
     Live), shared by the chart and the Time Range component.
-  - `SidePanel.tsx`: the side panel's Tags (tree and search), Pens and Charts tabs.
+  - `SidePanel.tsx`: the side panel's Tags (tree and search), Pens and Charts tabs (a list the
+    gateway cut says so, `ChartsNotAll`).
   - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
     drag, traces, hover).
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
@@ -475,8 +488,10 @@ Perspective session.
     (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep
     that room free.
   - `exporter.ts`: an export from start to file (`exportChart`, over the chart as the export
-    started and a small host, `ExportHost`): the output written and held for bound pens and their
-    wait (`waitForBound`), released also on failure; its input (`exportRequest`: only the
+    started with the range `ChartOutput.capture` gave, and a small host, `ExportHost`): a range
+    starting after now asks nothing (`NothingStored`); props.output held at that range for bound
+    pens and their wait against it (`waitForBound`, a binding whose range is none refused with
+    why), released also on failure; its input (`exportRequest`: only the
     calculations the file needs, at most 20,000,000 calculated values); its reads (`readTags`,
     with its read, file and text budgets, the text counted as pages arrive, bound rows first and
     calculated results after, all before the table is built) and its file (`runExport`).

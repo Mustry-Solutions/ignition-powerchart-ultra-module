@@ -8,8 +8,8 @@
  * props, the address bar and history, and what a change of the address does on screen (a host);
  * no React, so it is tested on its own.
  */
-import { ChartState, sameChart } from '../chart/state';
-import { decodeEntry, encodeEntry, keptState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
+import { ChartState } from '../chart/state';
+import { decodeEntry, encodeEntry, keptState, linkHash, sameInAddress, stateOf, withStateInHash } from '../chart/urlState';
 import { PATH_KEY, pathOwners, routesCharts, UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 
 /** The chart's props the address follows. */
@@ -266,7 +266,7 @@ export class Address {
         const { chart, saved } = this.host.shown();
         // After a denied link the address stays clean until the user changes the chart.
         if (this.urlHold) {
-            if (!saved && sameChart(chart, this.urlHold)) return;
+            if (!saved && sameInAddress(chart, this.urlHold)) return;
             this.urlHold = null;
         }
         const encoded = this.encoded();

@@ -67,6 +67,8 @@ export interface SidePanelProps {
     canStar?: boolean;
     /** Why favourites are unavailable now (their table could not be created), if they are. */
     favouritesProblem?: string | null;
+    /** The gateway listed fewer charts than there are. */
+    chartsTruncated?: boolean;
     /** Per chart, a star change on its way or refused. */
     starStatus?: Record<string, StarStatus>;
     currentChartId: string | null;
@@ -442,7 +444,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
                 {!r.error && <div className="pcu-pen__stat">{penStat(r)}</div>}
-                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped.</div>}
+                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped and the history does not hold them yet.</div>}
             </li>
         );
     }
@@ -640,6 +642,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 {p.chartsError && <div className="pcu-error">{p.chartsError}</div>}
                 {!p.charts && !p.chartsError && <div className="pcu-muted">Loading charts…</div>}
+                {p.charts && p.chartsTruncated && <ChartsNotAll />}
                 {p.charts && <div className="pcu-section" data-testid="pcu-favourites">
                     <h4 className="pcu-h">Favourites</h4>
                     {p.favouritesProblem ? <p className="pcu-error pcu-small" data-testid="pcu-fav-problem">{p.favouritesProblem}</p>
@@ -679,6 +682,19 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             </aside>
         );
     }
+}
+
+/**
+ * What the Charts tab says when the gateway listed fewer charts than there are: the filter looks
+ * in the charts listed only, so how to reach another.
+ */
+export function ChartsNotAll(): JSX.Element {
+    return (
+        <p className="pcu-muted pcu-small" data-testid="pcu-charts-truncated" role="status">
+            Not every chart is listed: there are more than the list holds. The filter looks in the charts listed only.
+            Open another chart by its link, and star it to keep it under Favourites.
+        </p>
+    );
 }
 
 /** A colour as #rrggbb for the colour input. */
