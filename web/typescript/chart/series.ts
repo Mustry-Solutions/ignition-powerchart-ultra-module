@@ -51,6 +51,11 @@ export interface PenData {
     counts?: number[];
     /** Bars per period: what each bar is of its values (sum, avg, median, min, max, count). */
     barValue?: string;
+    /**
+     * Bars per period made from the historian's own aggregates, which may include bad-quality
+     * values (the pen holds too many values to read one by one; see BARS_QUALITY_MIXED).
+     */
+    qualityMixed?: boolean;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
@@ -186,6 +191,7 @@ export function readSeries(raw: unknown): PenResult {
         data.ends = o.ends as number[];
         if (Array.isArray(o.counts) && o.counts.length === o.t.length) data.counts = o.counts as number[];
         if (typeof o.barValue === 'string') data.barValue = o.barValue;
+        if (o.qualityMixed === true) data.qualityMixed = true;
     }
     if (typeof o.exact === 'object' && o.exact !== null) {
         const exact: Record<number, string> = {};
