@@ -379,6 +379,36 @@ describe('an export waits for its bound pens', () => {
         expect(made).toEqual([[]]);
     });
 
+    test('a sum of two tags over 500,001 timestamps is made within the export\'s budget, not the chart\'s', () => {
+        const a: PenState = { id: 'p1', kind: 'tag', path: '[default]A', color: '#000', visible: false, axis: 'auto', line: 'linear' };
+        const b: PenState = { id: 'p2', kind: 'tag', path: '[default]B', color: '#000', visible: false, axis: 'auto', line: 'linear' };
+        const sum: PenState = { id: 'c1', kind: 'calc', expr: '{#p1} + {#p2}', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const all = [a, b, sum];
+        const f = new PenFacts({ tagInfo: {}, tagLimits: {}, bound: [], tz: 'UTC', stateColors: [] });
+        const r = exportRequest({
+            kind: 'csv', pens: all, visible: [sum], needed: new Set(['p1', 'p2', 'c1']),
+            tags: [{ id: 'p1', path: a.path! }, { id: 'p2', path: b.path! }], bound: [],
+            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, f, opts),
+            info: { title: '', start: T0, end: T0 + 1e9, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: () => Promise.reject(new Error('no')), progress: () => undefined
+        });
+        const n = 500_001;
+        const t = new Array<number>(n);
+        const v = new Array<number>(n);
+        for (let i = 0; i < n; i++) {
+            t[i] = T0 + i * 1000;
+            v[i] = i;
+        }
+        const out = r.calculate({ p1: { mode: 'raw', t, v }, p2: { mode: 'raw', t, v } });
+        expect(out.c1.error).toBeUndefined();
+        expect(out.c1.data!.t.length).toBe(n);
+        expect(out.c1.data!.v[n - 1]).toBe(2 * (n - 1));
+        // On the chart, with no export budget, the same sum is too many points to align.
+        const chart = evaluateCalcs(all, { p1: { data: { mode: 'raw', t, v } }, p2: { data: { mode: 'raw', t, v } } }, f);
+        expect(chart.c1.error?.message).toBe('Too many points to calculate. Choose a shorter range.');
+    });
+
     test('a calculation the file needs that could take the calculated values past the budget is refused, named, unmade', () => {
         const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: false, axis: 'auto', line: 'linear' };
         const big: PenState = { id: 'c1', kind: 'calc', expr: 'scale({#p1}, 2)', color: '#000', visible: true, axis: 'auto', line: 'linear' };

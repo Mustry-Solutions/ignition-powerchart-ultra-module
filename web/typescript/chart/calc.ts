@@ -296,6 +296,11 @@ type Val = { kind: 'const'; v: number } | { kind: 'series'; t: number[]; v: Arra
 /** The worse of two qualities (good 0, uncertain 1, bad 2). */
 const worse = (a: number, b: number) => Math.max(a, b);
 
+/**
+ * Most values a series aligned from two others may hold on the chart. An export gives its own
+ * budget instead (`calculate`'s `maxPoints`), the one its calculations are bounded by before they
+ * are made.
+ */
 export const MAX_POINTS = 500_000;
 
 function numeric(d: PenData): Val {
@@ -304,7 +309,7 @@ function numeric(d: PenData): Val {
 }
 
 /** Both series at every timestamp of either, each holding its last value. */
-function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array<number | null>; q?: number[] } | null {
+function align(a: Val, b: Val, max: number): { t: number[]; a: Array<number | null>; b: Array<number | null>; q?: number[] } | null {
     if (a.kind === 'const' || b.kind === 'const') {
         return null;
     }
@@ -340,14 +345,14 @@ function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array
             bv.push(lastB);
             qs.push(worse(qa, qb));
         }
-        if (t.length > MAX_POINTS) {
+        if (t.length > max) {
             throw new CalcError('Too many points to calculate. Choose a shorter range.');
         }
     }
     return { t, a: av, b: bv, q: a.q || b.q ? qs : undefined };
 }
 
-function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
+function combine(a: Val, b: Val, f: (x: number, y: number) => number, max: number): Val {
     const safe = (x: number | null, y: number | null): number | null => {
         if (x === null || y === null) return null;
         const r = f(x, y);
@@ -362,7 +367,7 @@ function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
     if (a.kind === 'series' && b.kind === 'const') {
         return { kind: 'series', t: a.t, v: a.v.map((x) => safe(x, b.v)), q: a.q };
     }
-    const al = align(a, b)!;
+    const al = align(a, b, max)!;
     return { kind: 'series', t: al.t, v: al.a.map((x, i) => safe(x, al.b[i])), q: al.q };
 }
 
@@ -381,18 +386,20 @@ function constArg(v: Val, fn: string): number {
     return v.v;
 }
 
-function evaluate(node: Node, resolve: (name: string) => PenData): Val {
+function evaluate(node: Node, resolve: (name: string) => PenData, max: number): Val {
+    const ev = (n: Node) => evaluate(n, resolve, max);
+    const combineAt = (x: Val, y: Val, f: (p: number, q: number) => number) => combine(x, y, f, max);
     switch (node.type) {
         case 'num':
             return { kind: 'const', v: node.value };
         case 'ref':
             return numeric(resolve(node.name));
         case 'neg':
-            return combine({ kind: 'const', v: 0 }, evaluate(node.arg, resolve), OPS['-']);
+            return combineAt({ kind: 'const', v: 0 }, ev(node.arg), OPS['-']);
         case 'bin':
-            return combine(evaluate(node.left, resolve), evaluate(node.right, resolve), OPS[node.op]);
+            return combineAt(ev(node.left), ev(node.right), OPS[node.op]);
         case 'call': {
-            const args = node.args.map((a) => evaluate(a, resolve));
+            const args = node.args.map((a) => ev(a));
             const x = args[0];
             switch (node.fn) {
                 case 'derivative':
@@ -420,20 +427,20 @@ function evaluate(node: Node, resolve: (name: string) => PenData): Val {
                     return { kind: 'series', t, v, q: x.q ? q : undefined };
                 }
                 case 'offset':
-                    return combine(x, { kind: 'const', v: constArg(args[1], 'offset') }, OPS['+']);
+                    return combineAt(x, { kind: 'const', v: constArg(args[1], 'offset') }, OPS['+']);
                 case 'scale':
-                    return combine(x, { kind: 'const', v: constArg(args[1], 'scale') }, OPS['*']);
+                    return combineAt(x, { kind: 'const', v: constArg(args[1], 'scale') }, OPS['*']);
                 case 'abs':
-                    return combine(x, { kind: 'const', v: 0 }, (a) => Math.abs(a));
+                    return combineAt(x, { kind: 'const', v: 0 }, (a) => Math.abs(a));
                 case 'sum':
-                    return args.reduce((acc, a) => combine(acc, a, OPS['+']));
+                    return args.reduce((acc, a) => combineAt(acc, a, OPS['+']));
                 case 'min':
-                    return args.reduce((acc, a) => combine(acc, a, Math.min));
+                    return args.reduce((acc, a) => combineAt(acc, a, Math.min));
                 case 'max':
-                    return args.reduce((acc, a) => combine(acc, a, Math.max));
+                    return args.reduce((acc, a) => combineAt(acc, a, Math.max));
                 case 'avg': {
-                    const total = args.reduce((acc, a) => combine(acc, a, OPS['+']));
-                    return combine(total, { kind: 'const', v: args.length }, OPS['/']);
+                    const total = args.reduce((acc, a) => combineAt(acc, a, OPS['+']));
+                    return combineAt(total, { kind: 'const', v: args.length }, OPS['/']);
                 }
             }
             throw new CalcError(`Unknown function "${node.fn}".`);
@@ -444,10 +451,11 @@ function evaluate(node: Node, resolve: (name: string) => PenData): Val {
 /**
  * Evaluates an expression. resolve maps a reference to pen data and throws CalcError
  * for an unknown pen. A constant expression has no timestamps of its own and is an error.
+ * `maxPoints`: the most values a series aligned from two others may hold (MAX_POINTS on the chart).
  */
-export function calculate(src: string | Node, resolve: (name: string) => PenData): PenData {
+export function calculate(src: string | Node, resolve: (name: string) => PenData, maxPoints = MAX_POINTS): PenData {
     const node = typeof src === 'string' ? parse(src) : src;
-    const r = evaluate(node, resolve);
+    const r = evaluate(node, resolve, maxPoints);
     if (r.kind === 'const') {
         throw new CalcError('The expression needs at least one pen.');
     }
