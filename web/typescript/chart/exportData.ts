@@ -105,6 +105,32 @@ export function calcTooLarge(name: string): string {
 }
 
 /**
+ * Most text an export holds, in characters of its text values (a text value, or the exact digits a
+ * number came with), over everything it reads and writes: the tags read, bound pens' rows and
+ * calculated results. Numbers are bounded by MAX_EXPORT_CELLS (a number's text is short); text is
+ * not: 20,000 points of 4 KiB strings are 80 MB, a million of them nearly 4 GB.
+ */
+export const MAX_EXPORT_TEXT = 100_000_000;
+
+/** The characters of a pen's text values (see MAX_EXPORT_TEXT). */
+export function textSize(d: PenData): number {
+    let n = 0;
+    for (const v of d.v) {
+        if (typeof v === 'string') n += v.length;
+    }
+    if (d.exact) {
+        for (const k in d.exact) n += d.exact[k].length;
+    }
+    return n;
+}
+
+/** Why an export stops once its text values pass MAX_EXPORT_TEXT. */
+export function textTooLarge(): string {
+    return `More than ${(MAX_EXPORT_TEXT / 1_000_000).toLocaleString('en')} MB of text values for this export: `
+        + 'choose a shorter range or fewer pens.';
+}
+
+/**
  * Why an export of this size is refused, or null: more points than the configuration allows
  * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
  * browser can write.
