@@ -650,12 +650,12 @@ class OverlayRequestsTest {
     }
 
     @Test
-    void aMoveWhoseTagIsNoLongerReadableOnceItsReplacementIsLookedUpWritesNothing() throws Exception {
+    void aMoveWhoseTagIsNoLongerReadableOnceItsNoteIsReadAgainInItsTurnWritesNothing() throws Exception {
         Notes store = new Notes();
         String id = levelNote(store);
         Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
-        // (The first read finds the note at its old time; while the second looks for a replacement at the
-        // new time, the tag's read permissions are tightened.)
+        // (The first read finds the note at its old time; while the move reads it again in its turn,
+        // the tag's read permissions are tightened.)
         store.onQuery = () -> store.onQuery = () -> denied.add("[default]line1/level");
         var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
         var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
@@ -666,7 +666,7 @@ class OverlayRequestsTest {
     }
 
     @Test
-    void aMoveWhoseTagMovesToAnotherHistorianOnceItsReplacementIsLookedUpWritesNothing() throws Exception {
+    void aMoveWhoseTagMovesToAnotherHistorianOnceItsNoteIsReadAgainInItsTurnWritesNothing() throws Exception {
         rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
         Notes store = new Notes();
         String id = levelNote(store);

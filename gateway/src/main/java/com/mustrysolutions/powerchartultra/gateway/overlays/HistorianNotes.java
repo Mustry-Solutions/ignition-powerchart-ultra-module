@@ -24,6 +24,7 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
@@ -437,14 +438,18 @@ public final class HistorianNotes {
      * new note's id once it is stored, before the removal, so the request can answer with it
      * whatever the removal comes to.
      *
-     * <p>Moves of one note are made one at a time over the gateway ({@link NoteMoves}), each waiting
-     * for the one before at most until the deadline. A move asked again while its note is still at
-     * its old time (the first answer lost, its removal not done, or the removal not yet listed by
-     * the historian) stores no third note: the replacement a move of that note stored within
-     * {@link NoteMoves#RETRY_WINDOW_MS}, for the same times, type and text, is taken by its id, also
-     * when the historian does not list it yet (the Core historian's store and forward); else a note
-     * on the tag at the new times with the same type and text, other than the one moved, is taken as
-     * the one stored before ({@link #replacement}). Then only the removal is made.
+     * <p>Moves of one note are made one at a time over the gateway, whatever configuration they come
+     * through ({@link NoteMoves}, by the note's tag and id), each waiting for the one before at most
+     * until the deadline. Once it is its turn, a move asked again (the first answer lost, its removal
+     * not done, or not yet listed by the historian) stores no third note: the replacement the gateway
+     * recorded for a move of that note to the same times, type and text within
+     * {@link NoteMoves#RETRY_WINDOW_MS} is taken by its id, also when the historian does not list it
+     * yet (the Core historian's store and forward), and only the removal is made, unless that was
+     * done already. Any other move reads the note again first: one a move or a removal on this
+     * gateway took away within that window (the historian may list it still), or that its historian
+     * no longer has there, is refused as gone, with nothing written. A note the historian keeps at
+     * the new times with the same type and text is never taken for the replacement: it is a note of
+     * its own, and the move stores another beside it.
      */
     public Saved save(Allowed target, Annotation was, String type, long time, Long endTime, String text,
             Recheck recheck, Guard guard, Consumer<String> stored) throws Exception {
@@ -481,23 +486,32 @@ public final class HistorianNotes {
             check(written(target, guard, () -> store.store(List.of(note))));
             return new Saved(storageId.toString(), null);
         }
-        Annotation old = removal(tag, was.getStorageId(), was.getRangeStart().getTime());
-        String move = NoteMoves.key(target.historian(), TagAccess.key(tag), was.getStorageId().toString());
+        long wasTime = was.getRangeStart().getTime();
+        String wasId = was.getStorageId().toString();
+        Annotation old = removal(tag, was.getStorageId(), wasTime);
+        String move = NoteMoves.key(TagAccess.key(tag), wasId);
         try (AutoCloseable one = moves.enter(move, deadline)) {
             NoteMoves.Accepted earlier = moves.accepted(move, time, endTime, note.getType(), clean);
-            Annotation before = earlier != null ? null : replacement(tag, was, note);
-            String id = earlier != null ? earlier.id() : (before != null ? before.getStorageId() : storageId).toString();
-            boolean storeIt = earlier == null && before == null;
-            // (The replacement looked up: the tag's permissions and historian read again, then only the
-            // grant and the deadline before the write.)
+            boolean removed = moves.gone(move);
+            // (Its turn come, the note read again: another move or a removal may have taken it away
+            // meanwhile.)
+            if (earlier == null && (removed || found(tag, wasId, wasTime) == null)) {
+                throw new ChartException(ChartException.Code.NOT_FOUND, GONE);
+            }
+            String id = earlier != null ? earlier.id() : storageId.toString();
+            // (The note read again: the tag's permissions and historian read again, then only the grant
+            // and the deadline before the write.)
             Allowed now = recheck.again(target);
             String[] incomplete = {null};
             written(now, guard, () -> {
-                if (storeIt) {
+                if (earlier == null) {
                     check(store.store(List.of(note)));
                 }
                 moves.accept(move, id, time, endTime, note.getType(), clean);
                 stored.accept(id);
+                if (removed) {
+                    return List.of(); // (asked again once its removal was made)
+                }
                 // (The new note is stored; the removal is a write of its own, so the tag is read again and
                 // the grant and the deadline asked again right before it. Refused, the note stays at its
                 // old time too.)
@@ -512,7 +526,7 @@ public final class HistorianNotes {
                 }
                 try {
                     check(store.store(List.of(old)));
-                    moves.removed(was.getStorageId().toString());
+                    moves.removed(move, wasId);
                 } catch (Exception e) {
                     incomplete[0] = notMoved("could not be removed", e);
                 }
@@ -522,26 +536,9 @@ public final class HistorianNotes {
         }
     }
 
-    /**
-     * A note the historian keeps on the tag where {@code note} is to go (its start, its end or none,
-     * its type and its text), other than {@code was}, the note moved: the replacement a move asked
-     * before stored already. Null when there is none.
-     */
-    private Annotation replacement(TagRef tag, Annotation was, Annotation note) {
-        long time = note.getRangeStart().getTime();
-        Long end = note.getRangeEnd() == null ? null : note.getRangeEnd().getTime();
-        List<Annotation> found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(time - 1),
-            new Date(time + 1)));
-        for (Annotation a : found == null ? List.<Annotation>of() : found) {
-            if (a != null && !a.isDeleted() && a.hasStorageId() && !a.getStorageId().equals(was.getStorageId())
-                    && a.getRangeStart() != null && sameTimes(a, time, end)
-                    && note.getType().equalsIgnoreCase(a.getType() == null ? "" : a.getType().strip())
-                    && note.getData().equals(a.getData() == null ? "" : a.getData().strip())) {
-                return a;
-            }
-        }
-        return null;
-    }
+    /** A move of a note that is no longer where it was. */
+    static final String GONE = "This note was moved or removed meanwhile: nothing was changed. Read the notes "
+        + "again.";
 
     /**
      * A note stored: its id, and for a move whose removal of the note at its old time did not
@@ -566,7 +563,7 @@ public final class HistorianNotes {
      */
     private static String notMoved(String what, Exception e) {
         if (e instanceof Errors.Told || e instanceof SecurityException || e instanceof HistoryService.TimedOut
-                || e instanceof com.mustrysolutions.powerchartultra.gateway.charts.ChartException) {
+                || e instanceof ChartException) {
             String ref = Errors.noted(log, "A moved note's old one " + what, e);
             String why = Errors.messageOf(e);
             return NOT_MOVED + what + ": " + why + (why.endsWith(".") ? "" : ".") + " (Reference " + ref + ".)";
@@ -619,8 +616,9 @@ public final class HistorianNotes {
     public void delete(Allowed target, String id, long time, Guard guard) throws Exception {
         Annotation a = removal(target.tag(), parseId(id), time);
         check(written(target, guard, () -> store.store(List.of(a))));
-        // (A move asked again never takes a removed note as its replacement.)
-        moves.removed(a.getStorageId().toString());
+        // (A move of it is refused as gone from now on, and none asked again takes it as its replacement.)
+        moves.removed(NoteMoves.key(TagAccess.key(target.tag()), a.getStorageId().toString()),
+            a.getStorageId().toString());
     }
 
     /** The removal of the note of this id on this tag, starting at {@code time}. */

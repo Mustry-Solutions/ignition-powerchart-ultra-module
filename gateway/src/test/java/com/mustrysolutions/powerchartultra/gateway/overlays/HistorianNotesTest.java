@@ -21,6 +21,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annot
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
@@ -340,11 +341,98 @@ class HistorianNotesTest {
         store.flush();
         assertEquals(1, store.stored.size());
         assertEquals(first.id(), store.stored.get(0).getStorageId().toString());
-        // (Another text is another move: stored as its own.)
+        // (Another move of the note it took away is refused as gone, though the historian may list it
+        // still: nothing stored.)
         Annotation still = was;
-        new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves)
-            .save(at(FLOW), still, null, 3000, 3500L, "Moved twice", SAME, ANY, NO_ONE);
-        assertEquals(2, store.stores.size());
+        ChartException gone = assertThrows(ChartException.class, () -> new HistorianNotes(store,
+            HistoryService.Threads.NONE, Long.MAX_VALUE, moves).save(at(FLOW), still, null, 3000, 3500L, "Moved twice",
+            SAME, ANY, NO_ONE));
+        assertEquals(ChartException.Code.NOT_FOUND, gone.code());
+        assertEquals(1, store.stores.size());
+    }
+
+    @Test
+    void aNoteAtTheNewPlaceWithTheSameTextIsANoteOfItsOwnAndStaysBesideTheMovedOne() throws Exception {
+        for (boolean upsert : new boolean[] {false, true}) {
+            FakeStore store = new FakeStore();
+            store.upsert = upsert;
+            HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE,
+                new NoteMoves(() -> 0));
+            String moving = notes.save(at(FLOW), null, null, 2000, 2500L, "Pump swap", SAME, ANY, NO_ONE).id();
+            // (Written there by someone else: a script, or another chart.)
+            String there = notes.save(at(FLOW), null, null, 3000, 3500L, "Pump swap", SAME, ANY, NO_ONE).id();
+            HistorianNotes.Saved moved = notes.save(at(FLOW), notes.found(FLOW, moving, 2000), null, 3000, 3500L,
+                "Pump swap", SAME, ANY, NO_ONE);
+            assertNull(moved.incomplete());
+            assertFalse(moved.id().equals(there), "stored as a note of its own");
+            assertNull(notes.found(FLOW, moving, 2000));
+            assertNotNull(notes.found(FLOW, there, 3000), "the note that was there stays");
+            assertNotNull(notes.found(FLOW, moved.id(), 3000));
+            assertEquals(2, store.stored.size());
+        }
+    }
+
+    @Test
+    void twoMovesOfOneNoteToOtherTimesThroughTwoConfigurationsStoreOneReplacement() throws Exception {
+        Forwarding store = new Forwarding();
+        Annotation was = listed(store);
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        store.gate = new java.util.concurrent.CountDownLatch(1);
+        long deadline = System.currentTimeMillis() + 10_000;
+        // (One configuration names no historians, the other names the tag's: one note, one lock.)
+        Allowed plain = at(FLOW);
+        Allowed named = new Allowed(FLOW, "Core", Clearance.NONE);
+        java.util.concurrent.ExecutorService two = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var first = two.submit(() -> new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves)
+                .save(plain, was, null, 3000, null, "Moved", SAME, ANY, NO_ONE));
+            assertTrue(store.inStore.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var second = two.submit(() -> new HistorianNotes(store, HistoryService.Threads.NONE, deadline, moves)
+                .save(named, was, null, 4000, null, "Moved", SAME, ANY, NO_ONE));
+            Thread.sleep(200);
+            assertEquals(1, store.stores.size(), "the second waits for the first");
+            assertEquals(1, moves.underWay(), "both wait on the one note");
+            store.gate.countDown();
+            HistorianNotes.Saved a = first.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertNull(a.incomplete());
+            // (The historian still lists the note at 2000: its removal is being forwarded. The second
+            // move finds it taken away all the same.)
+            var e = assertThrows(java.util.concurrent.ExecutionException.class,
+                () -> second.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(ChartException.Code.NOT_FOUND, ((ChartException) e.getCause()).code());
+            assertEquals(HistorianNotes.GONE, e.getCause().getMessage());
+            assertEquals(List.of(a.id()), store.stores);
+            store.flush();
+            assertEquals(1, store.stored.size());
+            assertEquals(a.id(), store.stored.get(0).getStorageId().toString());
+            assertEquals(3000, store.stored.get(0).getRangeStart().getTime());
+        } finally {
+            two.shutdownNow();
+        }
+    }
+
+    @Test
+    void aNoteRemovedOrGoneIsNotMovedAndNothingIsStored() throws Exception {
+        Forwarding store = new Forwarding();
+        Annotation was = listed(store);
+        NoteMoves moves = new NoteMoves(System::currentTimeMillis);
+        HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE, moves);
+        // Removed through the gateway, the historian still listing it (its removal forwarded later).
+        notes.delete(at(FLOW), was.getStorageId().toString(), 2000, ANY);
+        assertNotNull(notes.found(FLOW, was.getStorageId().toString(), 2000));
+        assertEquals(ChartException.Code.NOT_FOUND, assertThrows(ChartException.class,
+            () -> notes.save(at(FLOW), was, null, 3000, null, "Moved", SAME, ANY, NO_ONE)).code());
+        assertEquals(List.of(), store.stores);
+        // Gone from its historian by another way (a script): read again in its turn, refused.
+        FakeStore other = new FakeStore();
+        HistorianNotes elsewhere = new HistorianNotes(other, HistoryService.Threads.NONE, Long.MAX_VALUE,
+            new NoteMoves(() -> 0));
+        String id = elsewhere.save(at(FLOW), null, null, 2000, null, "First", SAME, ANY, NO_ONE).id();
+        Annotation found = elsewhere.found(FLOW, id, 2000);
+        other.stored.clear();
+        assertEquals(ChartException.Code.NOT_FOUND, assertThrows(ChartException.class,
+            () -> elsewhere.save(at(FLOW), found, null, 3000, null, "Moved", SAME, ANY, NO_ONE)).code());
+        assertTrue(other.stored.isEmpty());
     }
 
     @Test
@@ -362,7 +450,7 @@ class HistorianNotesTest {
         HistorianNotes.Saved late = notes.save(at(FLOW), was, null, 3000, null, "Moved", SAME, ANY, NO_ONE);
         assertFalse(late.id().equals(first.id()));
         // A replacement removed through the gateway is never taken again.
-        String key = NoteMoves.key(null, com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.key(FLOW),
+        String key = NoteMoves.key(com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.key(FLOW),
             was.getStorageId().toString());
         String type = HistorianNotes.typeKept(null, false);
         assertEquals(late.id(), moves.accepted(key, 3000, null, type, "Moved").id());
@@ -376,7 +464,7 @@ class HistorianNotesTest {
         Forwarding store = new Forwarding();
         Annotation was = listed(store);
         NoteMoves moves = new NoteMoves(System::currentTimeMillis);
-        String key = NoteMoves.key(null, com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.key(FLOW),
+        String key = NoteMoves.key(com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.key(FLOW),
             was.getStorageId().toString());
         try (AutoCloseable other = moves.enter(key, Long.MAX_VALUE)) {
             HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE,
