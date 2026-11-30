@@ -18,7 +18,7 @@ import com.inductiveautomation.ignition.common.resourcecollection.Resource;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 
-import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 
 /**
  * Which configurations run, the names shared but for case and who owns which chart table are all
@@ -30,7 +30,7 @@ class InventoryTest {
 
     /** Whether the configuration that {@code owner} names (by name, a claim from before keys) keeps its table from {@code self}. */
     private static boolean keeps(String owner, String self, ChartConfiguration mine, Inventory inv) {
-        return TableOwnership.keepsTable(new ChartStore.Claim(owner, "c1"), self, null, mine, inv.owners(), NO_CLAIMS);
+        return TableOwnership.keepsTable(new TableClaims.Claim(owner, "c1"), self, null, mine, inv.owners(), NO_CLAIMS);
     }
 
     private static Resource stored(String name, boolean enabled, String json) {
@@ -141,7 +141,7 @@ class InventoryTest {
         Resource maintenance = keyed(onConnection("Maintenance", "maintDb", "pcu_", true), UUID.randomUUID().toString());
         Inventory inv = Inventory.of(List.of(site, maintenance), List.of(decoded(maintenance)));
         assertEquals(KEY, inv.owners().named("site").get(0).key());
-        ChartStore.Claim plants = new ChartStore.Claim("Plant", "c1", KEY);
+        TableClaims.Claim plants = new TableClaims.Claim("Plant", "c1", KEY);
         // (The same claim read through Site's own connection: one table.)
         TableOwnership.Claims same = c -> Optional.of(plants);
         ChartConfiguration mine = decoded(maintenance).config();
@@ -150,7 +150,7 @@ class InventoryTest {
         assertTrue(TableOwnership.keepsTable(plants, "Maintenance", maintenanceKey, mine, inv.owners(), NO_CLAIMS),
             "cannot be read: kept");
         // (By name alone, as before keys, Plant would be gone and its table handed on.)
-        assertFalse(TableOwnership.keepsTable(new ChartStore.Claim("Plant", "c1"), "Maintenance", maintenanceKey, mine,
+        assertFalse(TableOwnership.keepsTable(new TableClaims.Claim("Plant", "c1"), "Maintenance", maintenanceKey, mine,
             inv.owners(), same));
         // (Its own claim under any name.)
         assertFalse(TableOwnership.keepsTable(plants, "Site", KEY, decoded(site).config(), inv.owners(), same));
@@ -176,7 +176,7 @@ class InventoryTest {
         assertTrue(inv.ambiguous().get("plant2").contains("are copies of one configuration"), inv.ambiguous().get("plant2"));
         assertTrue(inv.ambiguous().get("plant2").contains("'Plant', 'Plant2'"), inv.ambiguous().get("plant2"));
         // (Neither can be told for the other: the table stays where it is.)
-        ChartStore.Claim claim = new ChartStore.Claim("Plant", "c1", KEY);
+        TableClaims.Claim claim = new TableClaims.Claim("Plant", "c1", KEY);
         assertTrue(TableOwnership.keepsTable(claim, "Third", Inventory.key(third), decoded(third).config(), inv.owners(),
             NO_CLAIMS));
     }

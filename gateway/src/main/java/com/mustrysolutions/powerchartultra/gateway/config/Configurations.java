@@ -19,6 +19,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 
 /**
  * The named configurations and what runs for each: its path rules, permissions and, when
@@ -372,7 +373,7 @@ public final class Configurations {
             a.charts().ensureStorage();
             ownership.recorded(builtKeys.get(key), a.config());
         } catch (Exception e) {
-            log.warnf("Configuration '%s': %s", a.name(), e instanceof ChartStore.Owned ? e.getMessage()
+            log.warnf("Configuration '%s': %s", a.name(), e instanceof TableClaims.Owned ? e.getMessage()
                 : "tables could not be checked or created: " + e.getMessage());
             active.replace(key, a, failedCheck(a, e));
         }
@@ -380,12 +381,12 @@ public final class Configurations {
 
     /**
      * A configuration whose tables could not be checked: a chart table another configuration keeps
-     * ({@link ChartStore.Owned}) switches its saving off until a configuration changes; any other
+     * ({@link TableClaims.Owned}) switches its saving off until a configuration changes; any other
      * failure (the database, the write of its own claim) keeps its store, with the problem shown,
      * and the store checks and claims again at its next use.
      */
     static Active failedCheck(Active a, Exception e) {
-        if (e instanceof ChartStore.Owned) {
+        if (e instanceof TableClaims.Owned) {
             return new Active(a.name(), a.config(), null, e.getMessage());
         }
         return new Active(a.name(), a.config(), a.charts(), databaseProblem(a.config().databaseConnection(), e));

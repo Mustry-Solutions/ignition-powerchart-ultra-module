@@ -18,6 +18,8 @@ import com.inductiveautomation.ignition.common.resourcecollection.ResourceSignat
 import com.inductiveautomation.ignition.gateway.config.JsonResourceCodec;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
+
 class ConfigurationsTest {
 
     @SuppressWarnings("unchecked")
@@ -171,19 +173,19 @@ class ConfigurationsTest {
         // (The two connection names may reach one database.)
         assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables, NO_CLAIMS), "cannot be read");
         assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
-            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c1"))),
+            c -> Optional.of(new TableClaims.Claim("Plant", "c1"))),
             "the same claim: the same table");
         assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
-            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Lab", "c2"))),
+            c -> Optional.of(new TableClaims.Claim("Lab", "c2"))),
             "not Plant's claim there");
         assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
-            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", null))),
+            c -> Optional.of(new TableClaims.Claim("Plant", null))),
             "a claim from before ids");
         assertFalse(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
-            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("plant", "c2"))),
+            c -> Optional.of(new TableClaims.Claim("plant", "c2"))),
             "another claim of Plant: another table");
         assertFalse(OwnershipFixtures.keepsTable("Plant", null, "Site", site, tables,
-            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c2"))),
+            c -> Optional.of(new TableClaims.Claim("Plant", "c2"))),
             "this table's claim from before ids, Plant's own with one");
     }
 
@@ -201,7 +203,7 @@ class ConfigurationsTest {
             .config();
         var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
             throw new java.sql.SQLException("not used");
-        }, new SchemaSetup(), null, null, com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owners.NONE);
+        }, new SchemaSetup(), null, null, TableClaims.Owners.NONE);
         var service = new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions());
         Configurations.Active a = new Configurations.Active("Plant", c, service, null);
         // (The claim's own write failed: the database's failure, tried again at the next use.)
@@ -212,7 +214,7 @@ class ConfigurationsTest {
         assertTrue(kept.problem().contains("could not be recorded"), kept.problem());
         assertTrue(Configurations.failedCheck(a, new java.sql.SQLException("down")).charts() == service);
         Configurations.Active off = Configurations.failedCheck(a,
-            new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owned("belongs to configuration 'Site'"));
+            new TableClaims.Owned("belongs to configuration 'Site'"));
         assertTrue(off.charts() == null);
         assertEquals("belongs to configuration 'Site'", off.problem());
     }
@@ -225,7 +227,7 @@ class ConfigurationsTest {
             null)).config();
         var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
             throw new java.sql.SQLException("not used");
-        }, new SchemaSetup(), null, null, com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owners.NONE);
+        }, new SchemaSetup(), null, null, TableClaims.Owners.NONE);
         return new Configurations.Active("Plant", c,
             new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions()), problem);
     }

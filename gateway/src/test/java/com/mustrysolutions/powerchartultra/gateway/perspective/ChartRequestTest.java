@@ -18,6 +18,7 @@ import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.charts.TestDb;
@@ -62,7 +63,7 @@ class ChartRequestTest {
         };
         ChartConfiguration c = new ChartConfiguration("db", "pcu_", "Administrator", List.of(), List.of(), List.of(),
             List.of(), 20, 7, "", null, List.of());
-        charts = new ChartService(new ChartStore("pcu_", source, db, null, null, ChartStore.Owners.NONE),
+        charts = new ChartService(new ChartStore("pcu_", source, db, null, null, TableClaims.Owners.NONE),
             c.permissions());
         Configurations.Active active = new Configurations.Active("default", c, charts, null);
         selection.select("default");
