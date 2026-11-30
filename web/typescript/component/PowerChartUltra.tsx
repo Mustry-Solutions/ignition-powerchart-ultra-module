@@ -39,6 +39,7 @@ import {
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
+import { sameInAddress } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
@@ -1067,7 +1068,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const what = this.address.urlShared() ? (s.saved ? `It opens "${s.saved.title}" as saved: another chart on this page keeps this chart's urlKey.`
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
             : !s.saved ? 'It opens this chart as it is now, without saving it.'
-            : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
+            : sameInAddress(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
+                : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" with your x-traces pinned.`
                 : `It opens "${s.saved.title}" with your unsaved changes on top.`;
         try {
             await navigator.clipboard.writeText(link);
