@@ -74,6 +74,8 @@ public final class ReadQueue {
     private int running;
     /** Charts of the session using this queue (see {@link Sessions}). */
     private int users;
+    /** Told when the queue has nothing running or waiting, outside its lock (see {@link Sessions}). */
+    private Runnable idle = () -> { };
 
     public ReadQueue(Executor pool, int max) {
         this(pool, max, WAITING, new AtomicInteger(), WAITING_ALL);
@@ -275,10 +277,21 @@ public final class ReadQueue {
                 }
             }
             left.forEach(ReadQueue::drop);
-            if (next == null || start(next)) {
+            if (next == null) {
+                if (unoccupied()) {
+                    idle.run();
+                }
+                return;
+            }
+            if (start(next)) {
                 return;
             }
         }
+    }
+
+    /** Whether no place is taken and nothing waits. */
+    private synchronized boolean unoccupied() {
+        return running == 0 && waiting.isEmpty();
     }
 
     /** Reads running and waiting, for tests. */
@@ -286,10 +299,16 @@ public final class ReadQueue {
         return new int[] {running, waiting.size()};
     }
 
-    /** The queues of the sessions with a chart open: one per session, gone with its last chart. */
+    /**
+     * The queues of the sessions with a chart open: one per session, gone once its last chart shut
+     * down and none of its places is still taken. A read a chart left running (a historian that
+     * hangs) keeps its place until it ends or its deadline gives it back, so a new chart of the
+     * session takes the same queue and shares that allowance, never three more places.
+     */
     public static final class Sessions {
         private final Executor pool;
         private final int running;
+        private final java.util.function.LongSupplier clock;
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
 
@@ -299,14 +318,24 @@ public final class ReadQueue {
 
         /** Queues that each run at most {@code running} at once on {@code pool}. */
         public Sessions(Executor pool, int running) {
+            this(pool, running, System::currentTimeMillis);
+        }
+
+        Sessions(Executor pool, int running, java.util.function.LongSupplier clock) {
             this.pool = pool;
             this.running = running;
+            this.clock = clock;
         }
 
         /** The session's queue, for a chart that starts; give it back with {@link #release}. */
         public ReadQueue acquire(String session) {
             return queues.compute(session, (k, q) -> {
-                ReadQueue out = q == null ? new ReadQueue(pool, running, WAITING, waitingAll, WAITING_ALL) : q;
+                ReadQueue out = q;
+                if (out == null) {
+                    ReadQueue made = new ReadQueue(pool, running, WAITING, waitingAll, WAITING_ALL, clock);
+                    made.idle = () -> forget(session, made);
+                    out = made;
+                }
                 synchronized (out) {
                     out.users++;
                 }
@@ -326,9 +355,22 @@ public final class ReadQueue {
             }
             queues.computeIfPresent(session, (k, q) -> {
                 synchronized (q) {
-                    return --q.users <= 0 ? null : q;
+                    q.users--;
                 }
+                return unused(q) ? null : q;
             });
+        }
+
+        /** The session's queue came idle: gone when no chart uses it any more. */
+        private void forget(String session, ReadQueue q) {
+            queues.computeIfPresent(session, (k, cur) -> cur == q && unused(cur) ? null : cur);
+        }
+
+        /** No chart uses it, no place is taken and nothing waits. */
+        private static boolean unused(ReadQueue q) {
+            synchronized (q) {
+                return q.users <= 0 && q.unoccupied();
+            }
         }
 
         int size() {
