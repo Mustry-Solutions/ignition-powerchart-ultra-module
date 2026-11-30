@@ -136,4 +136,34 @@ class TimescaleBarsTest {
         long slice = (aggregateReads.get(0)[1] - aggregateReads.get(0)[0]) / aggregateReads.get(0)[2];
         assertTrue(slice < H && slice % (5 * M) == 0, "slice " + slice);
     }
+    @Test
+    void aRangeWithNothingStoredHasNoBarsRatherThanAFailure() throws Exception {
+        // (It answers no Count row for a range with nothing stored: an empty range, not a Count it
+        // cannot give, so no aggregate read is made and nothing is said to be missing.)
+        add(DAY - 2 * H, 7, GOOD);
+        add(DAY + 5 * H, 9, GOOD);
+        for (PeriodBars.Value value : new PeriodBars.Value[] {PeriodBars.Value.SUM, PeriodBars.Value.AVERAGE,
+            PeriodBars.Value.MEDIAN}) {
+            JsonObject out = bars(new long[] {DAY, DAY + H, DAY + 2 * H}, value);
+            assertEquals(0, out.getAsJsonArray("v").size(), out.toString());
+            assertFalse(out.has("qualityMixed"), out.toString());
+            assertFalse(out.has("incomplete"), out.toString());
+        }
+        assertEquals(0, aggregateReads.size());
+    }
+
+    @Test
+    void noCountRowIsAnEmptyRangeOnlyOnAHistorianThatLeavesEmptySlicesOut() {
+        HistoryService history = new HistoryService(historian.manager());
+        add(DAY + 30 * 86_400_000L, 1, GOOD);
+        // (Over 40 days, two slices of a count; the first holds nothing and has no row.)
+        assertEquals(0, history.countPoints(TAG, DAY, DAY + H, HistorianType.TIMESCALEDB));
+        assertEquals(1, history.countPoints(TAG, DAY, DAY + 40 * 86_400_000L, HistorianType.TIMESCALEDB));
+        // Of a historian nothing is known of, no row is a count it cannot give.
+        assertEquals(-1, history.countPoints(TAG, DAY, DAY + H, HistorianType.UNKNOWN));
+        assertEquals(-1, history.countPoints(TAG, DAY, DAY + H));
+        assertTrue(HistorianType.TIMESCALEDB.omitsEmptySlices());
+        assertFalse(HistorianType.CORE.omitsEmptySlices());
+        assertFalse(HistorianType.UNKNOWN.omitsEmptySlices());
+    }
 }

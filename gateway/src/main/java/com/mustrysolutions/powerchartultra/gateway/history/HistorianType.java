@@ -19,7 +19,8 @@ import java.util.Locale;
  *       mean (two readings of 10, one counted, would give 20). Its Sum, Minimum, Maximum and
  *       Average of a slice of 5 minutes or more come from its rollups: whole 5-minute buckets (a
  *       slice under an hour) or whole hours, on UTC, each counted in the slice its start falls in,
- *       its slices starting at the read's start.</li>
+ *       its slices starting at the read's start. A slice with nothing stored has no row at all, so
+ *       a range with nothing stored has no Count row: an empty range, not a Count it cannot give.</li>
  *   <li>The Core historian ({@code CoreHistorian}). Its Count counts every stored sample, bad
  *       ones too, as its Sum, Minimum and Maximum take them: a zero count is a slice with nothing
  *       stored (its other aggregates then are numbers of no meaning), and Sum over Count is the
@@ -47,24 +48,27 @@ public final class HistorianType {
      * A historian nothing is known of: a share as a fraction or a percentage, its Count not taken
      * to count every sample, slices on multiples of their length.
      */
-    public static final HistorianType UNKNOWN = new HistorianType(false, false, 0, 0);
+    public static final HistorianType UNKNOWN = new HistorianType(false, false, false, 0, 0);
 
     /** The Mustry TimescaleDB historian ({@code timescaledb-historian}). */
-    static final HistorianType TIMESCALEDB = new HistorianType(true, false, 300_000, 3_600_000);
+    static final HistorianType TIMESCALEDB = new HistorianType(true, false, true, 300_000, 3_600_000);
 
     /** The Core historian ({@code CoreHistorian}). */
-    static final HistorianType CORE = new HistorianType(false, true, 0, 0);
+    static final HistorianType CORE = new HistorianType(false, true, false, 0, 0);
 
     private final boolean percent;
     /** Its Count counts every stored sample, as its Sum, Minimum and Maximum take them. */
     private final boolean countsEvery;
+    /** A slice with nothing stored has no row in its aggregate reads. */
+    private final boolean omitsEmpty;
     /** The rollups its aggregates of slices this long or longer come from (0: none). */
     private final long fine;
     private final long coarse;
 
-    private HistorianType(boolean percent, boolean countsEvery, long fine, long coarse) {
+    private HistorianType(boolean percent, boolean countsEvery, boolean omitsEmpty, long fine, long coarse) {
         this.percent = percent;
         this.countsEvery = countsEvery;
+        this.omitsEmpty = omitsEmpty;
         this.fine = fine;
         this.coarse = coarse;
     }
@@ -134,6 +138,15 @@ public final class HistorianType {
      */
     boolean countMatchesSum() {
         return countsEvery;
+    }
+
+    /**
+     * Whether a slice with nothing stored has no row in its aggregate reads (the TimescaleDB
+     * historian's): then a read that succeeded without a row is a range with nothing stored. Else
+     * no row is an answer it could not give.
+     */
+    boolean omitsEmptySlices() {
+        return omitsEmpty;
     }
 
     /** Its share of good as a fraction from 0 to 1; NaN stays NaN. */

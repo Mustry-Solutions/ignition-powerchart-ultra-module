@@ -190,7 +190,7 @@ public final class BarReader {
         long from = edges[0];
         long to = edges[edges.length - 1];
         long until = Math.min(to, System.currentTimeMillis() + 1);
-        long count = history.countPoints(tag, from, until);
+        long count = history.countPoints(tag, from, until, type);
         if (value != PeriodBars.Value.MEDIAN) {
             if (count >= 0 && count <= rawLimit) {
                 return raw(tag, edges, value, until);
@@ -268,11 +268,16 @@ public final class BarReader {
     /**
      * The historian's aggregates per slice into bars, bad values maybe in them; false when it gave
      * none to use (no bar, and not because nothing was stored, nor because some were left out as
-     * values its aggregates cannot account for).
+     * values its aggregates cannot account for). No row at all from a historian that leaves out
+     * the slices with nothing stored ({@link HistorianType#omitsEmptySlices}) is a range with
+     * nothing stored: no bars.
      */
     private boolean aggregated(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         SliceWriter w = sliceRead(tag, edges, out);
-        return w != null && w.rows > 0 && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0);
+        if (w != null && w.rows == 0) {
+            return type.omitsEmptySlices();
+        }
+        return w != null && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0);
     }
 
     /**
