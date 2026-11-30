@@ -8,6 +8,7 @@
  */
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison, shiftForward } from '../chart/compare';
+import { CompareBars } from '../chart/penData';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
 import { codeOf, errorText } from './errors';
 
@@ -47,8 +48,7 @@ export interface LoaderView {
     tz: string;
 }
 
-/** A bar pen's bars of a comparison's earlier period, moved forward by the shift they were read for. */
-export type CompareBars = PenResult & { spec: string; shift: number };
+export type { CompareBars };
 
 /** The part of the chart's state the loader writes. */
 export interface LoaderState {
