@@ -24,6 +24,15 @@ describe('number formats', () => {
         expect(formatNumber(7, '0 bar')).toBe('7 bar');
     });
 
+    test('at most 20 decimals, so a long pattern never throws', () => {
+        const long = `0.${'0'.repeat(150)}`;
+        expect(() => formatNumber(1.5, long)).not.toThrow();
+        expect(formatNumber(1.5, long)).toBe(`1.5${'0'.repeat(19)}`);
+        expect(formatNumber(1.5, `0.${'#'.repeat(150)}`)).toBe('1.5');
+        expect(formatNumber(12345, `0.${'0'.repeat(150)}E0`)).toBe(`1.2345${'0'.repeat(16)}E4`);
+        expect(() => formatValue(2, `#,##0.${'0'.repeat(198)}`, 'bar')).not.toThrow();
+    });
+
     test('auto format has no float noise', () => {
         expect(autoFormat(0.1 + 0.2)).toBe('0.3');
         expect(autoFormat(1234567.891)).toBe('1,234,567.9');
@@ -44,6 +53,9 @@ describe('time zones and 24-hour clock', () => {
     test('offsets and wall time in the chart zone', () => {
         expect(offsetAt(winter, BXL)).toBe(3600_000);
         expect(offsetAt(Date.UTC(2026, 6, 1), BXL)).toBe(7200_000);
+        // (A time no Date holds has no offset, and no error: what is worked out with it is no time.)
+        expect(offsetAt(NaN, BXL)).toBe(0);
+        expect(offsetAt(-3.6e16, BXL)).toBe(0);
         expect(offsetAt(winter, 'UTC')).toBe(0);
         expect(wallTime(winter, BXL)).toMatchObject({ hour: 14, minute: 5, second: 9, weekday: 3 });
         expect(formatDateTime(winter, BXL)).toBe('2026-11-25 14:05:09');
