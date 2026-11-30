@@ -35,21 +35,6 @@ export function parseSpan(text: string | number): number {
     return ms > 0 ? Math.round(ms) : NaN;
 }
 
-export interface Preset {
-    label: string;
-    span: number;
-}
-
-export const PRESETS: Preset[] = [
-    { label: '15m', span: 15 * 60_000 },
-    { label: '1h', span: HOUR },
-    { label: '8h', span: 8 * HOUR },
-    { label: '1d', span: DAY },
-    { label: '7d', span: 7 * DAY },
-    { label: '30d', span: 30 * DAY },
-    { label: '1y', span: 365 * DAY }
-];
-
 export function clampSpan(spanMs: number, maxRange: number): number {
     return Math.max(MIN_SPAN, Math.min(maxRange, spanMs));
 }

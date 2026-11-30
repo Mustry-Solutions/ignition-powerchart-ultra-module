@@ -303,6 +303,10 @@ text without case.
 - The Charts list reads every chart the user may see at once. Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack.
+- A copied link carries the chart as shown: its pens (tag paths), range and chart
+  notes travel in the link itself, so sharing a link shares that, also for a
+  private chart. The recipient's every read is still checked against their own
+  access. A link holds only that chart's state, not another chart's on the page.
 
 ### Favourites
 
