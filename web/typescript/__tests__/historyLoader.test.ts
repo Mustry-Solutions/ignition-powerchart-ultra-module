@@ -1,5 +1,6 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LIVE_LATE_MS, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { HistoryLoader, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { LIVE_LATE_MS } from '../component/LiveSubscription';
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
