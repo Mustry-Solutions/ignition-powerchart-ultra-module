@@ -3246,11 +3246,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             // On a phone a pinned trace's values take the legend's place.
                             const readout = phone ? this.renderReadout(pens) : null;
                             if (readout) return readout;
-                            if (clean && !p.legend) return null;
+                            const error = clean && s.notice?.kind === 'error' ? s.notice.text : null;
+                            // (A tile without its legend still says why its chart is not there: deleted, no access.)
+                            if (clean && !p.legend) {
+                                return error ? <div className="pcu-legend pcu-legend--clean" data-testid="pcu-legend">
+                                    <div className="pcu-legend__head"><span className="pcu-legend__error" title={error}>⚠ {error}</span></div>
+                                </div> : null;
+                            }
                             const mode: LegendMode = clean ? 'clean' : phone ? 'phone' : 'full';
                             const legendPens = this.legendPens(pens, data, clean);
                             const head = this.legendHead(pens, comparisons, clean);
-                            const error = clean && s.notice?.kind === 'error' ? s.notice.text : null;
                             // (A tile of only step lanes has no legend: each lane's header names it.)
                             if (!legendPens.length && !head && !error && !(mode !== 'clean' && labels.prefix)) return null;
                             const areaW = s.areaSize.w || s.size.w;
