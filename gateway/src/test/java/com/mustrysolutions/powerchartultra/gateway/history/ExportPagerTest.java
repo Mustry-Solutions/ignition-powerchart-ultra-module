@@ -310,6 +310,47 @@ class ExportPagerTest {
     }
 
     @Test
+    void aPageThatFailedCountsNothingAndIsReadAgainWithItsEarlierValue() throws Exception {
+        // (A day a minute apart, 1,441 points, and the value before it: the budget is exactly that.)
+        rules.set(rules(1_441));
+        TestHistorian h = new TestHistorian().every(START - 600_000, START + DAY, 60_000);
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        // (The read of the value before the range fails: the page is not sent.)
+        h.fails = p -> p.getEndDate().getTime() < START;
+        assertThrows(Exception.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        h.fails = p -> false;
+        JsonObject o = x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
+        assertEquals(1_441, o.getAsJsonArray("t").size(), "counted once, within the budget");
+        assertTrue(o.has("prior"), "the value before the range goes with the page read again");
+        assertEquals(START - 60_000, o.getAsJsonObject("prior").getAsJsonArray("t").get(0).getAsLong());
+        assertTrue(o.get("done").getAsBoolean());
+    }
+
+    @Test
+    void aSecondPageOfAPenWhileOneIsReadIsRefusedAtOnce() throws Exception {
+        TestHistorian h = new TestHistorian().every(START, START + DAY, 60_000);
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        h.hold = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<JsonObject> first = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
+            } catch (Exception e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+        });
+        while (h.running.get() == 0) {
+            Thread.onSpinWait();
+        }
+        long before = System.currentTimeMillis();
+        assertThrows(HistoryService.Busy.class, () -> x.page(token, 0, access, c -> new HistoryService(h.manager(), c)));
+        assertTrue(System.currentTimeMillis() - before < 1_000, "refused, not kept waiting");
+        h.hold.countDown();
+        assertEquals(1_441, first.get(10, java.util.concurrent.TimeUnit.SECONDS).getAsJsonArray("t").size());
+    }
+
+    @Test
     void aPageOfATagMovedToAnotherHistorianSinceTheExportStartedIsNotSent() throws Exception {
         rules.set(new Rules(new PathRules(List.of(), List.of("Core", "Timescale")), 400 * DAY, 400, 20, 1_000_000));
         TestHistorian h = new TestHistorian().every(START, START + DAY, 60_000);

@@ -38,6 +38,8 @@ final class TestHistorian {
     /** Aggregate reads per slice answered. */
     final AtomicInteger sliceReads = new AtomicInteger();
     final List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** A read this says yes to fails (as a historian's error). */
+    volatile java.util.function.Predicate<TagHistoryQueryParams> fails = p -> false;
 
     TestHistorian every(long from, long to, long step) {
         for (long t = from; t <= to; t += step) {
@@ -58,6 +60,9 @@ final class TestHistorian {
                 mostRunning.accumulateAndGet(now, Math::max);
                 try {
                     hold.await(30, TimeUnit.SECONDS);
+                    if (fails.test(p)) {
+                        throw new IllegalStateException("The historian failed this read.");
+                    }
                     long from = p.getStartDate().getTime();
                     long to = p.getEndDate().getTime();
                     if (p.getAggregationMode() == AggregationMode.Count && (p.getColumnAggregationModes() == null
