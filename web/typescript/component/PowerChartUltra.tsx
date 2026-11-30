@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, UserInfo } from '../chart/actions';
+import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseAnnotations, parseBoundPens } from '../chart/boundPens';
@@ -625,15 +625,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // The page's own chart again, now that the pen limit is known (on the first start
         // only: a later configuration change keeps the chart on screen, within its limit).
         // (Its notice, and a link's, say when pens were left out for the limit; a problem of the
-        // configuration or a link refused is said before that.)
+        // configuration or a link refused is said before that, startNotice.)
         const again = this.state.phase !== 'starting';
         if (!again) this.viewAt = now;
         const first = !again ? this.adapted(this.viewChart(now), 'view', config)
             : this.adapted(this.state.chart, 'chart', config);
         const link = this.address.linkedEntry(now);
         const linked = link?.ok ? link.entry : null;
-        let notice = configNotice ?? first.notice;
-        if (link && !link.ok) notice = { kind: 'error', text: linkRefused(link.reason) };
+        const refused: Notice | null = link && !link.ok ? { kind: 'error', text: linkRefused(link.reason) } : null;
         // (A chart that does not own the path may name its saved chart in its entry.)
         const entryId = linked?.chartId ?? null;
         const chartId = this.address.requestedChartId(entryId);
@@ -641,14 +640,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             // (openChart cuts the link's state to the pen limit and says so.)
+            // (Nothing is said of the chart on screen: the saved chart replaces it, and its answer
+            // says its own, also that the configuration switched to has no such chart.)
             if (linked?.state) this.address.fromLink = true;
-            this.setState({ notice: linked?.state ? configNotice : notice });
+            this.setState({ notice: startNotice({ link: refused, config: configNotice, chart: first.notice }, true) });
             await this.openChart(chartId, false, linked?.state ?? null);
             if (!current()) return;
             this.setState({ phase: 'ready' });
         } else if (linked?.state) {
             this.showLinked(linked.state, false, { config, notice: configNotice });
         } else {
+            const notice = startNotice({ link: refused, config: configNotice, chart: first.notice }, false);
             this.setState({ phase: 'ready', chart: first.chart, notice, history: emptyHistory(first.chart) });
             // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.
             // That chart, cut to the new configuration's limits maybe, goes to the address then: what is

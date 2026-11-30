@@ -229,10 +229,14 @@ test('browser Back after a switch to a configuration with lower limits: the char
     await expect(page).toHaveURL(/\/pair\/[A-Za-z0-9]{16}/);
     const id = page.url().split('#')[0].split('/').pop()!;
 
-    // Restricted: at most 3 pens and 7 days (and another chart table). The chart on screen is cut to them.
+    // Restricted: at most 3 pens and 7 days, and another chart table. The page's path asks for the
+    // saved chart, which opens again under it: that table has no such chart, so the chart says so
+    // and shows the view's own chart within the limits (nothing is said of the chart it replaced).
     await configure(page, 'Restricted');
-    await expect(main.getByTestId('pcu-notice')).toContainText('This chart has 4 pens', { timeout: 30_000 });
+    await expect(main.getByTestId('pcu-notice').locator('span')).toHaveText('There is no chart at this link. Showing a new chart instead.', { timeout: 30_000 });
     await expect(main.getByTestId('pcu-legend-item')).toHaveCount(3);
+    await expect(main).toHaveAttribute('data-span', String(8 * 3_600_000));
+    await expect(main.getByTestId('pcu-title-text')).not.toHaveText(title);
     // Back to the new-chart page with the four pens over 30 days in its address: within the limits now.
     await page.goBack();
     await expect(page).toHaveURL(/\/pair(#.*)?$/);

@@ -85,6 +85,18 @@ export function openRefused(r: { status: string } | { error: unknown }, signedIn
     return { text: `This chart could not be opened: ${why.replace(/[.!?]?$/, '.')} Reload the page to try again.`, clearLink: false };
 }
 
+/**
+ * What a chart says as it starts, also again after a switch of configuration: a link that could
+ * not be read, else a problem of the configuration, else what was cut of the chart it shows (the
+ * view's, or the one on screen kept under the new configuration). While a saved chart opens
+ * instead (the view or the page's path asks for one), that chart is not what will be on screen:
+ * nothing is said of it, and the saved chart's answer says its own (what was cut of it, or why it
+ * could not be opened).
+ */
+export function startNotice<N>(n: { link: N | null; config: N | null; chart: N | null }, opensSaved: boolean): N | null {
+    return n.link ?? n.config ?? (opensSaved ? null : n.chart);
+}
+
 /** Statuses (and error codes) that mean a saved chart is gone for this user: deleted, unshared, or unknown. */
 export const LOST_STATUSES: ReadonlySet<string> = new Set(['removed', 'noAccess', 'notFound']);
 
