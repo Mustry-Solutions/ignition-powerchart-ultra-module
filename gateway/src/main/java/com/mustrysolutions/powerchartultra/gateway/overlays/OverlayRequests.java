@@ -124,6 +124,10 @@ public final class OverlayRequests {
         if (time <= 0) {
             throw new ChartException(Code.INVALID, "A note needs a time.");
         }
+        if (!withinTimes(time) || (endTime > 0 && !withinTimes(endTime))) {
+            throw new ChartException(Code.INVALID, "A note's time is outside the times a chart shows: from 1 February "
+                + "1970 to 31 December 9999 (UTC).");
+        }
         boolean change = id != null && !id.isBlank();
         if (change && noteTime <= 0) {
             throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
@@ -169,6 +173,11 @@ public final class OverlayRequests {
             }
             return new JsonObject();
         });
+    }
+
+    /** Whether a note's time or end lies within the times any chart shows ({@link ReadAuthorization#EARLIEST} to {@link ReadAuthorization#LATEST}). */
+    static boolean withinTimes(long t) {
+        return t >= ReadAuthorization.EARLIEST && t <= ReadAuthorization.LATEST;
     }
 
     private static void mayNote(Writer w) throws ChartException {
