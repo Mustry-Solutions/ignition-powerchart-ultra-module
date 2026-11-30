@@ -5,6 +5,25 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 24
+
+- A chart table claimed before keys takes a configuration's key only when the name it records is
+  exactly that configuration's and no other configuration has it but for case. Before, renaming
+  `plant` could write its key onto the table of `Plant` on the same database, and `plant`'s admins
+  then saw `Plant`'s private charts. While the name is shared but for case, or no configuration has
+  it exactly, nothing is written and the rename that would write it is refused with why.
+- A note moved to a time where a note with the same text already is no longer takes that note for
+  its own: it stores a new one and both stay. Only a replacement the gateway itself recorded for
+  the same move is reused.
+- Moves of one note take one lock over every configuration (by the tag and the note id), and a
+  move reads its note again in its turn: two moves of one note to different times store one
+  replacement, and a move of a note a move or a delete on the gateway took away is refused as
+  gone, also while the Core historian still lists it.
+- Test Connection and the favourites of a chart no longer wait on each other with the database
+  pool used up: a favourite table tried again takes the store's lock before a connection.
+- The owner table is found by its exact name in the connection's own schema: `pcu_owner` no longer
+  matches `pcuxowner`, nor a table of that name in another schema.
+
 ### Gateway: review round 23
 
 - The chart list reads its star counts and the rows of the charts it answers with in statements
