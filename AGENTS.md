@@ -182,8 +182,8 @@ Perspective session.
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` history reads through
   `TagHistoryManager` (`HistoryService`, with its
-  quiet writers), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
-good by sample, else the stored values), the bucket
+  quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
+good by sample, else the stored values up to a counted limit, above it the aggregates marked `qualityMixed`), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -203,7 +203,9 @@ good by sample, else the stored values), the bucket
   `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
   context (the user from the session, the configuration selection from the props in
   `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
-  the classes above; `perspective/Authorization` what a request may do now (see the
+  the classes above; `perspective/PlatformResources` the platform's historian and identity provider
+  resources as the chart reads them (a historian's type kept while its resource is unchanged);
+  `perspective/Authorization` what a request may do now (see the
   protocol below), with the checks of each object in the classes above
   (`HistoryRequests.Access`, `OverlayRequests.Access`, `SavedChartRequests.Authority`,
   `TagRequests.Rules`, `ChartService`, `PathRules`);
@@ -254,70 +256,86 @@ good by sample, else the stored values), the bucket
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a
   chart's `range` prop follows.
 
-Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
-answers with `response` `{rid, ok, data|error}`, streams history per pen as
-`series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
-random text per component load, and `seq`, a counter within it; a newer `seq`, or another
-`loadId`, replaces what came before, so no clock decides; a `bars` request carries
-`stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
-history streams of the same name, and answers with its `loadId` and `seq`) and live
-values as `live` events (numbered `n` from 1, an empty
-one at least every 5 s while pens are subscribed: a skipped number or a silence
-makes the chart read its range again; a `live` request carries the same `loadId` and a `gen`
-counted within it, and each batch says its `loadId` and `gen`; the gateway notes a live
-request's `loadId` as it arrives and refuses one of an older load, its cleanup included).
-Every request is checked on
-the gateway: the user comes from the session, the configuration from the
-component's props (read on the session queue), every tag path against the
-configuration's roots and historians. A request carries the configuration selection it
-arrived under; what it may do is never kept across a wait. `perspective/Authorization`
-is the one step that says what it may do now: the selection still the component's (its
-generation), the configuration of that name as it is now (rules, permissions, chart table,
-alarm journal) and the session's user now. It is asked when a request starts, again after
-each read (a tag's historian read again), right before every write (a saved chart, a star,
-a note), and right before every answer that carries protected data goes out (each history
-pen, each pen of a bars answer as the answer is put together, an export page, notes,
-alarms, a saved chart, the chart list, browse, search, tag info, the share roles). That
-last check reads nothing, so nothing waits between it and the send or write, and the
-request checks its own object against it: the chart the user may read or change now
-(`SavedChartRequests`), each tag inside the roots and the historian its data came from,
-the range actually read with a bar's whole edge periods (`HistoryRequests.stillAllowed`,
-`publishable`, `OverlayRequests`, `ExportPager`), the folders and tags shown
-(`TagRequests`). A request whose chart table or user changed meanwhile is refused as
-`stale`; once the component switches configuration, nothing read under the old one is
-sent and export tokens are dropped. Every read of history, bars, an export page or notes
-is pinned to the historian its tag was allowed on before the read: the final check holds
-that one, and a read whose tag's historian changed while it ran is not sent
-(`HistoryRequests.Moved`, the chart reads it again). `charts/ChartService` is the one
-boundary to the chart table: an answer reads the stars and counts first and the chart rows
-last, in one statement (`ChartStore.listing`), so it never says two things of one chart; a
-write asks its `ChartService.Guard` (`Authorization` again, the request's deadline) on the
-connection it writes with right before its statement, after every read it made, and an
-update or delete only writes the revision it checked. A note is changed or removed only
-after the note of that id is read from that tag's historian at the note's time (a change
-names it as `noteTime`), the tag's historian read again, and the user and rules checked.
-A queued request is dropped, never run, once its deadline has passed when a thread takes
-it up, and no saved-chart write happens after it.
-History, bars, export pages, notes (read and written) and alarms never hold
-a request thread: they are read on the session's `ReadQueue` (at most 1,000 waiting per
-session, 10,000 on the gateway; a replaced or expired read leaves it unread) and
-answered when read or at the request's deadline. Saved charts, the share roles
-(`charts.shareRoles`, asked when the share dialog opens: `{roles, problem?}`), browse,
-search, tag info and export starts run on the session's work queue (threads of their own,
-at most 3 per session), so init, history, bars and live never wait behind a slow chart
-database, user source or tag provider; an export start reads its pens' historians in one
-tag read, all of it by the request's deadline; every chart database statement gives up after 30 s. A tag search ends
-after 30 s with what it found, and a newer search of the chart stops the one before.
-Timeouts are staggered: one platform read 90 s, a
-history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`). These
-are response deadlines, not the provider's runtime: the platform's history API has no
-timeout or cancel (8.3.6), so a read a historian never ends keeps its query thread after
-its request has answered. Such a read gives its session's place back at its deadline (a
-session's 3 places are its allowance, not the threads), is made up for with a spare query
-thread (at most 8 over the gateway), and a historian holding 2 of them has its new reads
-refused as `busy` with why, until one ends (`QueryThreads`, logged once). Notes reads and
-writes take their place there by their tag's historian, alarms reads by their journal. A storage or unknown failure is
-answered with a plain message and a reference; its own text is in the gateway log.
+Protocol:
+
+- **Messages and numbering.** The browser sends `request` events `{rid, op, ...}`; the
+  gateway answers with `response` `{rid, ok, data|error}`, streams history per pen as
+  `series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
+  random text per component load, and `seq`, a counter within it; a newer `seq`, or another
+  `loadId`, replaces what came before, so no clock decides; a `bars` request carries
+  `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
+  history streams of the same name, and answers with its `loadId` and `seq`) and live
+  values as `live` events (numbered `n` from 1, an empty one at least every 5 s while pens
+  are subscribed: a skipped number or a silence makes the chart read its range again; a
+  `live` request carries the same `loadId` and a `gen` counted within it, and each batch
+  says its `loadId` and `gen`; the gateway notes a live request's `loadId` as it arrives and
+  refuses one of an older load, its cleanup included).
+- **Authorization.** Every request is checked on the gateway: the user comes from the
+  session, the configuration from the component's props (read on the session queue), every
+  tag path against the configuration's roots and historians. A request carries the
+  configuration selection it arrived under; what it may do is never kept across a wait.
+  `perspective/Authorization` is the one step that says what it may do now: the selection
+  still the component's (its generation), the configuration of that name as it is now
+  (rules, permissions, chart table, alarm journal) and the session's user now. It is asked
+  when a request starts, again after each read (a tag's historian read again), right before
+  every write (a saved chart, a star, a note), and right before every answer that carries
+  protected data goes out (each history pen, each pen of a bars answer as the answer is put
+  together, an export page, notes, alarms, a saved chart, the chart list, browse, search,
+  tag info, the share roles). That last check reads nothing, so nothing waits between it
+  and the send or write, and the request checks its own object against it: the chart the
+  user may read or change now (`SavedChartRequests`), each tag inside the roots and the
+  historian its data came from, the range actually read with a bar's whole edge periods
+  (`HistoryRequests.stillAllowed`, `publishable`, `OverlayRequests`, `ExportPager`), the
+  folders and tags shown (`TagRequests`). A request whose chart table or user changed
+  meanwhile is refused as `stale`; once the component switches configuration, nothing read
+  under the old one is sent and export tokens are dropped.
+- **Historians.** A read of history, bars, an export page or notes reads its tag's
+  historian before the read and again after it; its data goes out only when both name the
+  same historian and the final check still allows that one (else `HistoryRequests.Moved`,
+  the chart reads it again). The platform's read itself is built from the tag path alone and
+  finds the tag's historian on its own: the guarantee is these names compared around the
+  read, not a read aimed at a historian. A note write takes its place on the query threads
+  by the historian its tag was allowed on, then the final check and the deadline, then the
+  write, with nothing read in between.
+- **Chart table.** `charts/ChartService` is the one boundary to the chart table: an answer
+  reads the stars and counts first and the chart rows last, in one statement
+  (`ChartStore.listing`), so it never says two things of one chart; a write asks its
+  `ChartService.Guard` (`Authorization` again, the request's deadline) on the connection it
+  writes with right before its statement, after every read it made, and an update or delete
+  only writes the revision it checked. A delete names the revision the user confirmed and is
+  a conflict once the chart was saved since; a star is inserted from the chart row only while
+  that row is still the revision allowed and not deleted (else read and allowed again).
+- **Notes.** A note is changed or removed only after the note of that id is read from that
+  tag's historian at the note's time (a change names it as `noteTime`), the tag's historian
+  read again, and the user and rules checked. A notes read keeps the newest 1,000 over every
+  tag as it reads (`truncated` says some were left out) and starts no tag's read past its
+  deadline.
+- **Queues.** A queued request is dropped, never run, once its deadline has passed when a
+  thread takes it up, and no saved-chart write happens after it. History, bars, export
+  pages, notes (read and written) and alarms never hold a request thread: they are read on
+  the session's `ReadQueue` (at most 1,000 waiting per session, 10,000 on the gateway; a
+  replaced or expired read leaves it unread) and answered when read or at the request's
+  deadline. Saved charts, the share roles (`charts.shareRoles`, asked when the share dialog
+  opens: `{roles, problem?}`), browse, search, tag info and export starts run on the
+  session's work queue (threads of their own, at most 3 per session), so init, history, bars
+  and live never wait behind a slow chart database, user source or tag provider; an export
+  start reads its pens' historians in one tag read, all of it by the request's deadline.
+- **Timeouts.** Every chart database statement gives up after 30 s. A tag search ends after
+  30 s with what it found, and a newer search of the chart stops the one before. Timeouts
+  are staggered: one platform read 90 s, a history request 120 s, the browser 150 s
+  (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
+  runtime: the platform's history API has no timeout or cancel (8.3.6), so a read a
+  historian never ends keeps its query thread after its request has answered. Such a read
+  gives its session's place back at its deadline (a session's 3 places are its allowance,
+  not the threads), is made up for with a spare query thread (at most 8 over the gateway),
+  and a historian holding 2 of them has its new reads refused as `busy` with why, until one
+  ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their
+  tag's historian, alarms reads by their journal. A bar pen reads at most 2,000,000 stored
+  values one by one (counted first): above that, or on a historian that cannot count, its
+  bars are the historian's own aggregates, marked `qualityMixed` (they may include bad
+  values).
+- **Failures.** A storage or unknown failure is answered with a plain message and a
+  reference; its own text is in the gateway log.
 
 ## Ignition 8.3 facts learned here
 
@@ -366,6 +384,8 @@ answered with a plain message and a reference; its own text is in the gateway lo
   one QualityCode, not a list. The Core historian stores annotations through
   store and forward, so a read right after the write can miss it for a moment.
 - `system.util.getModules()` reports a running module's State as `ACTIVE`.
+- A sign-in through the internal user source typed in other letters (`ALICE`) gives the session
+  the username as stored (`alice`), so a chart's owner key stays the same (8.3.6, checked).
 - An unsigned module in the Docker image is accepted with the
   `ACCEPT_MODULE_CERTS` environment variable (its id) plus
   `-Dignition.allowunsignedmodules=true`; the licence still goes in modules.json.
