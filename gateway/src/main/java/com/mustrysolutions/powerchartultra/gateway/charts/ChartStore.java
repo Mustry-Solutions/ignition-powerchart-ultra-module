@@ -269,7 +269,7 @@ public final class ChartStore {
                 return;
             }
             if (current != null && otherExists.keeps(current, currentId)) {
-                throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
+                throw new Owned("This chart table (" + table + ") belongs to "
                     + "configuration '" + current + "', which may reach the same database. It is handed on once that "
                     + "configuration is deleted, renamed or uses a table prefix of its own; or give this configuration "
                     + "its own table prefix.");
@@ -310,6 +310,17 @@ public final class ChartStore {
             return;
         }
         throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
+    }
+
+    /**
+     * The chart table belongs to another configuration that keeps it: this one may not store there
+     * until that changes. (Any other failure of a claim, such as its write, is the database's and
+     * passes: the claim is tried again at the next use.)
+     */
+    public static final class Owned extends ChartException {
+        public Owned(String message) {
+            super(ChartException.Code.CONFLICT, message);
+        }
     }
 
     private static String newClaimId() {

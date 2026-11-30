@@ -23,7 +23,6 @@ import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
@@ -513,14 +512,24 @@ public final class Configurations {
         String key = a.name().toLowerCase(Locale.ROOT);
         try {
             a.charts().ensureStorage();
-        } catch (ChartException e) {
-            log.warnf("Configuration '%s': %s", a.name(), e.getMessage());
-            active.replace(key, a, new Active(a.name(), a.config(), null, e.getMessage()));
         } catch (Exception e) {
-            log.warnf("Configuration '%s': tables could not be checked or created: %s", a.name(), e.getMessage());
-            active.replace(key, a, new Active(a.name(), a.config(), a.charts(),
-                databaseProblem(a.config().databaseConnection(), e)));
+            log.warnf("Configuration '%s': %s", a.name(), e instanceof ChartStore.Owned ? e.getMessage()
+                : "tables could not be checked or created: " + e.getMessage());
+            active.replace(key, a, failedCheck(a, e));
         }
+    }
+
+    /**
+     * A configuration whose tables could not be checked: a chart table another configuration keeps
+     * ({@link ChartStore.Owned}) switches its saving off until a configuration changes; any other
+     * failure (the database, the write of its own claim) keeps its store, with the problem shown,
+     * and the store checks and claims again at its next use.
+     */
+    static Active failedCheck(Active a, Exception e) {
+        if (e instanceof ChartStore.Owned) {
+            return new Active(a.name(), a.config(), null, e.getMessage());
+        }
+        return new Active(a.name(), a.config(), a.charts(), databaseProblem(a.config().databaseConnection(), e));
     }
 
     /** How long a database check stands before the status asks for a new one. */

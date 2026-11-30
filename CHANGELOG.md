@@ -28,6 +28,9 @@ All notable changes to PowerChart Ultra. The format follows
   configuration has its name but for case: a third configuration on that table no longer takes it
   (with it the private charts, under its own admin role). Which configurations run, the names
   shared but for case and who owns which table are decided from one snapshot of every record.
+- A chart table claim whose write fails (the database's failure) no longer switches saving off
+  until a configuration changes: the store stays, the gateway page shows the problem, and the claim
+  is tried again at the next use. Only a table another configuration keeps switches saving off.
 
 ### Browser: final bars after a slow read, Back on a page with two charts, paths with spaces
 
