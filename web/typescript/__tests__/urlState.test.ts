@@ -1,5 +1,6 @@
 import { base64urlDecode, base64urlEncode, decodeState, encodeState, keptState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
 import { defaultState, normalizeState } from '../chart/state';
+import { adaptChart, emptyChart, viewBlank } from '../chart/timeModel';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -109,6 +110,25 @@ describe('the state a chart keeps in the address', () => {
         expect(keptState(range, null, blank)).toBe(range);
         const pens = { ...blank, pens: [pen] };
         expect(keptState(pens, null, blank)).toBe(pens);
+    });
+
+    test('a view with a fixed range and no pens: left as it opened, a clean address at any later time', () => {
+        const initial = { span: '8h', live: false, stacked: false };
+        const limits = { maxPens: 10, maxRange: Infinity, tz: 'Europe/Brussels' };
+        // The chart on screen, made from the view when the page opened.
+        const opened = adaptChart(emptyChart(initial, NOW), limits, NOW).state;
+        expect(opened.live).toBe(false);
+        // Its empty chart is the one of that time, whenever the address is written.
+        expect(keptState(opened, null, viewBlank(initial, limits, NOW))).toBeNull();
+        // (Worked out again at the time of a write, a minute later, it would be another range.)
+        expect(keptState(opened, null, viewBlank(initial, limits, NOW + 60_000))).toBe(opened);
+        // A range picked, or notes, still go in the address.
+        const moved = { ...opened, start: opened.start - 3600_000, end: opened.end - 3600_000 };
+        expect(keptState(moved, null, viewBlank(initial, limits, NOW))).toBe(moved);
+        // A live view's empty chart is its span, the same at any time.
+        const live = { ...initial, live: true };
+        const shown = adaptChart(emptyChart(live, NOW), limits, NOW).state;
+        expect(keptState(shown, null, viewBlank(live, limits, NOW + 60_000))).toBeNull();
     });
 
     test('a saved chart: only while it differs from the saved one, also without pens', () => {

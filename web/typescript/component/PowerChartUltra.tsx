@@ -30,12 +30,12 @@ import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from '.
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     penLimit, PenLimitSource, PenState, sameChart
 } from '../chart/state';
 import {
-    adaptChart, adaptNotice, ChartLimits, emptyHistory, finalReadDue, followClock, goToNow, pan, parseSpan, pickRange, popHistory,
-    pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, zoom, zoomOut
+    adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
+    pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
@@ -296,6 +296,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Bound pen ids seen so far: one that appears later and is marked visible joins the chart. */
     private knownBound = new Set<string>();
 
+    /** When the chart on screen was last made from the view: its empty chart, for the address, is the one of that time. */
+    private viewAt = Date.now();
+
     /** The chart's place in the address bar: its saved chart's page and its state under its URL key (Address.ts). */
     private address = new Address({
         props: () => this.props.props,
@@ -304,10 +307,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         mounted: () => this.mounted,
         ready: () => this.state.phase === 'ready',
         shown: () => this.state,
-        blank: () => {
-            const now = Date.now();
-            return adaptChart(this.blankChart(now), this.limitsOf(), now).state;
-        },
+        blank: () => viewBlank(this.props.props.initial, this.limitsOf(), this.viewAt),
         location: () => window.location,
         history: () => window.history,
         openChart: (id, state) => this.openChart(id, false, state),
@@ -555,6 +555,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** The chart from props.initial: tag pens and span, within the configuration's limits (as every pen added later: the gateway reads no more). */
     private initialChart(now: number): ChartState {
+        this.viewAt = now;
         return adaptChart(this.viewChart(now), this.limitsOf(), now).state;
     }
 
@@ -578,14 +579,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
         }
-        return { ...this.blankChart(now), pens };
-    }
-
-    /** The chart props.initial asks for without its pens: its span, Live and stacking. */
-    private blankChart(now: number): ChartState {
-        const init = this.props.props.initial;
-        const spanMs = parseSpan(init.span);
-        return { ...defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR), live: init.live, stacked: init.stacked };
+        return { ...emptyChart(this.props.props.initial, now), pens };
     }
 
     /**
@@ -623,6 +617,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen, within its limit).
         // (Its notice, and a link's, say when pens were left out for the limit; a problem of the
         // configuration or a link refused is said before that.)
+        if (this.state.phase === 'starting') this.viewAt = now;
         const first = this.state.phase === 'starting' ? this.adapted(this.viewChart(now), 'view', config)
             : this.adapted(this.state.chart, 'chart', config);
         let chart = first.chart;
