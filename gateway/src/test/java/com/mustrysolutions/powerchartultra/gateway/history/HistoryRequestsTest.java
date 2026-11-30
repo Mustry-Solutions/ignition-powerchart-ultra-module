@@ -70,6 +70,8 @@ class HistoryRequestsTest {
     /** Tags the session may not read (lower-case paths), and the security levels it holds now. */
     private final java.util.Set<String> denied = ConcurrentHashMap.newKeySet();
     private final AtomicReference<Clearance> levels = new AtomicReference<>(OPERATOR);
+    /** Tags whose data type is text. */
+    private final java.util.Set<String> textTags = ConcurrentHashMap.newKeySet();
     /** Tags refused to one set of levels only (lower-case paths). */
     private final Map<Clearance, java.util.Set<String>> deniedTo = new ConcurrentHashMap<>();
     /** While set, permission reads of several tags answer only once it completes (a check still pending). */
@@ -122,7 +124,12 @@ class HistoryRequestsTest {
 
         @Override
         public boolean discrete(TagRef tag, long deadline) {
-            return false;
+            return textTags.contains(tag.full());
+        }
+
+        @Override
+        public boolean text(TagRef tag, long deadline) {
+            return textTags.contains(tag.full());
         }
 
         @Override
@@ -778,5 +785,18 @@ class HistoryRequestsTest {
         });
         assertThrows(java.util.concurrent.ExecutionException.class, () -> page.get(5, TimeUnit.SECONDS));
         assertEquals(0, read.get());
+    }
+
+    @Test
+    void aTextTagsBarsCountItsValuesAndRefuseNumbersWithWhy() throws Exception {
+        textTags.add("[default]Line1/Flow0");
+        JsonObject out = requests(3, 10_000).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("sum", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("count", "[default]Line1/Flow0", 1, "hour", "count"))).get(10, TimeUnit.SECONDS)
+            .getAsJsonObject("pens");
+        JsonObject sum = out.getAsJsonObject("sum");
+        assertEquals("bars", sum.get("error").getAsString(), sum.toString());
+        assertTrue(sum.get("message").getAsString().contains("Count"), sum.toString());
+        assertTrue(out.getAsJsonObject("count").has("t"), out.toString());
     }
 }

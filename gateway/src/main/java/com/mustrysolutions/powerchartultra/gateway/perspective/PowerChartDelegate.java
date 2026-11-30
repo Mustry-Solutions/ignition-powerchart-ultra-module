@@ -511,6 +511,17 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
 
             @Override
+            public boolean text(TagRef tag, long deadline) {
+                TagInfoReader r = infos;
+                try {
+                    TagInfo info = r == null ? null : r.read(tag, deadline);
+                    return info != null && info.exists() && info.text();
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+
+            @Override
             public long gapAfter(TagRef tag, long deadline) {
                 TagInfoReader r = infos;
                 return r == null ? 0 : r.gapAfter(tag, deadline);

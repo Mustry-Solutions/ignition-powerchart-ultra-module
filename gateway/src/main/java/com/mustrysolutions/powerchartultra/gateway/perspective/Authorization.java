@@ -55,6 +55,11 @@ final class Authorization {
 
         boolean discrete(TagRef tag, long deadline);
 
+        /** Whether the tag's own data type is text. */
+        default boolean text(TagRef tag, long deadline) {
+            return false;
+        }
+
         long gapAfter(TagRef tag, long deadline);
 
         /** What is known of the historian's aggregates (see {@code HistorianType}). */
@@ -170,6 +175,11 @@ final class Authorization {
             @Override
             public boolean discrete(TagRef tag, long deadline) {
                 return tags.discrete(tag, deadline);
+            }
+
+            @Override
+            public boolean text(TagRef tag, long deadline) {
+                return tags.text(tag, deadline);
             }
 
             @Override

@@ -39,6 +39,22 @@ class PeriodBarsTest {
     }
 
     @Test
+    void aCountCountsGoodAndUncertainTextAndBooleansAndTheOtherValuesTakeNoText() {
+        PeriodBars count = new PeriodBars(new long[] {0, H}, PeriodBars.Value.COUNT);
+        count.add(10, "Running", Series.GOOD);
+        count.add(20, "Stopped", Series.UNCERTAIN);
+        count.add(30, "Fault", Series.BAD);
+        count.add(40, true, Series.GOOD);
+        count.add(50, null, Series.GOOD);
+        assertEquals(3.0, count.barValue(0), 1e-9);
+        PeriodBars sum = new PeriodBars(new long[] {0, H}, PeriodBars.Value.SUM);
+        sum.add(10, "Running", Series.GOOD);
+        assertNull(sum.barValue(0));
+        assertFalse(PeriodBars.Value.COUNT.numeric());
+        assertTrue(PeriodBars.Value.MEDIAN.numeric());
+    }
+
+    @Test
     void hoursCoverTheRangeFromTheFullHour() {
         long[] e = Periods.edges(at("2026-11-20T08:20"), at("2026-11-20T11:05"), BRUSSELS, 1, Periods.Unit.HOUR, 100);
         assertArrayEquals(new long[] {at("2026-11-20T08:00"), at("2026-11-20T09:00"), at("2026-11-20T10:00"),
