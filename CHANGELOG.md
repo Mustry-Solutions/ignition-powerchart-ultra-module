@@ -15,6 +15,9 @@ All notable changes to PowerChart Ultra. The format follows
 
 - History, bars and export pages no longer hold a request thread while a historian reads: init,
   browse, open, save, star and live subscribe never wait behind a slow historian, in any session.
+  Saved charts, browse, search and tag info run on threads of their own (at most 3 per session),
+  so a chart database that hangs or a slow tag provider never holds up init, history, bars, live or
+  an export either, and every statement on the chart database gives up after 30 s.
   A session runs at most 3 history reads at once on the shared query threads, so one dashboard of
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
@@ -39,8 +42,27 @@ All notable changes to PowerChart Ultra. The format follows
   (here ten minutes), and with none that keeps the read to 200,000 slices the stored values are read.
 - A read under way when the component's configuration prop switches to another configuration
   (a binding moving a chart from a broad configuration to a restricted one) sends nothing, and
-  exports started under the old one stop.
-- Notes, alarms and export pages are read on the session's read queue like history, each
+  exports started under the old one stop. Every answer is checked as it goes out (browse, search,
+  tag info and saved charts too, and each pen of a bars answer as it is put together), and a
+  saved-chart write just before it writes.
+- A historian that stops answering can no longer take every query thread: the platform's history
+  API has no timeout or cancel, so a read still running past its request's deadline is made up for
+  with a spare thread, and a historian with 2 such reads has its new reads answered "busy" with why
+  until one ends. The gateway log says so once.
+- Bars are numbered per stream like history: a pan or a new range gives the bars request before it
+  up on the gateway, and its reads still waiting leave the queue.
+- Bars of minima or maxima no longer take a historian's minimum or maximum marked bad (a false
+  zero) or missing (an endless bar): such a slice is read raw.
+- An export of many points at one timestamp (batch records) keeps at most a page of them per page,
+  and every row the historian reads again counts towards the export's work.
+- On a historian that cannot count, the value before a range is searched for from the newest end
+  instead of reading up to a year of raw values.
+- A live cleanup of an earlier load of the chart that arrives late no longer stops the new load's
+  live values, and a live batch that fails no longer ends live values for the chart.
+- A database's or historian's own error text no longer reaches the browser: the chart says what
+  failed with a short reference, and the gateway log has the details under it.
+- Notes, alarms and export pages are read on the session's read queue like history (note writes
+  too), each
   answered at the latest at its deadline (120 s), so a slow historian or alarm journal no longer
   takes the request threads every chart shares. A session keeps at most 1,000 reads waiting and
   the gateway 10,000 ("busy" past that); a history request replaced by a newer one, or past its
