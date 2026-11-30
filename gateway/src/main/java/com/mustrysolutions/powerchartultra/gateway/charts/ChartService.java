@@ -32,10 +32,11 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * same charts read again, each once, in statements of at most {@link ChartStore#MAX_IDS} ids: the
  * one row an answer uses for a chart it lists and has among the favourites ({@link #listing}), so
  * one answer never says two things of one chart. Before every statement but its first, each batch
- * of the counts and of the rows included, it asks its {@link Scan}: the deadline and the grant. A write asks its {@link Guard} when it starts, and again on
- * the connection it writes with, right before its statement, after every read it made: the chart
- * it changes is checked against the {@link Rights} given then, and the statement itself holds the
- * row to the revision that was checked ({@link ChartStore#update}, {@link ChartStore#markDeleted}),
+ * of the counts and of the rows included, it asks its {@link Scan}: the deadline and the grant.
+ * A write asks its {@link Guard} when it starts, and again on the connection it writes with,
+ * right before its statement, after every read it made: the chart it changes is checked against
+ * the {@link Rights} given then, and the statement itself holds the row to the revision that was
+ * checked ({@link ChartStore#update}, {@link ChartStore#markDeleted}),
  * so a chart changed meanwhile, an admin role removed while the chart was looked up, or a request
  * past its deadline writes nothing.
  */
