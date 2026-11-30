@@ -495,14 +495,52 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         release();
     });
 
-    test('a saved chart its own chartId asks for, or a chart out of the URL, keeps its link as before', () => {
+    test('a saved chart its own chartId asks for: the link carries its id all the same, the address only with a state', () => {
         const { secondary, release } = page();
         const theirs = withPen(defaultState(T0));
         secondary.props.chartId = 'secondary';
         secondary.shown.chart = theirs;
         secondary.shown.saved = { id: 'secondary', state: theirs };
-        expect(secondary.address.link()).toBe(`http://gw${BASE}/trends/primary`);
+        const link = new URL(secondary.address.link());
+        expect(link.pathname).toBe(`${BASE}/trends/primary`);
+        expect(decodeEntry(stateOf(link.hash, 'side')!, T0)).toEqual({ ok: true, entry: { chartId: 'secondary', state: null } });
+        // The address of that chart as saved keeps no entry; changed, the entry names it beside the state.
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        expect(stateOf(secondary.loc.hash, 'side')).toBeUndefined();
+        secondary.shown.chart = { ...theirs, band: false };
+        jest.advanceTimersByTime(400);
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(400);
+        expect(stateOf(secondary.loc.hash, 'side')).toBe(encodeEntry({ ...theirs, band: false }, 'secondary'));
         release();
+    });
+
+    test('sender and recipient bind other chartIds: the recipient opens the sender\'s saved chart with the state', () => {
+        const sender = page();
+        const theirs = withPen(defaultState(T0));
+        sender.secondary.props.chartId = 'mine';
+        sender.secondary.shown.chart = { ...theirs, band: false };
+        sender.secondary.shown.saved = { id: 'mine', state: theirs };
+        const link = new URL(sender.secondary.address.link());
+        sender.release();
+        // The recipient's chartId binding asks for another chart: the link's entry counts first.
+        const recipient = page();
+        recipient.secondary.props.chartId = 'yours';
+        recipient.secondary.loc.hash = link.hash;
+        const entry = recipient.secondary.address.linkedEntry(T0);
+        expect(entry?.ok && entry.entry.chartId).toBe('mine');
+        expect(entry?.ok && entry.entry.state?.band).toBe(false);
+        expect(recipient.secondary.address.requestedChartId(entry?.ok ? entry.entry.chartId : null)).toBe('mine');
+        // Pasted into a tab that shows the page already: the same.
+        recipient.secondary.loc.hash = link.hash;
+        recipient.secondary.address.onHashChange();
+        expect(recipient.secondary.asked).toEqual(['open mine with state']);
+        recipient.release();
+    });
+
+    test('a chart out of the URL links to its saved chart\'s own page', () => {
+        const theirs = withPen(defaultState(T0));
         // Behind another chart with its key: no entry, so the link is its saved chart's own page.
         const scope = {};
         const keeper = harness({}, scope);

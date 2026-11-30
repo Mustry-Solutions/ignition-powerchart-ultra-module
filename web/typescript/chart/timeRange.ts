@@ -60,12 +60,12 @@ const dayStart = (d: Day, tz: string) => startOfDay(d.year, d.month, d.day, tz);
  */
 export function startOf(t: number, unit: Unit, tz: string, next = false): number {
     const w = wallTime(t, tz);
-    const at = (hour: number, minute = 0, second = 0) =>
-        fromWallTime({ year: w.year, month: w.month, day: w.day, hour, minute, second, ms: 0 }, tz);
+    // (A clock unit starts its wall time's own remainder before t: where a wall time happens
+    // twice, the one t is in, never the later one after t.)
     switch (unit) {
-        case 's': return at(w.hour, w.minute, w.second) + (next ? 1000 : 0);
-        case 'm': return at(w.hour, w.minute) + (next ? 60_000 : 0);
-        case 'h': return at(w.hour) + (next ? HOUR : 0);
+        case 's': return t - w.ms + (next ? 1000 : 0);
+        case 'm': return t - (w.second * 1000 + w.ms) + (next ? 60_000 : 0);
+        case 'h': return t - ((w.minute * 60 + w.second) * 1000 + w.ms) + (next ? HOUR : 0);
         default: {
             const first = firstDay(w, w.weekday, unit);
             if (!next) return dayStart(first, tz);
