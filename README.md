@@ -581,7 +581,8 @@ The gateway reads the bars: the historian's Sum, Count, Minimum and Maximum per 
 slice that fits every period exactly (an hour for days on the days the clocks change, ten minutes
 for 50-minute bars whose last bar of the day is 40 minutes), added up; else every stored value (a historian that cannot
 aggregate so, and always for a median, up to 2,000,000 values per read). A period with bad
-samples is read value by value, as the historians' aggregates count bad samples too. At most
+samples is read value by value, as the historians' aggregates count bad samples too, and so is one
+whose aggregate for the bar's value is missing or marked bad (a minimum of 0 at bad quality). At most
 5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period
 beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
 a month on a seven-day configuration is refused, with why). On a live chart, and on a range that ends later than now, the bars are read again every

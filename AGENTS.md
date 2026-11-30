@@ -181,13 +181,17 @@ Perspective session.
   note, unit tested); `ChartStateRules` what a stored chart state may hold;
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` path rules
-  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`, with its quiet writers), bar reads
-  over it (`BarReader`), the bucket
+  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`, with its
+  quiet writers), bar reads over it (`BarReader`), the bucket
   fallback (`Buckets`), gaps (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
-  other read on the queue (`HistoryRequests`, `queued`), notes and alarms reads
-  (`OverlayRequests`), each session's share of the query threads with its bounded wait
-  (`ReadQueue`), export paging (`ExportPager`) and the live feed (`LiveFeed`); `tags/`
+  other read on the queue (`HistoryRequests`, `queued`), notes reads and writes and alarms
+  reads (`OverlayRequests`), each session's share of the query threads with its bounded
+  wait, and of the work threads for saved charts, browse, search and tag info
+  (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
+  for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`) and
+  the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (a failure's
+  own text in the gateway log under a reference); `tags/`
   browse, search with its deadline and tag info with the limits merge (`TagRequests`),
   over `TagBrowser`, `TagInfoReader` (capped caches) and `TagLimits`;
   `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
@@ -227,20 +231,37 @@ Protocol: the browser sends `request` events `{rid, op, ...}`; the gateway
 answers with `response` `{rid, ok, data|error}`, streams history per pen as
 `series` events (`{loadId, seq, key, series}`: a history request carries `loadId`, a
 random text per component load, and `seq`, a counter within it; a newer `seq`, or another
-`loadId`, replaces what came before, so no clock decides) and live values as `live` events (numbered `n` from 1, an empty
+`loadId`, replaces what came before, so no clock decides; a `bars` request carries
+`stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
+history streams of the same name, and answers with its `loadId` and `seq`) and live
+values as `live` events (numbered `n` from 1, an empty
 one at least every 5 s while pens are subscribed: a skipped number or a silence
 makes the chart read its range again; a `live` request carries the same `loadId` and a `gen`
-counted within it, and each batch says its `loadId` and `gen`). Every request is checked on
+counted within it, and each batch says its `loadId` and `gen`; the gateway notes a live
+request's `loadId` as it arrives and refuses one of an older load, its cleanup included).
+Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
 configuration's roots and historians. A request carries the configuration selection it
-arrived under: once the component switches configuration, reads under way send nothing
-and export tokens are dropped. History, bars, export pages, notes and alarms never hold
+arrived under, checked when it starts, before a saved-chart write, and again as its answer
+(or a history pen, or each pen of a bars answer) goes out: once the component switches
+configuration, nothing read under the old one is sent and export tokens are dropped.
+History, bars, export pages, notes (read and written) and alarms never hold
 a request thread: they are read on the session's `ReadQueue` (at most 1,000 waiting per
 session, 10,000 on the gateway; a replaced or expired read leaves it unread) and
-answered when read or at the request's deadline. A tag search ends after 30 s with what
-it found, and a newer search of the chart stops the one before. Timeouts are staggered: one platform read 90 s, a
-history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`).
+answered when read or at the request's deadline. Saved charts, browse, search and tag
+info run on the session's work queue (threads of their own, at most 3 per session), so
+init, history, bars, live and export starts never wait behind a slow chart database or
+tag provider; every chart database statement gives up after 30 s. A tag search ends
+after 30 s with what it found, and a newer search of the chart stops the one before.
+Timeouts are staggered: one platform read 90 s, a
+history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`). These
+are response deadlines, not the provider's runtime: the platform's history API has no
+timeout or cancel (8.3.6), so a read a historian never ends keeps its query thread after
+its request has answered. Such a read is made up for with a spare query thread (at most 8
+over the gateway), and a historian holding 2 of them has its new reads refused as `busy`
+with why, until one ends (`QueryThreads`, logged once). A storage or unknown failure is
+answered with a plain message and a reference; its own text is in the gateway log.
 
 ## Ignition 8.3 facts learned here
 
@@ -310,6 +331,10 @@ history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`)
   drains (`HistoryService.Writer`). The Core historian's `queryHistory` writes every
   row on the caller's thread and returns when done, so interrupting that thread
   interrupts the read.
+- `TagHistoryManager.queryHistory(params, writer)` has no timeout and no cancel, and
+  `TagHistoryQueryParams` holds neither (8.3.6, checked in the jars): a read ends when its
+  historian ends it, or by an exception from the writer or an interrupt, both logged as
+  errors by the platform.
 - The Core historian gives a String tag's Count as text (`"4"`) and an empty
   slice's Count as no value with `Bad_NotFound`.
 - What a tag stores (8.3.6, checked): sample mode Periodic with a historical
