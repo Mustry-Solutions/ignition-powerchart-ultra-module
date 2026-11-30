@@ -32,7 +32,8 @@ import java.util.function.BooleanSupplier;
  * {@link #WAITING_ALL} on the whole gateway; past that a read is refused at once (its request
  * answers "busy"). A read that is no longer wanted (its request was replaced by a newer one, or
  * reached its deadline) leaves the queue without running: it is dropped when the next read is
- * queued, and skipped when its turn comes.
+ * queued, and skipped when its turn comes, also when a thread takes it up from the shared threads'
+ * own queue: a read past its deadline then is dropped, never run.
  */
 public final class ReadQueue {
 
@@ -224,7 +225,13 @@ public final class ReadQueue {
         try {
             pool.execute(() -> {
                 try {
-                    r.run().run();
+                    // (The shared threads have a queue of their own: a read no longer wanted, or
+                    // past its deadline, by the time a thread takes it up is dropped, never run.)
+                    if (gone(r) || (r.deadline() != Long.MAX_VALUE && clock.getAsLong() >= r.deadline())) {
+                        drop(r);
+                    } else {
+                        r.run().run();
+                    }
                 } finally {
                     free(place);
                 }
