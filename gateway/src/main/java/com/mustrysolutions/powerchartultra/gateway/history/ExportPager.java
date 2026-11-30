@@ -1,12 +1,15 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
@@ -121,7 +124,7 @@ public final class ExportPager {
     }
 
     private final Map<String, Export> exports = new ConcurrentHashMap<>();
-    private final java.util.function.LongSupplier clock;
+    private final LongSupplier clock;
     private final long maxWork;
     private final long pageBytes;
     private final long maxBytes;
@@ -130,12 +133,12 @@ public final class ExportPager {
         this(System::currentTimeMillis, MAX_WORK);
     }
 
-    ExportPager(java.util.function.LongSupplier clock, long maxWork) {
+    ExportPager(LongSupplier clock, long maxWork) {
         this(clock, maxWork, PAGE_BYTES, MAX_BYTES);
     }
 
     /** With text budgets of its own (tests): {@code pageBytes} per page, {@code maxBytes} per export. */
-    ExportPager(java.util.function.LongSupplier clock, long maxWork, long pageBytes, long maxBytes) {
+    ExportPager(LongSupplier clock, long maxWork, long pageBytes, long maxBytes) {
         this.clock = clock;
         this.maxWork = maxWork;
         this.pageBytes = pageBytes;
@@ -173,7 +176,7 @@ public final class ExportPager {
                 exports.entrySet().stream().min(Comparator.comparingLong(e -> e.getValue().createdAt))
                     .ifPresent(e -> exports.remove(e.getKey()));
             }
-            String token = java.util.UUID.randomUUID().toString();
+            String token = UUID.randomUUID().toString();
             exports.put(token, new Export(start, end, allowed, rules.exportLimit(), now));
             JsonObject out = new JsonObject();
             out.addProperty("token", token);
@@ -244,28 +247,40 @@ public final class ExportPager {
             first = !x.started[pen];
         }
         try {
+            // (The first page of a pen carries the last value before the range too: read first, so its
+            // text is charged to the page before any point is kept beside it.)
+            HistoryService.Point prior = first ? history.lastBefore(tag, x.start) : null;
+            long priorBytes = prior == null ? 0 : textSize(prior.v());
+            if (priorBytes > pageBytes) {
+                exports.remove(token);
+                throw tooLarge(x, tag, prior.t(), priorBytes);
+            }
             Series page = new Series(Series.Mode.RAW, Series.Text.WHOLE);
             Page next = pageEnd(history, tag, from, x.end, PAGE + skip, span);
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
             // kept: a page keeps at most PAGE points however many share one timestamp.)
-            ExportRead read = readPage(history, tag, from, to, skip, PAGE, pageBytes, page);
-            boolean whole = read.whole();
+            ExportWriter read = readPage(history, tag, from, to, skip, PAGE, pageBytes - priorBytes, pageBytes, page);
+            boolean whole = !read.limited;
             // (The historian's work is done whether or not this page goes out: counted at once.)
             synchronized (x) {
-                x.work += read.rows();
+                x.work += read.rows;
                 if (x.work > maxWork) {
                     exports.remove(token);
                     throw new Errors.Invalid("This export read more than " + maxWork + " points from the "
                         + "historian, many of them again (too many points share one timestamp): choose a shorter range.");
                 }
             }
+            if (read.tooLarge >= 0) {
+                exports.remove(token);
+                throw tooLarge(x, tag, read.tooLargeAt, read.tooLarge);
+            }
             long nextSpan = next.counted() ? Math.max(1_000, to - from)
                 : nextWindow(span, from, page.size() > 0 ? page.time(page.size() - 1) : to,
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW, Series.Text.WHOLE);
-            long bytes = 0;
+            long bytes = priorBytes;
             for (int i = 0; i < page.size(); i++) {
                 long t = page.time(i);
                 if (t < x.start || t > x.end) {
@@ -274,32 +289,28 @@ public final class ExportPager {
                 out.add(t, page.value(i), page.quality(i));
                 bytes += textSize(page.value(i));
             }
-            if (!complete && !whole && out.size() == 0) {
+            // (Only the earlier value fit beside the first point: this page carries it alone, and the
+            // next starts at the same cursor with the whole page's room.)
+            boolean priorOnly = prior != null && !whole && out.size() == 0;
+            if (!complete && !whole && out.size() == 0 && !priorOnly) {
                 // A page of only skipped points cannot advance: a timestamp holds more points
                 // than an export page.
                 exports.remove(token);
                 throw new Errors.Told("Too many points stored at one timestamp to export.");
             }
-            JsonObject o = out.toJson();
-            if (first) {
-                HistoryService.Point prior = history.lastBefore(tag, x.start);
-                if (prior != null) {
-                    Series p = new Series(Series.Mode.RAW, Series.Text.WHOLE);
-                    p.add(prior.t(), prior.v(), prior.q());
-                    o.add("prior", p.toJson());
-                }
-            }
             // After every read of this page (the earlier value too): still allowed now, and charged
             // against the rules of this check (a limit lowered while the page was read counts).
             Rules after;
+            JsonObject o;
             try {
                 after = check(access, x, pen, deadline);
             } catch (Exception e) {
                 exports.remove(token);
                 throw e;
             }
-            // The page goes out: its points counted, its cursor moved, all at once (a page that
-            // failed before here counted nothing and is read again whole, its earlier value too).
+            // The page goes out: its points and every value's text counted, its cursor moved, all at
+            // once, before its answer is built (a page that failed before here counted nothing and is
+            // read again whole, its earlier value too).
             synchronized (x) {
                 long budget = Math.min(x.budget, after.exportLimit());
                 if (x.usedPen[pen] + out.size() > budget) {
@@ -314,8 +325,8 @@ public final class ExportPager {
                 }
                 if (x.bytes + bytes > maxBytes) {
                     exports.remove(token);
-                    throw new Errors.Invalid("The values stored for this export from " + java.time.Instant.ofEpochMilli(x.start)
-                        + " to " + java.time.Instant.ofEpochMilli(x.end) + " come to more than " + mib(maxBytes)
+                    throw new Errors.Invalid("The values stored for this export from " + Instant.ofEpochMilli(x.start)
+                        + " to " + Instant.ofEpochMilli(x.end) + " come to more than " + mib(maxBytes)
                         + " of text (" + tag.full() + " the last pen read), more than an export may hold: "
                         + "choose a shorter range or fewer pens.");
                 }
@@ -326,6 +337,8 @@ public final class ExportPager {
                 x.span[pen] = nextSpan;
                 if (complete) {
                     x.done[pen] = true;
+                } else if (priorOnly) {
+                    // (The cursor stays: the next page reads from the same place, without the earlier value.)
                 } else if (out.size() == 0) {
                     // Nothing new up to the page end, read whole (the points lie later): carry on from there.
                     x.cursor[pen] = to;
@@ -338,6 +351,12 @@ public final class ExportPager {
                     }
                     x.skip[pen] = last == from ? skip + same : same;
                     x.cursor[pen] = last;
+                }
+                o = out.toJson();
+                if (prior != null) {
+                    Series p = new Series(Series.Mode.RAW, Series.Text.WHOLE);
+                    p.add(prior.t(), prior.v(), prior.q());
+                    o.add("prior", p.toJson());
                 }
                 o.addProperty("done", x.done[pen]);
                 // (The limit this page was charged against: the browser checks the file's own count by it.)
@@ -382,21 +401,26 @@ public final class ExportPager {
 
     // ----- reading one page: its end, its points, the next window -----
 
-    /** What an export read gave: whether it kept every point after the skipped ones, and how many rows it read in all. */
-    record ExportRead(boolean whole, long rows) {}
-
     /**
      * Raw points for an export: only what is stored in [start, end], no bounding or seed
      * values. The first {@code skip} points at {@code start} (sent with the page before) are read
-     * through and not kept; of the rest at most {@code limit} are kept, and none once the text of
-     * those kept reaches {@code bytes} ({@code whole} false when there were more: read through,
-     * left out).
+     * through and not kept; of the rest at most {@code limit} are kept, and none whose text would
+     * take those kept past {@code bytes} (see {@link ExportWriter}). The writer says what it kept
+     * and read.
      */
-    static ExportRead readPage(HistoryService history, TagRef tag, long start, long end, int skip, int limit, long bytes,
-            Series out) throws Exception {
-        ExportWriter w = new ExportWriter(out, start, skip, limit, bytes);
+    static ExportWriter readPage(HistoryService history, TagRef tag, long start, long end, int skip, int limit, long bytes,
+            long pageBytes, Series out) throws Exception {
+        ExportWriter w = new ExportWriter(out, start, skip, limit, bytes, pageBytes);
         history.run(tag, HistoryService.rawParams(tag, start, end, false), w);
-        return new ExportRead(!w.limited, w.rows);
+        return w;
+    }
+
+    /** Why a value is refused: its text is more than one export page holds. */
+    private Errors.Invalid tooLarge(Export x, TagRef tag, long t, long size) {
+        return new Errors.Invalid("The value stored for " + tag.full() + " at " + Instant.ofEpochMilli(t)
+            + " is " + size + " characters of text, more than one export page holds (" + mib(pageBytes)
+            + "), so the export from " + Instant.ofEpochMilli(x.start) + " to " + Instant.ofEpochMilli(x.end)
+            + " cannot hold it: choose a range without it.");
     }
 
     /** The end of an export page, and whether the historian counted it. */
@@ -448,9 +472,11 @@ public final class ExportPager {
 
     /**
      * Tall rows of an export page: the first {@code skip} at {@code skipAt} read through (they went
-     * out with the page before), then at most {@code limit} kept, and none more once the text of
-     * those kept reaches {@code bytes} (the first is always kept, so a page moves on), the rest read
-     * through. Every row is counted, kept or not.
+     * out with the page before), then at most {@code limit} kept, each charged its text
+     * ({@link #textSize}) before it is kept: none once the next would take the text kept past
+     * {@code bytes}, the rest read through ({@link #limited}). A value whose text alone is more than
+     * a whole page ({@code pageBytes}) is never kept: {@link #tooLarge} says how long, the page is
+     * refused. Every row is counted, kept or not.
      */
     static final class ExportWriter extends TallRows {
         private final Series out;
@@ -458,22 +484,27 @@ public final class ExportPager {
         private final int skip;
         private final int limit;
         private final long bytes;
+        private final long pageBytes;
         private int skipped;
         /** The text of the values kept (see {@link #textSize}). */
         long kept;
         boolean limited;
         long rows;
+        /** The text of a value no page can hold, and its time; -1 when there was none. */
+        long tooLarge = -1;
+        long tooLargeAt;
 
         ExportWriter(Series out, long skipAt, int skip, int limit) {
-            this(out, skipAt, skip, limit, Long.MAX_VALUE);
+            this(out, skipAt, skip, limit, Long.MAX_VALUE, Long.MAX_VALUE);
         }
 
-        ExportWriter(Series out, long skipAt, int skip, int limit, long bytes) {
+        ExportWriter(Series out, long skipAt, int skip, int limit, long bytes, long pageBytes) {
             this.out = out;
             this.skipAt = skipAt;
             this.skip = skip;
             this.limit = limit;
             this.bytes = bytes;
+            this.pageBytes = pageBytes;
         }
 
         @Override
@@ -483,12 +514,22 @@ public final class ExportPager {
                 skipped++;
                 return;
             }
-            if (out.size() >= limit || (out.size() > 0 && kept >= bytes)) {
+            if (limited) {
+                return;
+            }
+            long size = textSize(v);
+            if (size > pageBytes) {
+                limited = true;
+                tooLarge = size;
+                tooLargeAt = t;
+                return;
+            }
+            if (out.size() >= limit || kept + size > bytes) {
                 limited = true;
                 return;
             }
             out.add(t, v, q);
-            kept += textSize(v);
+            kept += size;
         }
     }
 }
