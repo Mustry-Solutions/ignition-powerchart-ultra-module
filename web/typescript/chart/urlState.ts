@@ -114,10 +114,46 @@ export function keptState(chart: ChartState, saved: ChartState | null, blank: Ch
 }
 
 export function encodeState(state: ChartState): string {
-    return `${STATE_VERSION}.${base64urlEncode(utf8(JSON.stringify(compact(state))))}`;
+    return encodeRaw(compact(state));
+}
+
+function encodeRaw(raw: Record<string, unknown>): string {
+    return `${STATE_VERSION}.${base64urlEncode(utf8(JSON.stringify(raw)))}`;
 }
 
 export type DecodeResult = { ok: true; state: ChartState } | { ok: false; reason: 'invalid' | 'newer' };
+
+/**
+ * A chart's entry in the address: its state (kept, see keptState) and, for a chart that does not
+ * own the page's path, the saved chart on screen (`chartId`), which the path cannot name for it.
+ * A saved chart left as saved has its id only (state null).
+ */
+export interface LinkEntry {
+    chartId: string | null;
+    state: ChartState | null;
+}
+
+/** The longest saved chart id an entry carries (the gateway's ids are much shorter). */
+const MAX_CHART_ID = 200;
+
+/** An entry's text: the state as encodeState writes it, with the saved chart's id beside it as `chart`; null for neither. */
+export function encodeEntry(state: ChartState | null, chartId: string | null): string | null {
+    if (!chartId) return state ? encodeState(state) : null;
+    return encodeRaw({ ...(state ? compact(state) : {}), chart: chartId });
+}
+
+/**
+ * An entry read back: a text without `chart` is a state, as decodeState reads it; with `chart`, that
+ * saved chart, with the state on top when the entry lists pens (else as saved).
+ */
+export function decodeEntry(text: string, now: number): { ok: true; entry: LinkEntry } | { ok: false; reason: 'invalid' | 'newer' } {
+    const r = decodeRaw(text);
+    if (!r.ok) return r;
+    const id = r.raw.chart;
+    if (id === undefined) return { ok: true, entry: { chartId: null, state: stateOfRaw(r.raw, now) } };
+    if (typeof id !== 'string' || !id || id.length > MAX_CHART_ID) return { ok: false, reason: 'invalid' };
+    return { ok: true, entry: { chartId: id, state: 'pens' in r.raw ? stateOfRaw(r.raw, now) : null } };
+}
 
 /**
  * Upgrades of older link formats, by version. A version is never reused: a link made
@@ -128,6 +164,12 @@ const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string
 };
 
 export function decodeState(text: string, now: number): DecodeResult {
+    const r = decodeRaw(text);
+    return r.ok ? { ok: true, state: stateOfRaw(r.raw, now) } : r;
+}
+
+/** An entry's JSON, upgraded to the current version. */
+function decodeRaw(text: string): { ok: true; raw: Record<string, unknown> } | { ok: false; reason: 'invalid' | 'newer' } {
     const m = /^(\d+)\.([A-Za-z0-9_-]*)$/.exec(text.trim());
     if (!m) {
         return { ok: false, reason: 'invalid' };
@@ -149,12 +191,16 @@ export function decodeState(text: string, now: number): DecodeResult {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
         return { ok: false, reason: 'invalid' };
     }
-    const r = migrate(raw as Record<string, unknown>);
+    return { ok: true, raw: migrate(raw as Record<string, unknown>) };
+}
+
+function stateOfRaw(raw: Record<string, unknown>, now: number): ChartState {
+    const r = { ...raw };
     if (r.live === true && typeof r.span === 'number' && r.span > 0) {
         r.end = now;
         r.start = now - r.span;
     }
-    return { ok: true, state: normalizeState(r, now) };
+    return normalizeState(r, now);
 }
 
 /** The value of a fragment part without "=". */

@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test';
-import { SESSION, chartAction, expect, openChart, signIn, test, toggleTag, unique } from './helpers';
+import { SESSION, chartAction, expect, openChart, sessionAs, signIn, test, toggleTag, unique } from './helpers';
 
 // The sample's /twocharts page: two full charts that both keep the default urlKey "pcu".
 
@@ -234,5 +234,78 @@ test('a tile whose chartId is cleared while its chart is on its way does not ope
     await openChart(page, `/pinned/${id}`);
     await chartAction(page, 'pcu-delete');
     await page.getByTestId('pcu-dialog-ok').click();
+    await context.close();
+});
+
+/** The entry under a key of a link's or the address's fragment, as JSON, or null when there is none. */
+function entryOf(url: string, key: string): Record<string, unknown> | null {
+    const m = new RegExp(`[#&]${key}=1\\.([^&]*)`).exec(new URL(url).hash);
+    return m ? JSON.parse(Buffer.from(m[1], 'base64url').toString()) : null;
+}
+
+test('two charts with their own keys on a saved chart\'s page: the second\'s link keeps the page and carries its own saved chart', async ({ browser }) => {
+    test.setTimeout(150_000);
+    const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await context.newPage();
+    // The sample's /pair page: the main chart owns the path (/pair/:chartId), the side chart keeps its entry under "side".
+    await openChart(page, '/pair');
+    await signIn(page, 'alice');
+    await openChart(page, '/pair');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const [main, side] = [roots.nth(0), roots.nth(1)];
+    const save = async (root: typeof main, title: string) => {
+        await root.getByTestId('pcu-save').click();
+        await page.getByTestId('pcu-dialog-title').fill(title);
+        await page.getByTestId('pcu-vis-private').check();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(root.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    };
+    const titleA = unique('E2E pair main');
+    const titleB = unique('E2E pair side');
+    await save(main, titleA);
+    await expect(page).toHaveURL(/\/pair\/[A-Za-z0-9]{16}/);
+    const a = page.url().split('#')[0].split('/').pop()!;
+    await save(side, titleB);
+    // The side chart's saved chart goes in its own entry; the path stays the main chart's.
+    await expect.poll(() => entryOf(page.url(), 'side')?.chart).toBeTruthy();
+    const b = String(entryOf(page.url(), 'side')!.chart);
+    expect(b).not.toBe(a);
+    expect(new URL(page.url()).pathname).toBe(`${SESSION}/pair/${a}`);
+
+    // Its copied link: the page's path, its own entry with its saved chart (no state: as saved).
+    await side.getByTestId('pcu-chart-menu').click();
+    await side.getByTestId('pcu-copy-link').click();
+    await expect(page.getByTestId('pcu-toast').first()).toContainText('Link copied');
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    expect(new URL(link).pathname).toBe(`${SESSION}/pair/${a}`);
+    expect(entryOf(link, 'side')).toEqual({ chart: b });
+    expect(entryOf(link, 'main')).toBeNull();
+
+    // Opened in another tab: each chart opens its own saved chart (both read through the gateway).
+    const other = await context.newPage();
+    await other.goto(link);
+    const roots2 = other.getByTestId('pcu-root');
+    await expect(roots2).toHaveCount(2, { timeout: 60_000 });
+    await expect(roots2.nth(0).getByTestId('pcu-title-text')).toHaveText(titleA, { timeout: 30_000 });
+    await expect(roots2.nth(1).getByTestId('pcu-title-text')).toHaveText(titleB, { timeout: 30_000 });
+    await expect(roots2.nth(1).getByTestId('pcu-legend')).toContainText('Tank/Level');
+    await other.close();
+
+    // Someone else gets the link: the side chart's private chart does not open for them, and its title is not shown.
+    const { context: bobs, page: bob } = await sessionAs(browser, 'bob', '/pair');
+    await bob.goto(link);
+    const roots3 = bob.getByTestId('pcu-root');
+    await expect(roots3).toHaveCount(2, { timeout: 60_000 });
+    await expect(roots3.nth(1).getByTestId('pcu-notice')).toBeVisible({ timeout: 30_000 });
+    await expect(roots3.nth(1)).not.toContainText(titleB);
+    await bobs.close();
+
+    for (const root of [side, main]) {
+        await root.getByTestId('pcu-chart-menu').click();
+        await root.getByTestId('pcu-delete').click();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+    }
     await context.close();
 });

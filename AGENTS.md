@@ -227,8 +227,8 @@ Perspective session.
   PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
-  the pen limit (`withinPenLimit`), URL state (the state the address and a copied link keep, by
-  one rule, `keptState`), time model (with a fixed range's final read after its end,
+  the pen limit (`withinPenLimit`) and chart note ids of their own form, used once (`newNoteId`), URL state (the state the address and a copied link keep, by
+  one rule, `keptState`; an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`), time model (with a fixed range's final read after its end,
   `finalReadDue`, a view's empty chart as of the time the chart on screen was made from it, for
   the address, `viewBlank`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
   its pen limit and maximum range, its range worked out now, for Open, Revert, the view's chart
@@ -258,7 +258,11 @@ Perspective session.
   `web/typescript/component/`: the React class component and its parts;
   `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
-  Back and a pasted link; a copied link holds only this chart's entry), with a host handed in; `SyncLink.ts`, the same for its sync
+  Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
+  not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`), with a
+  host handed in; a state it reads from the address goes on screen through the component's one
+  path for it (`showLinked`: within the limits now, reads reset, the notice), at the start, for a
+  pasted link and for browser Back and Forward alike; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
   Range whose id its value names (`source`), worked out in that Time Range's zone; an
