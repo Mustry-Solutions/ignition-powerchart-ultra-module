@@ -4,7 +4,7 @@
  * now" jumps to the present and follows it. There is no separate realtime mode. Pure.
  */
 import { BAR_SETTLE_MS } from './bars';
-import { ChartState, DAY, HOUR, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
+import { ChartState, DAY, defaultState, HOUR, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
 import { parseTime, resolveRange, spanWords } from './timeRange';
 
 export const MIN_SPAN = 1000;
@@ -278,6 +278,29 @@ export function adaptChart(snapshot: ChartState, limits: ChartLimits, now: numbe
         c = { ...c, start: c.end - Math.max(MIN_SPAN, limits.maxRange), expr: undefined };
     }
     return { state: c, leftOut: pens.leftOut, cutSpan };
+}
+
+/** What a view asks a chart to start with besides its pens (props.initial). */
+export interface ViewStart {
+    span: string;
+    live: boolean;
+    stacked: boolean;
+}
+
+/** The chart a view asks for without its pens, at `now`: its span (8 hours when it names none), Live and stacking. */
+export function emptyChart(initial: ViewStart, now: number): ChartState {
+    const spanMs = parseSpan(initial.span);
+    return { ...defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR), live: initial.live, stacked: initial.stacked };
+}
+
+/**
+ * A view's own empty chart as it opens within the limits, worked out for the time `at` the chart on
+ * screen was made from the view (never for the time it is asked): what an unsaved chart without
+ * pens is compared with for the address (keptState). A fixed range is the one of that time, so a
+ * page left as the view opened it matches it at any time after.
+ */
+export function viewBlank(initial: ViewStart, limits: ChartLimits, at: number): ChartState {
+    return adaptChart(emptyChart(initial, at), limits, at).state;
 }
 
 /** What a chart cut to the limits says (adaptChart), or null when nothing was cut. */
