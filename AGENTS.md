@@ -199,9 +199,12 @@ Perspective session.
     - `TableOwnership`: chart table ownership from every configuration record, disabled ones too,
       by the owner's key, a table passed on only once its owner verifiably left it (`keepsTable`);
       every claim read through `TableClaims.upgradedClaim` (the owner table's columns added, the
-      owner's key recorded on a claim from before keys), for a running store, a disabled
-      configuration (`recordKeys`) and a rename alike (`renameProblem`: refused while its table
-      cannot be brought up to date or keyed).
+      owner's key recorded on a claim from before keys only by the exact name it records, which
+      no other record shares but for case, `TableOwners.names`), for a running store, a disabled
+      configuration (`recordKeys`) and a rename alike (`renameProblem`, over every record as
+      stored then and with the new name: refused while its table cannot be brought up to date or
+      keyed, while its name is shared but for case, or while the claim has it only in other
+      letters, unless the rename gives it back that name).
     - `Rewrites`: the module's own changes to stored configurations, each written onto the latest
       revision only (`rewrite`): a key given once to a record without one (`giveKeys`), the
       description move on upgrade (`legacyDescription`), Switch Chart Storage cleared.
@@ -217,14 +220,18 @@ Perspective session.
       written as a number or null. `TextListAdapter`: a list read from an array or from text with
       one entry per line, always written as an array.
   - `charts/`:
-    - `ChartStore`: the saved-chart store, with favourites; the chart list's candidates only (not
+    - `ChartStore`: the saved-chart store, with favourites (a favourite table that could not be
+      made tried again after a minute, its lock taken before a connection as everywhere in it, the
+      interval asked again under the lock); the chart list's candidates only (not
       private, the user's own (an empty owner source or NULL for a user of no identity provider
       name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
       exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
       charts only (`starCounts`).
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
-      way to a claim; `claim`, made by a store on every use; `Owned`); `TableOwnership` decides.
+      way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
+      by its owner by `Names`; `Owned`; `exists`, the owner table by its exact name in the
+      connection's own catalog and schema); `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
@@ -333,13 +340,17 @@ Perspective session.
       before each of a move's two writes, after its last read, the tag's permissions and historian
       read again, `Recheck`, then the grant and the deadline with nothing read in between, `Guard`;
       a refusal or failure of the removal an `incomplete` success with the new id, logged under a
-      reference; the new id told once stored, `stored`; a move asked again finds the note it
-      stored before, `replacement`).
-    - `NoteMoves`: the moves of notes over the gateway, one at a time per note (its historian,
-      tag and id, over every configuration and session, waited for until the deadline at most),
-      and each move's replacement kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000), taken by
-      its id by the same move asked again, also before the historian lists it (the Core
-      historian's store and forward); a note removed through the gateway is never taken again.
+      reference; the new id told once stored, `stored`; in its turn a move asked again takes the
+      replacement `NoteMoves` recorded, any other reads its note again and is refused as gone,
+      `GONE`, when it is not there or the gateway took it away; a note at the new times with
+      the same type and text is never taken for the replacement).
+    - `NoteMoves`: the moves of notes over the gateway, one at a time per note by its storage
+      identity (`key`: the tag's provider path and the note id, the same over every configuration
+      and session, no tag read; waited for until the deadline at most); each move's replacement
+      recorded against its note and where it moved it (times, type, text) and each note a move
+      or a removal took away (`gone`), both kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000
+      each), also before the historian lists either (the Core historian's store and forward); a
+      note removed through the gateway is never taken again as a replacement.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -699,13 +710,17 @@ Protocol:
   stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
   note is stored at its new time, its id is the answer, also when the request then runs out of
   time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`). Moves of
-  one note are made one at a time over the gateway (`overlays/NoteMoves`), and a move reads its
-  tag's permissions and historian again after looking up its replacement, then asks the grant
-  and the deadline right before its store, nothing read in between (and again before its
-  removal). A move asked again while its old note is there stores no third note: the
-  replacement the same move stored within 5 minutes is taken by its id, also from another session
-  and before the historian lists it, else a note at the new times with the same type and text is
-  taken as the one stored before; only the removal is made.
+  one note are made one at a time over the gateway (`overlays/NoteMoves`, by the tag's provider
+  path and the note id, so every configuration takes the same lock). In its turn a move asked
+  again stores no third note: the replacement the gateway recorded for the same move (that note,
+  the same new times, type and text) within 5 minutes is taken by its id, also from another
+  session and before the historian lists it, and only the removal is made (none when it was made
+  already). Any other move reads its note again first, and is refused as gone (`NOT_FOUND`) when
+  its historian no longer has it there or a move or removal on this gateway took it away within
+  those 5 minutes (the historian may still list it). A note the historian keeps at the new times
+  with the same type and text is never taken as the replacement: the move stores its own beside
+  it. Then the move reads its tag's permissions and historian again, then asks the grant and the
+  deadline right before its store, nothing read in between (and again before its removal).
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on

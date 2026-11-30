@@ -191,7 +191,9 @@ activation, no fee per gateway.
   one before removed; when that removal does not happen, or the gateway cannot tell
   in time, the chart says so and keeps both, and the same move again removes the old
   one without storing a third, also from another session and before the historian lists
-  the new one; moves of one note are made one at a time). Annotations you bind (batches, shifts, ...) show too. A chart
+  the new one; moves of one note are made one at a time, over every configuration, and a
+  move of a note another move or a delete took away is refused; a note already at the new
+  time with the same text is someone else's and stays). Annotations you bind (batches, shifts, ...) show too. A chart
   shows the newest 1,000 notes of its range over all its pens, those of the range on
   screen first, the margin read around it only filling what they leave; since the historian
   hands over a range's notes as one list, the gateway reads each pen's notes back
@@ -309,7 +311,10 @@ configuration reaches the same database through a second connection. Two records
 configuration folder copied by hand) do not run, and the gateway page says why: delete the copy,
 or remove the `uuid` from its `resource.json` so it gets a key of its own. A rename first brings
 the configuration's chart table up to date and records its key there; while its database does not
-answer, the rename is refused with why, and the table stays its own.
+answer, the rename is refused with why, and the table stays its own. A table claimed before keys
+takes a key only from the configuration of exactly the name it records: while another
+configuration has that name but for case, or none has it exactly, no key is written and the rename
+that would write it is refused, saying what to rename or delete first.
 An upgrade keeps every configuration; a description that the earlier page
 kept as an attribute moves to the resource's own description on start, and a configuration
 without a key (written by hand) is given one, its chart table kept.
