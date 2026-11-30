@@ -33,6 +33,8 @@ final class TestHistorian {
     volatile CountDownLatch hold = new CountDownLatch(0);
     /** False: a historian that cannot count (its Count is no number). */
     volatile boolean counting = true;
+    /** What its Count says of the values it holds (all of them, or fewer: one that leaves some out). */
+    volatile java.util.function.LongUnaryOperator counted = n -> n;
     /** True: it answers the bars' aggregates per slice too (sum, count, minimum, maximum, share of good), bad values in them. */
     volatile boolean aggregating;
     /** Aggregate reads per slice answered. */
@@ -70,7 +72,7 @@ final class TestHistorian {
                         counts.incrementAndGet();
                         long n = points.stream().filter(x -> x.t() >= from && x.t() <= to).count();
                         w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
-                        w.write(new Object[] {new Date(from), counting ? (Object) n : "many"},
+                        w.write(new Object[] {new Date(from), counting ? (Object) counted.applyAsLong(n) : "many"},
                             new QualityCode[] {QualityCode.Good, QualityCode.Good});
                     } else if (aggregating && p.getAliases() != null && p.getAliases().contains("sum")) {
                         sliceReads.incrementAndGet();

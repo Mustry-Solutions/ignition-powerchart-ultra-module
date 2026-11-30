@@ -140,6 +140,70 @@ class BarReaderTest {
     }
 
     @Test
+    void aMedianOnAHistorianThatUndercountsIsMadeWithinTheRealLimit() throws Exception {
+        // (Its Count says 0 of the 3,601 values stored in an hour, as the TimescaleDB historian's
+        // leaves Good_Unspecified out: the room grows with the rows, the gateway's budget kept.)
+        TestHistorian h = new TestHistorian().every(T0, T0 + H, 1_000);
+        h.counted = n -> 0;
+        long[] edges = {T0, T0 + H + 1};
+        BarReader.Budget room = new BarReader.Budget(BarReader.MEDIAN_BUDGET);
+        JsonObject out = new BarReader(new HistoryService(h.manager()), room).bars(TAG, edges, PeriodBars.Value.MEDIAN);
+        assertEquals(3_601, out.getAsJsonArray("counts").get(0).getAsLong(), out.toString());
+        assertEquals(0, room.used(), "given back");
+        assertEquals(List.of(), h.logged);
+    }
+
+    @Test
+    void aMedianCountsEveryRowAgainstItsLimitAndIsRefusedOnlyAboveIt() throws Exception {
+        TestHistorian h = new TestHistorian().every(T0, T0 + 2 * H, 1_000);
+        h.counted = n -> 0;
+        long[] edges = {T0, T0 + 2 * H + 1};
+        BarReader.Budget room = new BarReader.Budget(BarReader.MEDIAN_BUDGET);
+        // (A limit of 7,201: exactly what is stored is made.)
+        assertEquals(7_201, new BarReader(new HistoryService(h.manager()), room, HistorianType.UNKNOWN, 7_201)
+            .bars(TAG, edges, PeriodBars.Value.MEDIAN).getAsJsonArray("counts").get(0).getAsLong());
+        // (One less: refused after the read, drained, never stopped.)
+        com.mustrysolutions.powerchartultra.gateway.Errors.Invalid e = org.junit.jupiter.api.Assertions.assertThrows(
+            com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
+            () -> new BarReader(new HistoryService(h.manager()), room, HistorianType.UNKNOWN, 7_200)
+                .bars(TAG, edges, PeriodBars.Value.MEDIAN));
+        assertEquals("A median reads every stored value, and this range holds more than 7200: pick a shorter range or "
+            + "another value per bar.", e.getMessage());
+        assertEquals(0, room.used(), "given back");
+        assertEquals(List.of(), h.logged);
+    }
+
+    @Test
+    void aMedianWhoseRowsFindNoRoomLeftIsBusyAndGivesItsRoomBack() throws Exception {
+        TestHistorian h = new TestHistorian().every(T0, T0 + H, 1_000);
+        h.counted = n -> 0;
+        long[] edges = {T0, T0 + H + 1};
+        // (Room for 1,500 values over the gateway: the first 1,000 taken at once, then row by row.)
+        BarReader.Budget budget = new BarReader.Budget(1_500);
+        HistoryService.Busy busy = org.junit.jupiter.api.Assertions.assertThrows(HistoryService.Busy.class,
+            () -> new BarReader(new HistoryService(h.manager()), budget).bars(TAG, edges, PeriodBars.Value.MEDIAN));
+        org.junit.jupiter.api.Assertions.assertTrue(busy.getMessage().contains("Medians"), busy.getMessage());
+        assertEquals(0, budget.used());
+        assertEquals(List.of(), h.logged);
+    }
+
+    @Test
+    void aMediansRoomGrowsInPartsUpToItsLimitOnly() {
+        BarReader.Budget budget = new BarReader.Budget(1_000_000);
+        try (BarReader.Room room = new BarReader.Room(budget, 250_000)) {
+            org.junit.jupiter.api.Assertions.assertTrue(room.cover(10));
+            assertEquals(BarReader.MEDIAN_GROWTH, room.held());
+            org.junit.jupiter.api.Assertions.assertTrue(room.cover(BarReader.MEDIAN_GROWTH + 1));
+            assertEquals(2 * BarReader.MEDIAN_GROWTH, room.held());
+            org.junit.jupiter.api.Assertions.assertTrue(room.cover(250_000));
+            assertEquals(250_000, room.held());
+            org.junit.jupiter.api.Assertions.assertFalse(room.cover(250_001));
+            assertEquals(250_000, budget.used());
+        }
+        assertEquals(0, budget.used());
+    }
+
+    @Test
     void anUnknownBarPeriodIsTheModulesOwnRefusal() {
         org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
             () -> Periods.Unit.parse("fortnight"));
