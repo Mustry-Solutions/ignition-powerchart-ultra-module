@@ -112,6 +112,10 @@ public final class HistoryService {
         public TimedOut() {
             super("The historian did not answer in time.");
         }
+
+        public TimedOut(String message) {
+            super(message);
+        }
     }
 
     /** The read was not started: its historian holds too many reads that never ended (see {@link QueryThreads}). */
