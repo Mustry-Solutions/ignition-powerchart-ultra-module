@@ -495,11 +495,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         });
     }
 
-    /** A historian's type as its configuration names it ({@code profile.type}), null when it cannot be read. */
-    private String historianType(String historian) {
-        return platform.historianType(historian);
-    }
-
     /**
      * Whether the tag's own data type is discrete (Boolean, text), so it is never
      * averaged even when the browser does not know the type yet. Read by {@code deadline} at most.
