@@ -189,7 +189,7 @@ Perspective session.
   budget per pen, no historian's count or share of good trusted, above it the aggregates marked
   `qualityMixed`, a period lacking an aggregate left out as `incomplete`), what is known of a
   historian's aggregates by its type (`HistorianType`: the scale of its share of good, for lines,
-  and the slices its rollups fit), the bucket
+  and the slices its aggregates fit: its rollups, or slices on their own grid since 1970), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -223,7 +223,8 @@ Perspective session.
 - `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
   the pen limit (`withinPenLimit`), URL state (the state the address and a copied link keep, by
   one rule, `keptState`), time model (with a fixed range's final read after its end,
-  `finalReadDue`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
+  `finalReadDue`, a view's empty chart as of the time the chart on screen was made from it, for
+  the address, `viewBlank`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
   its pen limit and maximum range, its range worked out now, for Open, Revert, the view's chart
   and links, the snapshot left as it is), the time picker's expressions and quick ranges, aggregation sizing,
   series and live appends, bound pens (their rows as bound for an export, gap points
@@ -474,6 +475,13 @@ Protocol:
   starting at the read's start, and a rollup starting at the read's end as one slice more. A
   rollup holds new values in real time, but one stored late into a refreshed bucket only after
   the next refresh (every 5 minutes, every hour).
+- The Core historian aggregates an analog tag (deadband style Analog, or Auto on a number) per slice
+  in windows on whole multiples of the slice's length since 1970 (UTC), whatever the read's start:
+  Sum, Minimum, Maximum and SimpleAverage. The first window is cut at the read's start, the
+  k-th is given in the k-th row (stamped with the read's own k-th slice), so the last falls off. Its
+  Count, and every aggregate of a tag with deadband style Discrete, follow the read's own slices
+  (8.3.6, measured with a value a second over 31 days). A slice starting on its own grid is the same
+  window both ways (`HistorianType.alignedSlice`).
 - The Core historian gives a String tag's Count as text (`"4"`) and an empty
   slice's Count as no value with `Bad_NotFound`.
 - What a tag stores (8.3.6, checked): sample mode Periodic with a historical
