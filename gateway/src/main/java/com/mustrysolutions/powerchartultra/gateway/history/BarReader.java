@@ -270,9 +270,10 @@ public final class BarReader {
     /**
      * The historian's aggregates per slice into bars, bad values maybe in them; false when it gave
      * none to use (no bar, and not because nothing was stored, nor because some were left out as
-     * values its aggregates cannot account for). No row at all from a historian that leaves out
-     * the slices with nothing stored ({@link HistorianType#omitsEmptySlices}) is a range with
-     * nothing stored: no bars.
+     * values its aggregates cannot account for or for a slice it gave no row for: then the answer
+     * has fewer bars, or none, and says it is incomplete). No row at all from a historian that
+     * leaves out the slices with nothing stored ({@link HistorianType#omitsEmptySlices}) is a range
+     * with nothing stored: no bars.
      */
     private boolean aggregated(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         SliceWriter w = sliceRead(tag, edges, out);
@@ -282,7 +283,7 @@ public final class BarReader {
         if (w != null) {
             w.leaveOutMissing();
         }
-        return w != null && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0);
+        return w != null && (out.shown() > 0 || w.empty == w.rows || w.unsure > 0 || w.missing > 0);
     }
 
     /**
