@@ -84,14 +84,14 @@ class ChartRequestTest {
     void aSaveThatWaitedWhileAnotherUserSignedInIsRefusedAsStaleAndWritesNothing() throws Exception {
         Authorization auth = authorization();
         ChartRequest r = sent();
-        JsonObject made = new SavedChartRequests(auth.charts(r)).handle("charts.create",
+        JsonObject made = new SavedChartRequests(auth.charts(r), Long.MAX_VALUE).handle("charts.create",
             json("{\"title\":\"Line 1\",\"visibility\":\"private\",\"state\":{}}")).getAsJsonObject("chart");
         String id = made.get("id").getAsString();
         long revision = made.get("revision").getAsLong();
         // (Alice saves; Bob signs in on the station while the save reads the chart table.)
         ChartRequest save = sent();
         onRead.set(() -> user.set(BOB));
-        ChartException e = assertThrows(ChartException.class, () -> new SavedChartRequests(auth.charts(save))
+        ChartException e = assertThrows(ChartException.class, () -> new SavedChartRequests(auth.charts(save), Long.MAX_VALUE)
             .handle("charts.update", json("{\"id\":\"" + id + "\",\"revision\":" + revision
                 + ",\"patch\":{\"title\":\"Bob's now\"}}")));
         assertEquals(ChartException.Code.STALE, e.code());
@@ -101,7 +101,7 @@ class ChartRequestTest {
         ChartRequest create = sent();
         user.set(BOB);
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
-            () -> new SavedChartRequests(auth.charts(create)).handle("charts.create",
+            () -> new SavedChartRequests(auth.charts(create), Long.MAX_VALUE).handle("charts.create",
                 json("{\"title\":\"Mine\",\"visibility\":\"everyone\",\"state\":{}}"))).code());
         assertTrue(charts.listing(BOB, SavedChartRequests.MAX_LISTED).rows().stream().noneMatch(c -> c.title().equals("Mine")));
         // (A star and a delete, too.)
@@ -110,9 +110,9 @@ class ChartRequestTest {
         ChartRequest delete = sent();
         user.set(BOB);
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
-            () -> new SavedChartRequests(auth.charts(star)).handle("charts.star", json("{\"id\":\"" + id + "\"}"))).code());
+            () -> new SavedChartRequests(auth.charts(star), Long.MAX_VALUE).handle("charts.star", json("{\"id\":\"" + id + "\"}"))).code());
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
-            () -> new SavedChartRequests(auth.charts(delete)).handle("charts.delete",
+            () -> new SavedChartRequests(auth.charts(delete), Long.MAX_VALUE).handle("charts.delete",
                 json("{\"id\":\"" + id + "\",\"revision\":" + revision + "}"))).code());
         assertEquals("Line 1", charts.open(ALICE, id).chart().title());
         assertTrue(charts.listing(ALICE, SavedChartRequests.MAX_LISTED).stars().isEmpty());
