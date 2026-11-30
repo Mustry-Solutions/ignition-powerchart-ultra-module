@@ -528,10 +528,45 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
     componentDidMount(): void { this.check(); }
 
     componentDidUpdate(prev: ReadoutProps): void {
-        // A new trace (or another pinned one) opens at its first reading, not where the last was scrolled to.
-        // (At once, stopping a smooth scroll still on its way from a cue tapped just before.)
-        if (prev.time !== this.props.time && this.list) this.list.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        // A new trace (or another pinned one) opens at its first reading, not where the last was scrolled to:
+        // at once, stopping a glide still on its way from a cue tapped just before.
+        if (prev.time !== this.props.time) this.scrollRows(0, false);
         this.check();
+    }
+
+    componentWillUnmount(): void { this.stopGlide(); }
+
+    /** The glide to a cue's rows on its way (an animation frame), else null. */
+    private glide: number | null = null;
+
+    private stopGlide = () => {
+        if (this.glide !== null) cancelAnimationFrame(this.glide);
+        this.glide = null;
+    };
+
+    /**
+     * Scrolls the rows to `top`, gliding there in 220 ms (at once with reduced motion). The glide is
+     * the readout's own, not the browser's smooth scroll: a scroll set while the browser's is on its
+     * way does not stop it, so its last step would land after a reset to the first reading.
+     */
+    private scrollRows(top: number, glide: boolean) {
+        const el = this.list;
+        this.stopGlide();
+        if (!el) return;
+        const to = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+        const from = el.scrollTop;
+        const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!glide || still || from === to) {
+            el.scrollTop = to;
+            return;
+        }
+        const start = performance.now();
+        const step = (now: number) => {
+            const k = Math.min(1, (now - start) / 220);
+            el.scrollTop = from + (to - from) * (1 - (1 - k) ** 3);
+            this.glide = k < 1 ? requestAnimationFrame(step) : null;
+        };
+        this.glide = requestAnimationFrame(step);
     }
 
     /** The rows out of view above and below: the cues at the top and the bottom say how many, until scrolled to them. */
@@ -543,15 +578,9 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
         if (above !== this.state.above || below !== this.state.below) this.setState({ above, below });
     };
 
-    private more = () => {
-        const el = this.list;
-        if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    };
+    private more = () => this.scrollRows(Infinity, true);
 
-    private first = () => {
-        const el = this.list;
-        if (el) el.scrollTo({ top: 0, behavior: 'smooth' });
-    };
+    private first = () => this.scrollRows(0, true);
 
     render() {
         const { time, index, count, rows, width, height } = this.props;
@@ -568,7 +597,9 @@ export class Readout extends React.Component<ReadoutProps, { above: number; belo
                         <button type="button" aria-label="Remove this x-trace" data-testid="pcu-readout-close" onClick={this.props.onClose}>×</button>
                     </span>
                 </div>
-                <div className="pcu-readout__rows" ref={(el) => { this.list = el; }} onScroll={this.check}>
+                <div className="pcu-readout__rows" ref={(el) => { this.list = el; }} onScroll={this.check}
+                    // (A finger or the wheel on the rows takes over from a glide.)
+                    onTouchStart={this.stopGlide} onWheel={this.stopGlide} onPointerDown={this.stopGlide}>
                     {rows.map((r) => {
                         // The whole value comes first: the label gets the room it leaves (less the row's
                         // padding, swatch and gaps).
