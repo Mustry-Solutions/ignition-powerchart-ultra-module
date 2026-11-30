@@ -30,6 +30,21 @@ test('a link with more pens than the configuration allows opens with the first o
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' })).toHaveCount(0);
 });
 
+test('a link longer than the maximum range opens with its last days, says so, and keeps that span live', async ({ page }) => {
+    // A live month with no expression, on a configuration of at most 7 days.
+    const state = { pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Line1/Flow' }], live: true,
+        span: 30 * 24 * 3600_000 };
+    await openChart(page, `/restricted#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await expect(page.getByTestId('pcu-notice')).toContainText('This link covers 30 days and a chart here shows at most 7 days: it shows the last 7 days.');
+    await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-span', String(7 * 24 * 3600_000));
+    await expect(page.getByTestId('pcu-range-label')).toHaveText('Last 7 days');
+    // (The clock moving it on keeps the 7 days.)
+    await page.waitForTimeout(6000);
+    await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-span', String(7 * 24 * 3600_000));
+    await openTab(page, 'pens');
+    await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Flow' })).toContainText(/points?/);
+});
+
 test('the pen limit and range limit come from the configuration', async ({ page }) => {
     await openChart(page, '/restricted');
     await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Pressure"]').click();
