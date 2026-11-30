@@ -406,7 +406,10 @@ test.describe('a group whose Time Range is in another zone than its charts', () 
         // (The same hour; the reflected start may carry the chart's milliseconds.)
         expect(Math.abs(later.start - first.start)).toBeLessThan(1000);
         await expect(line1).toHaveAttribute('data-start', /:00:00$/);
-        await expect(page.getByTestId('pcu-timerange').getByTestId('pcu-range-label')).toHaveText(
-            await line1.getByTestId('pcu-range-label').innerText());
+        // (Both labels tick with the time, each on its own clock: compared together until they agree.)
+        await expect(async () => {
+            expect(await page.getByTestId('pcu-timerange').getByTestId('pcu-range-label').innerText())
+                .toBe(await line1.getByTestId('pcu-range-label').innerText());
+        }).toPass({ timeout: 15_000 });
     });
 });
