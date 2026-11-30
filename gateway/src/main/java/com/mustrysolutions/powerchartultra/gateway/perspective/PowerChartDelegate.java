@@ -584,11 +584,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             c.addProperty("alarms", !cfg.alarmJournal().isEmpty());
             // ("Cleaning = #2f6fb0" lines: the component reads them as it reads them on the gateway page.)
             c.add("stateColors", Json.array(cfg.stateColors()));
-            u.addProperty("canSave", a.charts() != null && p.canSave(user));
-            u.addProperty("canShare", a.charts() != null && p.canShare(user));
-            u.addProperty("canStar", a.charts() != null && user.authenticated());
-            u.addProperty("isAdmin", p.isAdmin(user));
-            u.addProperty("canNote", p.canNote(user));
+            Authorization.Rights r = Authorization.rights(a, user);
+            u.addProperty("canSave", r.canSave());
+            u.addProperty("canShare", r.canShare());
+            u.addProperty("canStar", r.canStar());
+            u.addProperty("isAdmin", r.isAdmin());
+            u.addProperty("canNote", r.canNote());
             // (The roles that may save, only to say so to a signed-in user who may not. The roles
             // to pick from when sharing are asked when the share dialog opens: charts.shareRoles.)
             if (user.authenticated() && !p.canSave(user)) {
