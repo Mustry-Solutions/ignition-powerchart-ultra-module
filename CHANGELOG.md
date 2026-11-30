@@ -107,7 +107,8 @@ All notable changes to PowerChart Ultra. The format follows
   gateway gives up a bar read that a newer one of the same stream replaced, as it does for history.
 - A clean display (`display: "clean"`) no longer reads the list of saved charts: a dashboard of 20
   tiles made 20 list reads at page load for a list none of them shows. A tile still opens its own
-  saved chart and checks it is still there when the window comes back.
+  saved chart and checks it is still there when the window comes back. A full chart reads the list
+  once at start in every case (before, only when it opened a saved chart).
 
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 
