@@ -286,6 +286,15 @@ public final class ChartStore {
     }
 
     /** Every chart that is not deleted, without its state. Permissions filter the list. */
+    /** How many charts are not deleted, counted by the database (no chart is read). */
+    public int countLive() throws Exception {
+        String sql = "SELECT COUNT(*) FROM " + table + " WHERE " + NOT_DELETED;
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql);
+                ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0;
+        }
+    }
+
     public List<ChartRecord> listLive() throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + NOT_DELETED;
         List<ChartRecord> out = new ArrayList<>();
