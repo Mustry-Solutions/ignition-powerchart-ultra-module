@@ -240,6 +240,24 @@ export function pickerZone(t: PickerTime, tz: string): string {
     return t.expr && t.zone ? t.zone : tz;
 }
 
+/** A Time Range's From, To and zone props. */
+export interface TimeProps extends FromTo {
+    timeZone: string;
+}
+
+/**
+ * Whether a Time Range reads its From and To props again (in its zone now) after they or its zone
+ * changed: From and To set from outside (not the echo of its own write, and not what it shows), or
+ * its zone changed while what it shows is worked out in it (not an expression a chart in another
+ * zone wrote back, which keeps that zone): a fixed range given as times is those times in the new
+ * zone, and an expression is worked out there.
+ */
+export function followsProps(prev: TimeProps, next: TimeProps, shown: FromTo, echo: boolean, shownTime: PickerTime): boolean {
+    if (prev.timeZone !== next.timeZone && !(shownTime.expr && shownTime.zone)) return true;
+    if (prev.from === next.from && prev.to === next.to) return false;
+    return (shown.from !== next.from || shown.to !== next.to) && !echo;
+}
+
 /**
  * A chart's time as a Time Range takes it: its expression kept with the zone it means on the
  * chart, so the picker, its clock and its value go on meaning the same hours.
