@@ -32,6 +32,21 @@ All notable changes to PowerChart Ultra. The format follows
 - Count bars count stored text values too (good and uncertain); sum, average, median, minimum and
   maximum of a text tag are refused with why instead of showing no bars.
 
+### Browser: ranges within 1970 to 9999, live values before history, late chartId bindings
+
+- A range stays between 1970 and the year 9999 and at most 100 years long, whatever the
+  configuration's maximum range: zooming out, the wheel, panning and the half steps stop there
+  (before, with no maximum range, a chart zoomed far out read nothing and then stopped drawing).
+- A time no date holds (`now-300000y`) or a day the calendar has not (30 February) is not a time
+  in the time picker, a link or a saved chart, instead of an error; a number format shows at most
+  20 decimals.
+- A live value that came just before a pen's history is drawn with it; it could stay unshown
+  until the next read.
+- A link to a saved chart with changes on top keeps those changes on a page whose `chartId`
+  binding comes after the chart started.
+- A fixed range of a Time Range in the hour that comes twice in autumn moves its charts to the
+  instants it shows (before, a zoom across that hour could leave them where they were).
+
 ### Browser: Back keeps Today so far, exports work out only what they need, refused live pens
 
 - Back and Reset bring back a range kept as an expression with the zone it was worked out in:
