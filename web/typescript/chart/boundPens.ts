@@ -282,7 +282,11 @@ function coverOf(start: unknown, end: unknown): { start: number; end: number } |
     return a !== null && b !== null && a > 0 && b >= a ? { start: a, end: b } : undefined;
 }
 
-/** Whether a bound pen's rows cover [start, end] (always, when it does not say). */
+/**
+ * Whether a bound pen's rows cover [start, end] (always, when it does not say). The chart on
+ * screen allows `slack` (a second) either side; an export none (`slack` 0): it writes rows only for
+ * a range the binding says it read whole.
+ */
 export function boundCovers(def: BoundPenDef, start: number, end: number, slack = 1000): boolean {
     return !def.covers || (def.covers.start <= start + slack && def.covers.end >= end - slack);
 }
