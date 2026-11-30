@@ -190,7 +190,7 @@ Perspective session.
       and the status.
     - `TableOwnership`: chart table ownership from every configuration record, disabled ones too,
       by the owner's key, a table passed on only once its owner verifiably left it (`keepsTable`);
-      every claim read through `ChartStore.upgradedClaim` (the owner table's columns added, the
+      every claim read through `TableClaims.upgradedClaim` (the owner table's columns added, the
       owner's key recorded on a claim from before keys), for a running store, a disabled
       configuration (`recordKeys`) and a rename alike (`renameProblem`: refused while its table
       cannot be brought up to date or keyed).
@@ -209,11 +209,14 @@ Perspective session.
       written as a number or null. `TextListAdapter`: a list read from an array or from text with
       one entry per line, always written as an array.
   - `charts/`:
-    - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
-      every claim and the owner's key (`claimOf`, `ownClaim`: its key, else from before keys its
-      name; `upgradedClaim`, the one way to a claim); the chart list reads candidates only (not
+    - `ChartStore`: the saved-chart store, with favourites; the chart list's candidates only (not
       private, the user's own (an empty owner source or NULL for a user of no identity provider
-      name, as the stars), the starred; an admin all), checked exactly in `ChartService`.
+      name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
+      exactly in `ChartService`; the starred charts' rows (`charts`); the star counts of given
+      charts only (`starCounts`).
+    - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
+      key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
+      way to a claim; `claim`, made by a store on every use; `Owned`); `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
@@ -273,7 +276,8 @@ Perspective session.
       points and value text within `MAX_READ` and `MAX_BYTES`.
     - `LiveFeed`: the live feed, each batch's tags read again under the session's levels before it
       goes out (dropped when the session's levels changed since), one check at a time, waited for
-      by no thread.
+      by no thread; once its values are put together, the request that set the pens asked again,
+      reading nothing (`Grant`: its selection, configuration and user).
   - `tags/`:
     - `PathRules`: path rules.
     - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
@@ -302,10 +306,13 @@ Perspective session.
       read per tag in windows newest first sized to what they hold (`nextWindow`; the first a day,
       or the whole range when shorter), a note in two
       windows kept once, a tag's older windows left unread once none could be kept, the read
-      stopped at `READ_BUDGET` notes handed over; a changed note stored as an update of its id
+      stopped at `READ_BUDGET` notes handed over; the notes of the focus (the range on screen)
+      read first with the whole allowance, the margin only filling what they leave (`Reading`);
+      a changed note stored as an update of its id
       when only its text or type changed, else under a new id with the old one removed (`save`;
       before the removal the tag's permissions and historian read again, any refusal or failure
-      then an `incomplete` success with the new id, logged under a reference).
+      then an `incomplete` success with the new id, logged under a reference; the new id told
+      once stored, `stored`; a move asked again finds the note it stored before, `replacement`).
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -575,7 +582,10 @@ Protocol:
   before it is made, each value as it comes (the listener's `getSecurityContext`, a refused value
   stops the pen) and each batch's tags again right before it goes out (a pen refused then stops
   unsent; a check unanswered in 5 s, or read under levels the session no longer holds at the send,
-  drops the batch, reports its pens `failed` and skips a message number). The
+  drops the batch, reports its pens `failed` and skips a message number; so does the last check
+  once the batch is put together, reading nothing: those levels still held, and the live request
+  that set the pens still the component's selection, its configuration running and allowing each
+  tag, its user the session's, `history/LiveFeed.Grant`). The
   module's other tag reads (`TagInfoReader`) are made as the gateway, since a read without a
   context is refused for such a tag.
 - **Historians.** A read of history, bars, an export page or notes reads its tag's
@@ -592,9 +602,12 @@ Protocol:
   check refuses such a read once historians are named meanwhile. Tag info, browse and search
   likewise judge a tag's history settings only against named historians; then settings that
   cannot be read count as not allowed (`TagInfoReader.History.known`), never as no history.
-- **Chart table.** `charts/ChartService` is the one boundary to the chart table: an answer
-  reads the stars and counts first and the chart rows last, in one statement
-  (`ChartStore.listing`), so it never says two things of one chart; a write asks its
+- **Chart table.** `charts/ChartService` is the one boundary to the chart table: a list reads
+  the user's stars, then the candidates newest first in pages of 500 (`ChartService.LIST_PAGE`)
+  until one more chart the user may open than it lists, or none are left, then the starred
+  charts' rows in one statement (the row it uses for a chart both have), then the star counts of
+  the charts in its answer only (`ChartService.listing`), so it never says two things of one
+  chart; a write asks its
   `ChartService.Guard` (`Authorization` again, the request's deadline) on the connection it
   writes with right before its statement, after every read it made, and an update or delete
   only writes the revision it checked. A delete names the revision the user confirmed and is
@@ -603,8 +616,14 @@ Protocol:
 - **Notes.** A note is changed or removed only after the note of that id is read from that
   tag's historian at the note's time (a change names it as `noteTime`), the tag's historian
   read again, and the user and rules checked. A notes read keeps the newest 1,000 over every
-  tag as it reads (`truncated` says some were left out), reads each tag in windows newest first,
-  stops at 50,000 notes handed over and starts no window's read past its deadline.
+  tag as it reads (`truncated` says some were left out), those touching `focusStart` to
+  `focusEnd` (optional, the range on screen; without them the whole range) first, the margin
+  only with room to spare; it reads each tag in windows newest first,
+  stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
+  note is stored at its new time, its id is the answer, also when the request then runs out of
+  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`); a move
+  asked again while its old note is there stores no third note: a note at the new times with the
+  same type and text is taken as the one stored before, and only the removal is made.
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on

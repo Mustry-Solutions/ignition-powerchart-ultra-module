@@ -175,8 +175,11 @@ activation, no fee per gateway.
   are seen by every chart and script. Any historian that keeps annotations works
   (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
   from the Pens tab (a note moved to another time is stored under a new id, the
-  one before removed). Annotations you bind (batches, shifts, ...) show too. A chart
-  shows the newest 1,000 notes of its range over all its pens; since the historian
+  one before removed; when that removal does not happen, or the gateway cannot tell
+  in time, the chart says so and keeps both, and the same move again removes the old
+  one without storing a third). Annotations you bind (batches, shifts, ...) show too. A chart
+  shows the newest 1,000 notes of its range over all its pens, those of the range on
+  screen first, the margin read around it only filling what they leave; since the historian
   hands over a range's notes as one list, the gateway reads each pen's notes back
   from the range's end in windows sized to how many they hold, and stops once it
   has the newest (or once the historians handed over 50,000 notes in one read): a
@@ -317,8 +320,9 @@ only while the session still holds the levels that last read was made under (a s
 sign-out in between refuses it). Bars wait for all their pens, so their tags are read again once
 all are in: a pen whose permissions were tightened while another was slow sends nothing. Live
 values are checked as each one comes and again right before each batch goes out (a batch whose
-check was read under levels the session no longer holds is dropped, and the chart subscribes again
-and reads its range); browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
+check was read under levels the session no longer holds, or that would go out after a sign-in or
+sign-out or a switch or change of the configuration that no longer allows its tags, is dropped, and
+the chart subscribes again and reads its range); browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
 history stays readable within the roots.
 
 A read is allowed only when the tag's provider answered. The gateway asks the provider for the
@@ -379,7 +383,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - When the gateway lists fewer charts than there are, the Charts tab says so: its
   filter looks in the charts listed only, and a chart's link opens another (its
   star then keeps it under Favourites).
-- The Charts list reads every chart the user may see at once. Tested with 5,000
+- The Charts list reads the charts the user may see newest first, 500 at a time,
+  and stops once it has more than it lists. Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
   most: a user who may see more gets the 5,000 saved last, and the list says that
