@@ -25,14 +25,15 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
  * deadline. Once it answers, the selection, the configuration (its roots and pen limit) and the
  * session's levels are asked again ({@link Authorization}) right before the subscription is made;
  * levels that changed meanwhile are read under again. So a tag provider slow to answer holds no
- * request thread. Each value is checked again as it comes and before each batch, see
+ * request thread. Each value is checked again as it comes and before each batch, and the request
+ * itself (its selection, configuration and user) right before each batch goes out, see
  * {@link LiveFeed}.
  */
 final class LiveRequests {
 
-    /** The chart's live feed (see {@link LiveFeed#set(Map, long, long, String)}). */
+    /** The chart's live feed (see {@link LiveFeed#set}). */
     interface Feed {
-        boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId);
+        boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId, LiveFeed.Grant grant);
     }
 
     private final Authorization authorization;
@@ -88,7 +89,9 @@ final class LiveRequests {
                         }
                         return false;
                     });
-                    boolean applied = feed.set(allowed, intervalMs, gen, loadId);
+                    // (Asked again right before each batch: the selection, configuration and user of this request.)
+                    boolean applied = feed.set(allowed, intervalMs, gen, loadId,
+                        () -> authorization.now(request).active().pathRules()::allowsTag);
                     JsonObject out = new JsonObject();
                     out.addProperty("gen", gen);
                     out.addProperty("applied", applied);

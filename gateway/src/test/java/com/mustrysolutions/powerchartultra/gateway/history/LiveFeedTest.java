@@ -38,6 +38,9 @@ class LiveFeedTest {
 
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
+    /** A request that may still read every tag live. */
+    private static final LiveFeed.Grant ALL = () -> t -> true;
+
     @AfterEach
     void stop() {
         scheduler.shutdownNow();
@@ -70,14 +73,14 @@ class LiveFeedTest {
         LiveFeed feed = new LiveFeed(tags(new AtomicInteger(1), thrown, subscribed), scheduler,
             m -> { synchronized (sent) { sent.add(m); } }, t -> true, () -> 10, () -> Clearance.NONE);
         Map<String, TagRef> pens = Map.of("p1", new TagRef("default", List.of("Tank", "Level")));
-        assertTrue(feed.set(pens, 1000, 1));
+        assertTrue(feed.set(pens, 1000, 1, null, ALL));
         scheduler.submit(() -> { }).get(1, TimeUnit.SECONDS);
         synchronized (sent) {
             assertEquals(1, sent.size());
             assertEquals("p1", sent.get(0).getAsJsonArray("failed").get(0).getAsString());
         }
         // The browser asks again: subscribed this time.
-        assertTrue(feed.set(pens, 1000, 2));
+        assertTrue(feed.set(pens, 1000, 2, null, ALL));
         assertEquals(1, subscribed.get());
         feed.stop();
     }
@@ -146,15 +149,15 @@ class LiveFeedTest {
         Map<String, TagRef> both = new LinkedHashMap<>();
         both.put("p1", level);
         both.put("p2", pump);
-        assertTrue(feed.set(both, 60_000, 1));
+        assertTrue(feed.set(both, 60_000, 1, null, ALL));
         // A pulse on the pump and a level, then the pump pen is removed and the interval changes
         // (a zoom) before the next batch.
         value(listeners, "[default]Line1/PumpRunning", true, 1000);
         value(listeners, "[default]Line1/PumpRunning", false, 2000);
         value(listeners, "[default]Tank/Level", 42.0, 1500);
-        assertTrue(feed.set(Map.of("p1", level), 30_000, 2));
+        assertTrue(feed.set(Map.of("p1", level), 30_000, 2, null, ALL));
         // The same pens with another interval: the same generation, nothing dropped.
-        assertTrue(feed.set(Map.of("p1", level), 20_000, 2));
+        assertTrue(feed.set(Map.of("p1", level), 20_000, 2, null, ALL));
         value(listeners, "[default]Tank/Level", 43.0, 2500);
         feed.flush();
         assertEquals(1, sent.size());
@@ -170,9 +173,9 @@ class LiveFeedTest {
         List<JsonObject> sent = new ArrayList<>();
         Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
         LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 1000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 1000, 1, null, ALL));
         value(listeners, "[default]Tank/Level", 42.0, 1000);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Temperature"))), 1000, 2));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Temperature"))), 1000, 2, null, ALL));
         value(listeners, "[default]Tank/Temperature", 21.0, 2000);
         feed.flush();
         assertEquals(List.of(2000L), times(sent.get(0), "p1"));
@@ -185,7 +188,7 @@ class LiveFeedTest {
         Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
         AtomicLong now = new AtomicLong(1_000_000);
         LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE, now::get);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1, null, ALL));
         // Nothing new and no heartbeat due yet: nothing goes out.
         now.addAndGet(1000);
         feed.flush();
@@ -205,13 +208,13 @@ class LiveFeedTest {
         assertEquals(2, sent.get(1).get("n").getAsLong());
         assertEquals(0, sent.get(1).getAsJsonObject("series").size());
         // The numbers go on across generations.
-        assertTrue(feed.set(Map.of("p2", new TagRef("default", List.of("Tank", "Temperature"))), 60_000, 2));
+        assertTrue(feed.set(Map.of("p2", new TagRef("default", List.of("Tank", "Temperature"))), 60_000, 2, null, ALL));
         value(listeners, "[default]Tank/Temperature", 21.0, now.get());
         feed.flush();
         assertEquals(3, sent.get(2).get("n").getAsLong());
         assertEquals(2, sent.get(2).get("gen").getAsLong());
         // Nothing subscribed: no heartbeat.
-        assertTrue(feed.set(Map.of(), 60_000, 3));
+        assertTrue(feed.set(Map.of(), 60_000, 3, null, ALL));
         now.addAndGet(10 * LiveFeed.HEARTBEAT_MS);
         feed.flush();
         assertEquals(3, sent.size());
@@ -221,20 +224,20 @@ class LiveFeedTest {
     @Test
     void anOlderGenerationIsRefused() {
         LiveFeed feed = new LiveFeed(recording(new LinkedHashMap<>()), scheduler, m -> { }, t -> true, () -> 10, () -> Clearance.NONE);
-        assertTrue(feed.set(Map.of(), 1000, 5));
-        assertFalse(feed.set(Map.of(), 1000, 4));
-        assertTrue(feed.set(Map.of(), 1000, 5));
+        assertTrue(feed.set(Map.of(), 1000, 5, null, ALL));
+        assertFalse(feed.set(Map.of(), 1000, 4, null, ALL));
+        assertTrue(feed.set(Map.of(), 1000, 5, null, ALL));
         feed.stop();
     }
 
     @Test
     void aNewLoadOfTheComponentStartsItsGenerationsAgain() {
         LiveFeed feed = new LiveFeed(recording(new LinkedHashMap<>()), scheduler, m -> { }, t -> true, () -> 10, () -> Clearance.NONE);
-        assertTrue(feed.set(Map.of(), 1000, 40, "load-a"));
-        assertFalse(feed.set(Map.of(), 1000, 3, "load-a"));
+        assertTrue(feed.set(Map.of(), 1000, 40, "load-a", ALL));
+        assertFalse(feed.set(Map.of(), 1000, 3, "load-a", ALL));
         // (The tab reloaded: its count starts at 1, whatever the last load reached.)
-        assertTrue(feed.set(Map.of(), 1000, 1, "load-b"));
-        assertTrue(feed.set(Map.of(), 1000, 2, "load-b"));
+        assertTrue(feed.set(Map.of(), 1000, 1, "load-b", ALL));
+        assertTrue(feed.set(Map.of(), 1000, 2, "load-b", ALL));
         feed.stop();
     }
 
@@ -245,13 +248,13 @@ class LiveFeedTest {
         LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE);
         Map<String, TagRef> pens = Map.of("p1", new TagRef("default", List.of("Tank", "Level")));
         feed.arrived("old");
-        assertTrue(feed.set(pens, 1000, 1, "old"));
+        assertTrue(feed.set(pens, 1000, 1, "old", ALL));
         // The component loads again: the old load's cleanup (no pens) arrives first, then the new
         // load's subscription, but the request threads apply them the other way round.
         feed.arrived("old");
         feed.arrived("new");
-        assertTrue(feed.set(pens, 1000, 1, "new"));
-        assertFalse(feed.set(Map.of(), 1000, 2, "old"));
+        assertTrue(feed.set(pens, 1000, 1, "new", ALL));
+        assertFalse(feed.set(Map.of(), 1000, 2, "old", ALL));
         value(listeners, "[default]Tank/Level", 42.0, 1000);
         feed.flush();
         assertEquals(1, sent.size());
@@ -272,7 +275,7 @@ class LiveFeedTest {
             }
             return System.currentTimeMillis();
         });
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 200, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 200, 1, null, ALL));
         value(listeners, "[default]Tank/Level", 42.0, 1000);
         // (The first scheduled batch throws inside; later ones still run.)
         for (int i = 0; i < 50 && sent.isEmpty(); i++) {
@@ -292,7 +295,7 @@ class LiveFeedTest {
         java.util.concurrent.atomic.AtomicReference<Clearance> levels = new java.util.concurrent.atomic.AtomicReference<>(
             operator);
         LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, levels::get);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 1000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 1000, 1, null, ALL));
         TagChangeListener l = listeners.get("[default]Plant/Dose");
         // (The platform asks the listener for the context to check each value under: the session's now.)
         assertEquals(operator.levels(), l.getSecurityContext().getSecurityLevels());
@@ -329,7 +332,7 @@ class LiveFeedTest {
         Map<String, TagRef> pens = new LinkedHashMap<>();
         pens.put("dose", new TagRef("default", List.of("Plant", "Dose")));
         pens.put("level", new TagRef("default", List.of("Tank", "Level")));
-        assertTrue(feed.set(pens, 1000, 1));
+        assertTrue(feed.set(pens, 1000, 1, null, ALL));
         // Both values pass the platform's check as they come (the listener's levels allow them) ...
         value(listeners, "[default]Plant/Dose", 4.2, 1000);
         value(listeners, "[default]Tank/Level", 42.0, 1000);
@@ -364,7 +367,7 @@ class LiveFeedTest {
             reads.add(f);
             return f;
         }), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1, null, ALL));
         value(listeners, "[default]Tank/Level", 42.0, 1000);
         scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
         // The scheduler is free while the check waits, and no second check starts meanwhile.
@@ -417,7 +420,7 @@ class LiveFeedTest {
             reads.add(r);
             return r.answer();
         }), scheduler, sent::add, t -> true, () -> 10, levels::get);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1, null, ALL));
         value(listeners, "[default]Plant/Dose", 4.2, 1000);
         scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
         assertEquals(1, reads.size());
@@ -449,7 +452,7 @@ class LiveFeedTest {
             reads.add(r);
             return r.answer();
         }), scheduler, sent::add, t -> true, () -> 10, levels::get);
-        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1));
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1, null, ALL));
         value(listeners, "[default]Plant/Dose", 4.2, 1000);
         scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
         // (The scheduler busy: the answered check waits there to be sent.)
@@ -471,5 +474,59 @@ class LiveFeedTest {
         assertEquals("p1", sent.get(0).getAsJsonArray("failed").get(0).getAsString());
         assertEquals(2, sent.get(0).get("n").getAsLong());
         feed.stop();
+    }
+
+    @Test
+    void aRequestNoLongerAllowedOnceItsBatchIsPutTogetherSendsNothingOfIt() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        // (The request that set the pens, asked once its values are put together: a sign-out, a
+        // configuration switched or a root narrowed meanwhile.)
+        java.util.concurrent.atomic.AtomicReference<String> why = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger asked = new AtomicInteger();
+        LiveFeed.Grant grant = () -> {
+            asked.incrementAndGet();
+            if (why.get() != null) {
+                throw new SecurityException(why.get());
+            }
+            return t -> !t.full().contains("Dose");
+        };
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> OPERATOR);
+        Map<String, TagRef> pens = new LinkedHashMap<>();
+        pens.put("level", new TagRef("default", List.of("Tank", "Level")));
+        assertTrue(feed.set(pens, 60_000, 1, "load", grant));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        feed.flush();
+        assertEquals(1, sent.size());
+        assertEquals(List.of(1000L), times(sent.get(0), "level"));
+        assertEquals(1, asked.get());
+        // The session's user changes: nothing of the next batch goes out, its pen is reported
+        // failed (subscribed again by a request of the user now) and a number is skipped.
+        why.set("Signed in as someone else.");
+        value(listeners, "[default]Tank/Level", 43.0, 2000);
+        feed.flush();
+        assertEquals(2, sent.size());
+        assertEquals(List.of(), times(sent.get(1), "level"));
+        assertEquals("level", sent.get(1).getAsJsonArray("failed").get(0).getAsString());
+        assertEquals(3, sent.get(1).get("n").getAsLong());
+        // A newer request's grant is the one asked from then on; a tag it no longer allows drops
+        // the whole batch the same way.
+        why.set(null);
+        pens.put("dose", new TagRef("default", List.of("Plant", "Dose")));
+        assertTrue(feed.set(pens, 60_000, 2, "load", grant));
+        value(listeners, "[default]Tank/Level", 44.0, 3000);
+        value(listeners, "[default]Plant/Dose", 4.4, 3000);
+        feed.flush();
+        assertEquals(3, sent.size());
+        assertEquals(List.of(), times(sent.get(2), "level"));
+        assertEquals(2, sent.get(2).getAsJsonArray("failed").size());
+        assertEquals(5, sent.get(2).get("n").getAsLong());
+        // A heartbeat carries nothing protected: it goes out without asking.
+        int before = asked.get();
+        assertTrue(feed.set(Map.of("level", pens.get("level")), 60_000, 3, "load", () -> {
+            throw new SecurityException("not asked for a heartbeat");
+        }));
+        feed.stop();
+        assertEquals(before, asked.get());
     }
 }

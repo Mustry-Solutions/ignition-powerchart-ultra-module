@@ -54,6 +54,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * its pens are reported failed (the browser subscribes them again, under its levels then) and
  * its message number is skipped, so the browser reads its range again.
  *
+ * <p>Once a batch's values are put together, right before it is sent, the request that last set
+ * the pens is asked once more, reading nothing ({@link Grant}: the component still selects its
+ * configuration, that configuration still runs and allows each tag, the session's user is still
+ * the request's), and the session must still hold the levels of the batch's pass. When anything
+ * of that changed, the batch is dropped as an unanswered check is: its pens failed, a number
+ * skipped.
+ *
  * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
  * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
  * nothing new. A browser that misses a number, or hears nothing for a while (a lost
@@ -102,6 +109,22 @@ public final class LiveFeed {
     /** A batch taken from the buffer, with the subscriptions its values came from, waiting for its check. */
     private record Held(Map<String, Subscription> subs, Map<String, Series> values) {}
 
+    /**
+     * What the live request that last set the pens may do now, reading nothing: asked right before
+     * each batch with values goes out.
+     */
+    public interface Grant {
+        /**
+         * The tags live values may come from now, or an exception saying why nothing may go out: the
+         * component selects another configuration, the configuration no longer runs or did not
+         * validate, or the session's user is no longer the request's.
+         */
+        Predicate<TagRef> now() throws Exception;
+    }
+
+    /** The grant of the newest request applied; none before the first. */
+    private Grant grant;
+
     /** @param clearance the session's security levels now, which every value is checked under */
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
             Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, Supplier<Clearance> clearance) {
@@ -122,14 +145,6 @@ public final class LiveFeed {
     }
 
     /**
-     * Subscribes exactly these pens (key to tag); anything else is unsubscribed. Returns
-     * false when a newer generation was applied already, or the feed has stopped.
-     */
-    public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen) {
-        return set(pens, intervalMs, gen, null);
-    }
-
-    /**
      * A live request of this load arrived, before it waits for anything: called in arrival order.
      * Once a request of another load has arrived, the loads before it are over, and their requests
      * still under way (an old load's cleanup that ran late) change nothing.
@@ -141,11 +156,13 @@ public final class LiveFeed {
     }
 
     /**
-     * As {@link #set(Map, long, long)}, for one load of the component ({@code loadId}, null when
-     * the browser sends none): generations count within a load, so a new load starts them again.
-     * A request of a load that is no longer the newest to arrive is refused.
+     * Subscribes exactly these pens (key to tag); anything else is unsubscribed. Returns false when
+     * a newer generation was applied already, or the feed has stopped. For one load of the component
+     * ({@code loadId}, null when the browser sends none): generations count within a load, so a new
+     * load starts them again. A request of a load that is no longer the newest to arrive is refused.
+     * {@code grant}: what the request may do now, asked before each batch from here on.
      */
-    public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId) {
+    public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId, Grant grant) {
         if (loadId != null && newestLoad != null && !loadId.equals(newestLoad)) {
             return false;
         }
@@ -157,6 +174,7 @@ public final class LiveFeed {
             return false;
         }
         generation = gen;
+        this.grant = grant;
         List<Subscription> remove = new ArrayList<>();
         for (Subscription s : subs.values()) {
             TagRef want = pens.get(s.key());
@@ -445,6 +463,7 @@ public final class LiveFeed {
         prune();
         boolean skip = false;
         if (h != null) {
+            List<Subscription> going = new ArrayList<>();
             for (Map.Entry<String, Series> e : h.values().entrySet()) {
                 Subscription was = h.subs().get(e.getKey());
                 if (was == null || subs.get(e.getKey()) != was) {
@@ -457,7 +476,14 @@ public final class LiveFeed {
                     stopPen(was, refused);
                 } else {
                     series.add(e.getKey(), e.getValue().toJson());
+                    going.add(was);
                 }
+            }
+            if (!going.isEmpty() && !stillAllowed(pass, going)) {
+                // (Something changed while the values were put together: nothing of them goes out.)
+                series = new JsonObject();
+                going.forEach(s -> stopPen(s, failed));
+                skip = true;
             }
         }
         if (series.size() == 0 && refused.isEmpty() && failed.isEmpty()) {
@@ -493,6 +519,29 @@ public final class LiveFeed {
         }
         lastSent = now;
         return msg;
+    }
+
+    /**
+     * The last check of a batch's values, right before they go out, reading nothing: the session
+     * still holds the levels of the batch's pass, and the request that set the pens still may read
+     * each of their tags live ({@link Grant}).
+     */
+    private boolean stillAllowed(ReadAuthorization.Pass pass, List<Subscription> going) {
+        if (!pass.clearance().equals(levelsNow()) || grant == null) {
+            return false;
+        }
+        try {
+            Predicate<TagRef> allows = grant.now();
+            for (Subscription s : going) {
+                if (!allows.test(s.tag())) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            log.debugf("Live: a batch is not sent: %s", e.getMessage());
+            return false;
+        }
     }
 
     /** The session's levels now; none when they cannot be told. */

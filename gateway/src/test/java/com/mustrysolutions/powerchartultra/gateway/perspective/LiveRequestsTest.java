@@ -26,6 +26,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
+import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.Refusals;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
@@ -39,21 +40,24 @@ class LiveRequestsTest {
     private final ConfigSelection selection = new ConfigSelection();
     private final AtomicReference<Configurations.Active> active = new AtomicReference<>();
     private final AtomicReference<Clearance> levels = new AtomicReference<>(OPERATOR);
+    private final AtomicReference<ChartUser> user = new AtomicReference<>(ChartUser.of("default", "alice", List.of("Operator")));
     private final Authorization auth = new Authorization(selection,
         name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), Configurations::notFound,
-        () -> ChartUser.of("default", "alice", List.of("Operator")), levels::get, a -> { });
+        user::get, levels::get, a -> { });
 
     /** The permission reads asked, in order: each answered by the test. */
     private record Read(List<TagRef> tags, Clearance clearance, CompletableFuture<Map<String, String>> answer) {}
 
     private final List<Read> reads = new ArrayList<>();
     private final List<Map<String, TagRef>> subscribed = new ArrayList<>();
+    private final List<LiveFeed.Grant> grants = new ArrayList<>();
     private final LiveRequests live = new LiveRequests(auth, (tags, c) -> {
         Read r = new Read(tags, c, new CompletableFuture<>());
         reads.add(r);
         return r.answer();
-    }, Runnable::run, (pens, interval, gen, load) -> {
+    }, Runnable::run, (pens, interval, gen, load, grant) -> {
         subscribed.add(pens);
+        grants.add(grant);
         return true;
     });
 
@@ -154,5 +158,29 @@ class LiveRequestsTest {
         ExecutionException e = assertThrows(ExecutionException.class, () -> f.get(5, TimeUnit.SECONDS));
         assertInstanceOf(HistoryService.TimedOut.class, e.getCause());
         assertTrue(subscribed.isEmpty());
+    }
+
+    @Test
+    void theFeedAsksTheRequestItselfAgainBeforeEachBatch() throws Exception {
+        ChartRequest sel = start();
+        CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
+        reads.get(0).answer().complete(Map.of());
+        f.get(1, TimeUnit.SECONDS);
+        LiveFeed.Grant grant = grants.get(0);
+        TagRef flow = new TagRef("default", List.of("Line1", "Flow"));
+        TagRef dose = new TagRef("default", List.of("Line2", "Dose"));
+        assertTrue(grant.now().test(flow));
+        // A root narrowed: that tag no longer goes out.
+        active.set(config(List.of("[default]Line1"), 20));
+        assertTrue(grant.now().test(flow));
+        assertFalse(grant.now().test(dose));
+        // Someone else signed in: nothing goes out for the request of the user before.
+        user.set(ChartUser.of("default", "bob", List.of("Operator")));
+        assertThrows(Exception.class, grant::now);
+        user.set(ChartUser.of("default", "alice", List.of("Operator")));
+        assertTrue(grant.now().test(flow));
+        // The component switched configuration: nothing goes out either.
+        selection.select("other");
+        assertThrows(Exception.class, grant::now);
     }
 }
