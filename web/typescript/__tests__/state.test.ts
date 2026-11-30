@@ -1,5 +1,6 @@
 import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
     tagPath, withinPenLimit } from '../chart/state';
+import { resolveRange } from '../chart/timeRange';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -200,5 +201,67 @@ describe('a kept range expression', () => {
         expect(normalizeState({ expr: { from: 'now-300000y', to: 'now' } }, NOW).expr).toBeUndefined();
         expect(normalizeState({ expr: { from: 'now-1d', to: 'now+9999999999h' } }, NOW).expr).toBeUndefined();
         expect(normalizeState({ expr: { from: '2026-02-30', to: 'now' } }, NOW).expr).toBeUndefined();
+    });
+});
+
+describe('every range expression the picker keeps', () => {
+    // (A small seeded generator, so a failure is the same on every run.)
+    let seed = 20;
+    const rnd = (n: number) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor(seed / 65536) % n;
+    };
+    const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+    // (A typed start before now, a typed end after it.)
+    const typed = (later: boolean): string => {
+        const y = later ? 2027 + rnd(4) : 2020 + rnd(6);
+        const mo = 1 + rnd(12);
+        const d = 1 + rnd(28);
+        const h = rnd(24);
+        const mi = rnd(60);
+        const s = rnd(60);
+        const month = rnd(2) ? pad(mo) : String(mo);
+        const day = rnd(2) ? pad(d) : String(d);
+        const hour = rnd(2) ? pad(h) : String(h);
+        const date = `${y}-${month}-${day}`;
+        switch (rnd(9)) {
+            case 0: return date;
+            case 1: return `${date} ${hour}:${pad(mi)}`;
+            case 2: return `${date}T${hour}:${pad(mi)}:${pad(s)}`;
+            case 3: return `${date}  ${hour}:${pad(mi)}:${pad(s)}.${rnd(1000)}`;
+            case 4: return `${date} ${hour}:${pad(mi)}Z`;
+            case 5: return `${date} ${hour}:${pad(mi)}:${pad(s)}+0${rnd(3)}:00`;
+            case 6: return `${date} 24:00`;
+            case 7: return later ? '2027-10-31 02:30 +01:00' : '2025-10-26 02:30 +01:00';
+            default: return `${date} ${hour}:${pad(mi)} -05:00`;
+        }
+    };
+    const relative = () => ['now', 'now-6h', 'now - 1d/d', 'now/w', 'now-1M/M+6h'][rnd(5)];
+
+    it('survives a link, a reload and a saved chart with the range it stood for', () => {
+        let checked = 0;
+        for (const zone of ['Europe/Brussels', 'UTC', 'America/New_York', 'Asia/Kolkata']) {
+            for (let i = 0; i < 400; i++) {
+                const [from, to] = rnd(2) ? [typed(false), relative()] : [relative(), typed(true)];
+                const res = resolveRange(from, to, zone, NOW);
+                if (!res.ok) continue;
+                checked++;
+                expect(res.expr).toBeDefined();
+                const kept = normalizeState({ expr: res.expr }, NOW).expr;
+                expect({ from, to, zone, kept }).toEqual({ from, to, zone, kept: res.expr });
+                const again = resolveRange(kept!.from, kept!.to, zone, NOW);
+                expect({ from, to, zone, again }).toMatchObject({ from, to, zone, again: { ok: true, start: res.start, end: res.end, live: res.live } });
+            }
+        }
+        expect(checked).toBeGreaterThan(500);
+    });
+
+    it('keeps a typed start of a range to now fixed', () => {
+        const res = resolveRange('2026-11-5 8:00', 'now', 'Europe/Brussels', NOW);
+        expect(res).toMatchObject({ ok: true, live: true, expr: { from: '2026-11-05 08:00:00', to: 'now' } });
+        expect(normalizeState({ expr: res.ok && res.expr }, NOW).expr).toEqual({ from: '2026-11-05 08:00:00', to: 'now' });
+        // As typed when it is in the kept form already.
+        expect(resolveRange('2026-11-05 08:00', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05 08:00' } });
+        expect(resolveRange('2026-11-05', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05' } });
     });
 });
