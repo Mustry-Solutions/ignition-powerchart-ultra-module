@@ -22,6 +22,8 @@ must pass. Releases are driven by a git tag `vX.Y.Z`.
    - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`;
    - creates a draft GitHub Release named after the tag with the signed `.modl`,
      the sample project ZIP and the changelog section as notes, then publishes it.
+     A tag whose version has no section (or an empty one) in `CHANGELOG.md` stops
+     the workflow before anything is published (`ops/changelog-notes.py`).
 
 The tag should point at a commit on `main` that passed CI; the release build
 signs the artifact rather than running the e2e gateway again.
