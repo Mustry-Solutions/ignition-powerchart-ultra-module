@@ -133,7 +133,7 @@ public final class OverlayRequests {
             HistorianNotes.Saved saved;
             try {
                 saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
-                    () -> mayWrite(access, tag));
+                    () -> mayWrite(access, tag), () -> mayRemove(access, tag, deadline));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -204,6 +204,18 @@ public final class OverlayRequests {
     private static void mayWrite(Access access, Allowed tag) throws ChartException {
         mayNote(access.writer());
         ReadAuthorization.stillAllowed(access.rules(), tag);
+    }
+
+    /**
+     * Right before a moved note's old one is removed, after the note at its new time was stored:
+     * the tag's read permissions under the session's levels now and its historian read again (one
+     * bounded read, by {@code deadline}; the same historian when historians are named), then the
+     * user, their permissions and the rules as they are now ({@link #mayWrite}).
+     */
+    private static void mayRemove(Access access, Allowed tag, long deadline) throws Exception {
+        Allowed again = ReadAuthorization.pinned(tag,
+            ReadAuthorization.allowedTag(access, access.rules(), tag.tag().full(), deadline));
+        mayWrite(access, again);
     }
 
     /**

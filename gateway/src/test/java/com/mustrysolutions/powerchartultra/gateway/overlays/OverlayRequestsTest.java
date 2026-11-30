@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -398,7 +399,7 @@ class OverlayRequestsTest {
     private static String levelNote(Notes store) throws Exception {
         return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
             null, NOW, null, "Level probe cleaned",
-            HistorianNotesTest.ANY).id();
+            HistorianNotesTest.ANY, HistorianNotesTest.ANY).id();
     }
 
     @Test
@@ -456,6 +457,52 @@ class OverlayRequestsTest {
         assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
         assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
         assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(moved)));
+    }
+
+    @Test
+    void aTagTheSessionMayNoLongerReadOnceAMoveStoresItsNewNoteKeepsTheOldOne() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        // (The tag's read permissions no longer let the session read it once the new note is stored.)
+        store.onStore = () -> denied.add("[default]line1/level");
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        String moved = out.get("id").getAsString();
+        assertTrue(out.get("incomplete").getAsString().contains("was not removed"), out.toString());
+        assertTrue(out.get("incomplete").getAsString().contains("Reference"), out.toString());
+        assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(moved)));
+    }
+
+    @Test
+    void aTagMovedToAnotherHistorianOnceAMoveStoresItsNewNoteKeepsTheOldOne() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        // (Both historians allowed; the tag's historian is another one once the new note is stored.)
+        store.onStore = () -> historian.set("Timescale");
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertTrue(out.get("incomplete").getAsString().contains("historian of [default]Line1/Level changed"),
+            out.toString());
+        assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
+    }
+
+    @Test
+    void aMoveWhosePermissionsAndHistorianStayRemovesTheOldNote() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertFalse(out.has("incomplete"), out.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals(out.get("id").getAsString(), store.stored.get(0).getStorageId().toString());
     }
 
     @Test
