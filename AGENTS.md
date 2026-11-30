@@ -285,9 +285,11 @@ Timeouts are staggered: one platform read 90 s, a
 history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`). These
 are response deadlines, not the provider's runtime: the platform's history API has no
 timeout or cancel (8.3.6), so a read a historian never ends keeps its query thread after
-its request has answered. Such a read is made up for with a spare query thread (at most 8
-over the gateway), and a historian holding 2 of them has its new reads refused as `busy`
-with why, until one ends (`QueryThreads`, logged once). A storage or unknown failure is
+its request has answered. Such a read gives its session's place back at its deadline (a
+session's 3 places are its allowance, not the threads), is made up for with a spare query
+thread (at most 8 over the gateway), and a historian holding 2 of them has its new reads
+refused as `busy` with why, until one ends (`QueryThreads`, logged once). Notes reads and
+writes take their place there by their tag's historian, alarms reads by their journal. A storage or unknown failure is
 answered with a plain message and a reference; its own text is in the gateway log.
 
 ## Ignition 8.3 facts learned here

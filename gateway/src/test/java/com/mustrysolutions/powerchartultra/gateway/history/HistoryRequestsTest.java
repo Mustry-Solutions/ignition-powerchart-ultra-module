@@ -258,8 +258,15 @@ class HistoryRequestsTest {
         historian.hold = new CountDownLatch(1);
         ReadQueue q = new ReadQueue(pool, 1);
         HistoryRequests r = requests(q, 300);
-        // (A history read holds the one place; the export page behind it waits.)
-        r.history(access, "", 1, "", START, NOW, 5000, 100, pens(1));
+        // (Something without a deadline holds the one place; the export page behind it waits. A
+        // read past its own deadline would give its place back.)
+        q.submit(() -> {
+            try {
+                historian.hold.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, () -> { });
         java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
         var page = r.queued(access, (cancelled, deadline) -> {
             ran.set(true);

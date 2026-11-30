@@ -91,9 +91,12 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         QueryThreads queryThreads = new QueryThreads(spare -> q.setCorePoolSize(QUERY_THREADS + spare));
         work = pool("powerchart-ultra-work", 8, 2000);
         scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
+        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
         scheduler.scheduleWithFixedDelay(() -> {
             try {
                 queryThreads.check();
+                // (A read past its deadline gives its session's place back; its thread stays counted above.)
+                reads.tick();
             } catch (RuntimeException e) {
                 log.debugf("Query threads check failed: %s", e.toString());
             }
@@ -102,7 +105,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
         Services services = new Services(context, configurations, requests, queries, scheduler,
-            new ReadQueue.Sessions(queries), new ReadQueue.Sessions(work, ReadQueue.RUNNING), queryThreads);
+            reads, new ReadQueue.Sessions(work, ReadQueue.RUNNING), queryThreads);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {

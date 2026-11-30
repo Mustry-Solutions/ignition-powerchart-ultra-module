@@ -22,6 +22,10 @@ All notable changes to PowerChart Ultra. The format follows
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
   90 s and the browser 150 s, so the chart says which pen did not answer.
+- A history read that a historian never ends gives its session's place on the query threads back
+  at its request's deadline (the thread it holds is still counted and made up for with a spare
+  one), so a dashboard whose historian hung reads from its healthy historians again. Notes and
+  alarms reads count towards a stuck historian or alarm journal as history reads do.
 - What a read sends is checked against the configuration in force when it ends, export pages
   included: a browse root removed, a historian no longer allowed or the configuration disabled
   while it ran keeps the data from going out.

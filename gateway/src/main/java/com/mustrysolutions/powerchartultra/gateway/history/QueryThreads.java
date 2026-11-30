@@ -24,6 +24,10 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
  * historian holds {@link #MAX_HELD} such reads its new reads are refused at once, with why
  * ({@link HistoryService.Busy}), until one of them ends. Each is logged once: a historian that
  * stops answering, one that answers again, and every spare thread in use.
+ *
+ * <p>Every platform read on the query threads takes its place here: history, bars and export
+ * pages by their tag's historian, notes by their tag's historian too (annotations are kept by it),
+ * and alarms by their alarm journal ({@link #journal}).
  */
 public final class QueryThreads {
 
@@ -80,10 +84,10 @@ public final class QueryThreads {
         int held = held(list, now);
         if (held >= MAX_HELD) {
             if (stuck.add(key)) {
-                log.warnf("Historian %s is not answering: %d reads are still running past their deadline. Its new "
-                    + "reads are refused until one of them ends.", name(key), held);
+                log.warnf("%s is not answering: %d reads are still running past their deadline. Its new "
+                    + "reads are refused until one of them ends.", capital(name(key)), held);
             }
-            throw new HistoryService.Busy("The historian " + name(key) + " is not answering: " + held
+            throw new HistoryService.Busy("The " + name(key) + " is not answering: " + held
                 + " reads are still waiting for it. Try again later.");
         }
         Ticket t = new Ticket(key, deadline);
@@ -101,7 +105,7 @@ public final class QueryThreads {
             running.remove(t.historian);
         }
         if (held(list, now) == 0 && stuck.remove(t.historian)) {
-            log.infof("Historian %s answers again.", name(t.historian));
+            log.infof("%s answers again.", capital(name(t.historian)));
         }
         check(now);
     }
@@ -141,8 +145,24 @@ public final class QueryThreads {
         return n;
     }
 
+    /** Prefix of an alarm journal's key, so a journal and a historian of one name are counted apart. */
+    private static final String JOURNAL = "\u0000journal:";
+
+    /** The key an alarm journal's reads take their place under. */
+    public static String journal(String name) {
+        return JOURNAL + (name == null ? "" : name);
+    }
+
+    /** What a key names in a message: "historian 'Core'", "alarm journal 'Journal'", "historian of these tags". */
     private static String name(String key) {
-        return key.isEmpty() ? "of these tags" : "'" + key + "'";
+        if (key.startsWith(JOURNAL)) {
+            return "alarm journal '" + key.substring(JOURNAL.length()) + "'";
+        }
+        return key.isEmpty() ? "historian of these tags" : "historian '" + key + "'";
+    }
+
+    private static String capital(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     /** Reads running of a historian, for tests. */

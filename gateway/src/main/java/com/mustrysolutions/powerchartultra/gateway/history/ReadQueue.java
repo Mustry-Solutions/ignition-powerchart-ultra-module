@@ -22,6 +22,12 @@ import java.util.function.BooleanSupplier;
  * charts on the chart database, browsing and searching tags), so that work never waits behind
  * history reads, nor the requests every chart needs at once behind it.
  *
+ * <p>A session's places are its allowance, not the threads: a read still running past its
+ * request's deadline (a historian that never answers keeps the platform's read, which cannot be
+ * cancelled) gives its place back at the deadline, so the session's next reads start, while
+ * {@link QueryThreads} goes on counting the thread it holds and makes up for it with a spare one.
+ * A historian that keeps hanging so has its new reads refused there, at once.
+ *
  * <p>What waits is bounded: at most {@link #WAITING} reads per session and
  * {@link #WAITING_ALL} on the whole gateway; past that a read is refused at once (its request
  * answers "busy"). A read that is no longer wanted (its request was replaced by a newer one, or
@@ -37,8 +43,25 @@ public final class ReadQueue {
     /** Most reads waiting on the whole gateway, over every session. */
     public static final int WAITING_ALL = 10_000;
 
-    /** One read: {@code run} on a query thread, {@code refused} when there is no room, {@code dropped} once it is no longer wanted. */
-    private record Read(Runnable run, Runnable refused, BooleanSupplier gone, Runnable dropped) {}
+    /**
+     * One read: {@code run} on a query thread, {@code refused} when there is no room, {@code dropped}
+     * once it is no longer wanted; its place is given back at {@code deadline} if it still runs.
+     */
+    private record Read(Runnable run, Runnable refused, BooleanSupplier gone, Runnable dropped, long deadline) {}
+
+    /** A place a running read holds, until it ends or its deadline, whichever comes first. */
+    private static final class Place {
+        final long deadline;
+        boolean free;
+
+        Place(long deadline) {
+            this.deadline = deadline;
+        }
+    }
+
+    /** The places of the reads running now. */
+    private final List<Place> places = new ArrayList<>();
+    private final java.util.function.LongSupplier clock;
 
     private final Executor pool;
     private final int max;
@@ -56,6 +79,12 @@ public final class ReadQueue {
     }
 
     ReadQueue(Executor pool, int max, int maxWaiting, AtomicInteger waitingAll, int maxWaitingAll) {
+        this(pool, max, maxWaiting, waitingAll, maxWaitingAll, System::currentTimeMillis);
+    }
+
+    ReadQueue(Executor pool, int max, int maxWaiting, AtomicInteger waitingAll, int maxWaitingAll,
+            java.util.function.LongSupplier clock) {
+        this.clock = clock;
         this.pool = pool;
         this.max = Math.max(1, max);
         this.maxWaiting = maxWaiting;
@@ -78,7 +107,16 @@ public final class ReadQueue {
      * (on whichever thread finds it), never the read.
      */
     public void submit(Runnable read, Runnable refused, BooleanSupplier gone, Runnable dropped) {
-        Read r = new Read(read, refused, gone, dropped);
+        submit(read, refused, gone, dropped, Long.MAX_VALUE);
+    }
+
+    /**
+     * As {@link #submit(Runnable, Runnable, BooleanSupplier, Runnable)}, for a read of a request
+     * answered at {@code deadline}: still running then, it gives its place back (see the class).
+     */
+    public void submit(Runnable read, Runnable refused, BooleanSupplier gone, Runnable dropped, long deadline) {
+        tick();
+        Read r = new Read(read, refused, gone, dropped, deadline);
         List<Read> left = new ArrayList<>();
         boolean startNow = false;
         boolean full = false;
@@ -116,13 +154,46 @@ public final class ReadQueue {
         }
     }
 
-    /** Drops the reads of the session no longer wanted, at once (a request was replaced). */
+    /**
+     * Drops the reads of the session no longer wanted, at once (a request was replaced, or reached
+     * its deadline), and gives back the places of reads running past their deadline.
+     */
     public void purge() {
         List<Read> left = new ArrayList<>();
         synchronized (this) {
             purge(left);
         }
         left.forEach(ReadQueue::drop);
+        tick();
+    }
+
+    /** Gives back the places of the reads still running past their deadline: the next reads take them. */
+    public void tick() {
+        List<Place> late = new ArrayList<>();
+        synchronized (this) {
+            long now = clock.getAsLong();
+            for (Iterator<Place> it = places.iterator(); it.hasNext();) {
+                Place p = it.next();
+                if (!p.free && p.deadline != Long.MAX_VALUE && now >= p.deadline) {
+                    p.free = true;
+                    it.remove();
+                    late.add(p);
+                }
+            }
+        }
+        late.forEach(p -> done());
+    }
+
+    /** A running read's place comes free (the read ended, or its deadline came): once. */
+    private void free(Place p) {
+        synchronized (this) {
+            if (p.free) {
+                return;
+            }
+            p.free = true;
+            places.remove(p);
+        }
+        done();
     }
 
     private static boolean gone(Read r) {
@@ -146,16 +217,24 @@ public final class ReadQueue {
      * answered with {@code refused} and its place is free for the caller to pass on).
      */
     private boolean start(Read r) {
+        Place place = new Place(r.deadline());
+        synchronized (this) {
+            places.add(place);
+        }
         try {
             pool.execute(() -> {
                 try {
                     r.run().run();
                 } finally {
-                    done();
+                    free(place);
                 }
             });
             return true;
         } catch (RejectedExecutionException e) {
+            synchronized (this) {
+                place.free = true;
+                places.remove(place);
+            }
             try {
                 r.refused().run();
             } catch (RuntimeException ignored) {
@@ -239,6 +318,11 @@ public final class ReadQueue {
 
         int size() {
             return queues.size();
+        }
+
+        /** Gives back the places of reads running past their deadline, in every session (now and then). */
+        public void tick() {
+            queues.values().forEach(ReadQueue::tick);
         }
 
         /** Reads waiting over every session, for tests. */

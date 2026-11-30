@@ -387,7 +387,7 @@ public final class HistoryRequests {
                     } else {
                         a.give(error("timeout", "The historian did not answer in time."), timedOut::incrementAndGet);
                     }
-                });
+                }, deadline);
         }
         return whenAnswered(answers, deadline, timedOut).thenApply(v -> {
             JsonObject out = new JsonObject();
@@ -460,7 +460,7 @@ public final class HistoryRequests {
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")),
                 () -> superseded.getAsBoolean() || System.currentTimeMillis() >= deadline,
                 () -> a.give(superseded.getAsBoolean() ? error("stale", "A newer request replaced this one.")
-                    : error("timeout", "The historian did not answer in time.")));
+                    : error("timeout", "The historian did not answer in time.")), deadline);
         }
         return whenAnswered(answers, deadline, new AtomicInteger()).thenApply(v -> {
             JsonObject out = new JsonObject();
@@ -549,7 +549,7 @@ public final class HistoryRequests {
         }, () -> out.completeExceptionally(new java.util.concurrent.RejectedExecutionException("busy")),
             () -> cancelled.getAsBoolean() || System.currentTimeMillis() >= deadline,
             () -> out.completeExceptionally(stopped.getAsBoolean() ? new HistoryService.Superseded()
-                : new HistoryService.TimedOut()));
+                : new HistoryService.TimedOut()), deadline);
         ScheduledFuture<?> at = timer.schedule(() -> {
             out.completeExceptionally(new HistoryService.TimedOut());
             reads.purge();

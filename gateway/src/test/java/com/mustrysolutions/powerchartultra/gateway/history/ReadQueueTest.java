@@ -159,4 +159,46 @@ class ReadQueueTest {
         assertEquals(0, reads.size());
         others.release("s1");
     }
+
+    @Test
+    void aReadStillRunningPastItsDeadlineGivesItsPlaceBackOnceOnly() {
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ReadQueue q = new ReadQueue(pool, 3, 1000, new java.util.concurrent.atomic.AtomicInteger(), 10_000, now::get);
+        List<String> ran = new ArrayList<>();
+        // (Three reads of a historian that never answers hold the session's three places.)
+        for (int i = 0; i < 3; i++) {
+            q.submit(() -> ran.add("hung"), () -> { }, () -> false, () -> { }, 2_000);
+        }
+        q.submit(() -> ran.add("healthy"), () -> { }, () -> false, () -> { }, 60_000);
+        assertEquals(1, q.load()[1], "the healthy read waits");
+        q.tick();
+        assertEquals(1, q.load()[1], "before the deadline nothing moves");
+        now.set(2_000);
+        q.tick();
+        assertEquals(0, q.load()[1], "the healthy read took a place given back");
+        assertEquals(4, pool.given.size(), "on a thread of its own: the hung ones still hold theirs");
+        // (The healthy read runs and ends; the hung ones end much later: no place is given back twice.)
+        pool.given.remove(3).run();
+        assertEquals(List.of("healthy"), ran);
+        while (!pool.given.isEmpty()) {
+            pool.runOne();
+        }
+        assertEquals(0, q.load()[0]);
+        q.submit(() -> ran.add("next"), () -> { });
+        assertEquals(1, pool.given.size());
+        assertEquals(1, q.load()[0]);
+    }
+
+    @Test
+    void aReadWithoutADeadlineKeepsItsPlaceUntilItEnds() {
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ReadQueue q = new ReadQueue(pool, 1, 1000, new java.util.concurrent.atomic.AtomicInteger(), 10_000, now::get);
+        q.submit(() -> { }, () -> { });
+        q.submit(() -> { }, () -> { });
+        now.set(Long.MAX_VALUE - 1);
+        q.tick();
+        assertEquals(1, q.load()[1]);
+    }
 }
