@@ -201,4 +201,25 @@ class ReadQueueTest {
         q.tick();
         assertEquals(1, q.load()[1]);
     }
+
+    @Test
+    void aReadTheThreadsTakeUpPastItsDeadlineOrNoLongerWantedIsDroppedNotRun() {
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ReadQueue q = new ReadQueue(pool, 3, 1000, new java.util.concurrent.atomic.AtomicInteger(), 10_000, now::get);
+        List<String> out = new ArrayList<>();
+        boolean[] gone = {false};
+        // (Handed to the shared threads at once, then left in their own queue.)
+        q.submit(() -> out.add("late write"), () -> out.add("busy"), () -> false, () -> out.add("dropped late"), 2_000);
+        q.submit(() -> out.add("replaced"), () -> out.add("busy"), () -> gone[0], () -> out.add("dropped gone"));
+        q.submit(() -> out.add("read"), () -> out.add("busy"), () -> false, () -> out.add("dropped"), 5_000);
+        assertEquals(3, pool.given.size());
+        now.set(2_000);
+        gone[0] = true;
+        while (!pool.given.isEmpty()) {
+            pool.runOne();
+        }
+        assertEquals(List.of("dropped late", "dropped gone", "read"), out);
+        assertEquals(0, q.load()[0], "every place given back");
+    }
 }
