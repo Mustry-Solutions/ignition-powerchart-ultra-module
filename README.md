@@ -528,7 +528,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
