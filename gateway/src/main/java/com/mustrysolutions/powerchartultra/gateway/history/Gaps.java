@@ -57,7 +57,7 @@ public final class Gaps {
             in.gapAfter(gapAfter);
             return in;
         }
-        Series out = new Series(in.mode());
+        Series out = new Series(in.mode(), in.texts());
         long last = Long.MIN_VALUE;
         for (int i = 0; i < in.size(); i++) {
             long t = in.time(i);

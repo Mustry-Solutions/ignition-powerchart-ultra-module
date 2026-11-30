@@ -244,7 +244,7 @@ public final class ExportPager {
             first = !x.started[pen];
         }
         try {
-            Series page = new Series(Series.Mode.RAW);
+            Series page = new Series(Series.Mode.RAW, Series.Text.WHOLE);
             Page next = pageEnd(history, tag, from, x.end, PAGE + skip, span);
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
@@ -264,7 +264,7 @@ public final class ExportPager {
                 : nextWindow(span, from, page.size() > 0 ? page.time(page.size() - 1) : to,
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
-            Series out = new Series(Series.Mode.RAW);
+            Series out = new Series(Series.Mode.RAW, Series.Text.WHOLE);
             long bytes = 0;
             for (int i = 0; i < page.size(); i++) {
                 long t = page.time(i);
@@ -280,13 +280,13 @@ public final class ExportPager {
                 exports.remove(token);
                 throw new Errors.Told("Too many points stored at one timestamp to export.");
             }
-            JsonObject o = out.toJson(Series.Text.WHOLE);
+            JsonObject o = out.toJson();
             if (first) {
                 HistoryService.Point prior = history.lastBefore(tag, x.start);
                 if (prior != null) {
-                    Series p = new Series(Series.Mode.RAW);
+                    Series p = new Series(Series.Mode.RAW, Series.Text.WHOLE);
                     p.add(prior.t(), prior.v(), prior.q());
-                    o.add("prior", p.toJson(Series.Text.WHOLE));
+                    o.add("prior", p.toJson());
                 }
             }
             // After every read of this page (the earlier value too): still allowed now, and charged

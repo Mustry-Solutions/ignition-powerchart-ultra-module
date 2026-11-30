@@ -1,7 +1,11 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.CRC32;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonNull;
@@ -11,6 +15,8 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
  * Points of one pen, columnar as they go to the browser. Raw series carry each stored
  * value; aggregated series carry one bucket per point with min and max for the band.
  * Quality per point: 0 good, 1 uncertain, 2 bad, 3 a gap (nothing stored there, see {@link Gaps}).
+ * A chart's series keeps a long text value cut as it is added ({@link Text#CHART}, the default), an
+ * export's keeps it whole ({@link Text#WHOLE}).
  */
 public final class Series {
 
@@ -23,6 +29,7 @@ public final class Series {
     public static final int GAP = 3;
 
     private final Mode mode;
+    private final Text texts;
     private final List<Long> t = new ArrayList<>();
     private final List<Object> v = new ArrayList<>();
     private final List<Double> min = new ArrayList<>();
@@ -36,12 +43,23 @@ public final class Series {
     /** Longest time between two stored values that is no gap, in ms; 0 when the tag gives no bound. */
     private long gapAfter;
 
+    /** A chart's series: a long text value cut as it is added. */
     public Series(Mode mode) {
+        this(mode, Text.CHART);
+    }
+
+    public Series(Mode mode, Text texts) {
         this.mode = mode;
+        this.texts = texts;
     }
 
     public Mode mode() {
         return mode;
+    }
+
+    /** How this series keeps text values: cut for a chart, or whole for an export. */
+    public Text texts() {
+        return texts;
     }
 
     public int size() {
@@ -74,7 +92,7 @@ public final class Series {
 
     public void add(long time, Object value, Double lo, Double hi, int quality) {
         t.add(time);
-        v.add(value);
+        v.add(kept(value));
         min.add(lo);
         max.add(hi);
         q.add(quality);
@@ -85,7 +103,7 @@ public final class Series {
     public void replaceLast(long time, Object value, int quality) {
         int k = t.size() - 1;
         t.set(k, time);
-        v.set(k, value);
+        v.set(k, kept(value));
         q.set(k, quality);
         anyNotGood |= quality != GOOD;
     }
@@ -138,26 +156,27 @@ public final class Series {
         if (val instanceof Long l && (l > EXACT_LIMIT || l < -EXACT_LIMIT)) {
             return Long.toString(l);
         }
-        if (val instanceof java.math.BigInteger b && b.abs().compareTo(java.math.BigInteger.valueOf(EXACT_LIMIT)) > 0) {
+        if (val instanceof BigInteger b && b.abs().compareTo(BigInteger.valueOf(EXACT_LIMIT)) > 0) {
             return b.toString();
         }
-        if (val instanceof java.math.BigDecimal d) {
+        if (val instanceof BigDecimal d) {
             // Only when a double would lose digits; an ordinary decimal stays a number.
             double x = d.doubleValue();
-            return Double.isFinite(x) && java.math.BigDecimal.valueOf(x).compareTo(d) == 0 ? null : d.toPlainString();
+            return Double.isFinite(x) && BigDecimal.valueOf(x).compareTo(d) == 0 ? null : d.toPlainString();
         }
         return null;
     }
 
     /**
-     * Most characters of a text value a chart is sent (history and live): a longer one is cut
-     * there, with how long it is and a checksum of the whole value after it ({@link #chartText}),
-     * so an answer of many long texts stays small and two values that differ only past the cut
-     * stay two states in a step lane. An export sends every value whole ({@link Text#WHOLE}).
+     * Most characters of a text value a chart keeps and is sent (history and live): a longer one is
+     * cut as it enters a chart's series, with how long it is and a checksum of the whole value after
+     * it ({@link #chartText}), so a read or a live buffer of many long texts stays small and two
+     * values that differ only past the cut stay two states in a step lane. An export keeps every
+     * value whole ({@link Text#WHOLE}).
      */
     public static final int MAX_CHART_TEXT = 256;
 
-    /** How text values go out: cut for a chart, or whole for an export. */
+    /** How a series keeps text values: cut for a chart, or whole for an export. */
     public enum Text { CHART, WHOLE }
 
     /**
@@ -173,18 +192,72 @@ public final class Series {
         if (Character.isHighSurrogate(text.charAt(end - 1))) {
             end--;
         }
-        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-        crc.update(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        CRC32 crc = new CRC32();
+        crc.update(text.getBytes(StandardCharsets.UTF_8));
         return text.substring(0, end) + "\u2026 (" + text.codePointCount(0, text.length()) + " characters, #"
             + String.format("%08x", crc.getValue()) + ")";
     }
 
-    /** As a chart reads it: long text values cut ({@link #chartText}). */
-    public JsonObject toJson() {
-        return toJson(Text.CHART);
+    /**
+     * A text value cut for a chart ({@link #chartText}), kept as such so that it is never cut
+     * again when it moves from one chart series to another; equal to another of the same text.
+     */
+    static final class CutText implements CharSequence {
+        private final String text;
+
+        CutText(String text) {
+            this.text = text;
+        }
+
+        @Override
+        public int length() {
+            return text.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            return text.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return text.subSequence(start, end);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof CutText c && c.text.equals(text);
+        }
+
+        @Override
+        public int hashCode() {
+            return text.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return text;
+        }
     }
 
-    public JsonObject toJson(Text texts) {
+    /**
+     * A value as a chart keeps it: a text (any value that is no number or boolean) longer than
+     * {@link #MAX_CHART_TEXT} cut once ({@link CutText}), every other value as it is.
+     */
+    public static Object chartValue(Object value) {
+        if (value == null || value instanceof Number || value instanceof Boolean || value instanceof CutText) {
+            return value;
+        }
+        String text = value.toString();
+        return text.length() <= MAX_CHART_TEXT ? value : new CutText(chartText(text));
+    }
+
+    private Object kept(Object value) {
+        return texts == Text.CHART ? chartValue(value) : value;
+    }
+
+    /** Text values as this series keeps them: cut for a chart as they were added, whole for an export. */
+    public JsonObject toJson() {
         JsonObject o = new JsonObject();
         o.addProperty("mode", mode == Mode.RAW ? "raw" : "agg");
         JsonArray ts = new JsonArray();
@@ -212,7 +285,7 @@ public final class Series {
             } else if (val instanceof Boolean b) {
                 vs.add(b ? 1 : 0);
             } else {
-                vs.add(texts == Text.WHOLE ? val.toString() : chartText(val.toString()));
+                vs.add(val.toString());
             }
         }
         o.add("t", ts);
