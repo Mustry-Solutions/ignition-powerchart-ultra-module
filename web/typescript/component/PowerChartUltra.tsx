@@ -43,7 +43,7 @@ import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, Readout } from './Legend';
-import { compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
+import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
@@ -2011,7 +2011,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             : chart.alarms && s.config?.alarms ? {
                 list: s.alarms, truncated: s.alarmsTruncated, open: s.alarmList, toggle: () => this.setState({ alarmList: !this.state.alarmList }),
                 penOf: (a: AlarmEvent) => {
-                    const pen = chart.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
+                    const pen = alarmPen(a, chart.pens);
                     return pen ? this.shortLabel(pen) : a.path;
                 },
                 show: (a: number, b: number, active: boolean) => this.showPeriod(a, b, active)
