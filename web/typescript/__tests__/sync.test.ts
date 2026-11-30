@@ -1,7 +1,7 @@
 import { defaultState, HOUR } from '../chart/state';
 import { clipOf, followTime, fullTime, joinPlan, sharedTime, SyncGroups, SyncMember, timeKey } from '../chart/sync';
-import { emptyHistory, pickRange, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
-import { boundRange, followClock } from '../chart/timeRange';
+import { emptyHistory, followClock, pickRange, popHistory, pushHistory, restore, tick } from '../chart/timeModel';
+import { boundRange } from '../chart/timeRange';
 import { routesCharts, UrlKeys } from '../chart/urlKeys';
 
 const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);

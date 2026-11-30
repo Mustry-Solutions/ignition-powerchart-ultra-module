@@ -16,10 +16,23 @@ export interface SharedTime {
     live: boolean;
     /** A range kept relative to now (now-8h, now/d), as the chart that shared it keeps it. */
     expr?: RangeExpr;
+    /**
+     * The zone the expression is worked out in, the sharing chart's: every chart of the group
+     * moves it on with the clock in that zone, so "Today so far" starts at the same instant on a
+     * chart in UTC and one in Brussels.
+     */
+    zone?: string;
 }
 
-export function sharedTime(c: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>): SharedTime {
-    return c.expr ? { start: c.start, end: c.end, live: c.live, expr: { ...c.expr } } : { start: c.start, end: c.end, live: c.live };
+/** The time a chart shares; `zone` is the one its expression is worked out in. */
+export function sharedTime(c: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, zone?: string): SharedTime {
+    return c.expr ? { start: c.start, end: c.end, live: c.live, expr: { ...c.expr }, ...(zone ? { zone } : {}) }
+        : { start: c.start, end: c.end, live: c.live };
+}
+
+function copyTime(t: SharedTime): SharedTime {
+    return t.expr ? { start: t.start, end: t.end, live: t.live, expr: { ...t.expr }, ...(t.zone ? { zone: t.zone } : {}) }
+        : { start: t.start, end: t.end, live: t.live };
 }
 
 /**
@@ -27,7 +40,8 @@ export function sharedTime(c: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'
  * or the same expression), a zoom, pan, Live or a range picked does.
  */
 export function timeKey(t: SharedTime): string {
-    const expr = t.expr ? `${t.expr.from}|${t.expr.to}` : '';
+    // (An expression in another zone is another time: Today in Brussels is not Today in UTC.)
+    const expr = t.expr ? `${t.expr.from}|${t.expr.to}|${t.zone ?? ''}` : '';
     if (t.live) return expr ? `L|${expr}` : `L|${t.end - t.start}`;
     return `F|${t.start}|${t.end}|${expr}`;
 }
@@ -70,20 +84,21 @@ export interface Clip {
 export function clipOf(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, full: SharedTime): Clip | null {
     const same = full.live ? chart.live && chart.end - chart.start === full.end - full.start
         : !chart.live && chart.start === full.start && chart.end === full.end;
-    return same ? null : { shown: shownKey(chart), full: { ...full, expr: full.expr ? { ...full.expr } : undefined } };
+    return same ? null : { shown: shownKey(chart), full: copyTime(full) };
 }
 
 /**
  * The time a chart stands for in its group: the group's whole range while it shows the cut of
  * it, else its own. What it shares and keeps in the group's zoom history, so a chart with a
- * shorter maximum range never shortens the others' range.
+ * shorter maximum range never shortens the others' range. `zone`: the one its expression is
+ * worked out in.
  */
-export function fullTime(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, clip: Clip | null): SharedTime {
+export function fullTime(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, clip: Clip | null, zone?: string): SharedTime {
     if (clip && clip.shown === shownKey(chart)) {
-        const f = clip.full;
-        return f.expr ? { start: f.start, end: f.end, live: f.live, expr: { ...f.expr } } : { start: f.start, end: f.end, live: f.live };
+        const f = copyTime(clip.full);
+        return f.expr && !f.zone && zone ? { ...f, zone } : f;
     }
-    return sharedTime(chart);
+    return sharedTime(chart, zone);
 }
 
 /** A chart in a group: what it is told when another chart of the group changes. */

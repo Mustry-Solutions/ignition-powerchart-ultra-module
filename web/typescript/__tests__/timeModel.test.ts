@@ -1,5 +1,6 @@
+import { ChartState, defaultState } from '../chart/state';
 import {
-    emptyHistory, finalReadDue, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
+    adaptChart, adaptNotice, emptyHistory, finalReadDue, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
 } from '../chart/timeModel';
 
 const H = 3600_000;
@@ -98,5 +99,62 @@ describe('the final read of a fixed range whose end has passed', () => {
         expect(finalReadDue({ ...day, live: true }, lastRead, day.end + 65_000, null)).toBe(false);
         expect(finalReadDue(day, lastRead, day.end - 1, null)).toBe(false);
         expect(finalReadDue(day, null, day.end + 65_000, null)).toBe(false);
+    });
+});
+
+describe('a chart snapshot opened under the configuration now', () => {
+    const D = 24 * H;
+    const pens = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, kind: 'tag' as const, path: `[default]T${i}`,
+        color: '#2a78d6', visible: true, axis: 'auto' as const, line: 'linear' as const }));
+    const saved = (over: Partial<ChartState>): ChartState => ({ ...defaultState(NOW - 5 * D), ...over });
+    const rules = (maxPens: number, maxRange: number) => ({ maxPens, maxRange, tz: 'UTC' });
+
+    test('a saved fixed week after the maximum went down to a day: its last day, and the notice says so', () => {
+        const s = saved({ start: NOW - 9 * D, end: NOW - 2 * D, live: false });
+        const before = JSON.stringify(s);
+        const a = adaptChart(s, rules(20, D), NOW);
+        expect([a.state.start, a.state.end, a.state.live]).toEqual([NOW - 3 * D, NOW - 2 * D, false]);
+        expect(a.cutSpan).toBe(7 * D);
+        // The snapshot itself is left as it was.
+        expect(JSON.stringify(s)).toBe(before);
+        expect(adaptNotice('saved', s, a, rules(20, D))).toBe('This saved chart covers 7 days and a chart here shows at most 1 day: it shows the last 1 day.');
+    });
+
+    test('a live week without an expression ends now with the shorter span, so later ticks keep a day', () => {
+        const s = saved({ start: NOW - 12 * D, end: NOW - 5 * D, live: true });
+        const a = adaptChart(s, rules(20, D), NOW);
+        expect([a.state.start, a.state.end, a.state.live]).toEqual([NOW - D, NOW, true]);
+        const later = tick(a.state, NOW + H);
+        expect(later.end - later.start).toBe(D);
+    });
+
+    test('a range kept as an expression is worked out now; one longer than allowed loses the expression', () => {
+        const today = adaptChart(saved({ expr: { from: 'now/d', to: 'now' } }), rules(20, 7 * D), NOW);
+        expect([today.state.start, today.state.end, today.state.live, today.state.expr]).toEqual([Date.UTC(2026, 10, 25), NOW, true, { from: 'now/d', to: 'now' }]);
+        expect(today.cutSpan).toBeNull();
+        const month = adaptChart(saved({ expr: { from: 'now-30d', to: 'now' } }), rules(20, 7 * D), NOW);
+        expect([month.state.start, month.state.end, month.state.live, month.state.expr]).toEqual([NOW - 7 * D, NOW, true, undefined]);
+        expect(month.cutSpan).toBe(30 * D);
+        // (An expression that no longer reads keeps the range it had.)
+        const bad = adaptChart(saved({ start: NOW - 2 * H, end: NOW - H, live: false, expr: { from: 'now-x', to: 'now' } }), rules(20, D), NOW);
+        expect([bad.state.start, bad.state.end, bad.state.expr]).toEqual([NOW - 2 * H, NOW - H, undefined]);
+    });
+
+    test('pens past the limit are left out, together with the range; both are said', () => {
+        const s = saved({ pens: pens(5), start: NOW - 9 * D, end: NOW - 2 * D, live: false });
+        const a = adaptChart(s, rules(3, D), NOW);
+        expect(a.state.pens.map((p) => p.id)).toEqual(['p0', 'p1', 'p2']);
+        expect(a.leftOut).toBe(2);
+        expect(s.pens).toHaveLength(5);
+        expect(adaptNotice('link', s, a, rules(3, D))).toBe('This link has 5 pens and a chart here has at most 3: the first 3 are shown. '
+            + 'This link covers 7 days and a chart here shows at most 1 day: it shows the last 1 day.');
+    });
+
+    test('a snapshot within the limits opens as it is, and says nothing', () => {
+        const s = saved({ pens: pens(2), start: NOW - 3 * H, end: NOW - H, live: false });
+        const a = adaptChart(s, rules(3, D), NOW);
+        expect(a.state).toEqual(s);
+        expect(adaptNotice('view', s, a, rules(3, D))).toBeNull();
+        expect(adaptChart(s, rules(Infinity, Infinity), NOW).cutSpan).toBeNull();
     });
 });

@@ -72,7 +72,7 @@ export const FALSE_COLOR = '#c8c7c1';
  * on one chart and green on the next.)
  */
 export function stateColor(v: Value, _penColor: string, states: Record<string, string> | undefined, palette: string[],
-    colors?: Record<string, string>): string {
+    colors?: StateColors): string {
     // A colour set for the state (by its value or its label) comes first.
     const set = colorFor(v, states, colors);
     if (set) return set;
@@ -86,17 +86,28 @@ export function stateColor(v: Value, _penColor: string, states: Record<string, s
 }
 
 /**
- * The colour set for a state, if any: looked up by the state's value ("2", "Cleaning") and
- * by its label from the states map, without regard to case or surrounding spaces.
+ * Colours set for states: one layer (value or label to colour), or layers with the strongest
+ * first (a binding's, the chart's, the configuration's, see PenFacts.stateColors).
  */
-export function colorFor(v: Value, states: Record<string, string> | undefined, colors: Record<string, string> | undefined): string | undefined {
+export type StateColors = Record<string, string> | Array<Record<string, string>>;
+
+/**
+ * The colour set for a state, if any: from the first layer that names it, by the state's value
+ * ("2", "Cleaning") or by its label from the states map, without regard to case or surrounding
+ * spaces. Within a layer its value counts before its label (and a Boolean's words after both).
+ */
+export function colorFor(v: Value, states: Record<string, string> | undefined, colors: StateColors | undefined): string | undefined {
     if (!colors || v === null) return undefined;
     const want = [String(v), states?.[String(v)]].filter((x): x is string => x !== undefined).map((x) => x.trim().toLowerCase());
     // (Booleans also by the words a lane shows for them.)
     if (v === true as unknown as Value || v === 1 || v === '1') want.push('true', 'on');
     if (v === false as unknown as Value || v === 0 || v === '0') want.push('false', 'off');
-    for (const [k, c] of Object.entries(colors)) {
-        if (want.includes(k.trim().toLowerCase())) return c;
+    for (const layer of Array.isArray(colors) ? colors : [colors]) {
+        const keys = Object.keys(layer).map((k) => [k.trim().toLowerCase(), layer[k]] as const);
+        for (const w of want) {
+            const hit = keys.find(([k]) => k === w);
+            if (hit) return hit[1];
+        }
     }
     return undefined;
 }
