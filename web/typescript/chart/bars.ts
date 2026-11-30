@@ -22,6 +22,10 @@ const VALUE_WORDS: Record<BarValue, [string, string]> = {
     count: ['count', 'count']
 };
 
+/** What bars made from the historian's own aggregates say (the gateway's `qualityMixed`). */
+export const BARS_QUALITY_MIXED = 'These bars may include bad-quality values: the tag holds too many values in this range '
+    + 'to read one by one, so they come from the historian\'s own sums per period.';
+
 /** "hour", "15 minutes", "8 hours", "day"; short: "h", "15 min". */
 export function periodWords(spec: Pick<BarSpec, 'every' | 'unit'>, short = false): string {
     const [one, many, abbr] = UNIT_WORDS[spec.unit];

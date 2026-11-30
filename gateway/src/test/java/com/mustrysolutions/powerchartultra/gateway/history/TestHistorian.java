@@ -33,6 +33,10 @@ final class TestHistorian {
     volatile CountDownLatch hold = new CountDownLatch(0);
     /** False: a historian that cannot count (its Count is no number). */
     volatile boolean counting = true;
+    /** True: it answers the bars' aggregates per slice too (sum, count, minimum, maximum, share of good), bad values in them. */
+    volatile boolean aggregating;
+    /** Aggregate reads per slice answered. */
+    final AtomicInteger sliceReads = new AtomicInteger();
     final List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     TestHistorian every(long from, long to, long step) {
@@ -63,6 +67,26 @@ final class TestHistorian {
                         w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
                         w.write(new Object[] {new Date(from), counting ? (Object) n : "many"},
                             new QualityCode[] {QualityCode.Good, QualityCode.Good});
+                    } else if (aggregating && p.getAliases() != null && p.getAliases().size() == 5) {
+                        sliceReads.incrementAndGet();
+                        int n = p.getReturnSize();
+                        long width = (to - from) / n;
+                        w.initialize(new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood"},
+                            new Class<?>[] {Date.class, Double.class, Long.class, Double.class, Double.class, Double.class},
+                            true, n);
+                        QualityCode[] good = new QualityCode[6];
+                        java.util.Arrays.fill(good, QualityCode.Good);
+                        for (int k = 0; k < n; k++) {
+                            long a = from + k * width;
+                            long b = a + width;
+                            List<Point> in = points.stream().filter(x -> x.t() >= a && x.t() < b).toList();
+                            double sum = in.stream().mapToDouble(Point::v).sum();
+                            double lo = in.stream().mapToDouble(Point::v).min().orElse(0);
+                            double hi = in.stream().mapToDouble(Point::v).max().orElse(0);
+                            long goodOnes = in.stream().filter(x -> x.q() == 192).count();
+                            w.write(new Object[] {new Date(a), sum, (long) in.size(), lo, hi,
+                                in.isEmpty() ? 0.0 : 100.0 * goodOnes / in.size()}, good);
+                        }
                     } else if (p.getAggregationMode() != AggregationMode.LastValue) {
                         throw new UnsupportedOperationException("No aggregates here.");
                     } else {

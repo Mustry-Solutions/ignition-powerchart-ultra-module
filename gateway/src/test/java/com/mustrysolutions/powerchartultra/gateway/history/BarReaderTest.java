@@ -210,4 +210,65 @@ class BarReaderTest {
         org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample("SqlHistorian"));
         org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample(null));
     }
+
+    // ----- reading raw is bounded: above the limit the aggregates, said to maybe hold bad values -----
+
+    /** Two hours, a value a second (7,201), one in every 1,000 bad (its value -1,000,000). */
+    private static TestHistorian twoHoursEverySecond() {
+        TestHistorian h = new TestHistorian().every(T0, T0 + 2 * H, 1_000);
+        for (int i = 500; i < h.points.size(); i += 1_000) {
+            TestHistorian.Point x = h.points.get(i);
+            h.points.set(i, new TestHistorian.Point(x.t(), -1_000_000, QualityCode.Bad_Failure.getCode()));
+        }
+        return h;
+    }
+
+    private static final long[] TWO_HOURS = {T0, T0 + H, T0 + 2 * H};
+
+    @Test
+    void upToTheRawLimitEveryValueIsReadAndBadOnesAreLeftOut() throws Exception {
+        TestHistorian h = twoHoursEverySecond();
+        h.aggregating = true;
+        JsonObject out = new BarReader(new HistoryService(h.manager()), BarReader.MEDIANS, false, 10_000)
+            .bars(TAG, TWO_HOURS, PeriodBars.Value.MINIMUM);
+        assertEquals(1, h.reads.get());
+        assertEquals(0, h.sliceReads.get());
+        org.junit.jupiter.api.Assertions.assertFalse(out.has("qualityMixed"), out.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(out.getAsJsonArray("v").get(0).getAsDouble() > 0, out.toString());
+    }
+
+    @Test
+    void aboveTheRawLimitTheBarsAreTheHistoriansAggregatesAndSaySoWithoutAnyRawRead() throws Exception {
+        TestHistorian h = twoHoursEverySecond();
+        h.aggregating = true;
+        JsonObject out = new BarReader(new HistoryService(h.manager()), BarReader.MEDIANS, false, 1_000)
+            .bars(TAG, TWO_HOURS, PeriodBars.Value.MINIMUM);
+        assertEquals(0, h.reads.get(), "no value read one by one");
+        assertEquals(1, h.sliceReads.get());
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("qualityMixed").getAsBoolean(), out.toString());
+        // (The historian's minimum holds the bad value: said, not hidden.)
+        assertEquals(-1_000_000, out.getAsJsonArray("v").get(0).getAsDouble(), 1e-9, out.toString());
+        assertEquals(2, out.getAsJsonArray("v").size(), out.toString());
+    }
+
+    @Test
+    void aHistorianThatCannotCountIsTakenAsAboveTheLimit() throws Exception {
+        TestHistorian h = twoHoursEverySecond();
+        h.aggregating = true;
+        h.counting = false;
+        JsonObject out = new BarReader(new HistoryService(h.manager()), BarReader.MEDIANS, false, 10_000)
+            .bars(TAG, TWO_HOURS, PeriodBars.Value.SUM);
+        assertEquals(0, h.reads.get());
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("qualityMixed").getAsBoolean(), out.toString());
+    }
+
+    @Test
+    void aboveTheRawLimitWithoutAggregatesTheBarsAreRefusedWithWhy() {
+        TestHistorian h = twoHoursEverySecond();
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
+            () -> new BarReader(new HistoryService(h.manager()), BarReader.MEDIANS, false, 1_000)
+                .bars(TAG, TWO_HOURS, PeriodBars.Value.SUM));
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("7201"), e.getMessage());
+        assertEquals(0, h.reads.get());
+    }
 }

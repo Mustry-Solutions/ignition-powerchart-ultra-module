@@ -95,6 +95,14 @@ describe('a reading: its value', () => {
         expect(reading(p, T0 + 10 * MIN, c).text).toBe('no data');
     });
 
+    test('a bar made from the historian\'s own aggregates says it may include bad-quality values', () => {
+        const c = ctx({}, { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'sum' } } });
+        const mixed = reading(pen({ mode: 'raw', t: [T0 - H], v: [30], ends: [T0], qualityMixed: true }, { style: 'bar' }), T0 - 30 * MIN, c);
+        expect(mixed.note).toMatch(/may include bad-quality values/);
+        const exact = reading(pen({ mode: 'raw', t: [T0 - H], v: [30], ends: [T0] }, { style: 'bar' }), T0 - 30 * MIN, c);
+        expect(exact.note).not.toMatch(/bad-quality/);
+    });
+
     test('beyond a limit: a mark after the value, and the limit in words', () => {
         const p = pen(raw([T0 - 30 * MIN], [90]), { line: 'step',
             limits: { levels: [{ level: 'hi', value: 80, typed: true }], draw: 'both', outside: false } });

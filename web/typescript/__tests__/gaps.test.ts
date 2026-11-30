@@ -120,3 +120,10 @@ describe('gaps', () => {
         expect(d.t).toEqual([0, DAY]);
     });
 });
+
+test('bars read from the historian\'s own aggregates keep saying so', () => {
+    const r = readSeries({ mode: 'raw', t: [0], v: [1], ends: [10], counts: [4], barValue: 'sum', qualityMixed: true });
+    expect(r.data?.qualityMixed).toBe(true);
+    const exact = readSeries({ mode: 'raw', t: [0], v: [1], ends: [10], counts: [4], barValue: 'sum' });
+    expect(exact.data?.qualityMixed).toBeFalsy();
+});
