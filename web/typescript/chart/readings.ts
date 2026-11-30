@@ -520,3 +520,17 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         ...(compare.length ? { compare } : {}),
         ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
 }
+
+/**
+ * The pinned trace a phone's readout shows: of the traces in the range, in time order, the one
+ * picked with its arrows when it is still there, else the newest; null when none is in the range.
+ * `step(k)`: the trace k places on from it, round the ends.
+ */
+export function readoutTrace(traces: number[], start: number, end: number, picked: number | undefined):
+    { t: number; index: number; count: number; step(k: number): number } | null {
+    const inRange = traces.filter((t) => t >= start && t <= end).sort((a, b) => a - b);
+    if (!inRange.length) return null;
+    const index = picked !== undefined && inRange.includes(picked) ? inRange.indexOf(picked) : inRange.length - 1;
+    const n = inRange.length;
+    return { t: inRange[index], index, count: n, step: (k) => inRange[(((index + k) % n) + n) % n] };
+}

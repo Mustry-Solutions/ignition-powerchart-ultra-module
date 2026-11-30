@@ -8,10 +8,10 @@ import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     foldComparisons, parseCompareTimes, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatInput, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
@@ -21,7 +21,7 @@ import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } f
 import { textMeasurer } from './measure';
 import { Address, linkRefused } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
-import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
+import { AlarmEvent, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
@@ -43,13 +43,14 @@ import {
 import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
-import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
-import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
+import { gapText, ReadingContext, readoutReading, readoutTrace, TraceView, traceView } from '../chart/readings';
+import { Legend, LegendMode, LegendPen, Readout, ReadoutRow } from './Legend';
+import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
-import { BoundRow, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
+import { BoundRow, NoteRow, PenRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
@@ -1979,73 +1980,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
     };
 
-    /** The alarm periods in the range: what, on which pen, how urgent, when; a click shows it. */
-    private renderAlarmList() {
-        const c = this.state.chart;
-        const items = this.state.alarms.slice().sort((a, b) => b.active - a.active);
-        return (
-            <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list" tabIndex={-1}
-                ref={this.focusOnOpen}>
-                <div className="pcu-alarmlist__head">
-                    <span>{plural(items.length, 'alarm period')} in this range</span>
-                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-alarm-list-close"
-                        onClick={() => this.setState({ alarmList: false })}>×</button>
-                </div>
-                <table>
-                    <thead><tr><th>Alarm</th><th>Pen</th><th>Priority</th><th>Active</th><th>Cleared</th></tr></thead>
-                    <tbody>
-                        {items.map((a, i) => {
-                            const pen = c.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
-                            return (
-                                <tr key={`${a.path}${a.active}${i}`} data-testid="pcu-alarm-row" tabIndex={0}
-                                    title="Show this period on the chart"
-                                    onClick={() => this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined); }}>
-                                    <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
-                                    <td className="pcu-alarmlist__pen">{pen ? this.shortLabel(pen) : a.path}</td>
-                                    <td className="pcu-alarmlist__prio">{a.priority}</td>
-                                    <td className="pcu-alarmlist__from">{formatShort(a.active, this.tz, 'date')}</td>
-                                    <td className={a.clear ? 'pcu-alarmlist__cleared' : 'pcu-alarmlist__active'}>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-            </div>
-        );
-    }
-
-    /**
-     * Every comparison, from the legend's "+N" (those that do not fit in its head): each with its
-     * dash and start, and a tap brings it forward on the chart (again: lets go), as its key does.
-     */
-    private renderCompareList(comparisons: Comparison[], what: (c: Comparison) => string, on: number | null, tap: (k: number) => void) {
-        const s = this.state;
-        return (
-            <div className="pcu-alarmlist pcu-cmplist" role="dialog" aria-label="Comparisons" data-testid="pcu-compare-list" tabIndex={-1}
-                ref={this.focusOnOpen}>
-                <div className="pcu-alarmlist__head">
-                    <span>{plural(comparisons.length, 'comparison')}: tap one to bring it forward</span>
-                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-compare-list-close"
-                        onClick={() => this.setState({ cmpList: false })}>×</button>
-                </div>
-                {comparisons.map((c) => (
-                    <button key={c.key} type="button" className={`pcu-cmplist__row${on === c.index ? ' pcu-cmplist__row--on' : ''}`}
-                        data-testid="pcu-compare-list-row" data-key={c.key} aria-pressed={s.cmpPinned === c.index}
-                        title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash.`}
-                        onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
-                        onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
-                        onClick={() => tap(c.index)}>
-                        <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
-                            compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
-                        <span className="pcu-cmplist__label">{c.label}</span>
-                        <span className="pcu-cmplist__state">{s.cmpPinned === c.index ? 'In front' : ''}</span>
-                    </button>
-                ))}
-            </div>
-        );
-    }
-
     /** Zooms to a period with some room on both sides; one still going stays live to now. */
     private showPeriod(a: number, b: number, active = false) {
         const pad = Math.max(60_000, (b - a) * 0.5);
@@ -2128,97 +2062,40 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.updatePens((ps) => ps.map((x) => ({ ...x, visible: alone ? true : x.id === id })));
     };
 
-    /** The legend's head, right of the prefix: comparisons, the alarm count, errors. */
+    /** The legend's head, right of the prefix: comparisons, the alarm count, errors (LegendHead). */
     private legendHead(pens: RenderPen[], comparisons: Comparison[], clean: boolean): React.ReactNode {
         const s = this.state;
         const chart = s.chart;
-        const items: React.ReactNode[] = [];
-        if (pens.some((x) => x.visible)) {
-            const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
-            // As many as the head has room for beside the shared folders (and the alarm count); the
-            // rest in "+N", whose tooltip names them. The head never runs off the legend.
-            const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
-            const prefix = clean ? '' : this.penLabels().prefix;
-            const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
-            const widths = comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14);
-            const shown = foldComparisons(widths, room, 44);
-            // Pointing at a comparison (or the keyboard on it) brings its curves and x-trace boxes forward
-            // and fades the rest, so crossing curves of earlier batches can be told apart; a tap keeps it so.
-            const on = emphasisedCompare(this.emphasis(comparisons));
-            const tap = (k: number) => this.setState((st) => ({ cmpPinned: st.cmpPinned === k ? null : k }));
-            comparisons.slice(0, shown).forEach((c) => items.push(
-                <span key={c.key} className={`pcu-legend__compare${on === c.index ? ' pcu-legend__compare--on' : ''}`} data-testid="pcu-legend-compare"
-                    data-key={c.key} role="button" tabIndex={0} aria-pressed={s.cmpPinned === c.index}
-                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash. Point at it or tap it to bring it forward.`}
-                    onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
-                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
-                    // (Moved to with the keyboard only: a click focuses it too, and is a tap.)
-                    onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) this.pointCompare(c.index); }}
-                    onBlur={() => this.pointCompare(null)}
-                    onClick={() => tap(c.index)}
-                    onKeyDown={(e) => {
-                        if (e.key !== 'Enter' && e.key !== ' ') return;
-                        e.preventDefault();
-                        tap(c.index);
-                    }}>
-                    <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
-                        compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
-                    {c.label}
-                </span>
-            ));
-            if (shown < comparisons.length) {
-                const rest = comparisons.slice(shown);
-                // (A button: a touch screen has no tooltip. It lists every comparison, each with its
-                // dash, to bring forward with a tap as the keys in the head do.)
-                items.push(
-                    <span key="compare-more" className="pcu-alarms-wrap">
-                        <button type="button" className="pcu-legend__compare pcu-legend__compare--more" data-testid="pcu-legend-compare-more"
-                            aria-haspopup="dialog" aria-expanded={s.cmpList}
-                            title={rest.map((c) => `${c.label}: ${what(c).toLowerCase()}`).join('\n')}
-                            onClick={() => this.setState({ cmpList: !s.cmpList })}>
-                            {shown === 0 ? `${comparisons.length} comparisons` : `+${rest.length}`}
-                        </button>
-                        {s.cmpList && this.renderCompareList(comparisons, what, on, tap)}
-                    </span>
-                );
-            }
-        }
-        // A comparison whose earlier bars could not be read for some pens says so beside it (the
-        // pens' own bars still show).
-        for (const c of pens.some((x) => x.visible) ? comparisons : []) {
+        const visible = pens.some((x) => x.visible);
+        const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
+        // As many comparisons as the head has room for beside the shared folders (and the alarm
+        // count); the rest in "+N", whose tooltip names them. The head never runs off the legend.
+        const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
+        const prefix = clean ? '' : this.penLabels().prefix;
+        const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
+        const shown = visible ? foldComparisons(comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14), room, 44) : 0;
+        // A comparison whose earlier bars could not be read for some pens says so beside it.
+        const compareErrors = (visible ? comparisons : []).flatMap((c) => {
             const failed = chart.pens.filter((p) => p.visible && this.facts().barsKey(p) !== null).map((p) => ({ p, b: s.compareBars[c.key]?.[p.id] }))
                 .filter(({ p, b }) => b && b.error && b.spec === this.facts().barsKey(p) && b.shift === c.shift);
-            if (!failed.length) continue;
-            const names = failed.map(({ p }) => this.shortLabel(p)).join(', ');
-            const why = failed[0].b!.error!.message;
-            items.push(<span key={`compare-error-${c.key}`} className="pcu-legend__error" data-testid="pcu-compare-error" data-key={c.key}
-                title={`The bars of ${c.label.toLowerCase()} could not be read for ${names}: ${why}`}>⚠ {c.label}: {names}</span>);
-        }
-        if (s.alarmError && chart.alarms) {
-            items.push(<span key="alarm-error" className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>);
-        }
-        if (!s.alarmError && chart.alarms && s.config?.alarms) {
-            items.push(
-                <span key="alarms" className="pcu-alarms-wrap">
-                    <button type="button" className="pcu-link pcu-legend__alarms" data-testid="pcu-alarm-count" disabled={s.alarms.length === 0}
-                        aria-expanded={s.alarmList}
-                        title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Click for the list of alarm periods'}
-                        onClick={() => this.setState({ alarmList: !s.alarmList })}>
-                        {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
-                        {s.alarmsTruncated ? ', more not shown' : ''}{s.alarms.length ? ' ▾' : ''}
-                    </button>
-                    {s.alarmList && s.alarms.length > 0 && this.renderAlarmList()}
-                </span>
-            );
-        }
-        if (s.notesError && s.showNotes && !clean) {
-            items.push(<span key="notes-error" className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>);
-        } else if (s.notesTruncated && s.showNotes && !clean) {
-            items.push(<span key="notes-more" className="pcu-legend__more" data-testid="pcu-notes-truncated"
-                title="The historians have more notes in this range than the chart shows (the newest are shown): zoom in to see them all">
-                Notes: more not shown</span>);
-        }
-        return items.length ? items : null;
+            return failed.length ? [{ key: c.key, label: c.label, names: failed.map(({ p }) => this.shortLabel(p)).join(', '), why: failed[0].b!.error!.message }] : [];
+        });
+        const alarms = s.alarmError && chart.alarms ? { error: s.alarmError }
+            : chart.alarms && s.config?.alarms ? {
+                list: s.alarms, truncated: s.alarmsTruncated, open: s.alarmList, toggle: () => this.setState({ alarmList: !this.state.alarmList }),
+                penOf: (a: AlarmEvent) => {
+                    const pen = chart.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
+                    return pen ? this.shortLabel(pen) : a.path;
+                },
+                show: (a: number, b: number, active: boolean) => this.showPeriod(a, b, active)
+            } : null;
+        const notes = s.notesError && s.showNotes && !clean ? { error: s.notesError } : s.notesTruncated && s.showNotes && !clean ? 'truncated' as const : null;
+        const head = { comparisons: visible ? comparisons : [], compareErrors, alarms, notes };
+        if (!headShows(head)) return null;
+        return <LegendHead {...head} shown={shown} what={what} tz={this.tz} focusRef={this.focusOnOpen}
+            focus={{ on: emphasisedCompare(this.emphasis(comparisons)), pinned: s.cmpPinned, point: (i) => this.pointCompare(i),
+                tap: (k) => this.setState((st) => ({ cmpPinned: st.cmpPinned === k ? null : k })) }}
+            compareListOpen={s.cmpList} toggleCompareList={() => this.setState({ cmpList: !this.state.cmpList })} />;
     }
 
     /** Rows the folded legend shows, by the component's height (spec: 3, 2 or 1; clean 2 or 1; phone 3). */
@@ -2268,22 +2145,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private renderReadout(pens: RenderPen[]) {
         const chart = this.state.chart;
-        const traces = chart.traces.filter((t) => t >= chart.start && t <= chart.end).sort((a, b) => a - b);
-        if (!traces.length) return null;
-        const picked = this.state.readoutPin;
-        const index = picked !== undefined && traces.includes(picked) ? traces.indexOf(picked) : traces.length - 1;
-        const t = traces[index];
+        const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
+        if (!at) return null;
         const ctx = this.readingContext();
         const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible)
-            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, t, ctx, lp.label.full) }));
-        const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
+            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, at.t, ctx, lp.label.full) }));
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
-            <Readout time={formatLong(t, this.tz)}
-                index={index} count={traces.length} rows={rows} width={this.state.areaSize.w || this.state.size.w}
+            <Readout time={formatLong(at.t, this.tz)}
+                index={at.index} count={at.count} rows={rows} width={this.state.areaSize.w || this.state.size.w}
                 // (Its rows scroll within: the legend's room, at least the time and two rows.)
                 height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
-                onPrev={() => go(index - 1)} onNext={() => go(index + 1)} onClose={() => this.onRemoveTrace(t)} />
+                onPrev={() => this.setState({ readoutPin: at.step(-1) })} onNext={() => this.setState({ readoutPin: at.step(1) })}
+                onClose={() => this.onRemoveTrace(at.t)} />
         );
     }
 
