@@ -46,6 +46,25 @@ public final class TableClaims {
         Owners NONE = claim -> false;
 
         boolean keeps(Claim claim);
+
+        /** Whose a claim from before keys is ({@link Names}): by default its exact name's. */
+        default boolean names(String stored, String name) {
+            return Names.EXACT.names(stored, name);
+        }
+    }
+
+    /**
+     * Whether a claim from before keys, which stores the name {@code stored} as its configuration had
+     * it when it last used the table, is the configuration {@code name}'s, so that this one may give it
+     * its key or bring it up to date. The gateway decides over every configuration record: the one
+     * record of exactly that name, which no other record shares but for case ({@code TableOwnership}).
+     */
+    @FunctionalInterface
+    public interface Names {
+        /** Its exact name only. */
+        Names EXACT = String::equals;
+
+        boolean names(String stored, String name);
     }
 
     /**
@@ -65,13 +84,15 @@ public final class TableClaims {
      * The one way to a chart table's claim, for a configuration that runs and one that does not
      * alike, before any claim or key in it is read: the owner table brought up to the module's
      * columns (by the installer, when the table is there already, or always with {@code create}),
-     * then a claim from before keys that names {@code configName} (whatever the case) given
-     * {@code key}, so the configuration keeps its table once it is renamed. Returns the claim as it
-     * is then; empty when there is none (no owner table, no row). A failure is thrown: nothing was
-     * read for sure.
+     * then a claim from before keys that is {@code configName}'s by {@code names} (the name it
+     * stores, exactly, resolved over every configuration record) given {@code key}, so the
+     * configuration keeps its table once it is renamed. A claim whose name another record shares but
+     * for case, or that no record has exactly, is left as it is. Returns the claim as it is then;
+     * empty when there is none (no owner table, no row). A failure is thrown: nothing was read for
+     * sure.
      */
     public static Optional<Claim> upgradedClaim(Connection c, ChartStore.SchemaInstaller installer, String tablePrefix,
-            String configName, String key, boolean create) throws Exception {
+            String configName, String key, Names names, boolean create) throws Exception {
         String ownerTable = StoreSchema.ownerTable(tablePrefix);
         boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
         if (!create && !exists(c, StoreSchema.cased(ownerTable, upper))) {
@@ -80,7 +101,7 @@ public final class TableClaims {
         installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
         if (configName != null && key != null) {
             Optional<Claim> claim = claimOf(c, tablePrefix);
-            if (claim.isPresent() && claim.get().key() == null && claim.get().config().equalsIgnoreCase(configName)) {
+            if (claim.isPresent() && claim.get().key() == null && names.names(claim.get().config(), configName)) {
                 try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
                         + " SET config_key = ? WHERE owner_slot = 1 AND config_name = ? AND config_key IS NULL")) {
                     ps.setString(1, key);
@@ -116,7 +137,9 @@ public final class TableClaims {
      * <p>A claim is this configuration's own when it records its key, or, from before keys, its
      * name (whatever the case); a claim of another key is never its own, whatever name it
      * records. Its own claim is brought up to date on use (its name after a rename, its key, an
-     * id for a claim from before ids). (The store claims on every use, {@link ChartStore}.)
+     * id for a claim from before ids); one from before keys only when it is this configuration's by
+     * {@link Owners#names} (else it is used as it is, and changed by no one until that is clear).
+     * (The store claims on every use, {@link ChartStore}.)
      */
     static void claim(Connection c, String tablePrefix, String configName, String configKey, Owners otherExists)
             throws Exception {
@@ -127,7 +150,7 @@ public final class TableClaims {
             if (current != null && ownClaim(current, configName, configKey)) {
                 boolean stale = current.id() == null || !current.config().equals(configName)
                     || (configKey != null && current.key() == null);
-                if (stale) {
+                if (stale && (current.key() != null || otherExists.names(current.config(), configName))) {
                     // (Renamed, or a claim from before ids or keys: brought up to date, the claim
                     // itself unchanged.)
                     try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable

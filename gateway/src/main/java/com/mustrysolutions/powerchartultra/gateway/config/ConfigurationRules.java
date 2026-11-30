@@ -45,18 +45,18 @@ public final class ConfigurationRules {
     }
 
     /**
-     * Why a configuration may not be renamed now for its chart table's sake, by its name, key and
-     * settings as stored ({@link TableOwnership#renameProblem}), or empty.
+     * Why a configuration may not be renamed to {@code newName} now for its chart table's sake, by
+     * its name, key and settings as stored ({@link TableOwnership#renameProblem}), or empty.
      */
     @FunctionalInterface
     interface RenameGuard {
-        Optional<String> problem(String name, String key, ChartConfiguration config);
+        Optional<String> problem(String name, String newName, String key, ChartConfiguration config);
     }
 
-    private static volatile RenameGuard renameGuard = (name, key, config) -> Optional.empty();
+    private static volatile RenameGuard renameGuard = (name, newName, key, config) -> Optional.empty();
 
     static void renameGuard(RenameGuard guard) {
-        renameGuard = guard == null ? (name, key, config) -> Optional.empty() : guard;
+        renameGuard = guard == null ? (name, newName, key, config) -> Optional.empty() : guard;
     }
 
     /**
@@ -217,7 +217,7 @@ public final class ConfigurationRules {
             return Optional.empty();
         }
         String key = Inventory.key(before.resource());
-        return guard.problem(before.name(), key != null ? key : Inventory.key(r.resource()), before.config());
+        return guard.problem(before.name(), r.name(), key != null ? key : Inventory.key(r.resource()), before.config());
     }
 
     static Optional<String> checkRename(String name, String oldName, Collection<String> stored) {

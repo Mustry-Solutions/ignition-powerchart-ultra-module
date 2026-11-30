@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -41,6 +43,17 @@ public final class TableOwnership {
         List<Owner> withKey(String key) {
             return owners.stream().filter(o -> key.equals(o.key())).toList();
         }
+
+        /**
+         * Whether a chart table's claim from before keys, which stores the name {@code stored}, is
+         * the configuration {@code name}'s: its exact name, which no other record shares but for case.
+         * (A claim stores the exact name its configuration had when it last used the table. While two
+         * records match it but for case, or none has it exactly, whose it is cannot be told: none
+         * gives it a key.)
+         */
+        public boolean names(String stored, String name) {
+            return stored.equals(name) && named(stored).size() == 1;
+        }
     }
 
     /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
@@ -57,12 +70,15 @@ public final class TableOwnership {
 
     private final Connections connections;
     private final ChartStore.SchemaInstaller installer;
+    /** Every configuration record as stored now, for a rename ({@link #renameProblem}). */
+    private final Supplier<TableOwners> records;
     /** Keys known to be recorded on the claim of their chart table, with that table ({@link #recorded}). */
     private final Set<String> keysRecorded = ConcurrentHashMap.newKeySet();
 
-    TableOwnership(Connections connections, ChartStore.SchemaInstaller installer) {
+    TableOwnership(Connections connections, ChartStore.SchemaInstaller installer, Supplier<TableOwners> records) {
         this.connections = connections;
         this.installer = installer;
+        this.records = records;
     }
 
     /**
@@ -116,6 +132,26 @@ public final class TableOwnership {
         return !elsewhere;
     }
 
+    /**
+     * The chart table owners as the store of the configuration {@code self} sees them: whether
+     * another keeps the table ({@link #keepsTable}) and whose a claim from before keys is
+     * ({@link TableOwners#names}), both over every record as {@code records} has them at that moment.
+     */
+    public static TableClaims.Owners owners(String self, String selfKey, ChartConfiguration mine,
+            Supplier<TableOwners> records, Claims claims) {
+        return new TableClaims.Owners() {
+            @Override
+            public boolean keeps(TableClaims.Claim claim) {
+                return keepsTable(claim, self, selfKey, mine, records.get(), claims);
+            }
+
+            @Override
+            public boolean names(String stored, String name) {
+                return records.get().names(stored, name);
+            }
+        };
+    }
+
     /** Whether two claims name one configuration: by key where both have one, else by name. */
     private static boolean sameOwner(TableClaims.Claim a, TableClaims.Claim b) {
         if (a.key() != null && b.key() != null) {
@@ -130,7 +166,7 @@ public final class TableOwnership {
      */
     Optional<TableClaims.Claim> claimIn(ChartConfiguration c) {
         try (Connection conn = connections.open(c.databaseConnection())) {
-            return TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), null, null, false);
+            return TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), null, null, TableClaims.Names.EXACT, false);
         } catch (Exception e) {
             return Optional.empty();
         }
@@ -149,32 +185,70 @@ public final class TableOwnership {
 
     /**
      * The claim of the configuration {@code name} (its key {@code key}, its settings {@code c}) on
-     * its chart table brought up to date through {@link TableClaims#upgradedClaim}: true once its
-     * claim holds its key, or the table has no claim of its by name (no claim, another's, or no
-     * table), so a rename keeps whatever it owns. A failure is thrown.
+     * its chart table brought up to date through {@link TableClaims#upgradedClaim}, whose claim from
+     * before keys is decided over {@code records}: empty once its claim holds its key, or the table
+     * has no claim of its (no claim, another key, or from before keys another's name), so a rename to
+     * {@code newName} keeps whatever it owns. Else why not: the claim from before keys names it but
+     * cannot take its key yet. A failure is thrown.
      */
-    private boolean keyed(String name, String key, ChartConfiguration c) throws Exception {
+    private Optional<String> keyProblem(String name, String newName, String key, ChartConfiguration c,
+            TableOwners records) throws Exception {
         if (key != null && keysRecorded.contains(recordKey(key, c))) {
-            return true;
+            return Optional.empty();
         }
+        Optional<TableClaims.Claim> claim;
         try (Connection conn = connections.open(c.databaseConnection())) {
-            Optional<TableClaims.Claim> claim = TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), name, key, false);
-            boolean byName = claim.isPresent() && claim.get().key() == null && claim.get().config().equalsIgnoreCase(name);
-            if (claim.isPresent() && key != null && key.equals(claim.get().key())) {
+            claim = TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), name, key, records::names, false);
+        }
+        if (claim.isEmpty()) {
+            return Optional.empty();
+        }
+        TableClaims.Claim cl = claim.get();
+        if (cl.key() != null) {
+            if (cl.key().equals(key)) {
                 keysRecorded.add(recordKey(key, c));
             }
-            return !byName;
+            return Optional.empty();
         }
+        String stored = cl.config();
+        if (!stored.equalsIgnoreCase(name)) {
+            return Optional.empty();
+        }
+        List<TableOwners.Owner> alike = records.named(stored);
+        if (stored.equals(name)) {
+            if (alike.size() > 1) {
+                return Optional.of("Not renamed: the chart table of '" + name + "' was claimed under the name '" + stored
+                    + "' before keys, and the configurations " + names(alike) + " share that name but for case, so "
+                    + "whose it is cannot be told and its key is not recorded there. Rename or delete the others first.");
+            }
+            return Optional.of("Not renamed yet: the chart table of '" + name + "' still names it by name only, and its "
+                + "key, which keeps its saved charts through a rename, could not be recorded there yet. Try again in a "
+                + "moment.");
+        }
+        // (Its name but for case: the claim is the record's of exactly that name, which keeps it; else
+        // none has it, and only the rename back to that name may go ahead.)
+        if (alike.stream().anyMatch(o -> o.name().equals(stored)) || stored.equals(newName)) {
+            return Optional.empty();
+        }
+        return Optional.of("Not renamed: the chart table of '" + name + "' was claimed under the name '" + stored
+            + "' before keys, which no configuration has exactly, so its key is not recorded there. Rename it to '"
+            + stored + "' first: its key is then recorded, and it keeps its saved charts through any later rename.");
+    }
+
+    private static String names(List<TableOwners.Owner> owners) {
+        return owners.stream().map(o -> "'" + o.name() + "'").sorted().collect(Collectors.joining(", "));
     }
 
     /**
      * Records the key of each configuration that saves charts but does not run (disabled) on its
-     * chart table's claim from before keys, when that claim names it, the owner table brought up to
-     * date first: so it keeps its table once it is renamed, before it runs again. (One that runs
-     * does so as its store checks its tables.) A database that does not answer is tried again at
-     * the next change; a rename meanwhile is refused ({@link #renameProblem}).
+     * chart table's claim from before keys, when that claim is its own by its exact name over every
+     * record ({@link TableOwners#names}), the owner table brought up to date first: so it keeps its
+     * table once it is renamed, before it runs again. (One that runs does so as its store checks
+     * its tables.) A database that does not answer is tried again at the next change; a rename
+     * meanwhile is refused ({@link #renameProblem}).
      */
     void recordKeys(Inventory inv, Set<String> running) {
+        TableOwners owners = inv.owners();
         for (Inventory.Entry e : inv.entries()) {
             ChartConfiguration c = e.config();
             if (e.key() == null || c == null || !c.savesCharts() || running.contains(e.name().toLowerCase(Locale.ROOT))
@@ -185,7 +259,8 @@ public final class TableOwnership {
                 if (keysRecorded.contains(recordKey(e.key(), c))) {
                     continue;
                 }
-                if (keyed(e.name(), e.key(), c) && keysRecorded.contains(recordKey(e.key(), c))) {
+                if (keyProblem(e.name(), e.name(), e.key(), c, owners).isEmpty()
+                        && keysRecorded.contains(recordKey(e.key(), c))) {
                     log.infof("Configuration '%s': its chart table's claim holds its key.", e.name());
                 }
             } catch (Exception ex) {
@@ -201,23 +276,20 @@ public final class TableOwnership {
 
     /**
      * Why the configuration {@code name} (its key {@code key}, its settings {@code c}) may not be
-     * renamed now, or empty. Its chart table's claim from before keys names it by name only: a
-     * rename would leave the claim to a name no record has, and another configuration reaching the
-     * table could take it with its charts. So the owner table is brought up to date and its key
-     * recorded first; while that cannot be done (its database does not answer, it has no key yet)
-     * the rename is refused and the claim stays as it is.
+     * renamed to {@code newName} now, or empty. Its chart table's claim from before keys names it by
+     * name only: a rename would leave the claim to a name no record has, and another configuration
+     * reaching the table could take it with its charts. So the owner table is brought up to date and
+     * its key recorded first, only where the claim is its own by its exact name over every record as
+     * stored now; while that cannot be done (its database does not answer, it has no key yet, the
+     * name is shared but for case or the claim has it in other letters) the rename is refused with
+     * why and the claim stays as it is.
      */
-    Optional<String> renameProblem(String name, String key, ChartConfiguration c) {
+    Optional<String> renameProblem(String name, String newName, String key, ChartConfiguration c) {
         if (c == null || !c.savesCharts()) {
             return Optional.empty();
         }
         try {
-            if (keyed(name, key, c)) {
-                return Optional.empty();
-            }
-            return Optional.of("Not renamed yet: the chart table of '" + name + "' still names it by name only, and its "
-                + "key, which keeps its saved charts through a rename, could not be recorded there yet. Try again in a "
-                + "moment.");
+            return keyProblem(name, newName, key, c, records.get());
         } catch (Exception e) {
             return Optional.of("Not renamed: the chart table of '" + name + "' (" + c.databaseConnection()
                 + ", table prefix " + c.tablePrefix() + ") could not be brought up to date to keep its saved charts "
