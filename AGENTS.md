@@ -303,11 +303,13 @@ Perspective session.
     it was written with, `fixedBound`).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends.
-  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart) and
-    a binding's annotations (`parseAnnotations`).
+  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
+    numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
+    guessed) and a binding's annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
-  - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`), the instant a day starts in a zone
+  - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
+    digits below 1, `autoFormat`), the instant a day starts in a zone
     by Java's rule, as the gateway's `Periods` has it (`startOfDay`), and a typed time to the
     millisecond, a field left alone keeping its instant (`inputTime`).
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
@@ -329,7 +331,8 @@ Perspective session.
   - `bars.ts`: bars per period in words, where the latest period of a range ends on the
     gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
     open, which replaces every kept bar ending after where it starts.
-  - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`) and its size check.
+  - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`) and its size checks
+    (points, cells, and the text values over the whole export, `MAX_EXPORT_TEXT`).
   - `zip.ts`: zip.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
@@ -354,7 +357,8 @@ Perspective session.
   - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
     a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
     chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
-    `tickTime`, `pickerZone`); `urlKeys.ts`, URL keys and the page path's owner.
+    `tickTime`, `pickerZone`), and when it reads its From and To props again, also after a change
+    of its zone alone (`followsProps`); `urlKeys.ts`, URL keys and the page path's owner.
 - `web/typescript/component/`: the React class component and its parts, one per line:
   - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
     path and its URL key, the state in the fragment, navigation, the link to copy, browser
@@ -390,8 +394,10 @@ Perspective session.
     `seq`).
   - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
     rule, `notesRange`; a note stored or removed, shown only on the chart and configuration it
-    was asked for, and the notes as the chart draws them, `historianNotes`; the notes it shows,
-    the one set its plot, note flags and notes list are made from, none while Notes is off,
+    was asked for, a moved note replacing its old one in the same update unless the gateway says
+    the move is `incomplete`; the notes as the chart draws them, only those on its tag pens now,
+    and its pending edits kept only for its tags, `historianNotes`; the notes it shows, the one
+    set its plot, note flags and notes list are made from, none while Notes is off,
     `shownNotes`).
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
     of their answers, star clicks kept across a reload; a clean display reads no list).
@@ -419,9 +425,12 @@ Perspective session.
   - `pageCover.ts`: how far an element of the page floating over the component's bottom edge
     (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep
     that room free.
-  - `exporter.ts`: an export's wait for its bound pens (`waitForBound`, behind a small host),
-    its input (`exportRequest`: only the calculations the file needs, at most 20,000,000
-    calculated values), its reads (`readTags`, with its read and file budgets) and its file.
+  - `exporter.ts`: an export from start to file (`exportChart`, over the chart as the export
+    started and a small host, `ExportHost`): the output written and held for bound pens and their
+    wait (`waitForBound`), released also on failure; its input (`exportRequest`: only the
+    calculations the file needs, at most 20,000,000 calculated values); its reads (`readTags`,
+    with its read, file and text budgets, the text counted as pages arrive, bound rows first and
+    calculated results after, all before the table is built) and its file (`runExport`).
   - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
     the chart hands what they show.
   - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own
