@@ -60,7 +60,13 @@ public final class PathRules {
     public static final int MAX_PATH = 1000;
 
     private static final Pattern FULL = Pattern.compile("\\[([^\\[\\]]+)\\](.*)");
-    private static final Pattern BAD_PART = Pattern.compile("[{}\\[\\]\\.]");
+    /**
+     * What no folder or tag name holds. Ignition's tag names match
+     * {@code [\p{L}\d_][\p{L}\d_() '\-:]*} (8.3.6, {@code TagUtilities}), so a wildcard ({@code *},
+     * {@code ?}, {@code %}) is never part of one: refused, since a path is also a pattern where it
+     * reaches the alarm journal ({@code source LIKE}). ({@code _} is in real names and stays.)
+     */
+    private static final Pattern BAD_PART = Pattern.compile("[{}\\[\\]\\.*?%]");
 
     private final List<TagRef> roots;
     private final List<String> historians;
@@ -103,9 +109,11 @@ public final class PathRules {
         }
         String provider = m.group(1).trim();
         // (A ":" makes the bracket another kind of path: [gw:System] names the System provider of
-        // another gateway, so it would pass a check of the provider's name.)
+        // another gateway, so it would pass a check of the provider's name. A provider is a
+        // resource, whose name holds no "*" or "?" (8.3.6, ResourceUtil); "%" it may.)
         if (provider.isEmpty() || provider.startsWith("~") || provider.startsWith(".")
-                || provider.contains("/") || provider.contains("{") || provider.contains(":")) {
+                || provider.contains("/") || provider.contains("{") || provider.contains(":")
+                || provider.contains("*") || provider.contains("?")) {
             return Optional.empty();
         }
         List<String> parts = new ArrayList<>();
