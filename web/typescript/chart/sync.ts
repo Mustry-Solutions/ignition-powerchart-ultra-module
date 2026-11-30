@@ -6,33 +6,19 @@
  * the charts of a group are on one page of one session, so hovering needs no gateway.
  */
 import { ChartState } from './state';
-import { pickRange, RangeHistory } from './timeModel';
+import { KeptRange, keptRange, pickRange, RangeHistory } from './timeModel';
 import { RangeExpr, resolveRange } from './timeRange';
 
-/** The time a group shares. */
-export interface SharedTime {
-    start: number;
-    end: number;
-    live: boolean;
-    /** A range kept relative to now (now-8h, now/d), as the chart that shared it keeps it. */
-    expr?: RangeExpr;
-    /**
-     * The zone the expression is worked out in, the sharing chart's: every chart of the group
-     * moves it on with the clock in that zone, so "Today so far" starts at the same instant on a
-     * chart in UTC and one in Brussels.
-     */
-    zone?: string;
-}
+/**
+ * The time a group shares: a kept range (timeModel), the one form the zoom history keeps too. Its
+ * zone is the sharing chart's: every chart of the group moves the expression on with the clock in
+ * that zone, so "Today so far" starts at the same instant on a chart in UTC and one in Brussels.
+ */
+export type SharedTime = KeptRange;
 
 /** The time a chart shares; `zone` is the one its expression is worked out in. */
 export function sharedTime(c: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, zone?: string): SharedTime {
-    return c.expr ? { start: c.start, end: c.end, live: c.live, expr: { ...c.expr }, ...(zone ? { zone } : {}) }
-        : { start: c.start, end: c.end, live: c.live };
-}
-
-function copyTime(t: SharedTime): SharedTime {
-    return t.expr ? { start: t.start, end: t.end, live: t.live, expr: { ...t.expr }, ...(t.zone ? { zone: t.zone } : {}) }
-        : { start: t.start, end: t.end, live: t.live };
+    return keptRange(c, zone);
 }
 
 /**
@@ -84,7 +70,7 @@ export interface Clip {
 export function clipOf(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, full: SharedTime): Clip | null {
     const same = full.live ? chart.live && chart.end - chart.start === full.end - full.start
         : !chart.live && chart.start === full.start && chart.end === full.end;
-    return same ? null : { shown: shownKey(chart), full: copyTime(full) };
+    return same ? null : { shown: shownKey(chart), full: keptRange(full) };
 }
 
 /**
@@ -95,7 +81,7 @@ export function clipOf(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'
  */
 export function fullTime(chart: Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>, clip: Clip | null, zone?: string): SharedTime {
     if (clip && clip.shown === shownKey(chart)) {
-        const f = copyTime(clip.full);
+        const f = keptRange(clip.full);
         return f.expr && !f.zone && zone ? { ...f, zone } : f;
     }
     return sharedTime(chart, zone);
@@ -278,9 +264,12 @@ export function tickTime(t: PickerTime, tz: string, now: number, maxRange: numbe
     return { start: r.start, end: r.end, live: r.live, ...(r.expr ? { expr: r.expr, ...(t.zone ? { zone: t.zone } : {}) } : {}) };
 }
 
-/** An id for a Time Range component, new on each mount (an older page's value never names a new one). */
-export function newSourceId(): string {
-    return `pcu-tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+/**
+ * An id for a Time Range component, new on each mount (an older page's value never names a new
+ * one): the time `now` and a random number from 0 to 1 (`random`).
+ */
+export function newSourceId(now: number, random: number): string {
+    return `pcu-tr-${now.toString(36)}-${random.toString(36).slice(2, 10)}`;
 }
 
 /**

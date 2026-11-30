@@ -1,12 +1,14 @@
 /**
  * Export: every stored point of the pens on screen over the visible range, fetched page
- * by page from the gateway (bound pens come from their binding, calculated pens are
- * evaluated on the raw data), then written as CSV or xlsx and downloaded.
+ * by page from the gateway (bound pens come from their binding, the calculated pens the file
+ * needs are evaluated on the raw data), then written as CSV or xlsx and downloaded.
  */
 import { boundCovers, BoundPenDef } from '../chart/boundPens';
 import {
-    buildTable, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, xlsxEntries
+    buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge,
+    xlsxEntries
 } from '../chart/exportData';
+import { CalcOptions, CalcTooLarge } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
 import { PenState } from '../chart/state';
 import { zip, ZipEntry } from '../chart/zip';
@@ -18,7 +20,10 @@ export interface ExportRequest {
     tags: Array<{ id: string; path: string }>;
     /** Pens in the file, in order; data for tag and calculated pens is filled in here. */
     pens: Array<{ id: string; name: string; unit: string; source: string; kind: string; data?: PenData }>;
-    /** Evaluates calculated pens once the raw data is in. */
+    /**
+     * Evaluates the calculated pens the file needs once the raw data is in; throws ExportTooLarge
+     * before a result that could take them past what a browser can hold.
+     */
     calculate(raw: Record<string, PenData>): Record<string, { data?: PenData; error?: { message: string } }>;
     info: ExportInfo;
     /** The configuration's export point limit (null: none), for every pen in the file, bound and calculated ones too. */
@@ -90,6 +95,8 @@ export interface ExportChart {
     pens: PenState[];
     /** The pens in the file, in order: the visible ones. */
     visible: PenState[];
+    /** The pens the file needs: the visible ones and what their calculations use (calc.penDependencies). */
+    needed: ReadonlySet<string>;
     /** Tag pens to read raw: id and path. */
     tags: Array<{ id: string; path: string }>;
     /** The bound pens' definitions when the export starts. */
@@ -97,7 +104,7 @@ export interface ExportChart {
     /** A pen's column: its name, unit and source. */
     column(p: PenState): { name: string; unit: string; source: string };
     /** The calculated pens over their inputs (penData's evaluateCalcs). */
-    calculate(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult>;
+    calculate(pens: PenState[], inputs: Record<string, PenResult>, opts: CalcOptions): Record<string, PenResult>;
     info: ExportInfo;
     maxPoints: number | null;
     request<T>(op: string, payload: Record<string, unknown>): Promise<T>;
@@ -107,7 +114,9 @@ export interface ExportChart {
 /**
  * An export of the chart as it was when the export started, whatever is edited while it runs:
  * bound pens by their references, with their rows as bound (not the gap points the chart draws
- * between them), and calculated pens over the raw rows of their inputs.
+ * between them), and calculated pens over the raw rows of their inputs. Only the calculations the
+ * file needs are worked out (a hidden one no visible pen uses is not), each bounded before it is
+ * made: at most MAX_EXPORT_CELLS calculated values in all.
  */
 export function exportRequest(c: ExportChart): ExportRequest {
     const rowsOf = (p: PenState): PenData | undefined => c.bound.find((b) => b.id === p.ref)?.rows;
@@ -118,10 +127,18 @@ export function exportRequest(c: ExportChart): ExportRequest {
         calculate: (raw) => {
             const inputs: Record<string, PenResult> = {};
             c.pens.forEach((p) => {
+                if (!c.needed.has(p.id)) return;
                 if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
                 else if (p.kind === 'bound' && rowsOf(p)) inputs[p.id] = { data: rowsOf(p) };
             });
-            return c.calculate(c.pens, inputs);
+            try {
+                return c.calculate(c.pens, inputs, { only: c.needed, maxValues: MAX_EXPORT_CELLS });
+            } catch (e) {
+                if (!(e instanceof CalcTooLarge)) throw e;
+                const id = e.penId;
+                const pen = c.pens.find((p) => p.id === id);
+                throw new ExportTooLarge(calcTooLarge(pen ? c.column(pen).name : id));
+            }
         },
         info: c.info,
         maxPoints: c.maxPoints,

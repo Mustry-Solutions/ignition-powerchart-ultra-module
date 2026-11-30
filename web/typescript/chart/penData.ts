@@ -156,14 +156,35 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
     return value;
 }
 
+/** Which calculated pens evaluateCalcs works out, and how many values it may make in all. */
+export interface CalcOptions {
+    /** Only the calculated pens of these ids (absent: all of them); references still find every pen. */
+    only?: ReadonlySet<string>;
+    /** Most values of all results together (absent: no limit), checked before each result is made. */
+    maxValues?: number;
+}
+
+/**
+ * Refused before a calculated pen's result was made: it could take the results past
+ * CalcOptions.maxValues. `values`: the most it and the results before it could hold.
+ */
+export class CalcTooLarge extends Error {
+    constructor(readonly penId: string, readonly values: number) {
+        super(`Calculating ${penId} could make ${values} values.`);
+    }
+}
+
 /**
  * The calculated pens over their inputs' data, in the order they depend on each other; a pen that
  * refers to itself, a missing input or a failed calculation says why. A result is only as long as
- * its inputs reach.
+ * its inputs reach. With a limit (opts.maxValues), each pen's result is bounded before it is made:
+ * never longer than its inputs together (a result has a value at each time of any input, or fewer),
+ * and throws CalcTooLarge when that would take the results made past the limit.
  */
-export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>, facts: PenFacts): Record<string, PenResult> {
+export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult>, facts: PenFacts,
+    opts: CalcOptions = {}): Record<string, PenResult> {
     const result: Record<string, PenResult> = {};
-    const calcs = pens.filter((p) => p.kind === 'calc');
+    const calcs = pens.filter((p) => p.kind === 'calc' && (!opts.only || opts.only.has(p.id)));
     const resolveId = (ref: string): PenState | undefined => facts.resolve(pens, ref);
     const refsOf = (id: string) => {
         const p = pens.find((x) => x.id === id);
@@ -175,8 +196,13 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
     };
     const { order, cyclic } = evaluationOrder(calcs.map((c) => c.id), refsOf);
     cyclic.forEach((id) => { result[id] = { error: { code: 'invalid', message: 'This expression refers to itself.' } }; });
+    let made = 0;
     for (const id of order) {
         const pen = pens.find((p) => p.id === id)!;
+        if (opts.maxValues !== undefined) {
+            const most = made + [...new Set(refsOf(id))].reduce((n, r) => n + ((result[r] ?? inputs[r])?.data?.t.length ?? 0), 0);
+            if (most > opts.maxValues) throw new CalcTooLarge(id, most);
+        }
         try {
             // A result is only as long as its inputs reach: the earliest time an input's
             // values are held to ends it too.
@@ -198,6 +224,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
             // stop at the cut.)
             const data = Number.isFinite(cut) ? { ...sliceBracketed(raw, -Infinity, cut), heldUntil: cut } : raw;
             result[id] = { data };
+            made += data.t.length;
         } catch (e) {
             result[id] = { error: { code: 'invalid', message: e instanceof Error ? e.message : String(e) } };
         }

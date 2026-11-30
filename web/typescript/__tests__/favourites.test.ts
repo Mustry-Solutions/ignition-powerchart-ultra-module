@@ -46,23 +46,26 @@ describe('favourites', () => {
     });
 
     test('a star given or taken off shows at once, with the count moved by one', () => {
+        const NOW = Date.UTC(2026, 10, 30, 9);
         const charts = [c('a', 'A', 2), c('b', 'B', null), c('d', 'D', 1, true)];
         const favs: Favourite<Starred>[] = [{ id: 'd', status: 'ok', starredAt: 1, chart: charts[2] },
             { id: 'gone', status: 'removed', starredAt: 0 }];
-        const on = applyStar(charts, favs, 'a', true);
+        const on = applyStar(charts, favs, 'a', true, NOW);
         expect(on.charts[0]).toEqual({ id: 'a', title: 'A', stars: 3, starred: true });
         expect(on.favourites.map((f) => f.id)).toEqual(['a', 'd', 'gone']);
+        // (Starred at the time handed in.)
+        expect(on.favourites[0].starredAt).toBe(NOW);
         // Twice: no second count.
-        expect(applyStar(on.charts, on.favourites, 'a', true).charts[0].stars).toBe(3);
+        expect(applyStar(on.charts, on.favourites, 'a', true, NOW).charts[0].stars).toBe(3);
         // A private chart has no count to move.
-        expect(applyStar(charts, favs, 'b', true).charts[1].stars).toBeNull();
-        const off = applyStar(charts, favs, 'd', false);
+        expect(applyStar(charts, favs, 'b', true, NOW).charts[1].stars).toBeNull();
+        const off = applyStar(charts, favs, 'd', false, NOW);
         expect(off.charts[2]).toEqual({ id: 'd', title: 'D', stars: 0, starred: false });
         expect(off.favourites.map((f) => f.id)).toEqual(['gone']);
         // A star off a chart that is gone, which is in no list.
-        expect(applyStar(charts, favs, 'gone', false).favourites.map((f) => f.id)).toEqual(['d']);
+        expect(applyStar(charts, favs, 'gone', false, NOW).favourites.map((f) => f.id)).toEqual(['d']);
         // The gateway's count wins.
-        expect(applyStar(charts, favs, 'a', true, 7).charts[0].stars).toBe(7);
+        expect(applyStar(charts, favs, 'a', true, NOW, 7).charts[0].stars).toBe(7);
     });
 });
 

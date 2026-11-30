@@ -96,6 +96,15 @@ export function readTooLarge(): string {
 }
 
 /**
+ * Why an export stops before a calculated pen is worked out: its result could take the calculated
+ * values past MAX_EXPORT_CELLS (penData's CalcTooLarge), more than a browser can hold.
+ */
+export function calcTooLarge(name: string): string {
+    return `Calculating ${name} could take the calculated values of this export past the ${MAX_EXPORT_CELLS.toLocaleString('en')} `
+        + 'a browser can hold: choose a shorter range or fewer calculated pens.';
+}
+
+/**
  * Why an export of this size is refused, or null: more points than the configuration allows
  * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
  * browser can write.

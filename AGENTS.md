@@ -268,98 +268,127 @@ Perspective session.
     `resources/mounted/configurations-page.js`: the gateway page (Services > PowerChart Ultra,
     `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
-- `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
-  the pen limit (`withinPenLimit`) and chart note ids of their own form, used once (`newNoteId`), a tag path as the gateway's
-  `PathRules` reads it, held so from where a chart state is built (`tagPath`), URL state (the state the address and a copied link keep, by
-  one rule, `keptState`; an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`), time model (with a fixed range's final read after its end,
-  `finalReadDue`, a view's empty chart as of the time the chart on screen was made from it, for
-  the address, `viewBlank`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
-  its pen limit and maximum range, its range worked out now, for Open, Revert, the view's chart
-  and links, the snapshot left as it is), the time picker's expressions and quick ranges, aggregation sizing,
-  series and live appends, bound pens (their rows as bound for an export, gap points
-  for the chart), calculated pens and the pens a chart needs (`calc.penDependencies`,
-  for exports, and `calc.penReads`, its split into history and bar reads), formats,
-  time axis, axes and plot layouts, trace layout, the readings the x-trace and the
-  phone readout both say (`readings.ts`, with the chart's facts handed in as a
-  `ReadingContext`, and the trace the readout shows), what the legend shows (`legend.ts`: its
-  pens with their tooltips and groups, a step lane's header, the comparisons its head has room
-  for and the earlier bars that failed, the phone readout's rows, the pen an alarm is on by its
-  whole path, `alarmPen`), the Pens tab's rows and the notes list (`penRows.ts`: plot groups,
-  points without gap points, state colours, bar summaries), lanes, note flags
-  (`flags.ts`), bars per period in words, where the latest period of a range ends on the
-  gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still open, which
-  replaces every kept bar ending after where it starts (`bars.ts`), export (a CSV in parts of
-  50,000 rows, `csvParts`) and its size check, zip, the
-  ECharts option in `options.ts` with its bar and comparison-bar series in
-  `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
-  `draw.ts`), what a chart knows of each pen beyond its settings (`penFacts.ts`: name,
-  unit, format, lane, states and their colours by layer (binding, chart, configuration), style, bars key, limits from its source,
-  calculation references, from the tag info and bindings handed in), the data per pen and
-  per comparison with calculated pens and the cache that keeps them (`penData.ts`; a
-  comparison's history and bars kept with the shift they were read for), the toolbar's actions
-  for a user and a chart and why a chart cannot open (`actions.ts`), step-lane segments and state
-  colours (`discrete.ts`), where an editor opens and its step from pen to pen (`editor.ts`), the
-  modal parts open in a window, the newest per chart keeping the focus (`focusStack.ts`), the pixel
-  geometry of plots, lanes and axes (`layout.ts`), bars and points at one spacing (`marks.ts`), the
-  groups the Pens tab and the phone's Pens sheet list pens in (`penGroups.ts`), the order of replies
-  to reads that overlap (`replyOrder.ts`), the Show as choice and the pen settings for each
-  (`showAs.ts`), the words and order of favourites (`favourites.ts`), plus
-  small browser registries shared by the charts on a page (sync
-  groups in `sync.ts`, with a Time Range's range and the zone of an expression a chart wrote
-  back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`, `tickTime`,
-  `pickerZone`), URL keys and the page path's owner in `urlKeys.ts`).
-  `web/typescript/component/`: the React class component and its parts;
-  `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
-  path and its URL key, the state in the fragment, navigation, the link to copy, browser
-  Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
-  not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`; for
-  such a chart, an entry it applied or wrote that browser Back takes away brings back its own
-  `chartId` or the view's chart), with a host handed in; a state it reads from the address goes on screen through the component's one
-  path for it (`showLinked`: within the limits now, reads reset, the notice), at the start, for a
-  pasted link and for browser Back and Forward alike (an address write the browser refuses leaves
-  the address as it is, and the chart change goes on, `setAddress`); `SyncLink.ts`, the same for its sync
-  group and the Time Range it follows (time, traces and hover shared and taken, the clip
-  of a shorter maximum range, the range prop followed and written back, only to the Time
-  Range whose id its value names (`source`), worked out in that Time Range's zone; an
-  expression taken from the group moves on in the zone of the chart that shared it);
-  `HistoryLoader.ts`, a plain class (no React) that reads history and comparisons
-  and keeps live values, with the request function and the chart's view
-  and state handed in (its races are Jest tested; its state updates have no effects of their
-  own, what it keeps changes once one applied; a live chart whose read failed waits 10 s and
-  up to a minute before it reads the same again); `BarsLoader.ts`, the same for bars per
-  period and each comparison's bars (a bar read names its stream, `bars` or `compare0bars` to
-  `compare3bars`; while the newest period grows it reads only the periods still open and adds
-  them to the finished bars it keeps; its own clock, `tick` with the time handed in, reads every
-  30 s while the latest period the chart shows part of is open, past a fixed range's end too, and
-  once more when that period's end has settled, owed until a read starts after it was asked,
-  also past a read on its way; line history stays on the range's end); both number their reads in one `LoadCount.ts` (the
-  load's `loadId` and `seq`); `OverlayLoader.ts`, the same for
-  alarm periods and historian notes (with the notes range rule, `notesRange`; a note stored
-  or removed, shown only on the chart and configuration it was asked for, and the notes as the
-  chart draws them, `historianNotes`);
-  `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
-  the order of their answers, star clicks kept across a reload; a clean display
-  reads no list); `TagInfoLoader.ts`, the same for tag info and limits (what is not known
-  or asked yet, limits read again, the order of their answers). A switch of configuration
-  (the chart's `configGen`) resets each of them: nothing asked under the old one lands, the
-  saved chart on screen and its list go (a chart the view asks for opens again), and
-  `SidePanel` starts its tag tree and search again on the same generation; `errors.ts`, a failed request's text and code; `measure.ts`, text
-  widths from a canvas for the label fitting in `chart/names.ts`; `pageCover.ts`, how far an element
-  of the page floating over the component's bottom edge (the app bar toggle, a chat button) reaches
-  up into a panel or sheet, so its last rows keep that room free; `exporter.ts`, an
-  export's wait for its bound pens (`waitForBound`, behind a small host), its input
-  (`exportRequest`), its reads (`readTags`, with its read and file budgets) and its file;
-  `LegendHead.tsx`, the legend's head with the comparison and alarm lists, plain components
-  the chart hands what they show (`Legend.tsx` with the phone readout, which glides to its cues
-  with its own animation so a new trace's reset to the top stops it); `ChartSettings.tsx`, the
-  chart's settings sheet (what the Plots and View menus set); `Sheet.tsx`, the editor sheet
-  (docked, below the chart or taking it over, modal for the keyboard) and its sections;
-  `Star.tsx`, a chart's star and what a failed star click says; `focusTrap.ts`, the window's one
-  `FocusStack` of open editors and dialogs and the control the focus goes back to; and
-  `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
-  descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
-  `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a
-  chart's `range` prop follows.
+- `web/typescript/chart/`: chart logic, all Jest tested, one module per line:
+  - `state.ts`: state, with the cut of a chart to the pen limit (`withinPenLimit`), chart note
+    ids of their own form, used once (`newNoteId`), and a tag path as the gateway's `PathRules`
+    reads it, held so from where a chart state is built (`tagPath`).
+  - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
+    `keptState`; an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`).
+  - `timeModel.ts`: the time model, with a fixed range's final read after its end
+    (`finalReadDue`), a view's empty chart as of the time the chart on screen was made from it,
+    for the address (`viewBlank`), a chart snapshot as it opens under the configuration now
+    (`adaptChart`: its pen limit and maximum range, its range worked out now, for Open, Revert,
+    the view's chart and links, the snapshot left as it is), and a range as the zoom history
+    keeps it and a sync group shares it, with its expression and that expression's zone
+    (`KeptRange`), brought back by Back and Reset as it is now (`restore`).
+  - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges.
+  - `aggregation.ts`: aggregation sizing.
+  - `series.ts`: series and live appends.
+  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart).
+  - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
+    and `calc.penReads`, its split into history and bar reads).
+  - `format.ts`: formats.
+  - `timeAxis.ts`: the time axis.
+  - `axes.ts`: axes and plot layouts.
+  - `traceLayout.ts`: trace layout.
+  - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
+    facts handed in as a `ReadingContext`, and the trace the readout shows.
+  - `legend.ts`: what the legend shows: its pens with their tooltips and groups, a step lane's
+    header, the comparisons its head has room for and the earlier bars that failed, the phone
+    readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
+  - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
+    points, state colours, bar summaries).
+  - `discrete.ts`: lanes, step-lane segments and state colours.
+  - `flags.ts`: note flags.
+  - `bars.ts`: bars per period in words, where the latest period of a range ends on the
+    gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
+    open, which replaces every kept bar ending after where it starts.
+  - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`) and its size check.
+  - `zip.ts`: zip.
+  - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
+    limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
+  - `penFacts.ts`: what a chart knows of each pen beyond its settings (name, unit, format,
+    lane, states and their colours by layer (binding, chart, configuration), style, bars key,
+    limits from its source, calculation references, from the tag info and bindings handed in).
+  - `penData.ts`: the data per pen and per comparison with calculated pens and the cache that
+    keeps them (a comparison's history and bars kept with the shift they were read for;
+    calculated pens worked out only for the pens asked for, each result bounded by its inputs
+    before it is made, `CalcOptions`, `CalcTooLarge`).
+  - `actions.ts`: the toolbar's actions for a user and a chart and why a chart cannot open.
+  - `editor.ts`: where an editor opens and its step from pen to pen.
+  - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
+  - `layout.ts`: the pixel geometry of plots, lanes and axes.
+  - `marks.ts`: bars and points at one spacing.
+  - `penGroups.ts`: the groups the Pens tab and the phone's Pens sheet list pens in.
+  - `replyOrder.ts`: the order of replies to reads that overlap.
+  - `showAs.ts`: the Show as choice and the pen settings for each.
+  - `favourites.ts`: the words and order of favourites.
+  - Small browser registries shared by the charts on a page: `sync.ts`, sync groups (the time
+    a group shares is a `KeptRange`), with a Time Range's range and the zone of an expression a
+    chart wrote back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`,
+    `tickTime`, `pickerZone`); `urlKeys.ts`, URL keys and the page path's owner.
+- `web/typescript/component/`: the React class component and its parts, one per line:
+  - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
+    path and its URL key, the state in the fragment, navigation, the link to copy, browser
+    Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
+    not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`;
+    for such a chart, an entry it applied or wrote that browser Back takes away brings back its
+    own `chartId` or the view's chart), with a host handed in; a state it reads from the
+    address goes on screen through the component's one path for it (`showLinked`: within the
+    limits now, reads reset, the notice), at the start, for a pasted link and for browser Back
+    and Forward alike (an address write the browser refuses leaves the address as it is, and
+    the chart change goes on, `setAddress`).
+  - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
+    hover shared and taken, the clip of a shorter maximum range, the range prop followed and
+    written back, only to the Time Range whose id its value names (`source`), worked out in
+    that Time Range's zone; an expression taken from the group, or brought back by Back and
+    Reset, moves on in the zone it was kept with, `restored`).
+  - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
+    live values, with the request function and the chart's view and state handed in (its races
+    are Jest tested; its state updates have no effects of their own, what it keeps changes once
+    one applied; a live chart whose read failed waits 10 s and up to a minute before it reads
+    the same again; a pen the live subscription refused says so).
+  - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
+    its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
+    reads only the periods still open and adds them to the finished bars it keeps; its own
+    clock, `tick` with the time handed in, reads every 30 s while the latest period the chart
+    shows part of is open, past a fixed range's end too, and once more when that period's end
+    has settled, owed until a read starts after it was asked, also past a read on its way; line
+    history stays on the range's end).
+  - `LoadCount.ts`: the one count both loaders number their reads in (the load's `loadId` and
+    `seq`).
+  - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
+    rule, `notesRange`; a note stored or removed, shown only on the chart and configuration it
+    was asked for, and the notes as the chart draws them, `historianNotes`).
+  - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
+    of their answers, star clicks kept across a reload; a clean display reads no list).
+  - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
+    limits read again, the order of their answers).
+  - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
+    the old one lands, the saved chart on screen and its list go (a chart the view asks for
+    opens again), and `SidePanel` starts its tag tree and search again on the same generation.
+  - `errors.ts`: a failed request's text and code.
+  - `measure.ts`: text widths from a canvas for the label fitting in `chart/names.ts`.
+  - `pageCover.ts`: how far an element of the page floating over the component's bottom edge
+    (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep
+    that room free.
+  - `exporter.ts`: an export's wait for its bound pens (`waitForBound`, behind a small host),
+    its input (`exportRequest`: only the calculations the file needs, at most 20,000,000
+    calculated values), its reads (`readTags`, with its read and file budgets) and its file.
+  - `LegendHead.tsx`: the legend's head with the comparison and alarm lists, plain components
+    the chart hands what they show.
+  - `Legend.tsx`: the legend with the phone readout, which glides to its cues with its own
+    animation so a new trace's reset to the top stops it.
+  - `ChartSettings.tsx`: the chart's settings sheet (what the Plots and View menus set).
+  - `Sheet.tsx`: the editor sheet (docked, below the chart or taking it over, modal for the
+    keyboard) and its sections.
+  - `Star.tsx`: a chart's star and what a failed star click says.
+  - `focusTrap.ts`: the window's one `FocusStack` of open editors and dialogs and the control
+    the focus goes back to.
+  - `TimeRange.tsx`: a second component (`mustrysolutions.powerchartultra.timerange`,
+    descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
+    `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a
+    chart's `range` prop follows.
 
 Protocol:
 

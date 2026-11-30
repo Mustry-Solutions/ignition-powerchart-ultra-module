@@ -334,7 +334,7 @@ export class SavedCharts {
     /** A chart's star on screen: in the list, in Favourites and beside the open chart's title. */
     private showStar(id: string, starred: boolean, stars?: number | null) {
         this.host.update((s) => {
-            const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, stars);
+            const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, Date.now(), stars);
             const saved = s.saved;
             return {
                 charts: s.charts ? lists.charts : null,

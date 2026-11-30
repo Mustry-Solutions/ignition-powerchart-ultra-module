@@ -175,9 +175,9 @@ export function favouriteRows<T extends Starred>(favs: Favourite<T>[], sort: Cha
 
 /**
  * The list after a star was given or taken off, before the gateway's new list arrives: the
- * chart's mark, its count (when there is one to show), and its place in Favourites.
+ * chart's mark, its count (when there is one to show), and its place in Favourites (starred at `now`).
  */
-export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], id: string, starred: boolean,
+export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], id: string, starred: boolean, now: number,
     stars?: number | null): { charts: T[]; favourites: Favourite<T>[] } {
     const count = (c: T): number | null | undefined => stars !== undefined ? stars
         : c.stars == null || !!c.starred === starred ? c.stars : Math.max(0, c.stars + (starred ? 1 : -1));
@@ -187,7 +187,7 @@ export function applyStar<T extends Starred>(charts: T[], favs: Favourite<T>[], 
         favourites = favourites.filter((f) => f.id !== id);
     } else if (!favourites.some((f) => f.id === id)) {
         const chart = next.find((c) => c.id === id);
-        if (chart) favourites = [{ id, status: 'ok', starredAt: Date.now(), chart }, ...favourites];
+        if (chart) favourites = [{ id, status: 'ok', starredAt: now, chart }, ...favourites];
     }
     return { charts: next, favourites };
 }
