@@ -49,7 +49,10 @@ class HistorianNotesTest {
             if (failOn != null && path.toString().contains("Level")) {
                 throw failOn;
             }
-            return stored.stream().filter(a -> a.getPath().equals(path)).toList();
+            // (As a historian does: the notes that touch the range.)
+            return stored.stream().filter(a -> a.getPath().equals(path)
+                && a.getRangeStart().getTime() <= end.getTime()
+                && (a.getRangeEnd() == null ? a.getRangeStart() : a.getRangeEnd()).getTime() >= start.getTime()).toList();
         }
 
         @Override
@@ -261,5 +264,134 @@ class HistorianNotesTest {
         }));
         assertEquals(List.of("place Core", "left"), steps);
         assertEquals(1, store.stored.size(), "nothing removed");
+    }
+
+    // ----- read in windows newest first: the platform hands over a whole list per read -----
+
+    private static final long MIN = 60_000L;
+    private static final long YEAR = 365L * 24 * 60 * MIN;
+
+    /**
+     * A historian with a note every {@code step} ms on {@code tag} from 0 to {@code until}, made as
+     * they are asked for (a year of minute notes is 525,600), counting how many it hands over.
+     */
+    private static class Dense implements HistorianNotes.Store {
+        final TagRef tag;
+        final long step;
+        final long until;
+        final List<long[]> windows = new ArrayList<>();
+        long handed;
+
+        Dense(TagRef tag, long step, long until) {
+            this.tag = tag;
+            this.step = step;
+            this.until = until;
+        }
+
+        @Override
+        public List<Annotation> query(QualifiedPath path, Date start, Date end) {
+            windows.add(new long[] {start.getTime(), end.getTime()});
+            List<Annotation> out = new ArrayList<>();
+            if (!path.equals(HistoryService.qualified(tag))) {
+                return out;
+            }
+            long first = Math.max(0, (start.getTime() + step - 1) / step * step);
+            for (long t = first; t <= Math.min(end.getTime(), until); t += step) {
+                out.add(Annotation.newBuilder().path(path).type(AnnotationType.NOTE).start(new Date(t))
+                    .data("n" + t).storageId(new UUID(0, t)).build());
+            }
+            handed += out.size();
+            return out;
+        }
+
+        @Override
+        public List<QualifiedValue> store(List<Annotation> annotations) {
+            return List.of();
+        }
+    }
+
+    @Test
+    void aYearOfMinuteNotesIsReadNewestFirstInWindowsNotAsOneList() throws Exception {
+        Dense store = new Dense(FLOW, MIN, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        var items = r.getAsJsonArray("items");
+        assertEquals(HistorianNotes.MAX_NOTES, items.size());
+        assertTrue(r.get("truncated").getAsBoolean());
+        // (The newest thousand: to the range's end, in time order.)
+        assertEquals(YEAR, items.get(items.size() - 1).getAsJsonObject().get("time").getAsLong());
+        assertEquals(YEAR - 999 * MIN, items.get(0).getAsJsonObject().get("time").getAsLong());
+        // (A few thousand handed over, never the 525,600 of the year.)
+        assertTrue(store.handed < 5 * HistorianNotes.MAX_NOTES, "handed " + store.handed);
+        assertEquals(YEAR, store.windows.get(0)[1], "the newest window first");
+        for (int i = 1; i < store.windows.size(); i++) {
+            assertEquals(store.windows.get(i - 1)[0], store.windows.get(i)[1], "each window ends where the newer one starts");
+        }
+    }
+
+    @Test
+    void aNoteOnAWindowsEdgeOrARangeOverSeveralWindowsIsKeptOnce() throws Exception {
+        FakeStore store = new FakeStore();
+        long hour = HistorianNotes.FIRST_WINDOW_MS;
+        // (The first window is the range's last hour: a note on its start is also in the next one.)
+        long end = 10 * hour;
+        store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.NOTE)
+            .start(new Date(end - hour)).data("edge").storageId(UUID.randomUUID()).build());
+        store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.RANGE)
+            .start(new Date(hour)).end(new Date(end)).data("batch").storageId(UUID.randomUUID()).build());
+        // (One without a storage id, as a script may store: known by what it holds.)
+        store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.RANGE)
+            .start(new Date(2 * hour)).end(new Date(end - hour)).data("no id").build());
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, end);
+        var items = r.getAsJsonArray("items");
+        assertEquals(3, items.size(), r.toString());
+        assertFalse(r.get("truncated").getAsBoolean());
+    }
+
+    @Test
+    void aThousandNotesOverAYearAreAllShownAndNotSaidToBeCut() throws Exception {
+        // (One every 8 hours and a bit: 1,000 over the year, the oldest at its start.)
+        long step = YEAR / (HistorianNotes.MAX_NOTES - 1);
+        Dense store = new Dense(FLOW, step, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        assertEquals(HistorianNotes.MAX_NOTES, r.getAsJsonArray("items").size());
+        assertFalse(r.get("truncated").getAsBoolean());
+        assertEquals(0, store.windows.get(store.windows.size() - 1)[0], "read to the range's start");
+        assertTrue(store.windows.size() < 20, store.windows.size() + " windows");
+    }
+
+    @Test
+    void aSparseTagIsReadInFewWindowsThatGrow() throws Exception {
+        Dense store = new Dense(FLOW, 30L * 24 * 60 * MIN, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        assertEquals(13, r.getAsJsonArray("items").size(), r.toString());
+        assertTrue(store.windows.size() <= 8, store.windows.size() + " windows");
+    }
+
+    @Test
+    void theReadStopsOnceTheHistoriansHandedOverItsBudget() throws Exception {
+        // (Flow's every second over a day: more in one window than the read takes. Level never read.)
+        Dense store = new Dense(FLOW, 50, 24 * 60 * MIN) {
+            @Override
+            public List<Annotation> query(QualifiedPath path, Date start, Date end) {
+                assertFalse(path.equals(HistoryService.qualified(LEVEL)), "Level is not read past the budget");
+                return super.query(path, start, end);
+            }
+        };
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW, LEVEL), 0, 24 * 60 * MIN);
+        assertEquals(1, store.windows.size());
+        assertTrue(store.handed >= HistorianNotes.READ_BUDGET);
+        assertEquals(HistorianNotes.MAX_NOTES, r.getAsJsonArray("items").size());
+        assertTrue(r.get("truncated").getAsBoolean());
+    }
+
+    @Test
+    void windowsGrowWhileTheyHoldFewAndShrinkOnceTheyHoldMany() {
+        long h = HistorianNotes.FIRST_WINDOW_MS;
+        assertEquals(4 * h, HistorianNotes.nextWindow(h, 0));
+        assertEquals(2 * h, HistorianNotes.nextWindow(h, HistorianNotes.MAX_NOTES / 5));
+        assertEquals(h, HistorianNotes.nextWindow(h, HistorianNotes.MAX_NOTES / 2));
+        assertEquals(h / 2, HistorianNotes.nextWindow(h, HistorianNotes.MAX_NOTES + 1));
+        assertEquals(HistorianNotes.MIN_WINDOW_MS, HistorianNotes.nextWindow(HistorianNotes.MIN_WINDOW_MS, 1_000_000));
     }
 }
