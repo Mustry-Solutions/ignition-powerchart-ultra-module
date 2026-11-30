@@ -1,7 +1,8 @@
-import { buildTable, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
+import { buildTable, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, xlsxEntries } from '../chart/exportData';
 import { BOUND_WAIT_MS, BoundWaitHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
-import { crc32, unzipStored, zip } from '../chart/zip';
+import { crc32, zip } from '../chart/zip';
+import { toCsv, unzipStored } from './exportFiles';
 import { parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
 
