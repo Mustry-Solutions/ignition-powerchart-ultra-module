@@ -12,6 +12,9 @@ All notable changes to PowerChart Ultra. The format follows
   on SQL Server too (it takes 2,100 parameters in one statement). Each chart's row is still read
   once and the answer is built from those rows under the grant then; the deadline and the grant
   are checked before every batch, so no batch starts after either.
+- A chart naming a configuration that is disabled, or could not be read, says so (the gateway
+  page says why) instead of asking to create it.
+- Uses of a chart table that start together create or extend it once.
 
 ### Gateway: review round 22
 
