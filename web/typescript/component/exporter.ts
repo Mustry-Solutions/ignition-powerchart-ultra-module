@@ -96,7 +96,7 @@ export async function waitForBound(pens: PenState[], used: ReadonlySet<string>, 
     const late = behind();
     const invalid = late.filter((x) => x.def!.coverProblem);
     if (invalid.length) {
-        throw new Error(invalid.map((x) => `${host.name(x.p)}: ${coverWords(x.def!)}`).join(' '));
+        throw new Error(invalid.map((x) => `${host.name(x.p)}: ${coverWords(x.def!, false)}`).join(' '));
     }
     if (late.length) {
         throw new Error(`${late.map((x) => host.name(x.p)).join(', ')}: the binding has not delivered rows `
