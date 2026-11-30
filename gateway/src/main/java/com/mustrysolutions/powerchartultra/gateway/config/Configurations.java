@@ -24,7 +24,10 @@ import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 
 /**
@@ -38,8 +41,37 @@ public final class Configurations {
 
     private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Config");
 
-    /** A configuration as it runs. {@code charts} is null when it has no database connection. */
-    public record Active(String name, ChartConfiguration config, ChartService charts, String problem) {}
+    /**
+     * A configuration as it runs. {@code charts} is null when it has no database connection. Its
+     * path rules, permissions and read rules are made once, when it is built, not for every use
+     * (the live feed asks for every subscribed tag on every batch).
+     */
+    public record Active(String name, ChartConfiguration config, ChartService charts, String problem,
+            PathRules pathRules, ChartPermissions permissions, HistoryRequests.Rules readRules) {
+
+        public Active(String name, ChartConfiguration config, ChartService charts, String problem) {
+            this(name, config, charts, problem, made(config::pathRules), config.permissions(), made(config::readRules));
+        }
+
+        /** (A configuration that is not valid, a browse root that is no tag path: refused with why on every use, as before.) */
+        @Override
+        public PathRules pathRules() {
+            return pathRules != null ? pathRules : config.pathRules();
+        }
+
+        @Override
+        public HistoryRequests.Rules readRules() {
+            return readRules != null ? readRules : config.readRules();
+        }
+
+        private static <T> T made(java.util.function.Supplier<T> rules) {
+            try {
+                return rules.get();
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+    }
 
     private final GatewayContext context;
     private final NamedResourceHandler<ChartConfiguration> handler;

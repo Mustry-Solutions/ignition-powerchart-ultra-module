@@ -183,7 +183,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         noticeActive(act);
         // Live values are tag reads: the browse roots decide, not the historians, and
         // nothing here blocks the shared live scheduler.
-        return act.config().pathRules().allowsTag(tag);
+        return act.pathRules().allowsTag(tag);
     }
 
     private volatile Configurations.Active lastActive;
@@ -327,11 +327,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return switch (op) {
             case "init" -> init(sel);
-            case "browse" -> tagRequests.browse(configuration(sel).config().pathRules(), str(req, "path"));
-            case "search" -> tagRequests.search(configuration(sel).config().pathRules(), str(req, "query", ""), search);
+            case "browse" -> tagRequests.browse(configuration(sel).pathRules(), str(req, "path"));
+            case "search" -> tagRequests.search(configuration(sel).pathRules(), str(req, "query", ""), search);
             case "tagInfo" -> {
-                ChartConfiguration cfg = configuration(sel).config();
-                yield tagRequests.tagInfo(cfg.pathRules(), cfg.penLimit(), strings(req, "paths"), strings(req, "limits"),
+                Configurations.Active act = configuration(sel);
+                yield tagRequests.tagInfo(act.pathRules(), act.config().penLimit(), strings(req, "paths"), strings(req, "limits"),
                     bool(req, "fresh", false));
             }
             case "export.start" -> exportStart(req, sel);
@@ -351,13 +351,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
             }
             case "notes.save" -> {
-                ChartConfiguration cfg = configuration(sel).config();
-                yield overlays.saveNote(access(sel), cfg.permissions(), user(), str(req, "path", ""), str(req, "id", ""),
+                yield overlays.saveNote(access(sel), configuration(sel).permissions(), user(), str(req, "path", ""), str(req, "id", ""),
                     lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""));
             }
             case "notes.delete" -> {
-                ChartConfiguration cfg = configuration(sel).config();
-                yield overlays.deleteNote(access(sel), cfg.permissions(), user(), str(req, "path", ""), str(req, "id", ""),
+                yield overlays.deleteNote(access(sel), configuration(sel).permissions(), user(), str(req, "path", ""), str(req, "id", ""),
                     lng(req, "time", 0));
             }
             case "alarms" -> overlays.alarms(access(sel), configuration(sel).config().alarmJournal(), strings(req, "paths"),
@@ -446,7 +444,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 : "Configuration '" + a.name() + "' has no database connection, so charts cannot be saved.");
         }
         ChartConfiguration cfg = a.config();
-        return new SavedChartRequests(a.charts(), user(), cfg.penLimit(), cfg.pathRules(), () -> selection.check(sel));
+        return new SavedChartRequests(a.charts(), user(), cfg.penLimit(), a.pathRules(), () -> selection.check(sel));
     }
 
     /**
@@ -463,7 +461,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
                 return services.configurations().find(sel.name()).map(a -> {
                     noticeActive(a);
-                    return a.config().readRules();
+                    return a.readRules();
                 }).orElseThrow(() -> new SecurityException("This chart's configuration no longer exists."));
             }
 
@@ -522,7 +520,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if (found.isPresent()) {
             Configurations.Active a = found.get();
             ChartConfiguration cfg = a.config();
-            ChartPermissions p = cfg.permissions();
+            ChartPermissions p = a.permissions();
             c.addProperty("savesCharts", a.charts() != null);
             if (a.problem() != null) {
                 // (A database's own text is for the gateway page, where it is shown; the chart says where to look.)
@@ -667,7 +665,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     // ----- live -----
 
     private JsonObject live(JsonObject req, Selection sel) throws Exception {
-        ChartConfiguration cfg = configuration(sel).config();
+        Configurations.Active act = configuration(sel);
+        ChartConfiguration cfg = act.config();
         List<JsonObject> pens = objects(req, "pens");
         if (pens.size() > cfg.penLimit()) {
             throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
@@ -677,7 +676,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         for (JsonObject pen : pens) {
             String key = str(pen, "key", "");
             // A tag for live values: inside the roots; the allowed historians only govern history.
-            Optional<TagRef> tag = cfg.pathRules().allowedTag(str(pen, "path", ""));
+            Optional<TagRef> tag = act.pathRules().allowedTag(str(pen, "path", ""));
             if (tag.isPresent()) {
                 want.put(key, tag.get());
             } else {
