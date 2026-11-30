@@ -119,6 +119,70 @@ public final class Configurations {
         started = true;
         executor().execute(this::moveLegacyDescriptions);
         executor().execute(this::clearSwitchTicks);
+        executor().execute(this::giveKeys);
+    }
+
+    /**
+     * Gives every configuration record without a key ({@link Inventory#key}: one written by hand,
+     * or made before the platform gave one) a key of its own, once, written onto the latest
+     * revision only. Its chart table's claim by its name stays its own ({@link #keepsTable}), and
+     * takes the key at its next use; one that does not run has the key recorded on its claim here
+     * ({@link #recordKeys}).
+     */
+    private void giveKeys() {
+        for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
+            if (Inventory.key(r) != null) {
+                continue;
+            }
+            try {
+                if (rewrite(writer(), r.getResourceName(), latest -> UPGRADE_ACTOR, Configurations::keyGiven)) {
+                    log.infof("Configuration '%s': given a key of its own, which keeps its chart table through a rename.",
+                        r.getResourceName());
+                }
+            } catch (Exception e) {
+                log.warnf("Configuration '%s': its key could not be written: %s", r.getResourceName(), e.getMessage());
+            }
+        }
+        recordKeys();
+    }
+
+    /** The resource with a key of its own ({@code uuid}, as the platform's create writes it); empty when it has one. */
+    static Optional<Resource> keyGiven(Resource r) {
+        if (Inventory.key(r) != null) {
+            return Optional.empty();
+        }
+        return Optional.of(r.toBuilder().putAttribute(com.inductiveautomation.ignition.common.util.ResourceUtil.UUID_KEY,
+            java.util.UUID.randomUUID().toString()).build());
+    }
+
+    /** Keys recorded on the claims of configurations that do not run, or found there already. */
+    private final java.util.Set<String> keysRecorded = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Records the key of each configuration that saves charts but does not run (disabled) on its
+     * chart table's claim from before keys, when that claim names it: so it keeps its table once
+     * it is renamed, before it runs again. (One that runs records it on its next use.) A database
+     * that does not answer is tried again at the next change.
+     */
+    private void recordKeys() {
+        Inventory inv = inventory(handler.getResources());
+        java.util.Set<String> running = new java.util.HashSet<>(active.keySet());
+        for (Inventory.Entry e : inv.entries()) {
+            ChartConfiguration c = e.config();
+            if (e.key() == null || c == null || !c.savesCharts() || running.contains(e.name().toLowerCase(Locale.ROOT))
+                    || inv.ambiguous().containsKey(e.name().toLowerCase(Locale.ROOT)) || keysRecorded.contains(e.key())) {
+                continue;
+            }
+            try (java.sql.Connection conn = context.getDatasourceManager().getConnection(c.databaseConnection())) {
+                if (ChartStore.recordKey(conn, c.tablePrefix(), e.name(), e.key())) {
+                    log.infof("Configuration '%s': its chart table's claim now holds its key.", e.name());
+                }
+                keysRecorded.add(e.key());
+            } catch (Exception ex) {
+                log.debugf("Configuration '%s': its key could not be recorded on its chart table: %s", e.name(),
+                    ex.getMessage());
+            }
+        }
     }
 
     /** Who rewrote a configuration on upgrade, in its last-modification record. */
@@ -378,21 +442,35 @@ public final class Configurations {
         });
         this.ambiguous = twice;
         java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        Map<String, String> keys = new java.util.HashMap<>();
         for (DecodedResource<ChartConfiguration> r : inv.runnable()) {
             String name = r.name();
+            String key = Inventory.key(r.resource());
             // (Switch Chart Storage is no setting: see clearSwitchTicks.)
             ChartConfiguration c = r.config().settled();
             Active previous = active.get(name.toLowerCase(Locale.ROOT));
             // Reused only when it works as configured (a configuration kept from saving, by a
-            // shared table say, is built again so it recovers once the cause is gone).
-            if (previous != null && previous.config().equals(c) && (previous.charts() != null || !c.savesCharts())) {
+            // shared table say, is built again so it recovers once the cause is gone), under the
+            // same key (one given on upgrade is claimed with).
+            if (previous != null && previous.config().equals(c) && (previous.charts() != null || !c.savesCharts())
+                    && java.util.Objects.equals(builtKeys.get(name.toLowerCase(Locale.ROOT)), key)) {
                 next.put(name.toLowerCase(Locale.ROOT), previous);
+                keys.put(name.toLowerCase(Locale.ROOT), key);
                 continue;
             }
-            Active a = build(name, c);
+            Active a = build(name, key, c);
             built.add(a);
             next.put(name.toLowerCase(Locale.ROOT), a);
+            keys.put(name.toLowerCase(Locale.ROOT), key);
         }
+        builtKeys.keySet().retainAll(keys.keySet());
+        keys.forEach((n, k) -> {
+            if (k != null) {
+                builtKeys.put(n, k);
+            } else {
+                builtKeys.remove(n);
+            }
+        });
         // Two configurations on one chart table would share charts under different admin
         // and save roles: neither stores charts until one of them changes. Nothing is moved.
         Map<String, List<Active>> byTable = new java.util.HashMap<>();
@@ -437,7 +515,16 @@ public final class Configurations {
         if (started && all.stream().anyMatch(r -> r.config().switchChartStorage())) {
             executor().execute(this::clearSwitchTicks);
         }
+        // (A record written by hand has no key yet; one disabled since has its claim to keep.)
+        if (started && inv.entries().stream().anyMatch(e -> e.key() == null)) {
+            executor().execute(this::giveKeys);
+        } else if (started) {
+            executor().execute(this::recordKeys);
+        }
     }
+
+    /** The key each running configuration's store was built with, by name in lower case. */
+    private final Map<String, String> builtKeys = new ConcurrentHashMap<>();
 
     private volatile boolean started;
 
@@ -447,11 +534,31 @@ public final class Configurations {
     }
 
     /**
-     * Every configuration resource (enabled or not) by name in lower case, with its settings
-     * (null when it cannot be read, or when two records share the name but for case), for chart
-     * table ownership ({@link Inventory#owners}).
+     * Every configuration resource (enabled or not) with its name, key and settings (null when it
+     * cannot be read), for chart table ownership ({@link Inventory#owners}).
      */
-    private volatile Map<String, ChartConfiguration> existingTables = Map.of();
+    private volatile TableOwners existingTables = new TableOwners(List.of());
+
+    /**
+     * Every configuration record as chart table ownership sees it: its name, its key (null when it
+     * has none yet) and its settings (null when they cannot be read).
+     */
+    public record TableOwners(List<Owner> owners) {
+        public record Owner(String name, String key, ChartConfiguration config) {}
+
+        /** Records without keys, by name in lower case (null: one that cannot be read). */
+        public static TableOwners byName(Map<String, ChartConfiguration> records) {
+            return new TableOwners(records.entrySet().stream().map(e -> new Owner(e.getKey(), null, e.getValue())).toList());
+        }
+
+        List<Owner> named(String name) {
+            return owners.stream().filter(o -> o.name().equalsIgnoreCase(name)).toList();
+        }
+
+        List<Owner> withKey(String key) {
+            return owners.stream().filter(o -> key.equals(o.key())).toList();
+        }
+    }
 
     /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
     @FunctionalInterface
@@ -459,27 +566,45 @@ public final class Configurations {
         Optional<ChartStore.Claim> in(ChartConfiguration c);
     }
 
-    /**
-     * Whether the configuration {@code owner}, recorded on the chart table {@code self} wants to
-     * use (its settings {@code mine}) with the claim id {@code claimId}, keeps that table. It is
-     * handed on only once it has verifiably left that table: no record of that name exists (it
-     * was deleted or renamed), it saves no charts, or the table it names is another one. A table
-     * of another prefix is another table; one of the same prefix through another connection
-     * name (which may reach the same database) only while that connection shows a claim of the
-     * owner with another id (claim ids are never used twice, so one table read through two
-     * connections shows one id). Anything that cannot be verified (a record that cannot be
-     * read, a database that does not answer, a claim from before ids) keeps the table.
-     */
+    /** As {@link #keepsTable(ChartStore.Claim, String, String, ChartConfiguration, TableOwners, Claims)}, for records without keys. */
     public static boolean keepsTable(String owner, String claimId, String self, ChartConfiguration mine,
             Map<String, ChartConfiguration> records, Claims claims) {
-        if (owner.equalsIgnoreCase(self)) {
+        return keepsTable(new ChartStore.Claim(owner, claimId), self, null, mine, TableOwners.byName(records), claims);
+    }
+
+    /**
+     * Whether the configuration that {@code claim} names, recorded on the chart table that the
+     * configuration {@code self} (its key {@code selfKey}, its settings {@code mine}) wants to use,
+     * keeps that table. The claim names its owner by key, which a rename keeps (from before keys,
+     * by name): a renamed configuration, enabled or not, is still the owner. It is handed on only
+     * once the owner has verifiably left that table: no record has its key (it was deleted), it
+     * saves no charts, or the table it names is another one. A table of another prefix is another
+     * table; one of the same prefix through another connection name (which may reach the same
+     * database) only while that connection shows a claim of the owner with another id (claim ids
+     * are never used twice, so one table read through two connections shows one id). Anything
+     * that cannot be verified (a record that cannot be read, two records of the owner's key or
+     * name, a record of the owner's name without a key yet, a database that does not answer, a
+     * claim from before ids) keeps the table.
+     */
+    public static boolean keepsTable(ChartStore.Claim claim, String self, String selfKey, ChartConfiguration mine,
+            TableOwners records, Claims claims) {
+        if (ChartStore.ownClaim(claim, self, selfKey)) {
             return false;
         }
-        String lower = owner.toLowerCase(Locale.ROOT);
-        if (!records.containsKey(lower)) {
+        List<TableOwners.Owner> owner = claim.key() != null ? records.withKey(claim.key()) : List.of();
+        if (owner.isEmpty()) {
+            List<TableOwners.Owner> named = records.named(claim.config());
+            // (By key, a record of its name with another key is another configuration: the owner
+            // was deleted. One without a key yet may be it.)
+            owner = claim.key() == null ? named : named.stream().filter(o -> o.key() == null).toList();
+        }
+        if (owner.isEmpty()) {
             return false;
         }
-        ChartConfiguration theirs = records.get(lower);
+        if (owner.size() > 1) {
+            return true;
+        }
+        ChartConfiguration theirs = owner.get(0).config();
         if (theirs == null) {
             return true;
         }
@@ -493,9 +618,17 @@ public final class Configurations {
             return true;
         }
         Optional<ChartStore.Claim> there = claims.in(theirs);
-        boolean elsewhere = there.isPresent() && there.get().config().equalsIgnoreCase(owner)
-            && there.get().id() != null && !there.get().id().equals(claimId);
+        boolean elsewhere = there.isPresent() && sameOwner(there.get(), claim)
+            && there.get().id() != null && !there.get().id().equals(claim.id());
         return !elsewhere;
+    }
+
+    /** Whether two claims name one configuration: by key where both have one, else by name. */
+    private static boolean sameOwner(ChartStore.Claim a, ChartStore.Claim b) {
+        if (a.key() != null && b.key() != null) {
+            return a.key().equals(b.key());
+        }
+        return a.config().equalsIgnoreCase(b.config());
     }
 
     /** The claim in a configuration's own chart table, read through its own database connection. */
@@ -507,7 +640,7 @@ public final class Configurations {
         }
     }
 
-    private Active build(String name, ChartConfiguration c) {
+    private Active build(String name, String key, ChartConfiguration c) {
         try {
             c.validate();
         } catch (IllegalArgumentException e) {
@@ -521,8 +654,8 @@ public final class Configurations {
         // The table is claimed for this configuration whenever its schema is checked; another
         // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
-            () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name,
-            (owner, claimId) -> keepsTable(owner, claimId, name, c, existingTables, this::claimIn));
+            () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name, key,
+            claim -> keepsTable(claim, name, key, c, existingTables, this::claimIn));
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }

@@ -42,13 +42,15 @@ public final class StoreSchema {
      * that reach the same table (through two connection names, say) would otherwise share
      * charts under different admin and save roles. {@code claim_id} is new with every claim
      * (never used again), so the claim read through two connections tells whether they reach
-     * one table.
+     * one table. {@code config_key} is the configuration's resource {@code uuid}, which a rename
+     * keeps: the claim stays its own under any name.
      */
     public static final List<Column> OWNER_COLUMNS = List.of(
         new Column("owner_slot", DataType.Int8, true),
         new Column("config_name", DataType.String),
         new Column("claimed_at", DataType.Int8),
-        new Column("claim_id", DataType.String));
+        new Column("claim_id", DataType.String),
+        new Column("config_key", DataType.String));
 
     /**
      * Charts users starred, one row per user and chart. The key is a hash of user source,

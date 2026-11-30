@@ -209,6 +209,8 @@ test('gateway page: a hand-edited configuration that cannot be read is faulted w
         }).toPass({ timeout: 30_000 });
         await row(page, name).getByText(/FAULTED$/).click();
         await expect(page.getByText('A limit is a whole number, or empty for no limit: twelve.').first()).toBeVisible();
+        // (Written by hand without a key: the module gives it one, which keeps its chart table through a rename.)
+        await expect.poll(() => shell(`cat ${dir}/${name}/resource.json`), { timeout: 30_000 }).toMatch(/"uuid": "[0-9a-f-]{36}"/);
         await page.screenshot({ path: test.info().outputPath('unreadable-configuration.png') });
         await page.keyboard.press('Escape');
     } finally {
@@ -295,12 +297,96 @@ test('gateway page: a renamed configuration keeps its chart table once its old n
         await expect.poll(() => sql(`SELECT config_name FROM ${first}owner`), { timeout: 30_000 }).toBe(site);
         await expect(row(page, site)).not.toContainText('FAULTED');
         expect(sql(`SELECT config_name FROM ${other}owner`)).toBe(plant);
+        // (The claim holds the configuration's key, its resource's uuid, which the rename kept.)
+        const key = (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${site}`)).json?.attributes?.uuid;
+        expect(key).toMatch(/^[0-9a-f-]{36}$/);
+        expect(sql(`SELECT config_key FROM ${first}owner`)).toBe(key);
     } finally {
         for (const name of [plant, site]) {
             const found = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
             if (found.status === 200 && found.json?.signature) {
                 await api(page, 'DELETE', `/data/api/v1/resources/${TYPE}/${name}/${found.json.signature}`);
             }
+        }
+    }
+});
+
+test('gateway page: a configuration disabled and renamed keeps its chart table from one on a second connection to the same database', async ({ page }) => {
+    test.setTimeout(240_000);
+    const id = Date.now().toString(36).slice(-6);
+    const plant = `e2e-own-${id}`;
+    const site = `e2e-ownsite-${id}`;
+    const maintenance = `e2e-maint-${id}`;
+    const connection = `e2e-second-${id}`;
+    const prefix = `pso${id}_`;
+    const DB = 'ignition/database-connection';
+    await gatewayLogin(page);
+    const status = async (name: string, text: string) => expect(async () => {
+        await page.reload();
+        await expect(row(page, name)).toContainText(text, { timeout: 2000 });
+    }).toPass({ timeout: 60_000 });
+    // (A second Ignition connection to the same database as "powerchart".)
+    const powerchart = (await api(page, 'GET', `/data/api/v1/resources/find/${DB}/powerchart`)).json;
+    try {
+        expect((await api(page, 'POST', `/data/api/v1/resources/${DB}`, [{ name: connection, enabled: true,
+            config: powerchart.config }])).status).toBe(200);
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: plant, enabled: true,
+            config: { databaseConnection: 'powerchart', tablePrefix: prefix } }])).status).toBe(200);
+        await page.goto(LIST);
+        await status(plant, 'RUNNING');
+        await expect.poll(() => sql(`SELECT config_name FROM ${prefix}owner`), { timeout: 30_000 }).toBe(plant);
+        sql(`INSERT INTO ${prefix}chart (chart_id, owner_source, owner_user, owner_name, title, folder, visibility, `
+            + `share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) VALUES ('e2e${id}', `
+            + `'default', 'alice', 'alice', 'Private ${id}', '', 'private', '[]', '{}', 1, 1, 'alice', 1, 0)`);
+        // Disabled, then renamed: the table records the old name, and no record has it any more.
+        await menu(page, plant, 'Disable');
+        await page.getByRole('button', { name: /^disable$/i }).last().click();
+        await expect(row(page, plant)).toContainText('DISABLED');
+        const before = (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${plant}`)).json?.attributes?.uuid;
+        expect((await api(page, 'POST', `/data/api/v1/resources/rename/${TYPE}/${plant}`, { name: site })).status).toBe(200);
+        expect((await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${site}`)).json?.attributes?.uuid).toBe(before);
+        // Maintenance reaches the same table through the second connection: refused, the charts stay out of reach.
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: maintenance, enabled: true,
+            config: { databaseConnection: connection, tablePrefix: prefix } }])).status).toBe(200);
+        await status(maintenance, 'FAULTED');
+        await row(page, maintenance).getByText(/FAULTED$/).click();
+        await expect(page.getByText(`belongs to configuration '${plant}'`).first()).toBeVisible();
+        await page.keyboard.press('Escape');
+        expect(sql(`SELECT config_key FROM ${prefix}owner`)).toBe(before);
+        // Enabled again under its new name, the renamed one takes its table on, renamed in the claim.
+        await menu(page, site, 'Enable');
+        await page.getByRole('button', { name: /^enable$/i }).last().click().catch(() => undefined);
+        await status(site, 'RUNNING');
+        await expect.poll(() => sql(`SELECT config_name FROM ${prefix}owner`), { timeout: 30_000 }).toBe(site);
+        await expect(row(page, site).locator('[data-column-id=saved-charts]')).toHaveText('1');
+        // And renamed while it runs, it keeps running on its table.
+        const renamed = `${site}-b`;
+        expect((await api(page, 'POST', `/data/api/v1/resources/rename/${TYPE}/${site}`, { name: renamed })).status).toBe(200);
+        await status(renamed, 'RUNNING');
+        await expect.poll(() => sql(`SELECT config_name FROM ${prefix}owner`), { timeout: 30_000 }).toBe(renamed);
+        // (The platform's copy is a configuration of its own: a new key. A copy on the same table is
+        // refused, so one that saves no charts is copied.)
+        const plain = `e2e-plain-${id}`;
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: plain, enabled: true,
+            config: { databaseConnection: '', tablePrefix: 'pcc_' } }])).status).toBe(200);
+        const original = (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${plain}`)).json;
+        const copying = await api(page, 'POST', `/data/api/v1/resources/copy?${new URLSearchParams({ resourceType: TYPE,
+            signature: original.signature, fromName: plain, toName: `${plain}-copy`, toCollection: 'core' })}`);
+        expect(copying.status, JSON.stringify(copying.json)).toBe(200);
+        const copied = (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${plain}-copy`)).json?.attributes?.uuid;
+        expect(copied).toMatch(/^[0-9a-f-]{36}$/);
+        expect(copied).not.toBe(original.attributes.uuid);
+        await page.screenshot({ path: test.info().outputPath('renamed-owner.png') });
+    } finally {
+        for (const name of [plant, site, `${site}-b`, `e2e-plain-${id}`, `e2e-plain-${id}-copy`, maintenance]) {
+            const found = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
+            if (found.status === 200 && found.json?.signature) {
+                await api(page, 'DELETE', `/data/api/v1/resources/${TYPE}/${name}/${found.json.signature}`);
+            }
+        }
+        const found = await api(page, 'GET', `/data/api/v1/resources/find/${DB}/${connection}`);
+        if (found.status === 200 && found.json?.signature) {
+            await api(page, 'DELETE', `/data/api/v1/resources/${DB}/${connection}/${found.json.signature}`);
         }
     }
 });
