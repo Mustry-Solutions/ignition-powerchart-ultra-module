@@ -77,11 +77,6 @@ public final class SavedChartRequests {
         this.clock = clock;
     }
 
-    /** For one request that never changes what it may do: the charts, the user, the pen limit and tag rules. */
-    public SavedChartRequests(ChartService charts, ChartUser user, int maxPens, PathRules rules) {
-        this(() -> new Grant(charts, "", user, maxPens, rules));
-    }
-
     /** Whether the request is one of these. */
     public static boolean handles(String op) {
         return op.startsWith("charts.");
@@ -230,10 +225,15 @@ public final class SavedChartRequests {
         return out;
     }
 
+    /** Deletes the chart at the revision the user confirmed ({@code revision}, required). */
     JsonObject delete(JsonObject req) throws Exception {
         String id = str(req, "id", "");
+        long revision = lng(req, "revision", -1);
+        if (revision < 0) {
+            throw new ChartException(ChartException.Code.INVALID, "Which revision of the chart to delete is missing.");
+        }
         Grant g = authority.now();
-        g.charts().delete(guard(g, null), id);
+        g.charts().delete(guard(g, null), id, revision);
         JsonObject out = new JsonObject();
         out.addProperty("id", id);
         return out;

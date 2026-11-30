@@ -307,11 +307,6 @@ public final class ChartStore {
         }
     }
 
-    /** Every chart that is not deleted, without its state. */
-    public List<ChartRecord> listLive() throws Exception {
-        return listing(List.of());
-    }
-
     /**
      * In one read: every chart that is not deleted and the charts of these ids (the ones a user
      * starred, deleted ones too), without their state. One statement, so what an answer says of a
@@ -404,41 +399,41 @@ public final class ChartStore {
         }
     }
 
-    /** Stars a chart for a user; true when it was not starred yet. */
-    public boolean star(String source, String user, String chartId, long now) throws Exception {
-        return star(source, user, chartId, now, Check.NONE);
-    }
+    /** How a star went: stored, there already, or not stored because the chart moved on (see {@link #star}). */
+    public enum Starred { STORED, ALREADY, MOVED }
 
-    /** As {@link #star(String, String, String, long)}, {@code check} passed right before the write. */
-    public boolean star(String source, String user, String chartId, long now, Check check) throws Exception {
+    /**
+     * Stars a chart for a user while the chart is still the one the star was allowed on: its stored
+     * revision {@code revision} and not deleted, held by the statement itself (the row is written
+     * only from that chart row), {@code check} passed right before. {@link Starred#MOVED} when the
+     * chart was changed or deleted meanwhile: nothing was written, it is read and allowed again.
+     */
+    public Starred star(String source, String user, String chartId, long revision, long now, Check check)
+            throws Exception {
         String key = favouriteKey(source, user, chartId);
         try (Connection c = openFavourites()) {
             if (starred(c, key)) {
-                return false;
+                return Starred.ALREADY;
             }
             try (PreparedStatement ps = prepare(c, "INSERT INTO " + favouriteTable
-                    + " (favourite_id, user_source, user_name, chart_id, created_at) VALUES (?, ?, ?, ?, ?)")) {
+                    + " (favourite_id, user_source, user_name, chart_id, created_at) SELECT ?, ?, ?, chart_id, ? FROM "
+                    + table + " WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED)) {
                 ps.setString(1, key);
                 ps.setString(2, source);
                 ps.setString(3, user);
-                ps.setString(4, chartId);
-                ps.setLong(5, now);
+                ps.setLong(4, now);
+                ps.setString(5, chartId);
+                ps.setLong(6, revision);
                 check.run();
-                ps.executeUpdate();
-                return true;
+                return ps.executeUpdate() == 1 ? Starred.STORED : Starred.MOVED;
             } catch (SQLException e) {
                 // Starred at the same moment from another session: one row is all it takes.
                 if (starred(c, key)) {
-                    return false;
+                    return Starred.ALREADY;
                 }
                 throw e;
             }
         }
-    }
-
-    /** Takes a user's star off a chart; true when there was one. */
-    public boolean unstar(String source, String user, String chartId) throws Exception {
-        return unstar(source, user, chartId, Check.NONE);
     }
 
     /** Takes a user's star off a chart, {@code check} passed right before; true when there was one. */

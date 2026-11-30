@@ -41,31 +41,31 @@ class FavouritesTest {
     }
 
     static List<String> favouriteIds(ChartService s, ChartUser u) throws Exception {
-        return s.favourites(u).stream().map(ChartService.Favourite::chartId).toList();
+        return Charts.favourites(s, u).stream().map(ChartService.Favourite::chartId).toList();
     }
 
     @ParameterizedTest
     @MethodSource("databases")
     void starListAndUnstar(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord mine = s.create(ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
-        ChartRecord shared = s.create(BOB, "Bob's flows", "", Visibility.EVERYONE, List.of(), "{}");
-        assertTrue(s.favourites(ALICE).isEmpty());
+        ChartRecord mine = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartRecord shared = Charts.create(s, BOB, "Bob's flows", "", Visibility.EVERYONE, List.of(), "{}");
+        assertTrue(Charts.favourites(s, ALICE).isEmpty());
 
-        s.star(ALICE, mine.id(), true);
-        s.star(ALICE, shared.id(), true);
-        s.star(ALICE, shared.id(), true); // twice: still one star
+        Charts.star(s, ALICE, mine.id(), true);
+        Charts.star(s, ALICE, shared.id(), true);
+        Charts.star(s, ALICE, shared.id(), true); // twice: still one star
         assertEquals(List.of(shared.id(), mine.id()), favouriteIds(s, ALICE)); // by title
-        assertEquals(java.util.Set.of(mine.id(), shared.id()), s.starredIds(ALICE));
+        assertEquals(java.util.Set.of(mine.id(), shared.id()), Charts.starredIds(s, ALICE));
         assertTrue(s.isStarred(ALICE, shared.id()));
         assertFalse(s.isStarred(BOB, shared.id()));
         assertEquals(1, s.starCount(shared.id()));
-        ChartService.Favourite f = s.favourites(ALICE).get(0);
+        ChartService.Favourite f = Charts.favourites(s, ALICE).get(0);
         assertEquals(ReadStatus.OK, f.status());
         assertEquals("Bob's flows", f.chart().title());
 
-        s.star(ALICE, mine.id(), false);
-        s.star(ALICE, mine.id(), false); // twice: nothing to take off
+        Charts.star(s, ALICE, mine.id(), false);
+        Charts.star(s, ALICE, mine.id(), false); // twice: nothing to take off
         assertEquals(List.of(shared.id()), favouriteIds(s, ALICE));
         assertEquals(0, s.starCount(mine.id()));
     }
@@ -74,23 +74,23 @@ class FavouritesTest {
     @MethodSource("databases")
     void theCountIsOfPeopleAndShownOnlyForSharedCharts(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord c = s.create(ALICE, "Line 1", "", Visibility.ROLES, List.of("Engineer"), "{}");
-        s.star(ALICE, c.id(), true);
-        s.star(BOB, c.id(), true);
-        s.star(CAROL, c.id(), true);
-        s.star(BOB, c.id(), true);
+        ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.ROLES, List.of("Engineer"), "{}");
+        Charts.star(s, ALICE, c.id(), true);
+        Charts.star(s, BOB, c.id(), true);
+        Charts.star(s, CAROL, c.id(), true);
+        Charts.star(s, BOB, c.id(), true);
         assertEquals(3, s.starCount(c.id()));
-        assertEquals(3, s.starCounts().get(c.id()));
+        assertEquals(3, Charts.starCounts(s).get(c.id()));
         assertEquals(3, ChartService.shownStars(c, 3));
         // A private chart shows no count, to its owner neither.
-        ChartRecord p = s.update(ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        ChartRecord p = Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
         assertNull(ChartService.shownStars(p, s.starCount(p.id())));
         // The same user name from another user source is another person.
-        s.update(ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null), 0);
-        s.star(OTHER_BOB, c.id(), true);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null), 0);
+        Charts.star(s, OTHER_BOB, c.id(), true);
         assertEquals(4, s.starCount(c.id()));
         assertFalse(s.isStarred(OTHER_BOB, "nope"));
-        s.star(OTHER_BOB, c.id(), false);
+        Charts.star(s, OTHER_BOB, c.id(), false);
         assertTrue(s.isStarred(BOB, c.id()));
     }
 
@@ -98,18 +98,18 @@ class FavouritesTest {
     @MethodSource("databases")
     void onlyChartsYouMayOpenAndNotAnonymously(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord priv = s.create(ALICE, "Secret", "", Visibility.PRIVATE, List.of(), "{}");
-        ChartRecord open = s.create(ALICE, "Open", "", Visibility.EVERYONE, List.of(), "{}");
-        assertEquals(Code.NO_ACCESS, assertThrows(ChartException.class, () -> s.star(BOB, priv.id(), true)).code());
-        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> s.star(BOB, "nope", true)).code());
-        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> s.star(BOB, " ", true)).code());
+        ChartRecord priv = Charts.create(s, ALICE, "Secret", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartRecord open = Charts.create(s, ALICE, "Open", "", Visibility.EVERYONE, List.of(), "{}");
+        assertEquals(Code.NO_ACCESS, assertThrows(ChartException.class, () -> Charts.star(s, BOB, priv.id(), true)).code());
+        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> Charts.star(s, BOB, "nope", true)).code());
+        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> Charts.star(s, BOB, " ", true)).code());
         // Anonymous sessions open shared charts but cannot star them.
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.star(ChartUser.ANONYMOUS, open.id(), true)).code());
+            () -> Charts.star(s, ChartUser.ANONYMOUS, open.id(), true)).code());
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.star(ChartUser.ANONYMOUS, open.id(), false)).code());
-        assertTrue(s.favourites(ChartUser.ANONYMOUS).isEmpty());
-        assertTrue(s.starredIds(ChartUser.ANONYMOUS).isEmpty());
+            () -> Charts.star(s, ChartUser.ANONYMOUS, open.id(), false)).code());
+        assertTrue(Charts.favourites(s, ChartUser.ANONYMOUS).isEmpty());
+        assertTrue(Charts.starredIds(s, ChartUser.ANONYMOUS).isEmpty());
         assertEquals(0, s.starCount(priv.id()));
     }
 
@@ -117,16 +117,16 @@ class FavouritesTest {
     @MethodSource("databases")
     void aStarStaysAndSaysWhyWithoutTheTitle(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord a = s.create(ALICE, "Made private", "", Visibility.ROLES, List.of("Engineer"), "{}");
-        ChartRecord b = s.create(ALICE, "Deleted", "", Visibility.EVERYONE, List.of(), "{}");
-        ChartRecord c = s.create(ALICE, "Still shared", "", Visibility.EVERYONE, List.of(), "{}");
-        s.star(BOB, a.id(), true);
-        s.star(BOB, b.id(), true);
-        s.star(BOB, c.id(), true);
+        ChartRecord a = Charts.create(s, ALICE, "Made private", "", Visibility.ROLES, List.of("Engineer"), "{}");
+        ChartRecord b = Charts.create(s, ALICE, "Deleted", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord c = Charts.create(s, ALICE, "Still shared", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, BOB, a.id(), true);
+        Charts.star(s, BOB, b.id(), true);
+        Charts.star(s, BOB, c.id(), true);
 
-        s.update(ALICE, a.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
-        s.delete(ALICE, b.id());
-        List<ChartService.Favourite> favs = s.favourites(BOB);
+        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        Charts.delete(s, ALICE, b.id());
+        List<ChartService.Favourite> favs = Charts.favourites(s, BOB);
         // The ones Bob may open first, then the others, the newest star first.
         assertEquals(List.of(c.id(), b.id(), a.id()), favs.stream().map(ChartService.Favourite::chartId).toList());
         assertEquals(ReadStatus.OK, favs.get(0).status());
@@ -136,27 +136,27 @@ class FavouritesTest {
         assertNull(favs.get(2).chart());
 
         // Shared again: back in the list as it was.
-        s.update(ALICE, a.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
-        assertEquals(ReadStatus.OK, s.favourites(BOB).stream().filter(f -> f.chartId().equals(a.id())).findFirst()
+        Charts.update(s, ALICE, a.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
+        assertEquals(ReadStatus.OK, Charts.favourites(s, BOB).stream().filter(f -> f.chartId().equals(a.id())).findFirst()
             .orElseThrow().status());
         // A star on a deleted chart is Bob's to take off.
-        s.star(BOB, b.id(), false);
+        Charts.star(s, BOB, b.id(), false);
         assertFalse(favouriteIds(s, BOB).contains(b.id()));
         // A deleted chart cannot be starred again.
-        assertEquals(Code.REMOVED, assertThrows(ChartException.class, () -> s.star(CAROL, b.id(), true)).code());
+        assertEquals(Code.REMOVED, assertThrows(ChartException.class, () -> Charts.star(s, CAROL, b.id(), true)).code());
     }
 
     @ParameterizedTest
     @MethodSource("databases")
     void deletingAChartTakesOffOnlyTheDeletersStar(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord c = s.create(ALICE, "Going", "", Visibility.EVERYONE, List.of(), "{}");
-        s.star(ALICE, c.id(), true);
-        s.star(BOB, c.id(), true);
-        s.delete(ALICE, c.id());
+        ChartRecord c = Charts.create(s, ALICE, "Going", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, ALICE, c.id(), true);
+        Charts.star(s, BOB, c.id(), true);
+        Charts.delete(s, ALICE, c.id());
         // Alice deleted it: no "removed" star of her own. Bob keeps his, saying why.
-        assertTrue(s.favourites(ALICE).isEmpty());
-        List<ChartService.Favourite> bobs = s.favourites(BOB);
+        assertTrue(Charts.favourites(s, ALICE).isEmpty());
+        List<ChartService.Favourite> bobs = Charts.favourites(s, BOB);
         assertEquals(List.of(c.id()), bobs.stream().map(ChartService.Favourite::chartId).toList());
         assertEquals(ReadStatus.REMOVED, bobs.get(0).status());
         // When it was deleted, so two removed stars can be told apart; never its title.
@@ -168,10 +168,10 @@ class FavouritesTest {
     @MethodSource("databases")
     void aStarWithoutAccessSaysNoDeletionTime(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord c = s.create(ALICE, "Made private", "", Visibility.EVERYONE, List.of(), "{}");
-        s.star(BOB, c.id(), true);
-        s.update(ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
-        ChartService.Favourite f = s.favourites(BOB).get(0);
+        ChartRecord c = Charts.create(s, ALICE, "Made private", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, BOB, c.id(), true);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+        ChartService.Favourite f = Charts.favourites(s, BOB).get(0);
         assertEquals(ReadStatus.NO_ACCESS, f.status());
         assertEquals(0, f.removedAt());
     }
@@ -181,11 +181,11 @@ class FavouritesTest {
     void starsBelongToTheirConfiguration(TestDb db) throws Exception {
         ChartService plant = service(db, "pcu_");
         ChartService lab = service(db, "lab_");
-        ChartRecord c = plant.create(ALICE, "Plant chart", "", Visibility.PRIVATE, List.of(), "{}");
-        plant.star(ALICE, c.id(), true);
-        assertEquals(1, plant.favourites(ALICE).size());
-        assertTrue(lab.favourites(ALICE).isEmpty());
-        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> lab.star(ALICE, c.id(), true)).code());
+        ChartRecord c = Charts.create(plant, ALICE, "Plant chart", "", Visibility.PRIVATE, List.of(), "{}");
+        Charts.star(plant, ALICE, c.id(), true);
+        assertEquals(1, Charts.favourites(plant, ALICE).size());
+        assertTrue(Charts.favourites(lab, ALICE).isEmpty());
+        assertEquals(Code.NOT_FOUND, assertThrows(ChartException.class, () -> Charts.star(lab, ALICE, c.id(), true)).code());
     }
 
     @ParameterizedTest
@@ -205,7 +205,7 @@ class FavouritesTest {
         s.ensureStorage();
         assertEquals(1, s.countLive());
         assertEquals("Old chart", s.open(BOB, "old1").chart().title());
-        s.star(BOB, "old1", true);
+        Charts.star(s, BOB, "old1", true);
         assertEquals(List.of("old1"), favouriteIds(s, BOB));
         // Checking the tables again (every start) keeps the stars.
         s.ensureStorage();
@@ -218,12 +218,12 @@ class FavouritesTest {
         ChartService s = service(db, "pcu_");
         ChartStore store = new ChartStore("pcu_", db, db);
         for (int i = 0; i < ChartService.MAX_FAVOURITES; i++) {
-            store.star("default", "bob", "c" + i, i);
+            Charts.starRow(db, store, "default", "bob", "c" + i, i);
         }
-        ChartRecord c = s.create(ALICE, "One more", "", Visibility.EVERYONE, List.of(), "{}");
-        assertEquals(Code.INVALID, assertThrows(ChartException.class, () -> s.star(BOB, c.id(), true)).code());
-        store.unstar("default", "bob", "c0");
-        s.star(BOB, c.id(), true);
+        ChartRecord c = Charts.create(s, ALICE, "One more", "", Visibility.EVERYONE, List.of(), "{}");
+        assertEquals(Code.INVALID, assertThrows(ChartException.class, () -> Charts.star(s, BOB, c.id(), true)).code());
+        store.unstar("default", "bob", "c0", ChartStore.Check.NONE);
+        Charts.star(s, BOB, c.id(), true);
     }
 
     static Stream<TestDb> caseInsensitiveDatabases() throws Exception {
@@ -240,37 +240,37 @@ class FavouritesTest {
     void anotherSpellingOfAChartIdIsTheSameStar(TestDb db) throws Exception {
         ChartService s = new ChartService(new ChartStore("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of()),
             new AtomicLong(1000)::incrementAndGet, () -> "AbCd123");
-        ChartRecord c = s.create(ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
         // The database finds the chart by either spelling; the star is on the chart's own id.
-        assertEquals("AbCd123", s.star(BOB, "abcd123", true));
-        assertEquals("AbCd123", s.star(BOB, "AbCd123", true));
+        assertEquals("AbCd123", Charts.star(s, BOB, "abcd123", true));
+        assertEquals("AbCd123", Charts.star(s, BOB, "AbCd123", true));
         assertEquals(1, s.starCount(c.id()));
-        assertEquals(java.util.Map.of("AbCd123", 1), s.starCounts());
+        assertEquals(java.util.Map.of("AbCd123", 1), Charts.starCounts(s));
         assertEquals(List.of("AbCd123"), favouriteIds(s, BOB));
-        assertEquals(java.util.Set.of("AbCd123"), s.starredIds(BOB));
+        assertEquals(java.util.Set.of("AbCd123"), Charts.starredIds(s, BOB));
         assertTrue(s.isStarred(BOB, "abcd123"));
         // Taken off by either spelling too.
-        s.star(BOB, "ABCD123", false);
+        Charts.star(s, BOB, "ABCD123", false);
         assertEquals(0, s.starCount(c.id()));
-        assertTrue(s.favourites(BOB).isEmpty());
+        assertTrue(Charts.favourites(s, BOB).isEmpty());
     }
 
     @ParameterizedTest
     @MethodSource("caseInsensitiveDatabases")
     void usersThatOnlyCollateAlikeKeepTheirOwnFavourites(TestDb db) throws Exception {
         ChartService s = service(db, "pcu_");
-        ChartRecord c = s.create(BOB, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
-        s.star(ALICE, c.id(), true);
+        ChartRecord c = Charts.create(s, BOB, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, ALICE, c.id(), true);
         for (ChartUser other : List.of(CAPITAL_ALICE, ALICE_OF_DEFAULT)) {
-            assertTrue(s.favourites(other).isEmpty(), other.toString());
-            assertTrue(s.starredIds(other).isEmpty(), other.toString());
+            assertTrue(Charts.favourites(s, other).isEmpty(), other.toString());
+            assertTrue(Charts.starredIds(s, other).isEmpty(), other.toString());
             assertFalse(s.isStarred(other, c.id()), other.toString());
         }
         // Each is a person of their own: two stars, and the limit counts each one's own.
-        s.star(CAPITAL_ALICE, c.id(), true);
+        Charts.star(s, CAPITAL_ALICE, c.id(), true);
         assertEquals(2, s.starCount(c.id()));
         assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
-        s.star(CAPITAL_ALICE, c.id(), false);
+        Charts.star(s, CAPITAL_ALICE, c.id(), false);
         assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
     }
 
@@ -280,9 +280,9 @@ class FavouritesTest {
         db.refuse("pcu_favourite");
         ChartService s = service(db, "pcu_");
         s.ensureStorage();
-        ChartRecord c = s.create(ALICE, "Mine", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.EVERYONE, List.of(), "{}");
         assertEquals("Mine", s.open(BOB, c.id()).chart().title());
-        assertEquals(1, s.list(ALICE).size());
+        assertEquals(1, Charts.list(s, ALICE).size());
         assertEquals(1, s.countLive());
         // Favourites say why they are unavailable, every way they are reached.
         // (The database's own text stays in the gateway log, under the reference given.)
@@ -290,8 +290,8 @@ class FavouritesTest {
         assertTrue(s.favouritesProblem().contains("reference"), s.favouritesProblem());
         assertFalse(s.favouritesProblem().contains("permission denied"), s.favouritesProblem());
         for (org.junit.jupiter.api.function.Executable use : List.<org.junit.jupiter.api.function.Executable>of(
-                () -> s.star(ALICE, c.id(), true), () -> s.star(ALICE, c.id(), false), () -> s.favourites(ALICE),
-                () -> s.starredIds(ALICE), () -> s.starCounts())) {
+                () -> Charts.star(s, ALICE, c.id(), true), () -> Charts.star(s, ALICE, c.id(), false), () -> Charts.favourites(s, ALICE),
+                () -> Charts.starredIds(s, ALICE), () -> Charts.starCounts(s))) {
             ChartException e = assertThrows(ChartException.class, use);
             assertEquals(Code.STORAGE, e.code());
             assertTrue(e.getMessage().startsWith("Favourites are unavailable: "), e.getMessage());
@@ -301,7 +301,7 @@ class FavouritesTest {
         db.allow("pcu_favourite");
         s.ensureStorage();
         assertNull(s.favouritesProblem());
-        s.star(ALICE, c.id(), true);
+        Charts.star(s, ALICE, c.id(), true);
         assertEquals(List.of(c.id()), favouriteIds(s, ALICE));
     }
 
@@ -325,5 +325,71 @@ class FavouritesTest {
     void theLongestPrefixLeavesTheTableNameWithinOracleLimits() {
         String longest = "p".repeat(TablePrefix.MAX_LENGTH);
         assertTrue(StoreSchema.favouriteTable(longest).length() <= 30);
+    }
+
+    // ----- a star is stored only on the chart it was allowed on -----
+
+    /** Bob's guard, which runs {@code meanwhile} once, right before the star's statement. */
+    private static ChartService.Guard bobWhile(ChartService s, Runnable meanwhile) {
+        AtomicInteger asked = new AtomicInteger();
+        return () -> {
+            if (asked.incrementAndGet() == 2) {
+                meanwhile.run();
+            }
+            return new ChartService.Rights(BOB, s.permissions());
+        };
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartMadePrivateWhileAStarWaitsIsNotStarred(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartService.Guard bob = bobWhile(s, () -> {
+            try {
+                Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.PRIVATE, null, null), 0);
+            } catch (ChartException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertEquals(Code.NO_ACCESS, assertThrows(ChartException.class, () -> s.star(bob, c.id(), true)).code());
+        assertEquals(0, s.starCount(c.id()));
+        // (Shared again: Bob has no star that counts.)
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null), 0);
+        assertEquals(0, s.starCount(c.id()));
+        assertTrue(Charts.favourites(s, BOB).isEmpty());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartDeletedWhileAStarWaitsIsNotStarred(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartService.Guard bob = bobWhile(s, () -> {
+            try {
+                Charts.delete(s, ALICE, c.id());
+            } catch (ChartException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertEquals(Code.REMOVED, assertThrows(ChartException.class, () -> s.star(bob, c.id(), true)).code());
+        assertEquals(0, s.starCount(c.id()));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartStillSharedAfterAChangeWhileAStarWaitsIsStarredOnceReadAgain(TestDb db) throws Exception {
+        ChartService s = service(db, "pcu_");
+        ChartRecord c = Charts.create(s, ALICE, "Line 1", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartService.Guard bob = bobWhile(s, () -> {
+            try {
+                Charts.update(s, ALICE, c.id(), new ChartService.Patch("Line 1, renamed", null, null, null, null), 0);
+            } catch (ChartException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertEquals(c.id(), s.star(bob, c.id(), true));
+        assertEquals(1, s.starCount(c.id()));
+        assertEquals(List.of(c.id()), favouriteIds(s, BOB));
     }
 }
