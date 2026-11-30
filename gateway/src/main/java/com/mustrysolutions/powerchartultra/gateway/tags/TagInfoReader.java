@@ -243,7 +243,10 @@ public final class TagInfoReader {
 
     /** Drops every expired entry now (after a search, which reads many tags once). */
     public void pruneExpired() {
-        long now = System.currentTimeMillis();
+        pruneExpired(System.currentTimeMillis());
+    }
+
+    void pruneExpired(long now) {
         infoCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
         limitCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
         gapCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
