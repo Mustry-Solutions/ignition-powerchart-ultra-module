@@ -233,11 +233,13 @@ export class Address {
     }
 
     /**
-     * Whether this chart's entry carries the id of the saved chart on screen: it keeps an entry, the
-     * path is not its own, and its own chartId does not ask for that chart already.
+     * Whether this chart's entry carries the id of the saved chart on screen: it keeps an entry and
+     * the path is not its own. A link always carries it, and so does an entry with a state: whoever
+     * opens it opens that chart with the state, whatever their own chartId binding asks for. Only
+     * the address of a chart its own chartId asks for, as saved, keeps no entry.
      */
-    private idInEntry(id: string): boolean {
-        return !this.ownsPath() && this.urlOn() && id !== this.host.props().chartId;
+    private idInEntry(id: string, kept: ChartState | null, link: boolean): boolean {
+        return !this.ownsPath() && this.urlOn() && (link || kept !== null || id !== this.host.props().chartId);
     }
 
     // ----- writing the address -----
@@ -300,10 +302,10 @@ export class Address {
      * The chart's entry as the address keeps it and its link carries it (one rule for both,
      * keptState, with the saved chart's id where idInEntry says), or null: none.
      */
-    private encoded(): string | null {
+    private encoded(link = false): string | null {
         const { chart, saved } = this.host.shown();
         const kept = keptState(chart, saved?.state ?? null, this.host.blank());
-        return encodeEntry(kept, saved && this.idInEntry(saved.id) ? saved.id : null);
+        return encodeEntry(kept, saved && this.idInEntry(saved.id, kept, link) ? saved.id : null);
     }
 
     /** The address of a saved chart (or a new one): the path changes only for the chart that owns it. */
@@ -344,13 +346,14 @@ export class Address {
      * address keeps it (keptState: when it differs from the saved one; for an unsaved chart, when
      * it is more than the view's empty chart). The fragment holds this chart's entry only, not the
      * other charts' on the page. A chart that keeps an entry but not the path keeps the page's path
-     * (another chart's saved chart there) and carries its saved chart in its entry; one out of the
-     * URL links to its saved chart's own page.
+     * (another chart's saved chart there) and always carries its saved chart in its entry, also the
+     * one its own chartId asks for (the recipient's may ask for another); one out of the URL links
+     * to its saved chart's own page.
      */
     link(): string {
         const { saved } = this.host.shown();
         const loc = this.host.location();
-        const encoded = this.urlOn() ? this.encoded() : null;
+        const encoded = this.urlOn() ? this.encoded(true) : null;
         const inPath = saved && (this.ownsPath() || !this.urlOn());
         const path = (inPath ? this.chartPath(saved.id) : null) ?? loc.pathname;
         // (Only this chart's entry goes along, also to the same page: never another chart's state.)
