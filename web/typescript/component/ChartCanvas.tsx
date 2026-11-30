@@ -180,6 +180,7 @@ export class ChartCanvas extends React.Component<Props, State> {
         this.resize?.disconnect();
         this.chart?.dispose();
         cancelAnimationFrame(this.hoverFrame);
+        cancelAnimationFrame(this.measureFrame);
     }
 
     private measure(): void {
