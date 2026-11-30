@@ -815,10 +815,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { history: tags.filter((p) => r.history.has(p.id)), bars: tags.filter((p) => r.bars.has(p.id)) };
     }
 
-    /** History, comparisons, bars and live values: read and kept by the loader, written into this state. */
     /** One count for this load's history, comparison and bar reads (see LoadCount). */
     private loadCount = new LoadCount();
 
+    /** Bars per period and each comparison's bars: read and kept by the bars loader, written into this state. */
     private bars = new BarsLoader({
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
@@ -828,6 +828,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         toast: (text) => this.toast(text)
     }, this.loadCount);
 
+    /** History, comparisons and live values: read and kept by the loader, written into this state. */
     private loader = new HistoryLoader({
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
@@ -993,12 +994,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.outputTimer = window.setTimeout(() => this.writeOutput(false), 500);
     }
 
+    /** While set, props.output waits (only a forced write goes out). */
+    private outputHold = false;
+
     /**
      * Writes props.output. With `force` (an export about to check its bound pens) it goes
      * out at once, with `end` as the end, even if a live chart moved only a little.
      */
-    private outputHold = false;
-
     private writeOutput(force: boolean, end?: number) {
         if (!this.mounted || (this.outputHold && !force)) return;
         const { chart, saved } = this.state;
@@ -2256,10 +2258,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null} hidden={!!editor}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
                             onPenPlot={this.onPenPlot}
-                            onNoteOpen={(id) => {
-                                const n = s.hnotes.find((x) => `h:${x.id}` === id);
-                                if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
-                            }}
+                            onNoteOpen={this.openNoteById}
                             onNoteRemove={(id) => this.setState({ chart: { ...chart, notes: chart.notes.filter((n) => n.id !== id) } })}
                             onOpenChart={(id) => { this.openChart(id, true); if (narrow) this.setState({ panelOpen: false }); }}
                             onRefreshCharts={() => void this.savedCharts.load()} onClose={() => this.setState({ panelOpen: false })} />
