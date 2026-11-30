@@ -45,7 +45,7 @@ export interface PowerChartProps {
     readOnly: boolean;
     /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
     display: 'full' | 'clean';
-    /** Clean display: the legend with names and values above the plot. */
+    /** Clean display: the legend with the pen names under the plot (the values show on hover). */
     legend: boolean;
     /** A range to follow (a Time Range component's value): from and to (in its time zone), or start and end. */
     range: BoundRange;
