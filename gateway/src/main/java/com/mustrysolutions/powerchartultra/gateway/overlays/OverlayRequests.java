@@ -123,7 +123,7 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime);
+            NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime, deadline);
             Allowed tag = found.tag();
             // (A change keeps a type of a script's own: its text corrected, it is still that.)
             String type = HistorianNotes.typeKept(found.type(), endTime > 0);
@@ -150,7 +150,7 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            Allowed tag = noteTag(access, notes, path, id, time).tag();
+            Allowed tag = noteTag(access, notes, path, id, time, deadline).tag();
             try {
                 notes.delete(tag, id, time, () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
@@ -172,15 +172,15 @@ public final class OverlayRequests {
      * change or a removal ({@code id}), the note of that id read from that tag at {@code noteTime}
      * ({@link #existing}) and the tag's historian read again (still the same one). What may be
      * written is decided later, right before the write ({@link #mayWrite}). With the type the note
-     * found has (null for a new one).
+     * found has (null for a new one). Its historian is read by {@code deadline}.
      */
-    private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
-            throws Exception {
-        Allowed a = HistoryRequests.allowedTag(access, access.rules(), path);
+    private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime,
+            long deadline) throws Exception {
+        Allowed a = HistoryRequests.allowedTag(access, access.rules(), path, deadline);
         String type = null;
         if (id != null) {
             type = existing(notes, a.tag(), id, noteTime).getType();
-            a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path));
+            a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path, deadline));
         }
         return new NoteTag(a, type);
     }

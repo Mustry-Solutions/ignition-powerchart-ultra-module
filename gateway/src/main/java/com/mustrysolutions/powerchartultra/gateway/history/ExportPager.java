@@ -161,6 +161,12 @@ public final class ExportPager {
      */
     public JsonObject page(String token, int pen, Access access, Function<BooleanSupplier, HistoryService> histories)
             throws Exception {
+        return page(token, pen, access, histories, Long.MAX_VALUE);
+    }
+
+    /** As above, its tag reads (the tag's historian) waited for at most until {@code deadline}. */
+    public JsonObject page(String token, int pen, Access access, Function<BooleanSupplier, HistoryService> histories,
+            long deadline) throws Exception {
         Export x = exports.get(token);
         if (x == null || clock.getAsLong() - x.createdAt > TTL_MS) {
             exports.remove(token);
@@ -173,7 +179,7 @@ public final class ExportPager {
         // The configuration may have changed since the export started: every page is checked
         // against the one in force now (tags, range and point budget), before and after its read.
         try {
-            check(access, x, pen);
+            check(access, x, pen, deadline);
         } catch (Exception e) {
             exports.remove(token);
             throw e;
@@ -250,7 +256,7 @@ public final class ExportPager {
             // against the rules of this check (a limit lowered while the page was read counts).
             Rules after;
             try {
-                after = check(access, x, pen);
+                after = check(access, x, pen, deadline);
             } catch (Exception e) {
                 exports.remove(token);
                 throw e;
@@ -313,9 +319,9 @@ public final class ExportPager {
      * file), then the rules in force now (resolved after that read, so nothing waits between them
      * and the page's send) against the range, pens, tag and that historian.
      */
-    private static Rules check(Access access, Export x, int pen) throws Exception {
+    private static Rules check(Access access, Export x, int pen, long deadline) throws Exception {
         HistoryRequests.Allowed pinned = x.pinned.get(pen);
-        HistoryRequests.pinned(pinned, HistoryRequests.allowedTag(access, access.rules(), pinned.tag().full()));
+        HistoryRequests.pinned(pinned, HistoryRequests.allowedTag(access, access.rules(), pinned.tag().full(), deadline));
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, x.start, x.end);
         HistoryRequests.checkPens(rules, x.tags.size());

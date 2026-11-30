@@ -468,8 +468,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private OverlayRequests.Access access(Selection sel) {
         return authorization.reads(sel, new Authorization.Tags() {
             @Override
-            public String historian(TagRef tag) throws Exception {
-                return infos.historyProvider(tag);
+            public String historian(TagRef tag, long deadline) throws Exception {
+                return infos.historyProvider(tag, deadline);
             }
 
             @Override
@@ -478,14 +478,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
 
             @Override
-            public boolean discrete(TagRef tag) {
-                return discreteType(tag);
+            public boolean discrete(TagRef tag, long deadline) {
+                return discreteType(tag, deadline);
             }
 
             @Override
-            public long gapAfter(TagRef tag) {
+            public long gapAfter(TagRef tag, long deadline) {
                 TagInfoReader r = infos;
-                return r == null ? 0 : r.gapAfter(tag);
+                return r == null ? 0 : r.gapAfter(tag, deadline);
             }
 
             @Override
@@ -502,15 +502,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /**
      * Whether the tag's own data type is discrete (Boolean, text), so it is never
-     * averaged even when the browser does not know the type yet.
+     * averaged even when the browser does not know the type yet. Read by {@code deadline} at most.
      */
-    private boolean discreteType(TagRef tag) {
+    private boolean discreteType(TagRef tag, long deadline) {
         TagInfoReader r = infos;
         if (r == null) {
             return false;
         }
         try {
-            TagInfo info = r.read(tag);
+            TagInfo info = r.read(tag, deadline);
             return info != null && info.exists() && info.discrete();
         } catch (Exception e) {
             return false;
@@ -667,7 +667,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         int pen = integer(req, "pen", -1);
         HistoryRequests.Access a = access(sel);
         return history.queued(a, (cancelled, deadline) -> exports.page(token, pen, a,
-            dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), deadline)));
+            dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), deadline), deadline));
     }
 
     /**
@@ -681,7 +681,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** A platform read's place on the query threads, by its tag's historian (see {@link QueryThreads}). */
     private AutoCloseable place(TagRef tag, long until) {
-        return services.queryThreads().enter(historianOf(tag), until);
+        return services.queryThreads().enter(historianOf(tag, until), until);
     }
 
     /**
@@ -700,11 +700,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     };
 
-    /** The tag's historian as last read from it (for sharing the query threads, not for any check). */
-    private String historianOf(TagRef tag) {
+    /**
+     * The tag's historian as last read from it (for sharing the query threads, not for any check),
+     * read by {@code until} at most.
+     */
+    private String historianOf(TagRef tag, long until) {
         TagInfoReader r = infos;
         try {
-            TagInfo i = r == null ? null : r.read(tag);
+            TagInfo i = r == null ? null : r.read(tag, until);
             return i == null || i.historyProvider() == null ? "" : i.historyProvider();
         } catch (Exception e) {
             return "";

@@ -36,15 +36,15 @@ final class Authorization {
     /** What a request may do now: the selection it arrived under (still the component's), the configuration in force, the user. */
     record Grant(Selection selection, Configurations.Active active, ChartUser user) {}
 
-    /** What the chart's tags say, for the checks of history reads. */
+    /** What the chart's tags say, for the checks of history reads; each read waits until {@code deadline} at most. */
     interface Tags {
-        String historian(TagRef tag) throws Exception;
+        String historian(TagRef tag, long deadline) throws Exception;
 
         Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception;
 
-        boolean discrete(TagRef tag);
+        boolean discrete(TagRef tag, long deadline);
 
-        long gapAfter(TagRef tag);
+        long gapAfter(TagRef tag, long deadline);
 
         /** What is known of the historian's aggregates (see {@code HistorianType}). */
         default HistorianType historianType(String historian) {
@@ -119,8 +119,8 @@ final class Authorization {
             }
 
             @Override
-            public String historian(TagRef tag) throws Exception {
-                return tags.historian(tag);
+            public String historian(TagRef tag, long deadline) throws Exception {
+                return tags.historian(tag, deadline);
             }
 
             @Override
@@ -129,13 +129,13 @@ final class Authorization {
             }
 
             @Override
-            public boolean discrete(TagRef tag) {
-                return tags.discrete(tag);
+            public boolean discrete(TagRef tag, long deadline) {
+                return tags.discrete(tag, deadline);
             }
 
             @Override
-            public long gapAfter(TagRef tag) {
-                return tags.gapAfter(tag);
+            public long gapAfter(TagRef tag, long deadline) {
+                return tags.gapAfter(tag, deadline);
             }
 
             @Override

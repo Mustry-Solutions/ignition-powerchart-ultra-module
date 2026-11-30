@@ -76,7 +76,7 @@ class HistoryRequestsTest {
         }
 
         @Override
-        public String historian(TagRef tag) throws Exception {
+        public String historian(TagRef tag, long deadline) throws Exception {
             CountDownLatch wait = historianWait.get(tag.full());
             if (wait != null) {
                 wait.await(10, TimeUnit.SECONDS);
@@ -85,12 +85,12 @@ class HistoryRequestsTest {
         }
 
         @Override
-        public boolean discrete(TagRef tag) {
+        public boolean discrete(TagRef tag, long deadline) {
             return false;
         }
 
         @Override
-        public long gapAfter(TagRef tag) {
+        public long gapAfter(TagRef tag, long deadline) {
             return 0;
         }
     };
