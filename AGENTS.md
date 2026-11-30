@@ -184,18 +184,25 @@ Perspective session.
   - `Json`: lenient readers of request payloads (a field missing or of another type reads as the
     default).
   - `config/`:
-    - `Configurations`: named configurations (NamedResourceHandler, changes apply at once) and
-      DBTableSchema setup; the database checks of the status and Test Connection (`Probes`), each
-      kept only for the very configuration it checked while that one still runs; chart table ownership from every configuration record, disabled ones
-      too, by the owner's key, a table passed on only once its owner verifiably left it
-      (`keepsTable`); a key given once to a record without one (`giveKeys`, written onto the latest
-      revision only) and recorded on a disabled one's claim from before keys (`recordKeys`).
+    - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
+      runs for each (`apply`, `Active`), the database checks of the status and Test Connection
+      (`Probes`), each kept only for the very configuration it checked while that one still runs,
+      and the status.
+    - `TableOwnership`: chart table ownership from every configuration record, disabled ones too,
+      by the owner's key, a table passed on only once its owner verifiably left it (`keepsTable`);
+      every claim read through `ChartStore.upgradedClaim` (the owner table's columns added, the
+      owner's key recorded on a claim from before keys), for a running store, a disabled
+      configuration (`recordKeys`) and a rename alike (`renameProblem`: refused while its table
+      cannot be brought up to date or keyed).
+    - `Rewrites`: the module's own changes to stored configurations, each written onto the latest
+      revision only (`rewrite`): a key given once to a record without one (`giveKeys`), the
+      description move on upgrade (`legacyDescription`), Switch Chart Storage cleared.
     - `Inventory`: one snapshot of every record, with the update over it, from which the running
       configurations, the names shared but for case, the copies (records of one key) and the
       owners are decided (an owner that cannot be read, whose name is shared but for case or whose
       key two records have keeps its table); a configuration's key is its resource's `uuid` (`key`).
-    - The resource type with its route delegate, status delegate and validating actions; text
-      lists; the description move on upgrade, written onto the latest revision only.
+    - The resource type with its route delegate, status delegate and validating actions (a rename
+      asks `TableOwnership`); text lists.
     - `SchemaSetup`: the tables created or their missing columns added through `DBTableSchema`,
       the names in the case the database keeps unquoted ones.
     - `LimitAdapter`: a configuration's limit read from a number or text (empty: no limit), always
@@ -204,7 +211,8 @@ Perspective session.
   - `charts/`:
     - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
       every claim and the owner's key (`claimOf`, `ownClaim`: its key, else from before keys its
-      name).
+      name; `upgradedClaim`, the one way to a claim); the chart list reads candidates only (not
+      private, the user's own, the starred; an admin all), checked exactly in `ChartService`.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
@@ -244,7 +252,8 @@ Perspective session.
     - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods and
       values (a count counts text too; the other values take numbers).
     - `ReadAuthorization`: what a chart may read, one rule for history, bars, export pages, notes,
-      alarms and live: the read rules and the checks before a read (`allowedTag`, `allowedTags`),
+      alarms and live: the read rules and the checks before a read (`checkRange`: also within the
+      times any chart shows, `EARLIEST`, `LATEST`, `MAX_SPAN` as in `timeModel.ts`; `allowedTag`, `allowedTags`),
       a tag permission result paired with the levels it was read under (`Pass`, `Allowed`), the
       tags read again right before anything goes out in one bounded pass under the session's
       levels then (`recheck`, waited for by no thread; on a read's own thread `afterRead`), then
@@ -253,7 +262,8 @@ Perspective session.
       checks (a bars answer's pens read again in one pass once all are in), and any other read on
       the queue (`queued`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
-      work threads for saved charts, browse, search and tag info.
+      work threads for saved charts, browse, search and tag info (a chart that shuts down purges
+      what it left waiting, `Sessions.release`).
     - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
       reads held past their deadline.
     - `ExportPager`: export paging, with what only an export reads: a page's end by counts and by
@@ -289,7 +299,9 @@ Perspective session.
       or the whole range when shorter), a note in two
       windows kept once, a tag's older windows left unread once none could be kept, the read
       stopped at `READ_BUDGET` notes handed over; a changed note stored as an update of its id
-      when only its text or type changed, else under a new id with the old one removed (`save`).
+      when only its text or type changed, else under a new id with the old one removed (`save`;
+      before the removal the tag's permissions and historian read again, any refusal or failure
+      then an `incomplete` success with the new id, logged under a reference).
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the

@@ -5,6 +5,28 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: owner table upgrades, moved notes, range bounds, queues, chart list
+
+- A configuration's chart table is brought up to date (the owner table's new columns added) and the
+  configuration's key recorded on its claim through one step, before any claim or key is read, for
+  configurations that run and disabled ones alike: a disabled configuration on the owner table of
+  an earlier version, renamed, keeps its table also from another configuration reaching the same
+  database through a second connection. A rename whose chart table cannot be brought up to date
+  (its database does not answer) is refused with why, the claim left as it is.
+- Before a moved note's old one is removed, the tag's read permissions and its historian are read
+  again (the same historian when historians are named). A refusal there, and a removal that fails
+  or comes back with a bad quality, answer the move as done with the new note's id and say it is
+  not complete, logged under a reference: a retry no longer stores the note a third time.
+- Bars from the historian's aggregates whose every period was left out for a slice it gave no row
+  for answer with no bars and say so, instead of "gives no sums per period".
+- Every read (history, bars, export, notes, alarms) stays within the times any chart shows, from
+  1 February 1970 to 31 December 9999 (UTC) and at most 100 years, also with Maximum Range empty.
+- A chart that closes takes its reads still waiting out of the session's queues at once.
+- The chart list asks the database only for charts that are not private, the user's own and the
+  ones they starred (an admin still reads all), then checks them as before.
+- A title or folder path also has at most 255 bytes as stored (Oracle counts a column in bytes),
+  and a chart too large to save names the usual causes: many chart notes or long tag paths.
+
 ### Gateway: renamed configurations keep their charts, note moves, export text, Core quality
 
 - A chart table's owner is recorded by the configuration's key (the `uuid` in its `resource.json`,

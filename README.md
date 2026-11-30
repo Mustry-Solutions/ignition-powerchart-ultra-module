@@ -231,7 +231,7 @@ are renamed or deleted; the gateway page says so. Each has:
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider but `[System]` (the gateway's own tags), which a chart then neither shows nor reads; name a root under `[System]` to trend those. |
-| Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1970), 20,000,000 points per export. |
+| Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
@@ -284,7 +284,9 @@ whole number, say) does not run, and keeps the chart table it owns until it can 
 enabled or disabled, also when its old name is given to a new configuration and when another
 configuration reaches the same database through a second connection. Two records with one key (a
 configuration folder copied by hand) do not run, and the gateway page says why: delete the copy,
-or remove the `uuid` from its `resource.json` so it gets a key of its own.
+or remove the `uuid` from its `resource.json` so it gets a key of its own. A rename first brings
+the configuration's chart table up to date and records its key there; while its database does not
+answer, the rename is refused with why, and the table stays its own.
 An upgrade keeps every configuration; a description that the earlier page
 kept as an attribute moves to the resource's own description on start, and a configuration
 without a key (written by hand) is given one, its chart table kept.
@@ -357,6 +359,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   manages every chart. Roles match by name, whatever user source the session
   signed in through, so give roles from different user sources different names
   when they must not see each other's charts.
+- A title or folder path has at most 200 characters, and at most 255 bytes as
+  stored (so fewer with accented letters or symbols). A chart's state is at most
+  60 kB as stored: many chart notes or many long tag paths make it grow.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
