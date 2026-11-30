@@ -241,8 +241,9 @@ Perspective session.
       work threads for saved charts, browse, search and tag info.
     - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
       reads held past their deadline.
-    - `ExportPager`: export paging, with what only an export reads: a page's end by counts, its
-      raw rows and the next window.
+    - `ExportPager`: export paging, with what only an export reads: a page's end by counts and by
+      its values' text (`PAGE_BYTES`, `textSize`), its raw rows and the next window; an export's
+      points and value text within `MAX_READ` and `MAX_BYTES`.
     - `LiveFeed`: the live feed, each batch's tags read again under the session's levels before it
       goes out (dropped when the session's levels changed since), one check at a time, waited for
       by no thread.

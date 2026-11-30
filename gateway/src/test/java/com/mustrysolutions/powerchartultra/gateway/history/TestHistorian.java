@@ -40,6 +40,8 @@ final class TestHistorian {
     /** Aggregate reads per slice answered. */
     final AtomicInteger sliceReads = new AtomicInteger();
     final List<String> logged = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** The value a raw read gives for a point (its number when null): text, say. */
+    volatile java.util.function.Function<Point, Object> valueOf;
     /** A read this says yes to fails (as a historian's error). */
     volatile java.util.function.Predicate<TagHistoryQueryParams> fails = p -> false;
 
@@ -103,7 +105,8 @@ final class TestHistorian {
                         for (Point x : points) {
                             if (x.t() >= from && x.t() <= to) {
                                 rows.incrementAndGet();
-                                w.write(new Object[] {"Line1/Flow", x.v(), x.q(), new Date(x.t())},
+                                java.util.function.Function<Point, Object> as = valueOf;
+                                w.write(new Object[] {"Line1/Flow", as == null ? x.v() : as.apply(x), x.q(), new Date(x.t())},
                                     new QualityCode[] {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good});
                             }
                         }

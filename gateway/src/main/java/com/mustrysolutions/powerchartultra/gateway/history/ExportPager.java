@@ -32,8 +32,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  *
  * <p>Points with one timestamp are never split across pages without being counted: a page
  * that ends on a timestamp remembers how many of its points it gave, and the next reads those
- * through without keeping them. A page keeps at most {@link #PAGE} points, and every row the
- * historian goes through, read again or not, counts towards {@link #MAX_WORK}.
+ * through without keeping them. A page keeps at most {@link #PAGE} points and ends early once its
+ * values' text reaches {@link #PAGE_BYTES} (text values by their length, {@link #textSize}), the
+ * text of an export's values stays within {@link #MAX_BYTES}, and every row the historian goes
+ * through, read again or not, counts towards {@link #MAX_WORK}.
  */
 public final class ExportPager {
 
@@ -51,6 +53,23 @@ public final class ExportPager {
      * page that goes on from it) or read through past a page's end.
      */
     public static final long MAX_WORK = 3 * MAX_READ;
+    /**
+     * The text of the values one page keeps, at most (see {@link #textSize}): a page of long text
+     * values ends early, so no page holds more than about this much text, whatever its point count.
+     */
+    public static final long PAGE_BYTES = 8L * 1024 * 1024;
+    /** The text of the values of one export, of all its pens together, at most (see {@link #textSize}). */
+    public static final long MAX_BYTES = 512L * 1024 * 1024;
+    /** What a value that is no text counts towards the text budgets (a number's text is about as long). */
+    static final int NUMBER_SIZE = 16;
+
+    /** How much a value counts towards the text budgets: a text by its length, any other value as {@link #NUMBER_SIZE}. */
+    static long textSize(Object v) {
+        if (v instanceof CharSequence c) {
+            return Math.max(NUMBER_SIZE, c.length());
+        }
+        return NUMBER_SIZE;
+    }
 
     /** One export: its pens' cursors, and the points sent so far. */
     private static final class Export {
@@ -63,6 +82,8 @@ public final class ExportPager {
         final long createdAt;
         /** Points sent so far, of all tags and per tag. */
         long used;
+        /** The text of the values sent so far (see {@link #textSize}). */
+        long bytes;
         /** Rows the historian went through for this export (see {@link #MAX_WORK}). */
         long work;
         final long[] usedPen;
@@ -214,7 +235,7 @@ public final class ExportPager {
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
             // kept: a page keeps at most PAGE points however many share one timestamp.)
-            ExportRead read = readPage(history, tag, from, to, skip, PAGE, page);
+            ExportRead read = readPage(history, tag, from, to, skip, PAGE, PAGE_BYTES, page);
             boolean whole = read.whole();
             // (The historian's work is done whether or not this page goes out: counted at once.)
             synchronized (x) {
@@ -230,12 +251,14 @@ public final class ExportPager {
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
+            long bytes = 0;
             for (int i = 0; i < page.size(); i++) {
                 long t = page.time(i);
                 if (t < x.start || t > x.end) {
                     continue;
                 }
                 out.add(t, page.value(i), page.quality(i));
+                bytes += textSize(page.value(i));
             }
             if (!complete && !whole && out.size() == 0) {
                 // A page of only skipped points cannot advance: a timestamp holds more points
@@ -275,7 +298,15 @@ public final class ExportPager {
                     throw new Errors.Invalid("More than " + MAX_READ + " points read for this export: "
                         + "choose a shorter range or fewer pens.");
                 }
+                if (x.bytes + bytes > MAX_BYTES) {
+                    exports.remove(token);
+                    throw new Errors.Invalid("The values stored for this export from " + java.time.Instant.ofEpochMilli(x.start)
+                        + " to " + java.time.Instant.ofEpochMilli(x.end) + " come to more than " + (MAX_BYTES >> 20)
+                        + " MiB of text (" + tag.full() + " the last pen read), more than an export may hold: "
+                        + "choose a shorter range or fewer pens.");
+                }
                 x.used += out.size();
+                x.bytes += bytes;
                 x.usedPen[pen] += out.size();
                 x.started[pen] = true;
                 x.span[pen] = nextSpan;
@@ -343,12 +374,13 @@ public final class ExportPager {
     /**
      * Raw points for an export: only what is stored in [start, end], no bounding or seed
      * values. The first {@code skip} points at {@code start} (sent with the page before) are read
-     * through and not kept; of the rest at most {@code limit} are kept ({@code whole} false when
-     * there were more: read through, left out).
+     * through and not kept; of the rest at most {@code limit} are kept, and none once the text of
+     * those kept reaches {@code bytes} ({@code whole} false when there were more: read through,
+     * left out).
      */
-    static ExportRead readPage(HistoryService history, TagRef tag, long start, long end, int skip, int limit, Series out)
-            throws Exception {
-        ExportWriter w = new ExportWriter(out, start, skip, limit);
+    static ExportRead readPage(HistoryService history, TagRef tag, long start, long end, int skip, int limit, long bytes,
+            Series out) throws Exception {
+        ExportWriter w = new ExportWriter(out, start, skip, limit, bytes);
         history.run(tag, HistoryService.rawParams(tag, start, end, false), w);
         return new ExportRead(!w.limited, w.rows);
     }
@@ -402,23 +434,32 @@ public final class ExportPager {
 
     /**
      * Tall rows of an export page: the first {@code skip} at {@code skipAt} read through (they went
-     * out with the page before), then at most {@code limit} kept, the rest read through. Every row
-     * is counted, kept or not.
+     * out with the page before), then at most {@code limit} kept, and none more once the text of
+     * those kept reaches {@code bytes} (the first is always kept, so a page moves on), the rest read
+     * through. Every row is counted, kept or not.
      */
     static final class ExportWriter extends TallRows {
         private final Series out;
         private final long skipAt;
         private final int skip;
         private final int limit;
+        private final long bytes;
         private int skipped;
+        /** The text of the values kept (see {@link #textSize}). */
+        long kept;
         boolean limited;
         long rows;
 
         ExportWriter(Series out, long skipAt, int skip, int limit) {
+            this(out, skipAt, skip, limit, Long.MAX_VALUE);
+        }
+
+        ExportWriter(Series out, long skipAt, int skip, int limit, long bytes) {
             this.out = out;
             this.skipAt = skipAt;
             this.skip = skip;
             this.limit = limit;
+            this.bytes = bytes;
         }
 
         @Override
@@ -428,11 +469,12 @@ public final class ExportPager {
                 skipped++;
                 return;
             }
-            if (out.size() >= limit) {
+            if (out.size() >= limit || (out.size() > 0 && kept >= bytes)) {
                 limited = true;
                 return;
             }
             out.add(t, v, q);
+            kept += textSize(v);
         }
     }
 }
