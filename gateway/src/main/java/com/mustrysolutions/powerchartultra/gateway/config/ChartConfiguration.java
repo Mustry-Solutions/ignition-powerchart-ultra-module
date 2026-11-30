@@ -43,7 +43,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * @param shareRoles roles that may share charts; empty: everyone who may save
  * @param historianProviders historian providers pens may read from; empty: all
  * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider
- * @param maxPens most pens on one chart; null: no limit
+ * @param maxPens most pens on one chart; null: {@link #UNSET_MAX_PENS}
  * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
  * @param maxExportPoints most points in one export; null: the gateway's ceiling of 20,000,000
@@ -120,8 +120,8 @@ public record ChartConfiguration(
     @Label("Maximum Pens")
     @FormField(FormFieldType.NUMBER)
     @Minimum("1")
-    @Maximum("100")
-    @Description("Most pens on one chart (1 to 100). Empty: no limit.")
+    @Maximum("200")
+    @Description("Most pens on one chart (1 to 200). Empty: 200.")
     Integer maxPens,
 
     @FormCategory(LIMITS)
@@ -202,7 +202,8 @@ public record ChartConfiguration(
     public static final ResourceType RESOURCE_TYPE =
         new ResourceType(PowerChartUltraModule.MODULE_ID, "configuration");
 
-    public static final int LIMIT_MAX_PENS = 100;
+    /** Most pens a configuration may allow: as many as an empty Maximum Pens allows ({@link #UNSET_MAX_PENS}). */
+    public static final int LIMIT_MAX_PENS = 200;
     /**
      * Most pens on one chart when Maximum Pens is empty: what a chart holds at most, so a request
      * made by hand never fans out into thousands of reads.

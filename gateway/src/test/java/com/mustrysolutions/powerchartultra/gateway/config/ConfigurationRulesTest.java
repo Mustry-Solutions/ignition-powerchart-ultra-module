@@ -56,7 +56,7 @@ class ConfigurationRulesTest {
 
     @Test
     void limitsOutsideTheirRangeAreRefusedNotClamped() throws Exception {
-        assertEquals("Maximum Pens must be from 1 to 100.", check("a", "{\"maxPens\": 101}", List.of()).orElseThrow());
+        assertEquals("Maximum Pens must be from 1 to 200.", check("a", "{\"maxPens\": 201}", List.of()).orElseThrow());
         assertEquals("Maximum Range (days) must be from 1 to 36,600.",
             check("a", "{\"maxRangeDays\": 0}", List.of()).orElseThrow());
         assertEquals("Maximum Export Points must be from 1,000 to 20,000,000.",

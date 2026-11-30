@@ -90,7 +90,7 @@ test('gateway page: create, refuse mistakes, edit lists as lines, refuse a shari
     await page.getByRole('button', { name: 'Show Advanced' }).click();
     await field(page, 'config.maxPens').fill('500');
     await field(page, 'config.adminRole').click();
-    await expect(page.getByText('Maximum Pens must be a whole number from 1 to 100, or empty for no limit.')).toBeVisible();
+    await expect(page.getByText('Maximum Pens must be a whole number from 1 to 200, or empty.')).toBeVisible();
     await field(page, 'config.maxPens').fill('4');
     // The gateway refuses the default configuration's tables: two configurations never share charts.
     await field(page, 'config.tablePrefix').fill('pcu_');

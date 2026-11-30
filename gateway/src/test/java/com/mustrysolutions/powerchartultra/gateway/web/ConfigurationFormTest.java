@@ -59,7 +59,7 @@ class ConfigurationFormTest {
     void limitsAreTextWithTheirRangeEmptyForNoLimitAndThePrefixItsPattern() {
         assertEquals("text", field("config.maxPens").get("inputType").getAsString());
         String pens = field("config.maxPens").get("yup").toString();
-        assertTrue(pens.contains("Maximum Pens must be a whole number from 1 to 100, or empty for no limit."), pens);
+        assertTrue(pens.contains("Maximum Pens must be a whole number from 1 to 200, or empty."), pens);
         java.util.regex.Pattern p = java.util.regex.Pattern.compile("^(?:" + ConfigurationForm.rangePattern(1, 100) + ")?$");
         for (String ok : new String[] {"", "1", "9", "10", "99", "100"}) {
             assertTrue(p.matcher(ok).matches(), ok);
