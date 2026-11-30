@@ -187,6 +187,81 @@ function sql(statement: string): string {
         '-c', statement], { encoding: 'utf8' }).trim();
 }
 
+test('gateway page: a hand-edited configuration that cannot be read is faulted with why', async ({ page }) => {
+    const name = `e2e-hand-${Date.now().toString(36).slice(-6)}`;
+    const dir = `/usr/local/bin/ignition/data/config/resources/core/${TYPE}`;
+    const container = `${process.env.PCU_STACK || 'pcu'}-ignition`;
+    const shell = (script: string) => execFileSync('docker', ['exec', '-u', '0', container, 'sh', '-c', script],
+        { encoding: 'utf8' });
+    await gatewayLogin(page);
+    const scan = () => api(page, 'POST', '/data/api/v1/scan/config');
+    try {
+        // (A config.json edited by hand: a limit that is no whole number.)
+        shell(`mkdir -p ${dir}/${name} && printf '%s' '{"scope":"A","version":1,"restricted":false,"overridable":true,`
+            + `"files":["config.json"],"attributes":{"enabled":true}}' > ${dir}/${name}/resource.json && printf '%s' `
+            + `'{"databaseConnection":"","tablePrefix":"pch_","maxPens":"twelve"}' > ${dir}/${name}/config.json && `
+            + `chown -R $(stat -c %u:%g ${dir}/default) ${dir}/${name}`);
+        expect((await scan()).status).toBe(200);
+        await page.goto(LIST);
+        await expect(async () => {
+            await page.reload();
+            await expect(row(page, name)).toContainText('FAULTED', { timeout: 2000 });
+        }).toPass({ timeout: 30_000 });
+        await row(page, name).getByText(/FAULTED$/).click();
+        await expect(page.getByText('A limit is a whole number, or empty for no limit: twelve.').first()).toBeVisible();
+        await page.screenshot({ path: test.info().outputPath('unreadable-configuration.png') });
+        await page.keyboard.press('Escape');
+    } finally {
+        shell(`rm -rf ${dir}/${name}`);
+        await scan();
+    }
+});
+
+test('gateway page: a renamed configuration keeps its chart table once its old name goes to another table', async ({ page }) => {
+    test.setTimeout(180_000);
+    const id = Date.now().toString(36).slice(-6);
+    const plant = `e2e-ren-${id}`;
+    const site = `e2e-site-${id}`;
+    const first = `prn${id}_`;
+    const other = `pro${id}_`;
+    await gatewayLogin(page);
+    const running = async (name: string) => expect(async () => {
+        await page.reload();
+        await expect(row(page, name)).toContainText('RUNNING', { timeout: 2000 });
+    }).toPass({ timeout: 60_000 });
+    try {
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: plant, enabled: true,
+            config: { databaseConnection: 'powerchart', tablePrefix: first } }])).status).toBe(200);
+        await page.goto(LIST);
+        await running(plant);
+        await expect.poll(() => sql(`SELECT config_name FROM ${first}owner`), { timeout: 30_000 }).toBe(plant);
+        // Disabled, it is renamed, and its old name is taken by a new configuration on another table
+        // before the renamed one runs again: the table still records the old name.
+        await menu(page, plant, 'Disable');
+        await page.getByRole('button', { name: /^disable$/i }).last().click();
+        await expect(row(page, plant)).toContainText('DISABLED');
+        expect((await api(page, 'POST', `/data/api/v1/resources/rename/${TYPE}/${plant}`, { name: site })).status).toBe(200);
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name: plant, enabled: true,
+            config: { databaseConnection: 'powerchart', tablePrefix: other } }])).status).toBe(200);
+        await page.reload();
+        await running(plant);
+        await menu(page, site, 'Enable');
+        await page.getByRole('button', { name: /^enable$/i }).last().click().catch(() => undefined);
+        // The renamed configuration takes its own table on, not refused as belonging to the new one.
+        await running(site);
+        await expect.poll(() => sql(`SELECT config_name FROM ${first}owner`), { timeout: 30_000 }).toBe(site);
+        await expect(row(page, site)).not.toContainText('FAULTED');
+        expect(sql(`SELECT config_name FROM ${other}owner`)).toBe(plant);
+    } finally {
+        for (const name of [plant, site]) {
+            const found = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`);
+            if (found.status === 200 && found.json?.signature) {
+                await api(page, 'DELETE', `/data/api/v1/resources/${TYPE}/${name}/${found.json.signature}`);
+            }
+        }
+    }
+});
+
 test('gateway page: Switch Chart Storage confirms one Save only: a cancelled refusal never confirms a later one, in a new session either', async ({ page, browser }) => {
     test.setTimeout(300_000);
     const id = Date.now().toString(36).slice(-6);

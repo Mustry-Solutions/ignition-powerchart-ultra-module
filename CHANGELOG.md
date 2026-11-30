@@ -57,6 +57,15 @@ All notable changes to PowerChart Ultra. The format follows
 - One bars answer holds at most 200,000 bars over all its pens (40 pens of 5,000 bars): a pen past
   that is refused with why and not read, so 200 bar pens no longer build a million bars, and a
   second copy of them, in one reply.
+- A renamed configuration keeps its chart table when its old name goes to a new configuration on
+  another table before it runs again (disabled, renamed, the old name reused): a recorded owner
+  keeps a table only while a configuration of that name still names it. Two configurations that
+  swap names no longer lock each other out either.
+- A configuration whose `config.json` cannot be read (a hand-edited limit that is no whole number)
+  is shown as faulted with why on the gateway page and logged as a warning, no longer left out with
+  a debug line.
+- Tag Browser Roots says what empty means: every tag provider but `[System]`.
+- `init` no longer sends `restrictedRoots`, which nothing read.
 
 ### Gateway: historians read as the tags say now, bars read value by value on every historian
 

@@ -233,6 +233,30 @@ class ChartServiceTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void aRenamedConfigurationKeepsItsTableAfterItsOldNameGoesToAnotherTable(TestDb db) throws Exception {
+        // (Plant saves a chart on pcu_; disabled, it is renamed Site, and a new Plant is made on pcn_
+        // before Site runs again: the table still records Plant.)
+        java.util.Map<String, String> tables = new java.util.HashMap<>(java.util.Map.of("plant", "db|pcu_"));
+        ChartStore plant = new ChartStore("pcu_", db, db, "Plant",
+            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Plant", "db|pcu_", tables));
+        ChartPermissions anyone = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
+        ChartService first = new ChartService(plant, anyone);
+        ChartRecord c = Charts.create(first, ALICE, "Kept", "", Visibility.PRIVATE, List.of(), "{}");
+        tables.clear();
+        tables.put("site", "db|pcu_");
+        tables.put("plant", "db|pcn_");
+        ChartStore newPlant = new ChartStore("pcn_", db, db, "Plant",
+            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Plant", "db|pcn_", tables));
+        assertEquals(0, Charts.listLive(newPlant).size());
+        ChartStore site = new ChartStore("pcu_", db, db, "Site",
+            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Site", "db|pcu_", tables));
+        // (Site takes its own table on, with its chart.)
+        assertEquals(List.of(c.id()), Charts.listLive(site).stream().map(ChartRecord::id).toList());
+        assertEquals("Kept", new ChartService(site, anyone).open(ALICE, c.id()).chart().title());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void aChartTableBelongsToOneConfiguration(TestDb db) throws Exception {
         ChartStore a = new ChartStore("pcu_", db::open, db);
         ChartStore b = new ChartStore("pcu_", db::open, db);

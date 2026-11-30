@@ -423,6 +423,10 @@ Protocol:
   `ChangeOperation.newModifyOp(resource, signature)` with the signature the change was built
   from is refused when the stored resource moved on: a plain `PushException` ("MODIFY illegal:
   signature mismatch"), not `PushConflictException` (8.3.6, checked).
+- A resource whose config.json the codec cannot decode is left out of the handler (the platform
+  logs "Error deserializing resource" at warn) but still listed by the resource API, which asks the
+  status delegate for it by name. `POST /data/api/v1/scan/config` reads files changed on disk;
+  `POST /data/api/v1/resources/rename/<module>/<type>/<name>` with `{name}` renames (8.3.6).
 - `NamedResourceHandler.getResources()` hands over only enabled resources;
   `context.getConfigurationManager().getResources(type)` lists them all.
 - The platform keeps a resource's description in `resource.json`'s own
