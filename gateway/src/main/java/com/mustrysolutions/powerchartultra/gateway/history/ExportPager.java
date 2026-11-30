@@ -28,7 +28,9 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * calculated ones too) is the browser's to check.
  *
  * <p>Points with one timestamp are never split across pages without being counted: a page
- * that ends on a timestamp remembers how many of its points it gave, and the next skips those.
+ * that ends on a timestamp remembers how many of its points it gave, and the next reads those
+ * through without keeping them. A page keeps at most {@link #PAGE} points, and every row the
+ * historian goes through, read again or not, counts towards {@link #MAX_WORK}.
  */
 public final class ExportPager {
 
@@ -40,6 +42,12 @@ public final class ExportPager {
     static final int MAX_EXPORTS = 2;
     /** Most points read for one export, of all its tags together (the highest export limit). */
     public static final long MAX_READ = 20_000_000L;
+    /**
+     * Most rows the historian goes through for one export, every row it reads counted, also
+     * those read again (a timestamp with more points than a page is read from its start on every
+     * page that goes on from it) or read through past a page's end.
+     */
+    public static final long MAX_WORK = 3 * MAX_READ;
 
     /** One export: its pens' cursors, and the points sent so far. */
     private static final class Export {
@@ -50,6 +58,8 @@ public final class ExportPager {
         final long createdAt;
         /** Points sent so far, of all tags and per tag. */
         long used;
+        /** Rows the historian went through for this export (see {@link #MAX_WORK}). */
+        long work;
         final long[] usedPen;
         final long[] cursor;
         final int[] skip;
@@ -77,13 +87,15 @@ public final class ExportPager {
 
     private final Map<String, Export> exports = new ConcurrentHashMap<>();
     private final java.util.function.LongSupplier clock;
+    private final long maxWork;
 
     public ExportPager() {
-        this(System::currentTimeMillis);
+        this(System::currentTimeMillis, MAX_WORK);
     }
 
-    ExportPager(java.util.function.LongSupplier clock) {
+    ExportPager(java.util.function.LongSupplier clock, long maxWork) {
         this.clock = clock;
+        this.maxWork = maxWork;
     }
 
     /** Starts an export of the paths over [start, end]: checked now, answered with its token. */
@@ -161,19 +173,23 @@ public final class ExportPager {
             long from = x.cursor[pen];
             HistoryService.Page next = history.page(tag, from, x.end, PAGE + skip, x.span[pen]);
             long to = next.end();
-            boolean whole = history.readExport(tag, from, to, PAGE + skip, page);
+            // (The points at the cursor that went out with the page before are read through, not
+            // kept: a page keeps at most PAGE points however many share one timestamp.)
+            HistoryService.ExportRead read = history.readExport(tag, from, to, skip, PAGE, page);
+            boolean whole = read.whole();
+            x.work += read.rows();
+            if (x.work > maxWork) {
+                exports.remove(token);
+                throw new IllegalArgumentException("This export read more than " + maxWork + " points from the "
+                    + "historian, many of them again (too many points share one timestamp): choose a shorter range.");
+            }
             x.span[pen] = next.counted() ? Math.max(1_000, to - from)
                 : HistoryService.nextWindow(x.span[pen], from, page.size() > 0 ? page.time(page.size() - 1) : to,
                     whole, page.size(), PAGE);
             boolean complete = whole && to >= x.end;
             Series out = new Series(Series.Mode.RAW);
-            int skipped = 0;
             for (int i = 0; i < page.size(); i++) {
                 long t = page.time(i);
-                if (skipped < skip && t == from) {
-                    skipped++;
-                    continue;
-                }
                 if (t < x.start || t > x.end) {
                     continue;
                 }
