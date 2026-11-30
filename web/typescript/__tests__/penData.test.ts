@@ -1,7 +1,7 @@
 import { parseBoundPens } from '../chart/boundPens';
 import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
-import { coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
+import { CalcTooLarge, coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
 import { PenData, PenResult } from '../chart/series';
 import { PenState } from '../chart/state';
@@ -148,6 +148,27 @@ describe('the data a chart draws per pen', () => {
         expect(out.c5.data!.v).toEqual([2, 3]);
         expect(evaluateCalcs(pens.slice(0, 2), { p1: { error: { code: 'x', message: 'Not read.' } } }, facts()).c1.error?.message)
             .toBe('{#p1}: Not read.');
+    });
+
+    test('only the calculated pens asked for are worked out; each result is bounded before it is made', () => {
+        const pens = [tag('p1', '[x]A'), calc('c1', 'scale({#p1}, 2)'), calc('c2', 'offset({#c1}, 1)'), calc('c3', '{#p1} * 3'),
+            calc('c4', '{#p1} + {#c1}')];
+        const input = { p1: { data: raw([1, 2, 3], [1, 2, 3]) } };
+        const some = evaluateCalcs(pens, input, facts(), { only: new Set(['p1', 'c1', 'c2']) });
+        expect(Object.keys(some).sort()).toEqual(['c1', 'c2']);
+        expect(some.c2.data!.v).toEqual([3, 5, 7]);
+        // Three values each: c1 and c2 make 6; c3 could make 3 more, past a limit of 8, so it is refused unmade.
+        expect(() => evaluateCalcs(pens.slice(0, 4), input, facts(), { maxValues: 8 })).toThrow(CalcTooLarge);
+        try {
+            evaluateCalcs(pens.slice(0, 4), input, facts(), { maxValues: 8 });
+        } catch (e) {
+            expect([(e as CalcTooLarge).penId, (e as CalcTooLarge).values]).toEqual(['c3', 9]);
+        }
+        expect(Object.keys(evaluateCalcs(pens.slice(0, 4), input, facts(), { maxValues: 9 }))).toHaveLength(3);
+        // A result over two inputs is bounded by both together (a value at each time of either), each input once.
+        expect(() => evaluateCalcs([pens[0], pens[1], pens[4]], input, facts(), { maxValues: 8 })).toThrow(CalcTooLarge);
+        expect(Object.keys(evaluateCalcs([pens[0], pens[1], pens[4]], input, facts(), { maxValues: 9 }))).toEqual(['c1', 'c4']);
+        expect(Object.keys(evaluateCalcs([pens[0], calc('c5', '{#p1} + {#p1}')], input, facts(), { maxValues: 3 }))).toEqual(['c5']);
     });
 
     test('each comparison: a tag pen\'s earlier history, a bar pen only its bars for the same shift, a calculation over them', () => {

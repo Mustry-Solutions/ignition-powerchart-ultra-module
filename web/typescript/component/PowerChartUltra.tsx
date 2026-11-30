@@ -1852,7 +1852,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.toast('Add pens before exporting.');
             return;
         }
-        const tags = this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path! }));
+        // (The one dependency set the export reads, waits and calculates for.)
+        const needed = this.neededPens(chart);
+        const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
         this.setState({ exporting: 'Exporting…' });
         // Bindings on output learn the exact range of this export now, not only when a live
         // chart has moved a twentieth of its span.
@@ -1862,7 +1864,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.outputHold = true;
         }
         try {
-            const ready = await waitForBound(chart.pens, this.neededPens(chart), start, end, {
+            const ready = await waitForBound(chart.pens, needed, start, end, {
                 bound: () => this.boundPens(),
                 mounted: () => this.mounted,
                 waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
@@ -1876,12 +1878,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 kind,
                 pens: chart.pens,
                 visible,
+                needed,
                 tags,
                 bound: this.boundPens(),
                 // (Columns named by the tag's whole path, or the name set on the chart.)
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs) => evaluateCalcs(pens, inputs, this.facts()),
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, this.facts(), opts),
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,
