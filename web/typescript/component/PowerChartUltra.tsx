@@ -1475,7 +1475,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const ids = !layout || rect < 0 ? [] : rect < plots
                 ? layout.axes.filter((a) => a.plot === rect).flatMap((a) => a.penIds) : [layout.lanes[rect - plots]];
             const penId = this.canNote() ? this.notePens().find((np) => ids.includes(np.id))?.id : undefined;
-            this.setState({ noteMode: false, dialog: { kind: 'note', t, penId } });
+            // (A new note at the second clicked: the dialog shows a time off a whole second to the millisecond.)
+            this.setState({ noteMode: false, dialog: { kind: 'note', t: Math.floor(t / 1000) * 1000, penId } });
             return;
         }
         const c = this.state.chart;
