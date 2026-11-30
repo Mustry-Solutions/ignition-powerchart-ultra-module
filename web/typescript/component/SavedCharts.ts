@@ -107,11 +107,33 @@ export const CHECK_EVERY_MS = 30_000;
 export class SavedCharts {
     constructor(private host: SavedHost) {}
 
-    /** Star changes, one request at a time per chart, the last click winning. */
-    private stars = new StarQueue((id, on) => this.host.request<StarReply>('charts.star', { id, on }), (id, o) => this.starSettled(id, o));
-    /** Where each chart's last star click was. */
-    private starFrom = new Map<string, StarFrom>();
+    /** Counts the configurations the chart switched to: an answer asked under an earlier one is dropped (see reset). */
+    private generation = 0;
+    /** Where each chart's last star click was, and the configuration it was made in (per configuration, as the queue). */
+    private starFrom = new Map<string, { from: StarFrom; config: string }>();
+    /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
+    private stars = this.starQueue();
     private checkedAt = 0;
+
+    private starQueue(): StarQueue {
+        const generation = this.generation;
+        const clicks = this.starFrom;
+        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star', { id, on }),
+            (id, o) => this.starSettled(id, o, generation, clicks));
+    }
+
+    /**
+     * The chart's configuration changed (another chart database, maybe other charts and stars):
+     * the list, favourites and star marks go, and answers to lists and star clicks asked before
+     * are not shown. A star click still on its way is no longer kept to be sent again.
+     */
+    reset(): void {
+        this.generation++;
+        this.starFrom = new Map();
+        this.stars = this.starQueue();
+        this.checkedAt = 0;
+        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {} }));
+    }
 
     // ----- the list -----
 
@@ -120,9 +142,10 @@ export class SavedCharts {
         // (A list read while a star change was on its way, or before one, may show an older star:
         // it is left out, and the list is read again once the change is answered.)
         const rev = this.stars.revision;
+        const generation = this.generation;
         try {
             const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string }>('charts.list', {});
-            if (!this.host.mounted() || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             // The open chart's star follows the list, the gateway's word on it.
             const saved = this.host.state().saved;
             const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
@@ -135,7 +158,7 @@ export class SavedCharts {
                 else if (gone) this.host.lost(saved.id, gone, false);
             }
         } catch (e) {
-            if (this.host.mounted()) this.host.update(() => ({ charts: null, favourites: null, chartsError: errorText(e) }));
+            if (this.host.mounted() && generation === this.generation) this.host.update(() => ({ charts: null, favourites: null, chartsError: errorText(e) }));
         }
     }
 
@@ -284,7 +307,7 @@ export class SavedCharts {
         this.showStar(id, on);
         this.setStarStatus(id, { pending: true });
         this.keepWish(id, on);
-        this.starFrom.set(id, from);
+        this.starFrom.set(id, { from, config: this.host.configName() });
         this.stars.set(id, on);
     }
 
@@ -321,11 +344,14 @@ export class SavedCharts {
         });
     }
 
-    private starSettled(id: string, o: StarOutcome) {
+    private starSettled(id: string, o: StarOutcome, generation: number, clicks: Map<string, { from: StarFrom; config: string }>) {
         if (!this.host.mounted()) return;
-        const from = this.starFrom.get(id);
-        this.starFrom.delete(id);
-        this.dropWish(id);
+        const click = clicks.get(id);
+        clicks.delete(id);
+        this.dropWish(id, click?.config);
+        // (Asked under the configuration before: answered, so not sent again, and not shown.)
+        if (generation !== this.generation) return;
+        const from = click?.from;
         if ('reply' in o) {
             // (A reply without a count: the star is in, its count could not be read; the list's word follows.)
             this.showStar(id, o.reply.starred, o.reply.stars);
@@ -370,8 +396,8 @@ export class SavedCharts {
         if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on, at: Date.now() }));
     }
 
-    private dropWish(id: string) {
+    private dropWish(id: string, config = this.host.configName()) {
         const who = this.who();
-        if (who) this.storeWishes(withoutWish(this.wishes(), who, this.host.configName(), id));
+        if (who) this.storeWishes(withoutWish(this.wishes(), who, config, id));
     }
 }

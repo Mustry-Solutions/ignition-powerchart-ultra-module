@@ -465,9 +465,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * The component's configuration changed. Nothing read from the gateway under the old one stays,
      * replies on their way neither (the new one may allow other tags, historians and ranges, and
      * have another chart database): tag info and limits, history, bars and the range they cover,
-     * comparisons, alarms and notes, the roles to share with. A new chart generation drops the
-     * replies; the chart on screen stays, and is read again under the new configuration once its
-     * init is in (start).
+     * comparisons, alarms and notes, the roles to share with, the saved charts' list, favourites
+     * and stars, and the saved chart on screen with its title (the side panel's tag tree and
+     * search start again too, see its generation). A new chart generation drops the replies; the
+     * chart on screen stays, unsaved, and is read again under the new configuration once its init
+     * is in (start). A saved chart the view asks for (its chartId, or the page's path) opens again
+     * there, with its access checked under the new configuration.
      */
     private switchConfiguration() {
         this.configGen++;
@@ -475,8 +478,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.tags.reset();
         this.loader.reset();
         this.overlays.reset();
-        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null },
-            () => this.start());
+        this.savedCharts.reset();
+        if (!this.address.requestedChartId()) this.address.routeId = null;
+        const d = this.state.dialog;
+        const about = this.aboutSaved(d);
+        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
+            dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy }, () => this.start());
     }
 
     private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -1498,15 +1505,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private chartLost(id: string, status: string, reload = true) {
         if (this.state.saved?.id !== id) return;
-        // (A dialog about the saved chart closes with it: rename, share, revert, delete. Save as stays.)
         const d = this.state.dialog;
-        const about = !!d && (d.kind === 'revert' || d.kind === 'delete' || (d.kind === 'save' && (d.mode === 'rename' || d.mode === 'share')));
+        const about = this.aboutSaved(d);
         this.setState({ saved: null, notice: { kind: 'error', text: lostChart(status) }, dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy });
         this.address.navigate(null, false);
         this.address.scheduleUrl();
         // The Charts list as it is now (unless it was what said so): it still had this chart, and
         // maybe more of the owner's, deleted with it.
         if (reload && this.listsCharts()) void this.savedCharts.load();
+    }
+
+    /** A dialog about the saved chart on screen, which closes with it: rename, share, revert, delete. Save as stays. */
+    private aboutSaved(d: State['dialog']): boolean {
+        return !!d && (d.kind === 'revert' || d.kind === 'delete' || (d.kind === 'save' && (d.mode === 'rename' || d.mode === 'share')));
     }
 
     /**
@@ -2478,7 +2489,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             notesError={s.showNotes ? s.notesError : null} canNote={this.canNote()} plotCount={layout?.plots ?? 1}
                             charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
-                            currentChartId={s.saved?.id ?? null}
+                            currentChartId={s.saved?.id ?? null} generation={this.configGen}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}

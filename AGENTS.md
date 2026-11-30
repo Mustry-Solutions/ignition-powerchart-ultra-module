@@ -241,7 +241,11 @@ Perspective session.
   alarm periods and historian notes (with the notes range rule, `notesRange`);
   `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
   the order of their answers, star clicks kept across a reload; a clean display
-  reads no list); `errors.ts`, a failed request's text and code; `measure.ts`, text
+  reads no list); `TagInfoLoader.ts`, the same for tag info and limits (what is not known
+  or asked yet, limits read again, the order of their answers). A switch of configuration
+  (the chart's `configGen`) resets each of them: nothing asked under the old one lands, the
+  saved chart on screen and its list go (a chart the view asks for opens again), and
+  `SidePanel` starts its tag tree and search again on the same generation; `errors.ts`, a failed request's text and code; `measure.ts`, text
   widths from a canvas for the label fitting in `chart/names.ts`; `exporter.ts`, an
   export's reads (`readTags`, with its read and file budgets) and its file; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
