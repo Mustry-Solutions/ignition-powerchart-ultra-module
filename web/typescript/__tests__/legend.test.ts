@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { compareErrors, headComparisons, laneHead, LegendInput, legendPens, readoutRows } from '../chart/legend';
+import { alarmPen, compareErrors, headComparisons, laneHead, LegendInput, legendPens, readoutRows } from '../chart/legend';
 import { PenLabel } from '../chart/names';
 import { RenderPen } from '../chart/options';
 import { ReadingContext } from '../chart/readings';
@@ -140,5 +140,24 @@ describe('the phone\'s readout', () => {
         const rows = readoutRows(legend, pens, T0 - H / 4, ctx);
         expect(rows.map((r) => r.pen.id)).toEqual(['f', 's']);
         expect(rows[1].value).toBe('On');
+    });
+});
+
+describe('the alarm list\'s pen', () => {
+    const pens = [tag('l', '[default]Tank/Level'), tag('sp', '[default]Tank/Level_SP'), tag('o', '[other]Tank/Level'),
+        { id: 'c', kind: 'calc' as const, expr: 'l', color: '#333', visible: true, axis: 'auto' as const, line: 'linear' as const }];
+
+    test('the pen of the whole tag path, never one whose path is only part of it', () => {
+        expect(alarmPen({ path: '[default]Tank/Level_SP' }, pens)?.id).toBe('sp');
+        expect(alarmPen({ path: '[default]Tank/Level' }, pens)?.id).toBe('l');
+        // (The same path under another provider is another tag.)
+        expect(alarmPen({ path: '[other]Tank/Level' }, pens)?.id).toBe('o');
+        expect(alarmPen({ path: '[default]Tank/Lev' }, pens)).toBeUndefined();
+        expect(alarmPen({ path: '[default]Plant/Tank/Level' }, pens)).toBeUndefined();
+    });
+
+    test('in any case, and with the spaces the gateway trims', () => {
+        expect(alarmPen({ path: '[DEFAULT]tank/level_sp' }, pens)?.id).toBe('sp');
+        expect(alarmPen({ path: '[default]Tank/Level' }, [tag('x', '[ default ]Tank / Level')])?.id).toBe('x');
     });
 });

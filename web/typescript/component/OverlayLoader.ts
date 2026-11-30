@@ -125,6 +125,8 @@ export class OverlayLoader {
      * little later (store and forward), so a read right after can still miss it.
      */
     private noteEdits = new Map<string, { note: HistorianNote | null; until: number }>();
+    /** Counts the resets (a switch of configuration): a note write's answer from before one is not shown. */
+    private resets = 0;
 
     /** The component goes away: timers stop. */
     dispose(): void {
@@ -140,6 +142,7 @@ export class OverlayLoader {
      * read reads both again.
      */
     reset(): void {
+        this.resets++;
         this.alarmSeq++;
         this.notesSeq++;
         this.alarmTried = null;
@@ -194,24 +197,40 @@ export class OverlayLoader {
     }
 
     /**
+     * Whether a note write's answer is still for what is on screen: the same chart, under the same
+     * configuration, as when it was asked (else what it stored is not laid over the notes read now).
+     */
+    private writeFor(): () => boolean {
+        const gen = this.host.generation();
+        const resets = this.resets;
+        return () => this.host.mounted() && gen === this.host.generation() && resets === this.resets;
+    }
+
+    /**
      * Stores a note on a tag's historian: a new one, or a change of `edit` (on its own tag, found
-     * there at its stored time), then shows it at once (noteSaved). Fails as the gateway says.
+     * there at its stored time), then shows it at once (noteSaved) while the chart and its
+     * configuration are still the ones it was asked for. Fails as the gateway says.
      */
     async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<void> {
+        const mine = this.writeFor();
         const p = edit?.path ?? path;
         // (A change names the note's stored time: the gateway finds it there on its tag first.)
         const r = await this.host.request<{ id: string; type?: string }>('notes.save', { path: p, id: edit?.id ?? '',
             noteTime: edit?.time ?? 0, time: v.time, endTime: v.endTime ?? 0, text: v.text });
-        if (!this.host.mounted()) return;
+        if (!mine()) return;
         // (The type the gateway stored: a type of a script's own stays that on a change.)
         const type = r.type || (v.endTime ? 'range' : 'note');
         this.noteSaved({ id: r.id, path: p, type, time: v.time, endTime: v.endTime ?? undefined, text: v.text });
     }
 
-    /** Removes a note from its tag's historian, then from the chart at once (noteDeleted). Fails as the gateway says. */
+    /**
+     * Removes a note from its tag's historian, then from the chart at once (noteDeleted) while the
+     * chart and its configuration are still the ones it was asked for. Fails as the gateway says.
+     */
     async deleteNote(n: HistorianNote): Promise<void> {
+        const mine = this.writeFor();
         await this.host.request('notes.delete', { path: n.path, id: n.id, time: n.time });
-        if (this.host.mounted()) this.noteDeleted(n);
+        if (mine()) this.noteDeleted(n);
     }
 
     /** A note was deleted here: gone at once, and read again. */

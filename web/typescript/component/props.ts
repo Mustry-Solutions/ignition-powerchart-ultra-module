@@ -101,5 +101,6 @@ function rangeOf(x: unknown): PowerChartProps['range'] {
     if (typeof o.start === 'number' && Number.isFinite(o.start)) out.start = o.start;
     if (typeof o.end === 'number' && Number.isFinite(o.end)) out.end = o.end;
     if (typeof o.timeZone === 'string' && o.timeZone.trim()) out.timeZone = o.timeZone.trim();
+    if (typeof o.source === 'string' && o.source) out.source = o.source;
     return out;
 }

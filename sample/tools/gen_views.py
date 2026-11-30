@@ -295,6 +295,40 @@ def limited_page():
                      "children": [header("PowerChart Ultra: a range longer than a chart allows"), bar, charts]}}
 
 
+def own_range_page():
+    """A Time Range above two charts: one bound to it, one with a range of its own that says the
+    same From and To. A zoom in the bound chart moves the Time Range; one in the other does not."""
+    def full(name, key):
+        c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": key,
+                   "panel": {"open": False, "width": 320},
+                   "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"}], "span": "8h", "live": True,
+                               "stacked": False}}, chart_id=False)
+        c["meta"]["name"] = name
+        c["position"] = {"grow": 1, "shrink": 0, "basis": "320px"}
+        return c
+    bound = full("bound", "b")
+    bound["propConfig"]["props.range"] = {"binding": {"type": "property", "config": {"path": "/root/bar/timeRange.props.value"}}}
+    own = full("own", "o")
+    own["props"]["range"] = {"from": "now-8h", "to": "now"}
+    time_range = {"type": "mustrysolutions.powerchartultra.timerange", "version": 0, "meta": {"name": "timeRange"},
+                  "position": {"shrink": 0},
+                  "props": {"from": "now-8h", "to": "now", "value": {"from": "now-8h", "to": "now"}}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "justify": "flex-end", "alignItems": "center",
+                     "style": {"padding": "8px 12px 0 12px", "gap": "8px"}},
+           "children": [label("rangeLabel", "Time range", style={"fontSize": "12px", "color": "#52514e"}), time_range]}
+    charts = {"type": "ia.container.flex", "version": 0, "meta": {"name": "charts"},
+              "position": {"grow": 1, "basis": "600px"},
+              "props": {"direction": "column", "style": {"gap": "12px", "padding": "12px"}},
+              "children": [caption("boundCaption", "Follows the time range above"), bound,
+                           caption("ownCaption", "Its own range, Last 8 hours too: does not move the time range"), own]}
+    return {"custom": {}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 900}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#f4f4f2"}},
+                     "children": [header("PowerChart Ultra: a range of its own beside a time range"), bar, charts]}}
+
+
 def pinned_page():
     """A saved chart's page (/pinned/:chartId) with a clean tile beside it that opens the chart typed
     in the field above it: the page's chart owns the address, the tile opens its own chartId."""
@@ -399,6 +433,7 @@ views = {
     "SyncTile": sync_tile_view(),
     "TwoCharts": two_charts_page(),
     "Limited": limited_page(),
+    "OwnRange": own_range_page(),
     "Pinned": pinned_page(),
     "Switch": switch_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
@@ -433,6 +468,7 @@ pages = {"pages": {
     "/sync": {"title": "Synchronised charts", "viewPath": "Sync"},
     "/twocharts": {"title": "Two charts", "viewPath": "TwoCharts"},
     "/limited": {"title": "Limited range", "viewPath": "Limited"},
+    "/ownrange": {"title": "Own range", "viewPath": "OwnRange"},
     "/pinned": {"title": "Pinned", "viewPath": "Pinned"},
     "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
     "/switch": {"title": "Switching configuration", "viewPath": "Switch"},

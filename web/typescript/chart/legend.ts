@@ -11,9 +11,10 @@ import { Comparison, foldComparisons } from './compare';
 import { distinctStates, STATE_PALETTE, stateColor } from './discrete';
 import { formatValue } from './format';
 import { fitLabel, fullLabel, PenLabel } from './names';
-import { RenderPen } from './options';
+import { AlarmEvent, RenderPen } from './options';
 import { CompareBars } from './penData';
 import { penGroup, showGroups } from './penGroups';
+import { plotGroups, unitsOf } from './penRows';
 import { ReadingContext, ReadoutReading, readoutReading } from './readings';
 import { hasDataIn, PenResult } from './series';
 import { ChartState, PenState } from './state';
@@ -81,14 +82,9 @@ export function legendPens(input: LegendInput): LegendPen[] {
     const { pens, chart, data, clean, layout } = input;
     const ordered = [...pens.filter((x) => !x.discrete), ...pens.filter((x) => x.discrete)];
     // The phone's Pens sheet heads its pens as the Pens tab does: by plot, step lanes, hidden.
-    const plotOf = new Map<string, number>();
-    const plotUnits = new Map<number, string[]>();
-    layout?.axes.forEach((a) => {
-        a.penIds.forEach((id) => plotOf.set(id, a.plot + 1));
-        if (a.unit) plotUnits.set(a.plot + 1, [...(plotUnits.get(a.plot + 1) ?? []), a.unit]);
-    });
-    const groupOf = (pen: RenderPen) => penGroup({ discrete: pen.discrete, plot: pen.visible ? plotOf.get(pen.id) ?? 0 : 0,
-        plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ') });
+    const plots = plotGroups(layout);
+    const groupOf = (pen: RenderPen) => penGroup({ discrete: pen.discrete, plot: pen.visible ? plots.plotOf.get(pen.id) ?? 0 : 0,
+        plotUnits: unitsOf(plots, pen.id) });
     const grouped = showGroups(layout?.plots ?? 1, new Set(ordered.map((x) => groupOf(x).key)).size);
     return ordered.filter((x) => !(clean && x.discrete)).map((pen) => {
         const st = chart.pens.find((x) => x.id === pen.id)!;
@@ -183,4 +179,18 @@ export function headComparisons(comparisons: Comparison[], width: number, prefix
 export function readoutRows(legend: LegendPen[], pens: RenderPen[], t: number, ctx: ReadingContext): ReadoutRow[] {
     return legend.filter((x) => x.visible)
         .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, t, ctx, lp.label.full) }));
+}
+
+/**
+ * The pen an alarm in the alarm list is on: the tag pen of its whole tag path (in any case, and
+ * with the spaces the gateway trims around the provider and each folder), never one whose path
+ * is only part of it, nor the same path under another provider.
+ */
+export function alarmPen(a: Pick<AlarmEvent, 'path'>, pens: PenState[]): PenState | undefined {
+    const key = (path: string) => {
+        const m = /^\s*\[([^\]]*)\](.*)$/.exec(path);
+        return m ? `[${m[1].trim()}]${m[2].split('/').map((x) => x.trim()).join('/')}`.toLowerCase() : path.trim().toLowerCase();
+    };
+    const path = key(a.path);
+    return pens.find((p) => p.kind === 'tag' && !!p.path && key(p.path) === path);
 }

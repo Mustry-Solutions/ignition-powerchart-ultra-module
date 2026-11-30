@@ -58,6 +58,25 @@ All notable changes to PowerChart Ultra. The format follows
 - The legend's model (its pens, a step lane's header, its head's comparisons and the readout's
   rows) is made in `chart/legend.ts`, outside the React component, with its own tests.
 
+### Browser: pen limit, Time Range write-back, final reads and notes
+
+- The alarm list names the pen of an alarm's whole tag path (in any case): an alarm on
+  `Tank/Level_SP` is no longer listed under a `Tank/Level` pen, nor one under another provider.
+- A link, a saved chart or the view's `initial` chart with more pens than the configuration's
+  Maximum Pens opens with its first pens and a notice that says how many it had, instead of every
+  read being refused. So does the chart on screen after a switch to a configuration with fewer.
+- A fixed range whose end has passed is read once more a minute after its end (store and forward
+  may still bring values), history and bars: a day's last read that started at 23:59:40 no longer
+  leaves its last values and its last bar out.
+- A Time Range's `value` carries its id (`source`), and a chart writes a zoom or pan back only to
+  the Time Range its value names: a chart with its own `now-8h` to `now` range no longer moves the
+  page's picker that shows the same range. A binding that copies only From and To writes back to none.
+- A note saved or deleted just before a switch of configuration or chart is not laid over the
+  notes read afterwards when its answer comes late, and only the note dialog that asked closes or
+  says why.
+- The Pens tab counts a pen's values in the range, not the gap points where its line breaks (a
+  bound pen with `gapAfter`). Its rows and the notes list are made in `chart/penRows.ts`.
+
 ### Gateway: writes checked where they write, bounded notes and bars
 
 - A note write takes its place on the query threads first, by the historian its tag was allowed

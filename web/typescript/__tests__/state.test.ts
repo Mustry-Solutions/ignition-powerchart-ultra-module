@@ -1,4 +1,5 @@
-import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
+import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart,
+    withinPenLimit } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -25,6 +26,13 @@ describe('chart state', () => {
         expect(s.axes).toEqual({ c: { min: 1, max: 2 } });
         expect(s.notes.map((n) => n.t2)).toEqual([undefined, undefined, 2000]);
         expect(9e15).toBeGreaterThan(MAX_TIME);
+    });
+
+    test('a link\'s "__proto__" axis is left out and never becomes the axes\' prototype', () => {
+        const s = normalizeState(JSON.parse('{"axes":{"__proto__":{"min":0,"max":5},"c":{"min":1,"max":2}}}'), NOW);
+        expect(Object.getPrototypeOf(s.axes)).toBe(Object.prototype);
+        expect(Object.keys(s.axes)).toEqual(['c']);
+        expect((s.axes as Record<string, unknown>).min).toBeUndefined();
     });
 
     test('a bar period is kept only within the gateway\'s bounds per unit', () => {
@@ -98,5 +106,26 @@ describe('chart state', () => {
         const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A' },
             { id: 'c2', kind: 'calc', expr: 'scale({p1}, 2) + {Other name}' }] }, 1e12);
         expect(st.pens[1].expr).toBe('scale({#p1}, 2) + {Other name}');
+    });
+});
+
+describe('a chart over the pen limit', () => {
+    const chart = normalizeState({ pens: ['A', 'B', 'C', 'D', 'E'].map((x) => ({ kind: 'tag', path: `[default]${x}` })) }, NOW);
+
+    test('keeps its first pens in their order and says how many were left out', () => {
+        const r = withinPenLimit(chart, 3);
+        expect(r.state.pens.map((p) => p.path)).toEqual(['[default]A', '[default]B', '[default]C']);
+        expect(r.leftOut).toBe(2);
+        expect(r.state.start).toBe(chart.start);
+        // (Within the limit it is the same chart.)
+        expect(withinPenLimit(chart, 5)).toEqual({ state: chart, leftOut: 0 });
+        expect(withinPenLimit(chart, 5).state).toBe(chart);
+    });
+
+    test('says where the chart came from, how many pens it had and that the first are shown', () => {
+        expect(penLimitNotice('link', 5, 3)).toBe('This link has 5 pens and a chart here has at most 3: the first 3 are shown.');
+        expect(penLimitNotice('view', 30, 20)).toMatch(/^This view asks for 30 pens/);
+        expect(penLimitNotice('saved', 30, 20)).toMatch(/^This saved chart has 30 pens/);
+        expect(penLimitNotice('chart', 30, 20)).toMatch(/^This chart has 30 pens/);
     });
 });

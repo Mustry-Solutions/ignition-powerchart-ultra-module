@@ -212,16 +212,21 @@ export interface FromTo {
  * what they show after a zoom, a pan or a range picked in one of them.
  */
 export interface RangeSource {
-    /** From and To as it last wrote them. */
-    written(): FromTo;
+    /** Its id, written in its value as `source`: a chart writes back only to the Time Range its range names. */
+    readonly id: string;
     /** Shows this time and writes it to its props (unless it shows it already); From and To as written. */
     reflect(t: SharedTime): FromTo;
 }
 
+/** An id for a Time Range component, new on each mount (an older page's value never names a new one). */
+export function newSourceId(): string {
+    return `pcu-tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
- * The Time Range components of each page. A chart finds the one its range prop came from by
- * From and To: the one on its page that wrote them. Two that wrote the same From and To cannot
- * be told apart, and neither is taken.
+ * The Time Range components of each page. A chart finds the one its range prop came from by the
+ * id in it (`source`): a range that names none (the view's own, though it may say the same From
+ * and To as a Time Range) came from none.
  */
 export class RangeSources {
     private scopes = new WeakMap<object, Set<RangeSource>>();
@@ -243,12 +248,9 @@ export class RangeSources {
         return !!this.scopes.get(scope)?.has(source);
     }
 
-    find(scope: object, from: string | undefined, to: string | undefined): RangeSource | null {
-        const found = [...(this.scopes.get(scope) ?? [])].filter((s) => {
-            const w = s.written();
-            return w.from === (from ?? '') && w.to === (to ?? '');
-        });
-        return found.length === 1 ? found[0] : null;
+    find(scope: object, id: string | undefined): RangeSource | null {
+        if (!id) return null;
+        return [...(this.scopes.get(scope) ?? [])].find((s) => s.id === id) ?? null;
     }
 }
 
