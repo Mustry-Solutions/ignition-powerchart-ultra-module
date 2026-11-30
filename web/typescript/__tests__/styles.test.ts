@@ -7,6 +7,7 @@ import { PenData } from '../chart/series';
 import { geometry } from '../chart/layout';
 import { buildOption, RenderPen } from '../chart/options';
 import { showAsPatch } from '../chart/showAs';
+import { PenFacts } from '../chart/penFacts';
 import { LIMIT_FLAG_ROOM } from '../chart/limits';
 
 describe('state colours', () => {
@@ -60,9 +61,33 @@ describe('ways to show a pen', () => {
     });
 
     test('the "Show as" choice sets the pen settings that draw it so', () => {
-        expect(showAsPatch('lane')).toEqual({ discrete: true });
-        expect(showAsPatch('step')).toEqual({ discrete: false, style: undefined, line: 'step' });
-        expect(showAsPatch('area')).toEqual({ discrete: false, style: 'area', line: 'linear' });
+        expect(showAsPatch('lane', 'tag')).toEqual({ discrete: true });
+        expect(showAsPatch('step', 'tag')).toEqual({ discrete: false, style: undefined, line: 'step' });
+        expect(showAsPatch('line', 'calc')).toEqual({ discrete: false, style: undefined, line: 'linear' });
+        expect(showAsPatch('area', 'tag')).toEqual({ discrete: false, style: 'area', line: 'linear' });
+        // (On a bound pen a line is set, so it overrides the binding's style.)
+        expect(showAsPatch('line', 'bound')).toEqual({ discrete: false, style: 'line', line: 'linear' });
+        expect(showAsPatch('step', 'bound')).toEqual({ discrete: false, style: 'line', line: 'step' });
+    });
+
+    test('Line and Step line override a bound pen\'s bars, kept with the chart; an unset style takes the binding\'s', () => {
+        const facts = new PenFacts({ tagInfo: {}, tagLimits: {}, tz: 'UTC', stateColors: [],
+            bound: parseBoundPens([{ id: 'batch-yield', name: 'Batch yield', unit: '%', style: 'bar', data: [[0, 96.4], [86_400_000, 97.1]] }]) });
+        const pen = (over: Record<string, unknown>) => normalizeState({ pens: [
+            { id: 'y', kind: 'bound', ref: 'batch-yield', color: '#2a78d6', ...over }] }, 1000).pens[0];
+        expect(facts.style(pen({}))).toBe('bar');
+        for (const way of ['line', 'step'] as const) {
+            const shown = pen({ ...showAsPatch(way, 'bound') });
+            expect(shown.style).toBe('line');
+            expect(facts.style(shown)).toBe('line');
+            // (Through a link and back, as a saved chart is opened again.)
+            const again = normalizeState(compact({ ...normalizeState({}, 1000), pens: [shown] }), 1000).pens[0];
+            expect(again).toEqual(shown);
+            expect(again.line).toBe(way === 'step' ? 'step' : 'linear');
+        }
+        // (A tag pen's line is its unset style, so a chart saved with "line" reads the same as one without.)
+        expect(normalizeState({ pens: [{ id: 'a', kind: 'tag', path: '[default]A', color: '#2a78d6', style: 'line' }] }, 1000).pens[0].style)
+            .toBeUndefined();
     });
 
     test('an area fills, bars are bars of the stored points only, points are points', () => {

@@ -44,12 +44,12 @@
         },
         "maxRangeDays": {
             "type": "number",
-            "description": "Longest range that can be picked, in days.",
+            "description": "Longest range that can be picked, in days (1 to 36,600). A chart that shows less, by its configuration's maximum range, shows the last part of it.",
             "default": 366
         },
         "refreshSeconds": {
             "type": "number",
-            "description": "While the range follows the clock: how often start and end are written again, in seconds.",
+            "description": "While the range follows the clock: how often start and end are written again, in seconds (1 to 3,600).",
             "default": 10
         },
         "start": {
@@ -70,7 +70,7 @@
         },
         "value": {
             "type": "object",
-            "description": "Written by the component: from, to, timeZone, start, end, live, label and source together. Bind a PowerChart Ultra chart's range prop to it, so the chart follows this time range. It starts as the From and To below, so a binding to it has a value from the first moment the view shows.",
+            "description": "Written by the component: from, to, timeZone, start, end, live, label and source together. Bind a PowerChart Ultra chart's range prop to it, so the chart follows this time range. It starts as from and to, so a binding to it has a value from the first moment the view shows.",
             "default": {"from": "now-8h", "to": "now"},
             "properties": {
                 "from": {

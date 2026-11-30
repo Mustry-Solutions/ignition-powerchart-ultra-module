@@ -882,7 +882,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `visible` | no | Default `true`: on the chart when it opens. `false`: it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
-| `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. |
+| `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. A chart's Show as overrides it, Line and Step line too. |
 | `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
 | `gapAfter` | no | How often the pen has a row at least: milliseconds, or text such as `"90s"`, `"15m"`, `"8h"`, `"1d"`. Rows further apart than that have a gap between them: the line breaks `gapAfter` after the first, and the x-trace says nothing is stored there. An export writes the rows as bound, without those gaps. Without it, rows far apart are a value holding (or a line between samples). |
 | `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
@@ -1054,13 +1054,15 @@ page and covered buttons on a phone. In a project of your own that keeps it, the
 component lifts its editors' buttons and the last rows of its lists clear of it
 (and of the device's safe area).
 
-Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
-historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
+The sample project's pages on the local dev stack that `ops/setup.sh` starts (port 9188 on
+your own machine, not a public site):
+<http://localhost:9188/data/perspective/client/powerchart/trends> (Core historian, with the
+bound pens Lab pH, Lab turbidity and Batch yield), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
 `/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
 `/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
 Range longer than it allows), `/pinned` (a tile beside a saved chart's page), `/switch`
 (a chart whose configuration two buttons switch), `/pair` (two editable charts, each with its
-own `urlKey`, on one saved chart's page) and the gateway page at
+own `urlKey`, on one saved chart's page) and the dev gateway's PowerChart Ultra page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

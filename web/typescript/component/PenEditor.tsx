@@ -105,7 +105,7 @@ export class PenEditor extends React.Component<PenEditorProps> {
                     </div>
                     <label className="pcu-pened__field">Show as
                         <select className="pcu-input" value={r.showAs ?? (r.discrete ? 'lane' : 'line')} data-testid="pcu-pen-show-as"
-                            onChange={(e) => p.onChange(showAsPatch(e.target.value as ShowAs))}>
+                            onChange={(e) => p.onChange(showAsPatch(e.target.value as ShowAs, r.pen.kind))}>
                             {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </select></label>
                     {r.showAs === 'bar' && this.renderBars()}
