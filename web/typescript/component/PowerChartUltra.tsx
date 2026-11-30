@@ -31,7 +31,7 @@ import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, MIN_COMPARE_SHIFT, newNoteId, newPenId, nextColor, normalizeState, penDash,
     penLimit, PenLimitSource, PenState, sameChart, tagPath
 } from '../chart/state';
 import {
@@ -2246,7 +2246,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const r = shiftTo(t, chart.start, this.tz);
         if (!r.ok) return r.error;
         const list = this.comparisons();
-        if (list.some((c) => Math.abs(c.shift - r.shift) < 1000)) return 'The chart is compared with that period already.';
+        if (list.some((c) => Math.abs(c.shift - r.shift) < MIN_COMPARE_SHIFT)) return 'The chart is compared with that period already.';
         if (list.length >= MAX_COMPARISONS) return `At most ${MAX_COMPARISONS} comparisons at once: remove one first.`;
         this.setState({ chart: { ...chart, compareShifts: [...(chart.compareShifts ?? []), r.shift].sort((a, b) => a - b) } });
         return null;
@@ -2257,7 +2257,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (c.source === 'preset') {
             this.setState({ chart: { ...chart, compare: null } });
         } else if (c.source === 'custom') {
-            const rest = (chart.compareShifts ?? []).filter((x) => Math.abs(x - c.shift) >= 1000);
+            const rest = (chart.compareShifts ?? []).filter((x) => Math.abs(x - c.shift) >= MIN_COMPARE_SHIFT);
             this.setState({ chart: { ...chart, compareShifts: rest.length ? rest : undefined } });
         }
     };
