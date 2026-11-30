@@ -27,6 +27,7 @@ import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.PowerChartDelegate;
 import com.mustrysolutions.powerchartultra.gateway.perspective.Services;
@@ -82,14 +83,26 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     @Override
     public void startup(LicenseState activationState) {
         requests = pool("powerchart-ultra-request", 8, 2000);
-        queries = pool("powerchart-ultra-query", QUERY_THREADS, 10_000);
+        // (Room for spare threads: a read a historian never ends holds its thread, see QueryThreads.)
+        ThreadPoolExecutor q = new ThreadPoolExecutor(QUERY_THREADS, QUERY_THREADS + QueryThreads.MAX_SPARE, 60,
+            TimeUnit.SECONDS, new LinkedBlockingQueue<>(10_000), daemon("powerchart-ultra-query"));
+        q.allowCoreThreadTimeOut(true);
+        queries = q;
+        QueryThreads queryThreads = new QueryThreads(spare -> q.setCorePoolSize(QUERY_THREADS + spare));
         work = pool("powerchart-ultra-work", 8, 2000);
         scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                queryThreads.check();
+            } catch (RuntimeException e) {
+                log.debugf("Query threads check failed: %s", e.toString());
+            }
+        }, 5, 5, TimeUnit.SECONDS);
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
         Services services = new Services(context, configurations, requests, queries, scheduler,
-            new ReadQueue.Sessions(queries), new ReadQueue.Sessions(work, ReadQueue.RUNNING));
+            new ReadQueue.Sessions(queries), new ReadQueue.Sessions(work, ReadQueue.RUNNING), queryThreads);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {

@@ -55,7 +55,7 @@ public final class BarReader {
                 if (barsFromSlices(tag, edges, out)) {
                     return out.toJson();
                 }
-            } catch (HistoryService.Superseded | HistoryService.TimedOut e) {
+            } catch (HistoryService.Stop e) {
                 throw e;
             } catch (Exception e) {
                 // Not every historian sums: the stored values below.
@@ -70,7 +70,7 @@ public final class BarReader {
                     + ": pick a shorter range or another value per bar.");
             }
         }
-        history.run(HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
+        history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
         return out.toJson();
     }
 
@@ -98,7 +98,7 @@ public final class BarReader {
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
         SliceWriter w = new SliceWriter(out, slice);
-        history.run(params, w);
+        history.run(tag, params, w);
         if (w.rows == 0) {
             return false;
         }
@@ -108,7 +108,7 @@ public final class BarReader {
         }
         // (The stretches with bad samples, read raw: only their good and uncertain values count.)
         for (long[] r : mixed) {
-            history.run(HistoryService.rawParams(tag, r[0], r[1], false), new BarWriter(out, r[0], r[1]));
+            history.run(tag, HistoryService.rawParams(tag, r[0], r[1], false), new BarWriter(out, r[0], r[1]));
         }
         return out.any() || history.countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0;
     }

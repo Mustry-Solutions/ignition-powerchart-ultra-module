@@ -6,6 +6,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 
 /**
@@ -16,8 +17,9 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
  * reads never starves them), {@code scheduler} the live batches and the history requests'
  * deadlines, {@code reads} each session's share of the query threads, and {@code work} each
  * session's share of the threads for work that can block on something else (saved charts on the
- * chart database, browse, search and tag info on the tag providers).
+ * chart database, browse, search and tag info on the tag providers). {@code queryThreads} keeps
+ * a historian that stops answering from taking every query thread.
  */
 public record Services(GatewayContext context, Configurations configurations, ExecutorService requests,
         ExecutorService queries, ScheduledExecutorService scheduler, ReadQueue.Sessions reads,
-        ReadQueue.Sessions work) {}
+        ReadQueue.Sessions work, QueryThreads queryThreads) {}
