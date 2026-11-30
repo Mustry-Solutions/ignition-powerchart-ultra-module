@@ -280,25 +280,6 @@ public final class HistoryService {
         }
     }
 
-    /** A slice's count as the historian gives it, or null when it is none. */
-    static Long countOf(Object v, QualityCode q) {
-        if (q != null && q.isNot(QualityCode.Good) && !q.isGood()) {
-            return v == null && q.is(QualityCode.Bad_NotFound) ? Long.valueOf(0) : null;
-        }
-        if (v instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() >= 0) {
-            return n.longValue();
-        }
-        if (v instanceof String text) {
-            try {
-                double d = Double.parseDouble(text.trim());
-                return Double.isFinite(d) && d >= 0 ? Long.valueOf((long) d) : null;
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        return null;
-    }
-
     /** A stored point. */
     public record Point(long t, Object v, int q) {}
 

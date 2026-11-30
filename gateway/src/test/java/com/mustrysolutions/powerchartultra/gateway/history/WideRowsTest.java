@@ -26,6 +26,26 @@ class WideRowsTest {
     }
 
     @Test
+    void aMeanBesideACountMarkedBadIsUnsureForItsStoredValuesToTell() {
+        // (A count the historian does not vouch for: drawn uncertain and listed, never taken as empty or as full.)
+        Series out = new Series(Series.Mode.AGGREGATED);
+        WideWriter w = new WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 10, Long.MAX_VALUE);
+        w.write(row(0, 1.0, 5, 1.0), new QualityCode[] {G, G, G, G, G, G});
+        w.write(row(10, 2.0, 0, 1.0), new QualityCode[] {G, G, G, G, QualityCode.Bad, G});
+        w.write(row(20, 3.0, 5, 1.0), new QualityCode[] {G, G, G, G, QualityCode.Uncertain, G});
+        assertEquals(3, out.size());
+        assertEquals(Series.GOOD, out.quality(0));
+        assertEquals(Series.UNCERTAIN, out.quality(1));
+        assertEquals(Series.UNCERTAIN, out.quality(2));
+        assertEquals(2, w.unsure.size());
+        assertEquals(10, w.unsure.get(0).from());
+        // (A Core text count of "0": empty, as its count before a read says.)
+        Object[] text = {30L, null, null, null, "0", 1.0};
+        w.write(text, new QualityCode[] {G, G, G, G, G, G});
+        assertEquals(3, out.size());
+    }
+
+    @Test
     void anEmptySliceWhoseShareIsItselfBadIsNoGap() {
         // (TimescaleDB historian: nothing stored, the share of good 0 marked Bad_Stale.)
         Series out = new Series(Series.Mode.AGGREGATED);

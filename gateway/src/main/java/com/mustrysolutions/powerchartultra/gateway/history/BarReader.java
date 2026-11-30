@@ -381,12 +381,12 @@ public final class BarReader {
     /**
      * Wide rows of sum, count, minimum and maximum per slice (and the historian's own average,
      * {@code avg}, where its Sum over its Count is no mean) into bars, as they are (bad values
-     * maybe in them); empty slices left out. A slice is empty only when its count says so: 0, or
-     * no count with {@code Bad_NotFound} (how the Core historian answers a slice with nothing
-     * stored), and, where the historian's Count leaves samples out
-     * ({@link HistorianType#zeroCountIsEmpty}), no number beside it. A zero count beside a number
-     * is ambiguous: values the Count left out. Such a slice, one whose count cannot be read
-     * otherwise (none, text that is no number, another bad quality), or one that lacks a good
+     * maybe in them); empty slices left out. A slice is empty only when its count, read as
+     * {@link SliceCount} reads it, says so: 0, or no count with {@code Bad_NotFound} (how the Core
+     * historian answers a slice with nothing stored), and, where the historian's Count leaves
+     * samples out ({@link HistorianType#zeroCountIsEmpty}), no number beside it. A zero count beside
+     * a number is ambiguous: values the Count left out. Such a slice, one whose count is not usable
+     * (none, text that is no number, a count marked bad or uncertain, positive or not), or one that lacks a good
      * aggregate the bar's value needs, may hold stored values it cannot add: its period is left
      * out ({@link PeriodBars#leaveOut}). An average on a historian whose Count does not match its
      * Sum is its own average of a period read as one slice; a period of several slices has none.
@@ -470,7 +470,8 @@ public final class BarReader {
                     seen.set((int) k);
                 }
             }
-            long c = count(row, qualities);
+            // (Read as the count before the read reads it: a count marked bad, positive or not, is none.)
+            long c = row.length < 5 ? SliceCount.UNUSABLE : SliceCount.of(row, qualities, 2);
             double sum = number(row, 1, qualities);
             double lo = number(row, 3, qualities);
             double hi = number(row, 4, qualities);
@@ -503,36 +504,6 @@ public final class BarReader {
             } else {
                 bars.addSlice(t, sum, c, lo, hi);
             }
-        }
-
-        /**
-         * The slice's count: 0 for a slice known to be empty, -1 when it is not known (then its period
-         * is left out). A count as text (the Core historian's for a String tag) is read as its number.
-         */
-        static long count(Object[] row, QualityCode[] qualities) {
-            if (row.length < 5) {
-                return -1;
-            }
-            Object v = row[2];
-            QualityCode q = qualities != null && qualities.length > 2 ? qualities[2] : null;
-            Long n = null;
-            if (v instanceof Number num) {
-                n = num.longValue();
-            } else if (v instanceof String text) {
-                try {
-                    n = Long.parseLong(text.trim());
-                } catch (NumberFormatException e) {
-                    n = null;
-                }
-            }
-            if (n == null) {
-                return v == null && q != null && q.is(QualityCode.Bad_NotFound) ? 0 : -1;
-            }
-            if (n <= 0) {
-                // (A zero marked bad is no zero the historian vouches for.)
-                return q != null && q.isBad() && !q.is(QualityCode.Bad_NotFound) ? -1 : 0;
-            }
-            return n;
         }
 
         /** Whether the slice has the aggregate the bar's value is made of. */

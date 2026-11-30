@@ -166,17 +166,6 @@ class QuietReadsTest {
     }
 
     @Test
-    void countsAsHistoriansGiveThem() {
-        // (The Core historian: a text tag's count as text, a slice with nothing as no value, Bad_NotFound.)
-        assertEquals(4L, HistoryService.countOf("4", QualityCode.Good));
-        assertEquals(7L, HistoryService.countOf(7.0, QualityCode.Good));
-        assertEquals(0L, HistoryService.countOf(null, QualityCode.Bad_NotFound));
-        assertNull(HistoryService.countOf(null, QualityCode.Bad_TrialExpired));
-        assertNull(HistoryService.countOf("many", QualityCode.Good));
-        assertNull(HistoryService.countOf(null, QualityCode.Good));
-    }
-
-    @Test
     void onAHistorianThatCannotCountTheLastEarlierValueIsReadFromTheNewestEndNotAYearWhole() throws Exception {
         // (A point a minute for 200 days, then nothing for 60 days: the value before is in the
         // last step of the search, which once read all 335 days raw.)

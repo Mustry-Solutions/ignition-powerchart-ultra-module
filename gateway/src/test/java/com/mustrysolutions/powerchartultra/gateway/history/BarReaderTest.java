@@ -97,18 +97,20 @@ class BarReaderTest {
     }
 
     @Test
-    void aCountIsZeroOnlyWhenTheHistorianSaysSo() {
-        QualityCode[] notFound = {QualityCode.Good, QualityCode.Good, QualityCode.Bad_NotFound};
-        QualityCode[] failed = {QualityCode.Good, QualityCode.Good, QualityCode.Bad_Failure};
-        Object[] none = {new Date(T0), null, null, null, null, null};
-        assertEquals(0, BarReader.SliceWriter.count(none, notFound));
-        assertEquals(-1, BarReader.SliceWriter.count(none, failed));
-        assertEquals(-1, BarReader.SliceWriter.count(none, null));
-        assertEquals(0, BarReader.SliceWriter.count(new Object[] {new Date(T0), 0.0, 0L, null, null, null}, GOOD));
-        assertEquals(-1, BarReader.SliceWriter.count(new Object[] {new Date(T0), 0.0, 0L, null, null, null}, failed));
-        // (The Core historian's count of a String tag is text.)
-        assertEquals(4, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "4", null, null, null}, GOOD));
-        assertEquals(-1, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "many", null, null, null}, GOOD));
+    void aPositiveCountMarkedBadLeavesItsPeriodOutAsIncomplete() throws Exception {
+        // (A sum of 5 values over a count of 5 the historian marks bad: no mean of it, no count bar.)
+        QualityCode[] badCount = {QualityCode.Good, QualityCode.Good, QualityCode.Bad, QualityCode.Good,
+            QualityCode.Good, QualityCode.Good};
+        for (PeriodBars.Value value : List.of(PeriodBars.Value.AVERAGE, PeriodBars.Value.COUNT, PeriodBars.Value.SUM)) {
+            PeriodBars bars = new PeriodBars(new long[] {T0, T0 + H, T0 + 2 * H}, value);
+            BarReader.SliceWriter w = new BarReader.SliceWriter(bars);
+            w.write(new Object[] {new Date(T0), 50.0, 5L, 1.0, 19.0, 100.0}, badCount);
+            w.write(new Object[] {new Date(T0 + H), 8.0, 2L, 3.0, 5.0, 100.0}, GOOD);
+            JsonObject out = bars.toJson();
+            assertEquals(1, out.getAsJsonArray("v").size(), value + " " + out);
+            assertEquals(T0 + H, out.getAsJsonArray("t").get(0).getAsLong(), value + " " + out);
+            org.junit.jupiter.api.Assertions.assertTrue(out.has("incomplete"), value + " " + out);
+        }
     }
 
     @Test
