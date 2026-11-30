@@ -535,7 +535,7 @@ public final class HistoryRequests {
             TagRef tag = before.tag();
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
-            // (Its aggregates only on a historian that says per sample which slices hold no bad one.)
+            // (Above the budget its aggregates, in slices its rollups fit.)
             String historian = before.historian() != null ? before.historian() : access.historian(tag);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
             JsonObject series = new BarReader(historians.reader(superseded, deadline), type).bars(tag, edges, value);

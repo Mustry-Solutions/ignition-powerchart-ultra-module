@@ -594,26 +594,22 @@ A bar is drawn across its whole period, under the line pens. The period that has
 (it holds now) is drawn lighter with a dashed edge; a bar whose period the view cuts, at the left
 or the right edge, fades out towards that edge, as it goes on outside the view.
 
-The gateway reads the bars from every stored value (up to 2,000,000 values per read for a
-median). On a historian that says per sample whether a slice holds a bad value (the TimescaleDB
-historian, whose share of good counts samples) it uses the historian's Sum, Count, Minimum and
-Maximum per period instead, or per slice that fits every period exactly (an hour for days on the
-days the clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes),
-added up, for the slices whose share of good is whole. Its sums, minima and maxima of 5 minutes or
-more come from rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it
-starts in, so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly
-bars are read in half hours, a day's bars in 45 minutes. A slice whose rollups do not hold the values
-it counts (one not yet refreshed after store and forward caught up) is read value by value too. A slice with a bad sample is read value by
-value, as the historians' aggregates count bad samples too, and so is one whose aggregate for the
-bar's value is missing or marked bad (a minimum of 0 at bad quality). The Core historian weighs its
-share of good by time, which cannot tell a bad sample held a moment, so its bars are read value
-by value, up to 2,000,000 stored values per pen (counted first; the Core historian reads about
-600,000 a second on the dev stack, so 2,000,000 take about 3 s). That budget covers every value
-a pen reads one by one, the slices with a bad sample on the TimescaleDB historian too (counted by
-their count over their share of good). Above that, and on a historian that cannot count its
-values, the bars are the historian's own Sum, Count, Minimum and Maximum per period, which count
-bad values too: the pen's legend tooltip and the bar's x-trace then say "These bars may include
-bad-quality values". A period with values in a slice the historian gives no usable aggregate for
+The gateway reads the bars from every stored value, on every historian, bad ones left out: up
+to 2,000,000 stored values per pen (counted first by the historian's Count; the Core historian
+reads about 600,000 a second on the dev stack, so 2,000,000 take about 3 s), and up to 2,000,000
+values per read for a median. No historian's own count or share of good decides that part of a
+range can be taken from its aggregates instead: the Core historian counts and sums bad samples
+too, and the TimescaleDB historian decides what is good by a rule of its own (a quality code of
+192 or more, so values stored as Good_Unspecified were not counted). Above that budget, and on a
+historian that cannot count its values, the bars are the historian's own Sum, Count, Minimum and
+Maximum per period, or per slice that fits every period exactly (an hour for days on the days the
+clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes), added up,
+which may count bad values: the pen's legend tooltip and the bar's x-trace then say "These bars
+may include bad-quality values". On the TimescaleDB historian those of 5 minutes or more come from
+rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it starts in,
+so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly bars are
+read in half hours, a day's bars in 45 minutes. A period with values in a slice the historian
+gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality)
 then has no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
 have no bar". At most
 5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period

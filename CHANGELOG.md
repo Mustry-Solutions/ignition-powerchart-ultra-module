@@ -13,7 +13,7 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
-### Gateway: historians read as the tags say now, TimescaleDB bars from rollups that fit
+### Gateway: historians read as the tags say now, bars read value by value on every historian
 
 - History, bars, exports and notes ask the platform for a tag's history through its tag provider
   (`prov:default:/tag:Plant/Flow`). The path made from `[default]Plant/Flow` before put the
@@ -27,12 +27,14 @@ All notable changes to PowerChart Ultra. The format follows
   on without a readable `historyProvider`) no longer counts as storing no history: while the
   configuration names allowed historians, tag info refuses it with why and sends no limits, and
   browse and search leave it out.
-- Bars on the TimescaleDB historian come from its aggregates only in slices its rollups fit: its
-  sums, minima and maxima of 5 minutes or more come from UTC rollups, each counted in the slice it
-  starts in, so a chart in Asia/Kolkata (UTC+5:30) reads hourly bars in half hours and a day's bars
-  in 45 minutes, never an hour cut in two. A slice is taken from its rollups only when they hold
-  the values it counts (their sum over their mean is its count), else it is read raw: a rollup not
-  yet refreshed after store and forward caught up no longer gives a wrong bar.
+- Bars trust no historian's own count or share of good any more: on every historian, the
+  TimescaleDB historian too, they are read value by value within the pen's budget of 2,000,000
+  stored values, bad ones left out. The TimescaleDB historian counts a sample as good only from
+  quality code 192, so an hour of values stored as Good_Unspecified (code 0, good in 8.3.6)
+  counted 0 and had no bar. Above the budget the bars are the historian's aggregates, said to maybe
+  hold bad values, a period lacking one left out; on the TimescaleDB historian they are read in
+  slices its UTC rollups fit (a chart in Asia/Kolkata reads hourly bars in half hours, a day's bars
+  in 45 minutes), never an hour cut in two.
 - The TimescaleDB historian's share of good is read as the percentage it is (0 to 100), also for
   lines: a slice with one good sample in a hundred (1.0) was taken as wholly good.
 - An export page is charged against the limit in force after it was read (a limit lowered meanwhile
@@ -138,10 +140,9 @@ All notable changes to PowerChart Ultra. The format follows
   refused). A queued request whose deadline passed before a thread took it up is dropped, and no
   saved chart is written after a request's deadline, so a retry after a timeout never makes a
   second chart.
-- Bars use a historian's sums, counts, minimums and maximums only where it says per sample that a
-  slice holds no bad value: on the TimescaleDB historian, for slices whose share of good is whole.
-  Every other bar is made from the stored values, bad ones left out. The Core historian weighs its
-  share of good by time, so a bad sample held for a millisecond went into a bar's sum before.
+- Bars are made from the stored values, bad ones left out (within the pen's budget, see above).
+  The Core historian weighs its share of good by time, so a bad sample held for a millisecond went
+  into a bar's sum before.
 
 ### Browser: bars refreshed by their open periods, a configuration switch while starting, zones
 

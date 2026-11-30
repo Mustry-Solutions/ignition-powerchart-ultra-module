@@ -72,7 +72,7 @@ final class TestHistorian {
                         w.initialize(new String[] {"t_stamp", "count"}, new Class<?>[] {Date.class, Long.class}, true, 1);
                         w.write(new Object[] {new Date(from), counting ? (Object) n : "many"},
                             new QualityCode[] {QualityCode.Good, QualityCode.Good});
-                    } else if (aggregating && p.getAliases() != null && p.getAliases().size() == 5) {
+                    } else if (aggregating && p.getAliases() != null && p.getAliases().contains("sum")) {
                         sliceReads.incrementAndGet();
                         int n = p.getReturnSize();
                         long width = (to - from) / n;
