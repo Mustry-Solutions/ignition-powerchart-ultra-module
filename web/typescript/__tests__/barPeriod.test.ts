@@ -1,4 +1,5 @@
 import { BAR_SETTLE_MS, barPeriodEnd, barsEnd, barsRefreshFrom, everyFor, MAX_EVERY, mergeBars } from '../chart/bars';
+import { startOfDay } from '../chart/format';
 import { PenData } from '../chart/series';
 
 describe('how many units a bar covers', () => {
@@ -41,6 +42,39 @@ describe('where the latest bar period ends (the gateway\'s Periods)', () => {
         expect(barPeriodEnd(at(2026, 11, 30), 3, 'month', 'UTC')).toBe(at(2027, 1, 1));
         expect(barPeriodEnd(at(2026, 11, 30), 1, 'month', BXL)).toBe(at(2026, 11, 30, 23));
         expect(barPeriodEnd(at(2026, 11, 30), 1, 'fortnight', 'UTC')).toBeNull();
+    });
+
+    // The edges the gateway's Periods.edges gives for these ranges (Java 17, read off it).
+    const GATEWAY_EDGES: Array<[string, number, string, number[]]> = [
+        // Santiago skips midnight on 7 September 2025: that day starts at 01:00 (04:00 UTC).
+        ['America/Santiago', 3, 'hour', [1757174400000, 1757185200000, 1757196000000, 1757206800000, 1757217600000,
+            1757228400000, 1757239200000, 1757250000000, 1757260800000, 1757271600000, 1757282400000, 1757293200000,
+            1757300400000, 1757311200000]],
+        ['America/Santiago', 1, 'day', [1757044800000, 1757131200000, 1757217600000, 1757300400000, 1757386800000]],
+        ['America/Santiago', 50, 'minute', [1757209200000, 1757212200000, 1757215200000, 1757217600000, 1757220600000,
+            1757223600000, 1757226600000]],
+        // Havana skips midnight on 9 March 2025 and has it twice on 2 November 2025 (the earlier starts the day).
+        ['America/Havana', 1, 'hour', [1741489200000, 1741492800000, 1741496400000, 1741500000000, 1741503600000]],
+        ['America/Havana', 1, 'hour', [1762048800000, 1762052400000, 1762056000000, 1762059600000, 1762063200000,
+            1762066800000, 1762070400000]],
+        ['America/Havana', 1, 'day', [1761883200000, 1761969600000, 1762056000000, 1762146000000, 1762232400000]]
+    ];
+
+    it.each(GATEWAY_EDGES)('where the clocks skip or repeat midnight, ends where the gateway\'s periods do (%s, %i %s)',
+        (tz, every, unit, edges) => {
+            for (let k = 0; k + 1 < edges.length; k++) {
+                expect(barPeriodEnd(edges[k], every, unit, tz)).toBe(edges[k + 1]);
+                expect(barPeriodEnd(edges[k + 1] - 1, every, unit, tz)).toBe(edges[k + 1]);
+            }
+        });
+
+    it('a day starts where Java starts it: after a skipped midnight, at the earlier of a repeated one', () => {
+        expect(startOfDay(2025, 9, 7, 'America/Santiago')).toBe(1757217600000);
+        expect(startOfDay(2025, 9, 8, 'America/Santiago')).toBe(1757300400000);
+        expect(startOfDay(2025, 3, 9, 'America/Havana')).toBe(1741496400000);
+        expect(startOfDay(2025, 11, 2, 'America/Havana')).toBe(1762056000000);
+        expect(startOfDay(2025, 11, 3, 'America/Havana')).toBe(1762146000000);
+        expect(startOfDay(2026, 3, 29, BXL)).toBe(at(2026, 3, 28, 23));
     });
 
     it('a range ending 12:30 with hourly bars has its bars end at 13:00; one ending on a period\'s edge, there', () => {
