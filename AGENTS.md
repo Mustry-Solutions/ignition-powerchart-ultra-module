@@ -340,7 +340,8 @@ Perspective session.
     calculated pens worked out only for the pens asked for, each result bounded by its inputs
     before it is made, `CalcOptions`, `CalcTooLarge`; with that budget, the series an expression
     aligns are bounded by it too, not by the chart's `calc.MAX_POINTS`).
-  - `actions.ts`: the toolbar's actions for a user and a chart and why a chart cannot open.
+  - `actions.ts`: the toolbar's actions for a user and a chart, why a chart cannot open, and what
+    a chart says as it starts (`startNotice`: nothing of the chart a saved chart opening replaces).
   - `editor.ts`: where an editor opens and its step from pen to pen.
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
   - `layout.ts`: the pixel geometry of plots, lanes and axes.
