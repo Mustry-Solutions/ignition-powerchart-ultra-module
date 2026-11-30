@@ -10,7 +10,7 @@ import { browserTimeZone, validTimeZone } from '../chart/format';
 import { followsProps, FromTo, newSourceId, PickerTime, pickerZone, RangeSource, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime,
     timeKey } from '../chart/sync';
 import { inTime } from '../chart/timeModel';
-import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange, valueText } from '../chart/timeRange';
 import { inDesigner } from './props';
 import { TimePicker } from './TimePicker';
 
@@ -68,14 +68,6 @@ function plainOf(x: unknown): unknown {
     } catch {
         return x;
     }
-}
-
-/** "2026-11-20 08:00" from an epoch time in a time zone, for From and To written as absolute times. */
-function absolute(t: number, tz: string): string {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(t));
-    const v = (k: string) => parts.find((p) => p.type === k)?.value ?? '00';
-    return `${v('year')}-${v('month')}-${v('day')} ${v('hour')}:${v('minute')}:${v('second')}`;
 }
 
 export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps>, State> {
@@ -187,14 +179,9 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         }, this.props.props.refreshSeconds * 1000);
     }
 
-    /** From and To as the range should be written: the expressions as picked, else absolute times. */
+    /** From and To as the range should be written (see valueText). */
     private fromTo(s: Pick<State, 'start' | 'end' | 'live' | 'expr'> = this.state): FromTo {
-        if (s.expr) return { from: s.expr.from, to: s.expr.to };
-        if (s.live) {
-            const minutes = Math.max(1, Math.round((s.end - s.start) / 60_000));
-            return { from: `now-${minutes}m`, to: 'now' };
-        }
-        return { from: absolute(s.start, this.tz), to: absolute(s.end, this.tz) };
+        return valueText(s.start, s.end, s.live, this.tz, s.expr);
     }
 
     private write() {

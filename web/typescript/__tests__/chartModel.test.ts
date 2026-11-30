@@ -1,0 +1,92 @@
+import { chartModel, ChartModelInput } from '../chart/chartModel';
+import { PenLabel } from '../chart/names';
+import { RenderPen } from '../chart/options';
+import { PenData } from '../chart/series';
+import { PenState } from '../chart/state';
+
+const H = 3_600_000;
+const T0 = Date.UTC(2026, 10, 30, 12);
+
+const line = (t: number[], v: number[]): PenData => ({ mode: 'raw', t, v });
+const pen = (id: string, unit: string, over: Partial<RenderPen> = {}): RenderPen => ({
+    id, name: id, unit, color: '#336699', dash: 'solid', visible: true, discrete: false, line: 'linear',
+    data: line([T0 - 2 * H, T0 - H], [1, 2]), ...over
+});
+const state = (id: string): PenState => ({ id, kind: 'tag', path: `[default]${id}`, color: '#336699', visible: true, axis: 'auto', line: 'linear' });
+const label = (text: string): PenLabel => ({ kind: 'name', rel: [], keep: new Set(), text, full: text } as unknown as PenLabel);
+
+/** A chart of 900 by 500 pixels at noon, 09:00 to 12:00, with these pens. */
+function input(pens: RenderPen[], over: Partial<Omit<ChartModelInput, 'chart'>> & { chart?: Partial<ChartModelInput['chart']> } = {}): ChartModelInput {
+    const { chart, ...rest } = over;
+    return {
+        chart: { start: T0 - 3 * H, end: T0, live: false, stacked: false, axes: {}, markers: 'auto', band: true,
+            pens: pens.map((p) => state(p.id)), ...chart },
+        pens, width: 900, height: 500, tile: false, notes: [], alarms: [], tz: 'UTC', now: T0,
+        label: (id) => label(id), measure: { text: (s) => s.length * 6, bold: (s) => s.length * 7 }, ...rest
+    };
+}
+
+type Series = { id: string; type: string; data: unknown[] };
+const series = (option: Record<string, unknown>, id: string) => (option.series as Series[]).find((s) => s.id === id)!;
+
+describe('what a chart draws (chartModel)', () => {
+    test('a fixed range is drawn up to when its data was read, a live one to its end: not the clock at drawing', () => {
+        const fixed = chartModel(input([pen('a', '%')], { readAt: T0 - 30 * 60_000 }));
+        expect(series(fixed.option, 'pen:a').data.at(-1)).toEqual([T0 - 30 * 60_000, 2]);
+        // (The same inputs at a later clock draw the same.)
+        const later = chartModel(input([pen('a', '%')], { readAt: T0 - 30 * 60_000, now: T0 + 10 * 60_000 }));
+        expect(series(later.option, 'pen:a').data).toEqual(series(fixed.option, 'pen:a').data);
+        const live = chartModel(input([pen('a', '%')], { chart: { live: true } }));
+        expect(series(live.option, 'pen:a').data.at(-1)).toEqual([T0, 2]);
+    });
+
+    test("a step lane under the plot, its header the pen's label and its states' colour key fitted to the lane", () => {
+        const states = { 0: 'Stopped', 1: 'Running' };
+        const m = pen('mode', '', { discrete: true, data: line([T0 - 2 * H, T0 - H], [0, 1]), states });
+        const model = chartModel(input([pen('a', '%'), m]));
+        expect(model.layout.lanes).toEqual(['mode']);
+        expect(model.geometry.lanes).toHaveLength(1);
+        expect(model.geometry.lanes[0].width).toBe(model.geometry.plotWidth);
+        const head = (model.option.graphic as Array<{ style: { text: string } }>)[0].style.text;
+        expect(head).toContain('{l|mode}');
+        expect(head).toContain('{t|Stopped}');
+        expect(head).toContain('{t|Running}');
+        // A lane too narrow for the key and a long label: the key gives way first.
+        const narrow = chartModel(input([pen('a', '%'), { ...m, id: 'Line 1 operating mode of the filler' }], { width: 300 }));
+        const text = (narrow.option.graphic as Array<{ style: { text: string } }>)[0].style.text;
+        expect(text).toMatch(/^\{l\|Line 1 operating mode/);
+        expect(text).not.toContain('Stopped');
+        expect(text).toContain('{t|+2}');
+    });
+
+    test('more than three units: a plot per unit, unless One plot was picked; too narrow: a plot per unit anyway', () => {
+        const four = ['%', 'bar', 'm3/h', 'degC'].map((u, i) => pen(`p${i}`, u));
+        const many = chartModel(input(four));
+        expect(many.autoStacked).toBe('many');
+        expect(many.geometry.plots).toHaveLength(4);
+        expect((many.option.grid as unknown[]).length).toBe(4);
+        const kept = chartModel(input(four, { chart: { onePlot: true } }));
+        expect(kept.autoStacked).toBeUndefined();
+        expect(kept.geometry.plots).toHaveLength(1);
+        const narrow = chartModel(input(four.slice(0, 3), { width: 360, chart: { onePlot: true } }));
+        expect(narrow.autoStacked).toBe('narrow');
+        expect(narrow.geometry.plots).toHaveLength(3);
+    });
+
+    test("a bar still filling at the clock is left out of its axis's range, and taken in once its period has ended", () => {
+        const bars = pen('flow', 'm3', { style: 'bar', data: { ...line([T0 - 2 * H, T0 - H], [10, 1000]), ends: [T0 - H, T0 + H] } as PenData });
+        const filling = chartModel(input([bars], { chart: { end: T0 + H } }));
+        expect(filling.layout.axes[0].max).toBeLessThan(1000);
+        const ended = chartModel(input([bars], { chart: { end: T0 + H }, now: T0 + 2 * H }));
+        expect(ended.layout.axes[0].max).toBeGreaterThanOrEqual(1000);
+    });
+
+    test('a dashboard tile keeps plots shorter than a full chart does, so its time axis stays in view', () => {
+        const pens = ['%', 'bar', 'm3/h', 'degC'].map((u, i) => pen(`p${i}`, u));
+        const full = chartModel(input(pens, { height: 260, chart: { stacked: true } }));
+        const tile = chartModel(input(pens, { height: 260, tile: true, chart: { stacked: true } }));
+        const bottom = (m: typeof full) => m.geometry.timeAxis.top + m.geometry.timeAxis.height;
+        expect(bottom(tile)).toBeLessThanOrEqual(260);
+        expect(bottom(full)).toBeGreaterThan(bottom(tile));
+    });
+});
