@@ -29,8 +29,13 @@ export interface Table {
     quality: boolean[];
     times: number[];
     /** values[pen][row]: undefined where the pen has no point at that time. */
-    values: Array<Array<number | string | null | undefined>>;
+    values: Array<Array<number | string | Exact | null | undefined>>;
     qualities: Array<Array<number | undefined>>;
+}
+
+/** A number's exact digits (a large integer the gateway sent as text too): a number in the file, not text. */
+export interface Exact {
+    digits: string;
 }
 
 export function columnName(p: ExportPen): string {
@@ -178,7 +183,8 @@ export function buildTable(pens: ExportPen[], start: number, end: number): Table
             pens.forEach((p, k) => {
                 if (r < at[k]) {
                     // A large integer goes as its exact digits (text), never rounded.
-                    values[k].push(p.data.exact?.[idx[k] + r] ?? p.data.v[idx[k] + r]);
+                    const digits = p.data.exact?.[idx[k] + r];
+                    values[k].push(digits !== undefined ? { digits } : p.data.v[idx[k] + r]);
                     qualities[k].push(p.data.q ? p.data.q[idx[k] + r] : 0);
                 } else {
                     values[k].push(undefined);
@@ -213,11 +219,16 @@ function csvCell(x: string): string {
     return /[",\r\n;]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x;
 }
 
-function plain(v: number | string | null | undefined): string {
+/**
+ * A value's CSV cell: a number as a number, a number's exact digits too; a text value always quoted
+ * as text (so a spreadsheet that takes quoted fields as text keeps "001" apart from 1), neutralised
+ * as a formula would be.
+ */
+function valueCell(v: number | string | Exact | null | undefined): string {
     if (v === undefined || v === null) return '';
     if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
-    // A number's exact digits (large integers) are a number, not a formula.
-    return /^-?\d+(\.\d+)?$/.test(v) ? v : safeText(v);
+    if (typeof v === 'object') return /^-?\d+(\.\d+)?$/.test(v.digits) ? v.digits : valueCell(v.digits);
+    return `"${safeText(v).replace(/"/g, '""')}"`;
 }
 
 /** Rows in one part of a CSV file (csvParts). */
@@ -236,7 +247,7 @@ export function csvParts(table: Table, tz: string, rows = CSV_PART_ROWS): string
     for (let r = 0; r < table.times.length; r++) {
         const row = [formatIso(table.times[r], tz)];
         table.values.forEach((col, k) => {
-            row.push(csvCell(plain(col[r])));
+            row.push(valueCell(col[r]));
             if (table.quality[k]) row.push(qualityText(table.qualities[k][r]));
         });
         lines.push(row.join(','));
@@ -274,7 +285,9 @@ function colName(i: number): string {
     return s;
 }
 
-function cell(ref: string, v: number | string | null | undefined, style?: number): string {
+function cell(ref: string, x: number | string | Exact | null | undefined, style?: number): string {
+    // (A number's exact digits as text: a spreadsheet's number would round them.)
+    const v = x !== null && typeof x === 'object' ? x.digits : x;
     if (v === undefined || v === null || v === '') return '';
     const s = style ? ` s="${style}"` : '';
     if (typeof v === 'number') {
