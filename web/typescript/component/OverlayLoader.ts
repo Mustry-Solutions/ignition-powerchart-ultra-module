@@ -158,6 +158,16 @@ export function notesFocus(chart: { start: number; end: number; live: boolean },
     return { focusStart, focusEnd };
 }
 
+/**
+ * The part of a cut-off notes answer that holds every note: its focus when it holds a note
+ * outside it (the gateway reads the margin only once the focus is read whole with room to spare),
+ * else none (some of the focus's own notes may be left out).
+ */
+export function answeredFor(items: Pick<HistorianNote, 'time' | 'endTime'>[], focus: { start: number; end: number }):
+    { start: number; end: number } | null {
+    return items.some((n) => n.time > focus.end || (n.endTime ?? n.time) < focus.start) ? focus : null;
+}
+
 /** Whether a tag path is one of these (tag paths compare without case, as the gateway's do). */
 function onPaths(path: string, paths: string[]): boolean {
     const p = path.toLowerCase();
@@ -177,8 +187,14 @@ export class OverlayLoader {
     private alarmTicker: ReturnType<typeof setInterval> | undefined;
 
     private notesSeq = 0;
-    /** The tags and the range the last notes read asked for (the range actually asked). */
-    private notesTried: { key: string; start: number; end: number } | null = null;
+    /**
+     * The last notes read: its tags, the range actually asked, the chart's range it was asked for
+     * (`chart`, as the view had it) and the part of the range its answer is complete for
+     * (`complete`: the whole range until an answer says otherwise; after a cut-off answer its
+     * focus, or nothing, see answeredFor).
+     */
+    private notesTried: { key: string; start: number; end: number; chart: { start: number; end: number };
+        complete: { start: number; end: number } | null } | null = null;
     private notesReadAt = 0;
     private notesTicker: ReturnType<typeof setInterval> | undefined;
     /**
@@ -406,14 +422,26 @@ export class OverlayLoader {
 
     // ----- notes -----
 
-    /** Whether the range or the pens left what the notes were read for (live: once a minute). */
+    /**
+     * Whether the range or the pens left what the notes were read for (live: once a minute). After
+     * a cut-off answer, also a changed range (a zoom, a pan) not within the part that answer was
+     * complete for: the notes on screen there may be among those left out. (Live, a shorter span:
+     * the newest notes were kept, so only a zoom in can show some that were not.)
+     */
     private notesWanted(v: OverlayView, end: number): boolean {
         if (!v.notesOn) return false;
         const t = this.notesTried;
         if (!t || t.key !== v.notePaths.join('|')) return true;
-        if (v.chart.start < t.start - 1) return true;
-        if (v.chart.live) return Date.now() - this.notesReadAt > 60_000;
-        return Math.min(end, Date.now()) > t.end + 1;
+        const c = v.chart;
+        if (c.start < t.start - 1) return true;
+        if (c.live) {
+            if (!t.complete && c.end - c.start < t.chart.end - t.chart.start - 1000) return true;
+            return Date.now() - this.notesReadAt > 60_000;
+        }
+        if (Math.min(end, Date.now()) > t.end + 1) return true;
+        const moved = Math.abs(c.start - t.chart.start) > 1 || Math.abs(c.end - t.chart.end) > 1;
+        const within = t.complete !== null && c.start >= t.complete.start - 1 && Math.min(c.end, Date.now()) <= t.complete.end + 1;
+        return moved && !within;
     }
 
     /**
@@ -443,7 +471,9 @@ export class OverlayLoader {
         // (The visible range within it: the gateway gives its notes the allowance first, the margins
         // only what is left, so a margin full of notes leaves none out on screen.)
         const { focusStart, focusEnd } = notesFocus(v.chart, at, { start, end });
-        this.notesTried = { key: paths.join('|'), start, end };
+        // (Taken as complete until the answer says otherwise, so a range changed while it is read
+        // is judged once it is there: one read at a time while the view moves.)
+        this.notesTried = { key: paths.join('|'), start, end, chart: { start: v.chart.start, end: v.chart.end }, complete: { start, end } };
         this.notesReadAt = at;
         try {
             const r = await this.host.request<{ items: HistorianNote[]; failed?: Array<{ path: string; message: string }>; truncated?: boolean }>(
@@ -455,6 +485,12 @@ export class OverlayLoader {
                 notesError: failed.length ? `Notes could not be read for ${failed.map((f) => this.host.pathName(f.path)).join(', ')}: ${failed[0].message}` : null,
                 notesTruncated: r.truncated === true
             }));
+            if (r.truncated === true && this.notesTried) {
+                this.notesTried = { ...this.notesTried, complete: answeredFor(r.items, { start: focusStart, end: focusEnd }) };
+                // (The view may have moved while it was read, past what the answer holds whole.)
+                const now = this.host.view();
+                if (this.notesWanted(now, now.chart.live ? Date.now() : now.chart.end)) this.refreshNotes();
+            }
         } catch (e) {
             if (this.host.mounted() && seq === this.notesSeq) {
                 this.host.update(() => ({ hnotes: [], notesError: `Notes could not be read: ${errorText(e)}`, notesTruncated: false }));
