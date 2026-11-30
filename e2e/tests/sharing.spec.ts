@@ -212,3 +212,59 @@ test('a delete confirmed after someone saved the chart again is refused and says
     await expect(other.getByTestId('pcu-title')).toContainText(title);
     await alice.context.close();
 });
+
+test('a Delete opened while a Save is on its way closes once the chart is saved again: the new revision is not deleted', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    // (Holds the browser's next charts.update on its way to the gateway, while `hold` is on.)
+    let hold = false;
+    let held: string | null = null;
+    let toGateway: ((m: string) => void) | null = null;
+    await page.routeWebSocket(/\/system\/pws\//, (ws) => {
+        const server = ws.connectToServer();
+        toGateway = (m) => server.send(m);
+        ws.onMessage((m) => {
+            const text = String(m);
+            if (hold && held === null && text.includes('charts.update')) {
+                held = text;
+                return;
+            }
+            server.send(m);
+        });
+        server.onMessage((m) => ws.send(m));
+    });
+    await openChart(page, '/trends');
+    await signIn(page, 'alice');
+    if (!page.url().includes('/trends')) await openChart(page, '/trends');
+    const title = unique('E2E delete during save');
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = page.url().split('#')[0].split('/').pop()!;
+
+    await preset(page, '1d');
+    await expect(page.getByTestId('pcu-changed')).toBeVisible();
+    hold = true;
+    await page.getByTestId('pcu-save').click();
+    await expect.poll(() => held !== null).toBe(true);
+    // Delete asks about the chart as it is now, the save still on its way.
+    await chartAction(page, 'pcu-delete');
+    await expect(page.getByRole('dialog')).toContainText(`Delete "${title}"?`);
+    hold = false;
+    toGateway!(held!);
+    // The save is answered with a new revision: the dialog that asked about the one before goes.
+    await expect(page.getByTestId('pcu-changed')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-dialog-ok')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-title')).toContainText(title);
+    await openChart(page, `/trends/${id}`);
+    await expect(page.getByTestId('pcu-title')).toContainText(title);
+    await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
+
+    // Asked again, it deletes the chart as saved now.
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted.');
+    await context.close();
+});
