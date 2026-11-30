@@ -381,7 +381,8 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - When sharing with roles, the dialog offers the roles of the user source behind
   the identity provider: the user source of the same name, else the one an internal
   identity provider names. An identity provider without one (OpenID Connect, SAML)
-  says so in the dialog, and the roles are typed.
+  says so in the dialog, and the roles are typed; so does a user source that has not
+  listed its roles within 10 seconds.
 - Visibility is private, everyone (anonymous sessions included), or specific
   roles. Owners edit, rename, share and delete their charts; the admin role
   manages every chart. Roles match by name, whatever user source the session
