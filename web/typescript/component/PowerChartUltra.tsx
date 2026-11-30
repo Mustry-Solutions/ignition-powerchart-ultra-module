@@ -45,7 +45,7 @@ import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
-import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
+import { download, exportChart, ExportTooLarge } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
@@ -1039,7 +1039,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.outputTimer = window.setTimeout(() => this.writeOutput(false), 500);
     }
 
-    /** While set, props.output waits (only a forced write goes out). */
+    /** While set (an export waiting for its bound pens, exporter's holdOutput), props.output waits (only a forced write goes out). */
     private outputHold = false;
 
     /**
@@ -1858,31 +1858,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const needed = this.neededPens(chart);
         const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
         this.setState({ exporting: 'Exporting…' });
-        // Bindings on output learn the exact range of this export now, not only when a live
-        // chart has moved a twentieth of its span.
-        if (chart.pens.some((p) => p.kind === 'bound')) {
-            this.writeOutput(true, end);
-            // Until the export has its rows, the binding is not sent elsewhere by live ticks.
-            this.outputHold = true;
-        }
         try {
-            const ready = await waitForBound(chart.pens, needed, start, end, {
-                bound: () => this.boundPens(),
-                mounted: () => this.mounted,
-                waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
-                sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
-                name: (p) => this.facts().name(p)
-            });
-            if (!ready) return;
-            this.outputHold = false;
-            this.scheduleOutput();
-            const msg = await runExport(exportRequest({
+            const msg = await exportChart({
                 kind,
                 pens: chart.pens,
                 visible,
                 needed,
                 tags,
-                bound: this.boundPens(),
                 // (Columns named by the tag's whole path, or the name set on the chart.)
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
                     source: this.penSource(p) }),
@@ -1890,18 +1872,29 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,
-                request: (op, payload) => this.request(op, payload),
-                progress: (text) => this.mounted && this.setState({ exporting: text })
-            }));
-            if (this.mounted) {
+                request: (op, payload) => this.request(op, payload)
+            }, {
+                holdOutput: (until) => {
+                    this.writeOutput(true, until);
+                    this.outputHold = true;
+                },
+                releaseOutput: () => {
+                    this.outputHold = false;
+                    this.scheduleOutput();
+                },
+                bound: () => this.boundPens(),
+                mounted: () => this.mounted,
+                waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
+                sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
+                name: (p) => this.facts().name(p),
+                progress: (text) => this.mounted && this.setState({ exporting: text }),
+                save: download
+            });
+            if (msg !== null && this.mounted) {
                 this.setState({ exporting: null });
                 this.toast(`Exported ${msg}`);
             }
         } catch (e) {
-            if (this.outputHold) {
-                this.outputHold = false;
-                this.scheduleOutput();
-            }
             if (this.mounted) {
                 this.setState({ exporting: null, notice: { kind: 'error', text: e instanceof ExportTooLarge
                     ? `Export too large. ${e.message}` : `Export failed: ${errorText(e)}` } });
