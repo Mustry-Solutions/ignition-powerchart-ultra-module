@@ -280,13 +280,13 @@ public final class ExportPager {
                 exports.remove(token);
                 throw new Errors.Told("Too many points stored at one timestamp to export.");
             }
-            JsonObject o = out.toJson();
+            JsonObject o = out.toJson(Series.Text.WHOLE);
             if (first) {
                 HistoryService.Point prior = history.lastBefore(tag, x.start);
                 if (prior != null) {
                     Series p = new Series(Series.Mode.RAW);
                     p.add(prior.t(), prior.v(), prior.q());
-                    o.add("prior", p.toJson());
+                    o.add("prior", p.toJson(Series.Text.WHOLE));
                 }
             }
             // After every read of this page (the earlier value too): still allowed now, and charged

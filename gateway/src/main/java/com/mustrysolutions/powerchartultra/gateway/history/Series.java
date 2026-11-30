@@ -149,7 +149,42 @@ public final class Series {
         return null;
     }
 
+    /**
+     * Most characters of a text value a chart is sent (history and live): a longer one is cut
+     * there, with how long it is and a checksum of the whole value after it ({@link #chartText}),
+     * so an answer of many long texts stays small and two values that differ only past the cut
+     * stay two states in a step lane. An export sends every value whole ({@link Text#WHOLE}).
+     */
+    public static final int MAX_CHART_TEXT = 256;
+
+    /** How text values go out: cut for a chart, or whole for an export. */
+    public enum Text { CHART, WHOLE }
+
+    /**
+     * A text value as a chart shows it: itself up to {@link #MAX_CHART_TEXT} characters, else its
+     * first ones, then {@code … (n characters, #crc)} with the CRC-32 of its UTF-8 bytes, the same
+     * for the same value wherever it is read (history or live), and another for another value.
+     */
+    static String chartText(String text) {
+        if (text.length() <= MAX_CHART_TEXT) {
+            return text;
+        }
+        int end = MAX_CHART_TEXT;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return text.substring(0, end) + "\u2026 (" + text.codePointCount(0, text.length()) + " characters, #"
+            + String.format("%08x", crc.getValue()) + ")";
+    }
+
+    /** As a chart reads it: long text values cut ({@link #chartText}). */
     public JsonObject toJson() {
+        return toJson(Text.CHART);
+    }
+
+    public JsonObject toJson(Text texts) {
         JsonObject o = new JsonObject();
         o.addProperty("mode", mode == Mode.RAW ? "raw" : "agg");
         JsonArray ts = new JsonArray();
@@ -177,7 +212,7 @@ public final class Series {
             } else if (val instanceof Boolean b) {
                 vs.add(b ? 1 : 0);
             } else {
-                vs.add(val.toString());
+                vs.add(texts == Text.WHOLE ? val.toString() : chartText(val.toString()));
             }
         }
         o.add("t", ts);
