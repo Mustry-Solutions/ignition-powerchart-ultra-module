@@ -62,7 +62,7 @@ class FavouritesTest {
         db.exec("UPDATE pcu_chart SET visibility = 'secret' WHERE chart_id = '" + odd.id() + "'");
         java.util.function.Function<ChartUser, java.util.Set<String>> rows = u -> {
             try {
-                return s.listing(u).rows().stream().map(ChartRecord::id).collect(java.util.stream.Collectors.toSet());
+                return s.listing(u, SavedChartRequests.MAX_LISTED).rows().stream().map(ChartRecord::id).collect(java.util.stream.Collectors.toSet());
             } catch (ChartException e) {
                 throw new IllegalStateException(e);
             }

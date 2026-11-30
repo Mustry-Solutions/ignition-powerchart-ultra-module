@@ -22,9 +22,11 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * A chart that cannot be opened is reported by status only: its title and state never
  * leave this class for a user who may not read it.
  *
- * <p>The one boundary between a request and the chart table. A read for an answer reads the
- * chart rows last, in one statement after the stars and counts ({@link #listing}), so one answer
- * never says two things of one chart. A write asks its {@link Guard} when it starts, and again on
+ * <p>The one boundary between a request and the chart table. A list reads the user's stars, then
+ * the candidates newest first in bounded pages until it has found one more chart the user may
+ * open than it lists, then the starred charts' rows in one statement, the one row an answer uses
+ * for a chart it lists and has among the favourites ({@link #listing}), so one answer never says
+ * two things of one chart. A write asks its {@link Guard} when it starts, and again on
  * the connection it writes with, right before its statement, after every read it made: the chart
  * it changes is checked against the {@link Rights} given then, and the statement itself holds the
  * row to the revision that was checked ({@link ChartStore#update}, {@link ChartStore#markDeleted}),
@@ -86,10 +88,9 @@ public final class ChartService {
     }
 
     /**
-     * One answer's view of the chart table: the user's stars and how many each chart has (read
-     * first), then the chart rows in one read ({@link ChartStore#listing}): every chart not deleted
-     * and every starred one. {@code favouritesProblem}: why the stars could not be read (then
-     * there are none).
+     * One answer's view of the chart table ({@link #listing}): the user's stars, the chart rows (the
+     * candidates scanned and every starred chart) and how many stars each chart of the answer has.
+     * {@code favouritesProblem}: why the stars could not be read (then there are none).
      */
     public record Listing(List<ChartStore.Star> stars, java.util.Map<String, Integer> counts, String favouritesProblem,
             List<ChartRecord> rows) {}
@@ -141,39 +142,86 @@ public final class ChartService {
         return new String(c);
     }
 
+    /** How many candidates one statement of a list reads at most. */
+    static final int LIST_PAGE = 500;
+
     /**
-     * The user's stars and the star counts, then the chart rows in one read after them: every chart
-     * for an admin, else only those the user may be able to open (not private, or their own) and
-     * the starred ones, which {@link #readable} and {@link #favourites} then check exactly. When
-     * favourites are unavailable (their table could not be created) the charts are read without
-     * them and the listing says why.
+     * The user's stars, then the chart rows: for an admin every chart, else only those the user may
+     * be able to open (not private, or their own), scanned newest first in pages of
+     * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
+     * check, {@link ChartPermissions#canRead}) or none are left; then the starred charts' rows in one
+     * read, the row kept for a chart both have; then the star counts of the charts the answer holds
+     * (the newest {@code listed} the user may open and the starred ones), none of any other.
+     * {@link #readable} and {@link #favourites} then check exactly. When favourites are unavailable
+     * (their table could not be created) the charts are read without them and the listing says why.
      */
-    public Listing listing(ChartUser user) throws ChartException {
+    public Listing listing(ChartUser user, int listed) throws ChartException {
         List<ChartStore.Star> stars = List.of();
-        java.util.Map<String, Integer> counts = java.util.Map.of();
         String problem = null;
         try {
             if (user.authenticated()) {
                 stars = store.stars(user.source(), user.userName());
             }
-            counts = store.starCounts();
         } catch (Exception e) {
             if (store.favouriteProblem() == null) {
                 throw e instanceof ChartException c ? c : storage("read your favourites", e);
             }
             stars = List.of();
-            counts = java.util.Map.of();
             problem = e.getMessage();
         }
+        java.util.Map<String, ChartRecord> rows = new java.util.LinkedHashMap<>();
+        List<ChartRecord> open = new ArrayList<>();
         try {
-            return new Listing(stars, counts, problem,
-                store.listing(stars.stream().map(ChartStore.Star::chartId).toList(),
-                    permissions.isAdmin(user) ? null : user));
+            ChartUser candidatesOf = permissions.isAdmin(user) ? null : user;
+            ChartStore.After after = null;
+            while (true) {
+                List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE);
+                for (ChartRecord r : page) {
+                    rows.put(r.id(), r);
+                    if (permissions.canRead(user, r)) {
+                        open.add(r);
+                    }
+                }
+                if (page.size() < LIST_PAGE || open.size() > listed) {
+                    break;
+                }
+                after = ChartStore.After.of(page.get(page.size() - 1));
+            }
+            for (ChartRecord r : store.charts(stars.stream().map(ChartStore.Star::chartId).toList())) {
+                rows.put(r.id(), r);
+            }
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
             throw storage("list the saved charts", e);
         }
+        java.util.Map<String, Integer> counts = java.util.Map.of();
+        if (problem == null) {
+            java.util.Set<String> shown = new java.util.LinkedHashSet<>();
+            newest(open, listed).forEach(r -> shown.add(r.id()));
+            stars.forEach(st -> shown.add(st.chartId()));
+            try {
+                counts = store.starCounts(shown);
+            } catch (Exception e) {
+                if (store.favouriteProblem() == null) {
+                    throw e instanceof ChartException c ? c : storage("read your favourites", e);
+                }
+                stars = List.of();
+                problem = e.getMessage();
+            }
+        }
+        return new Listing(stars, counts, problem, new ArrayList<>(rows.values()));
+    }
+
+    /** Of these charts, the newest {@code max} (by when they were last saved, then by id), in the order given. */
+    public static List<ChartRecord> newest(List<ChartRecord> charts, int max) {
+        if (charts.size() <= max) {
+            return charts;
+        }
+        java.util.Set<String> kept = new java.util.HashSet<>(charts.stream()
+            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
+            .limit(max).map(ChartRecord::id).toList());
+        return charts.stream().filter(r -> kept.contains(r.id())).toList();
     }
 
     /** Of these rows, the charts the user may open: their own first, then shared ones, each by folder and title. */

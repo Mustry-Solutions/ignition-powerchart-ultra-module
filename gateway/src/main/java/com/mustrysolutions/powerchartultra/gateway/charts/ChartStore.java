@@ -436,17 +436,28 @@ public final class ChartStore {
         }
     }
 
+    /** Where a scan of the candidates goes on: after the chart of this time ({@code updated_at}) and id. */
+    public record After(long updatedAt, String id) {
+        public static After of(ChartRecord r) {
+            return new After(r.updatedAt(), r.id());
+        }
+    }
+
+    /** The order the candidates are scanned in, the newest first: the one {@link After} goes on in. */
+    private static final String NEWEST_FIRST = " ORDER BY COALESCE(updated_at, 0) DESC, chart_id";
+
     /**
-     * In one read: the charts that are not deleted and may be {@code user}'s to open (null: every
-     * one, for an admin) and the charts of these ids (the ones a user starred, deleted ones too),
-     * without their state. One statement, so what an answer says of a chart in its list and in its
-     * favourites is the same row. The database is asked for candidates only: a chart that is not
-     * private, or the user's own; the permissions then decide exactly which of them the user sees.
+     * One page of the charts that are not deleted and may be {@code user}'s to open (null: every
+     * one, for an admin), without their state, the newest first ({@code updated_at}, then by id),
+     * after {@code after} (null: from the newest), at most {@code size}. The database is asked for
+     * candidates only: a chart that is not private, or the user's own; the permissions then decide
+     * exactly which of them the user sees. (The id breaks ties in the database's own order, as the
+     * page after compares it; ids that differ only in case, which a database may compare as one, are
+     * not made: about 95 random bits each.)
      */
-    public List<ChartRecord> listing(java.util.Collection<String> ids, ChartUser user) throws Exception {
-        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
-        List<String> params = new ArrayList<>();
-        StringBuilder where = new StringBuilder("(").append(NOT_DELETED);
+    public List<ChartRecord> candidates(ChartUser user, After after, int size) throws Exception {
+        List<Object> params = new ArrayList<>();
+        StringBuilder where = new StringBuilder(NOT_DELETED);
         if (user != null) {
             // (Anything but exactly "private" may parse as shared; the exact check comes after.)
             where.append(" AND (visibility IS NULL OR visibility <> ?");
@@ -460,19 +471,45 @@ public final class ChartStore {
             }
             where.append(")");
         }
-        where.append(")");
-        params.addAll(all);
-        // (In lists of at most 100: some databases take only so many in one IN.)
-        for (int from = 0; from < all.size(); from += 100) {
-            int n = Math.min(all.size(), from + 100) - from;
-            where.append(" OR chart_id IN (").append(String.join(", ", java.util.Collections.nCopies(n, "?")))
-                .append(")");
+        if (after != null) {
+            where.append(" AND (COALESCE(updated_at, 0) < ? OR (COALESCE(updated_at, 0) = ? AND chart_id > ?))");
+            params.add(after.updatedAt());
+            params.add(after.updatedAt());
+            params.add(after.id());
         }
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where;
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where + NEWEST_FIRST;
         List<ChartRecord> out = new ArrayList<>();
         try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+            // (A page at most, whatever the database's way of limiting rows: the driver stops there.)
+            ps.setMaxRows(size);
+            ps.setFetchSize(Math.min(size, 1000));
             for (int i = 0; i < params.size(); i++) {
-                ps.setString(i + 1, params.get(i));
+                if (params.get(i) instanceof Long l) {
+                    ps.setLong(i + 1, l);
+                } else {
+                    ps.setString(i + 1, (String) params.get(i));
+                }
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next() && out.size() < size) {
+                    out.add(read(rs, false));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** The charts of these ids, deleted ones too, without their state, in one read. */
+    public List<ChartRecord> charts(java.util.Collection<String> ids) throws Exception {
+        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        if (all.isEmpty()) {
+            return List.of();
+        }
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + in("chart_id", all.size());
+        List<ChartRecord> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+            for (int i = 0; i < all.size(); i++) {
+                ps.setString(i + 1, all.get(i));
             }
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -481,6 +518,17 @@ public final class ChartStore {
             }
         }
         return out;
+    }
+
+    /** {@code column} is one of {@code n} values, in lists of at most 100: some databases take only so many in one IN. */
+    private static String in(String column, int n) {
+        StringBuilder out = new StringBuilder("(");
+        for (int from = 0; from < n; from += 100) {
+            int k = Math.min(n, from + 100) - from;
+            out.append(from == 0 ? "" : " OR ").append(column).append(" IN (")
+                .append(String.join(", ", java.util.Collections.nCopies(k, "?"))).append(")");
+        }
+        return out.append(")").toString();
     }
 
     /**
@@ -641,14 +689,24 @@ public final class ChartStore {
             && java.util.Objects.equals(user, storedUser);
     }
 
-    /** How many users starred each chart that has a star. */
-    public java.util.Map<String, Integer> starCounts() throws Exception {
-        String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " GROUP BY chart_id";
+    /** How many users starred each of these charts that has a star. */
+    public java.util.Map<String, Integer> starCounts(java.util.Collection<String> chartIds) throws Exception {
+        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(chartIds));
         java.util.Map<String, Integer> out = new java.util.HashMap<>();
-        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql);
-                ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                out.put(rs.getString(1), rs.getInt(2));
+        // (In statements of at most 1,000 ids: a database takes only so many parameters in one.)
+        for (int from = 0; from < all.size(); from += 1000) {
+            List<String> part = all.subList(from, Math.min(all.size(), from + 1000));
+            String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " WHERE " + in("chart_id", part.size())
+                + " GROUP BY chart_id";
+            try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
+                for (int i = 0; i < part.size(); i++) {
+                    ps.setString(i + 1, part.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        out.put(rs.getString(1), rs.getInt(2));
+                    }
+                }
             }
         }
         return out;

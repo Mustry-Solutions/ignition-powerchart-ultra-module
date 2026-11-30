@@ -64,14 +64,14 @@ final class Charts {
 
     /** Charts the user may open: their own first, then shared ones, each by folder and title. */
     static List<ChartRecord> list(ChartService s, ChartUser user) throws ChartException {
-        return ChartService.readable(s.permissions(), user, s.listing(user).rows());
+        return ChartService.readable(s.permissions(), user, s.listing(user, SavedChartRequests.MAX_LISTED).rows());
     }
 
     static List<ChartService.Favourite> favourites(ChartService s, ChartUser user) throws ChartException {
         if (!user.authenticated()) {
             return List.of();
         }
-        ChartService.Listing l = s.listing(user);
+        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED);
         if (l.favouritesProblem() != null) {
             throw new ChartException(ChartException.Code.STORAGE, l.favouritesProblem());
         }
@@ -86,13 +86,14 @@ final class Charts {
         return out;
     }
 
+    /** How many stars each chart that is not deleted has, as an admin's list counts them. */
     static Map<String, Integer> starCounts(ChartService s) throws ChartException {
-        return stars(s, ChartUser.ANONYMOUS).counts();
+        return stars(s, ChartUser.of("default", "root", List.of("Administrator"))).counts();
     }
 
     /** A listing whose stars could be read, else why not. */
     private static ChartService.Listing stars(ChartService s, ChartUser user) throws ChartException {
-        ChartService.Listing l = s.listing(user);
+        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED);
         if (l.favouritesProblem() != null) {
             throw new ChartException(ChartException.Code.STORAGE, l.favouritesProblem());
         }
@@ -116,7 +117,7 @@ final class Charts {
 
     /** Every chart that is not deleted, without its state. */
     static List<ChartRecord> listLive(ChartStore store) throws Exception {
-        return store.listing(List.of(), null);
+        return store.candidates(null, null, Integer.MAX_VALUE);
     }
 
     /** Saved-chart requests that never change what they may do. */
