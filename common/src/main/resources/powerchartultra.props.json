@@ -4,7 +4,7 @@
     "properties": {
         "configuration": {
             "type": "string",
-            "description": "Name of the PowerChart Ultra configuration (gateway: Platform > PowerChart Ultra) this chart uses: database for saved charts, roles, allowed tag providers and limits.",
+            "description": "Name of the PowerChart Ultra configuration (gateway: Services > PowerChart Ultra) this chart uses: database for saved charts, roles, allowed historians and tag browser roots, limits, alarm journal and state colours. Found whatever the case.",
             "default": "default"
         },
         "chartId": {
@@ -19,12 +19,12 @@
         },
         "newChartUrl": {
             "type": "string",
-            "description": "Page URL of a new, unsaved chart in this project. Used after New chart and Delete.",
+            "description": "Page URL of a new, unsaved chart in this project. Used after New and Delete.",
             "default": "/trends"
         },
         "urlState": {
             "type": "boolean",
-            "description": "Keep the full chart state in the URL (after #), so an unsaved chart can be shared as a link.",
+            "description": "Keep the full chart state in the URL (after #), so an unsaved chart can be shared as a link and kept over a reload.",
             "default": true
         },
         "urlKey": {
@@ -49,7 +49,7 @@
             "properties": {
                 "pens": {
                     "type": "array",
-                    "description": "Historian tag pens to start with.",
+                    "description": "Historian tag pens to start with. Bound pens marked visible start on the chart too.",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -58,16 +58,20 @@
                                 "description": "Tag path, such as [default]Line1/Flow."
                             },
                             "name": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Name in the legend, x-trace and export. Empty: the tag path."
                             },
                             "color": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "CSS colour. Empty: the next palette colour."
                             },
                             "unit": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Engineering unit. Empty: the tag's."
                             },
                             "format": {
-                                "type": "string"
+                                "type": "string",
+                                "description": "Number format, such as #,##0.0. Empty: the tag's."
                             },
                             "limits": {
                                 "type": "object",
@@ -79,17 +83,17 @@
                 },
                 "span": {
                     "type": "string",
-                    "description": "Time span to show, such as 15m, 8h, 7d.",
+                    "description": "Time span to show, such as 15m, 8h, 7d (within the configuration's maximum range).",
                     "default": "8h"
                 },
                 "live": {
                     "type": "boolean",
-                    "description": "Follow the current time.",
+                    "description": "Follow the current time (Live). False: the span ending when the chart opens.",
                     "default": true
                 },
                 "stacked": {
                     "type": "boolean",
-                    "description": "Each unit in its own plot.",
+                    "description": "Start with a plot per unit. False: one plot (a chart with more than three axes, or too narrow for them side by side, still shows a plot per unit).",
                     "default": false
                 }
             },
@@ -111,17 +115,24 @@
                         "description": "Stable id of the pen; saved charts refer to it."
                     },
                     "name": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "Shown in the legend, x-trace and export. Empty: the id."
                     },
                     "unit": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "Engineering unit; pens with the same unit share an axis."
                     },
                     "format": {
                         "type": "string",
                         "description": "Number format, such as #,##0.0"
                     },
                     "color": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "CSS colour. Empty: the next palette colour."
+                    },
+                    "style": {
+                        "type": "string",
+                        "description": "How a numeric pen is drawn unless the chart's Show as sets it: line (default), area, bar or points."
                     },
                     "discrete": {
                         "type": "boolean",
@@ -129,14 +140,23 @@
                     },
                     "states": {
                         "type": "object",
-                        "description": "Text per value of a discrete pen, such as {\"0\": \"Stopped\", \"1\": \"Running\"}."
+                        "description": "Text per value of a discrete pen, such as {\"0\": \"Stopped\", \"1\": \"Running\"}; a state can also be {\"label\": \"Cleaning\", \"color\": \"#2f6fb0\"}. A states map makes the pen discrete."
                     },
                     "visible": {
                         "type": "boolean",
-                        "description": "On the chart when it opens."
+                        "description": "On the chart when it opens. False: it waits in the side panel under Bound pens."
                     },
                     "data": {
-                        "description": "Rows of timestamp and value: a list of objects, a list of [t, value] pairs, or a dataset."
+                        "description": "Rows of timestamp and value: a list of objects ({t, v, q?, min?, max?}), a list of [t, value] pairs, or a dataset."
+                    },
+                    "start": {
+                        "description": "For a pen that follows the visible range: the start its query asked for (output.dataStart as it read it), epoch milliseconds."
+                    },
+                    "end": {
+                        "description": "For a pen that follows the visible range: the end its query asked for (output.end as it read it), epoch milliseconds."
+                    },
+                    "gapAfter": {
+                        "description": "How often the pen has a row at least: milliseconds, or text such as 90s, 15m, 8h, 1d. Rows further apart have a gap between them."
                     },
                     "limits": {
                         "type": "object",
@@ -159,10 +179,12 @@
                         "description": "End of a range annotation, optional."
                     },
                     "text": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "What the annotation says."
                     },
                     "color": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "CSS colour of its flag or band."
                     }
                 }
             },
@@ -183,10 +205,12 @@
             "properties": {
                 "open": {
                     "type": "boolean",
+                    "description": "Open when the chart starts (on a screen under about 900 px wide it starts closed).",
                     "default": true
                 },
                 "width": {
                     "type": "number",
+                    "description": "Width in pixels.",
                     "default": 320
                 }
             },
@@ -197,7 +221,7 @@
         },
         "readOnly": {
             "type": "boolean",
-            "description": "Hide the chart actions (save, share, ...) and the tag browser: a fixed trend for an overview screen.",
+            "description": "Hide the chart actions (save, share, ...) and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration.",
             "default": false
         },
         "display": {
@@ -206,12 +230,12 @@
                 "full",
                 "clean"
             ],
-            "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no buttons, no time selection, no zoom, hover shows the values. The range comes from initial (span, live) or the saved chart in chartId.",
+            "description": "full: the chart with its toolbar and side panel. clean: only the chart, for a dashboard; no buttons, no time selection, no zoom, the mouse wheel scrolls the page, and hover shows the values. The range comes from range when it is set, else from initial (span, live) or the saved chart in chartId. Implies readOnly and no URL state.",
             "default": "full"
         },
         "legend": {
             "type": "boolean",
-            "description": "In the clean display: show the pen names and their latest values above the plot.",
+            "description": "In the clean display: show the legend under the plot (the pen names; the values show on hover).",
             "default": true
         },
         "range": {
@@ -286,14 +310,16 @@
                     "description": "Earliest time the chart needs data for, epoch milliseconds: the start, or earlier when a period comparison is on. Bind the start of a bound pen's query to this."
                 },
                 "live": {
-                    "type": "boolean"
+                    "type": "boolean",
+                    "description": "The chart follows the current time."
                 },
                 "chartId": {
                     "type": "string",
                     "description": "Id of the saved chart on screen, empty when unsaved."
                 },
                 "title": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Title of the saved chart on screen, empty when unsaved."
                 },
                 "changed": {
                     "type": "boolean",
