@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
+import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
@@ -106,7 +106,8 @@ type Editor =
 type Dialog =
     | Editor
     | { kind: 'save'; mode: SaveMode }
-    | { kind: 'delete' }
+    // (The saved chart as it was when the dialog opened: only that is deleted.)
+    | { kind: 'delete'; chart: DeleteTarget }
     | { kind: 'revert' }
     | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
 
@@ -411,6 +412,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.display === 'clean' && p.display !== 'clean' && this.state.phase === 'ready' && this.listsCharts()) {
             void this.savedCharts.load();
             this.savedCharts.replay();
+        }
+        // (A Delete confirmation asked about the saved chart as it was: once another chart is on
+        // screen or it was saved again, it closes, so a newer revision is never deleted unasked.)
+        const del = this.state.dialog;
+        if (del && del.kind === 'delete' && !deleteStillAsked(del.chart, this.state.saved)) {
+            this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         }
         // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
         const pd = this.state.dialog;
@@ -1720,28 +1727,41 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         else this.toast(`Not done: ${errorText(r.error)}`);
     };
 
+    /** Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and revision). */
+    private openDelete = () => {
+        const chart = deleteTarget(this.state.saved);
+        if (chart) this.setState({ dialog: { kind: 'delete', chart }, dialogError: null });
+    };
+
+    /**
+     * Deletes the saved chart the confirmation was about, at the revision it showed (see
+     * openDelete). The dialog closes as soon as the chart on screen is another or was saved again
+     * (componentDidUpdate): what it asked about is then no longer what is there.
+     */
     private submitDelete = async () => {
-        const saved = this.state.saved;
-        if (!saved) return;
+        const d = this.state.dialog;
+        if (!d || d.kind !== 'delete' || !deleteStillAsked(d.chart, this.state.saved)) return;
+        const target = d.chart;
         this.setState({ dialogBusy: true, dialogError: null });
-        const gen = this.chartGen;
-        const r = await this.savedCharts.remove(saved);
+        const r = await this.savedCharts.remove(target);
         if (!this.mounted) return;
+        // (Whether this dialog is still open: it closes when the chart on screen changed meanwhile.)
+        const open = this.state.dialog === d;
         if (r.ok && !r.current) {
-            this.setState({ dialog: null, dialogBusy: false });
+            if (open) this.setState({ dialog: null, dialogBusy: false });
             void this.savedCharts.load();
         } else if (r.ok) {
-            this.setState({ saved: null, dialog: null, dialogBusy: false });
+            this.setState({ saved: null, dialog: open ? null : this.state.dialog, dialogBusy: open ? false : this.state.dialogBusy });
             this.address.navigate(null, false);
             this.address.scheduleUrl();
             this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
-            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
+            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: target.id });
             void this.savedCharts.load();
-        } else if (gen === this.chartGen) {
+        } else if (open) {
             // The dialog shows the error only while it still belongs to the chart on screen.
             this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
         } else {
-            this.toast(`Not done: ${errorText(r.error)}`);
+            this.toast(`Not deleted: ${errorText(r.error)}`);
         }
     };
 
@@ -2305,7 +2325,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSaveCopy={() => this.openSave('copy')}
                     onRename={() => this.openSave('rename')}
                     onShare={() => this.openSave('share')}
-                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} /></div>}
+                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={this.openDelete} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
@@ -2544,7 +2564,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
         }
         if (d.kind === 'delete') {
-            return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.chart.title}"? Links to it will say it was deleted.`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
         }
         if (d.kind === 'revert') {
