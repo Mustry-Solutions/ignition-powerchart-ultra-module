@@ -1,5 +1,5 @@
 import { defaultState } from '../chart/state';
-import { FromTo, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
+import { FromTo, PickerTime, pickerZone, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime, timeKey } from '../chart/sync';
 import { emptyHistory, followClock, pickRange } from '../chart/timeModel';
 import { SyncHost, SyncLink, SyncState } from '../component/SyncLink';
 
@@ -312,6 +312,50 @@ describe('a sync group of charts in different zones', () => {
         bound.link.leave();
         utc.link.leave();
         other.link.leave();
+    });
+
+    test('a UTC Time Range keeps Today so far of a Brussels chart in Brussels: as reflected, as it ticks and in its value', () => {
+        const page = {};
+        const midnight = Date.UTC(2026, 10, 29, 23);
+        // The picker in UTC, as TimeRange.tsx keeps it (reflectedTime, tickTime, pickerZone).
+        const id = `tr${++ids}`;
+        let shown: PickerTime = { start: T0 - 8 * H, end: T0, live: true, expr: { from: 'now-8h', to: 'now' } };
+        const value = () => ({ from: shown.expr!.from, to: shown.expr!.to, timeZone: pickerZone(shown, 'UTC'), source: id });
+        rangeSources.add(page, { id, reflect: (t: SharedTime) => {
+            shown = reflectedTime(t, 'UTC');
+            return { from: shown.expr?.from ?? '', to: shown.expr?.to ?? '', timeZone: pickerZone(shown, 'UTC') };
+        } });
+        const bound = chart(page, { tz: 'UTC', range: value() });
+        bound.link.follow();
+        bound.link.join();
+        const brussels = chart(page, { tz: 'Europe/Brussels' });
+        brussels.link.join();
+        // Today so far picked in the Brussels chart: the group, and the bound chart, from 23:00 UTC.
+        const prev = bound.state.chart;
+        brussels.state.chart = { ...brussels.state.chart, start: midnight, end: T0, live: true, expr: { from: 'now/d', to: 'now' } };
+        brussels.link.share();
+        expect(bound.state.chart.start).toBe(midnight);
+        bound.link.reflect(prev);
+        // Reflected: the picker shows Brussels' today and says so in its value.
+        expect([shown.start, shown.end, shown.expr]).toEqual([midnight, T0, { from: 'now/d', to: 'now' }]);
+        expect(value().timeZone).toBe('Europe/Brussels');
+        // Its clock moves it on in Brussels, not in its own zone: still from 23:00 UTC.
+        shown = tickTime(shown, 'UTC', T0 + H, Infinity);
+        expect([shown.start, shown.end]).toEqual([midnight, T0 + H]);
+        expect(value().timeZone).toBe('Europe/Brussels');
+        // Its value coming back is no new pick: the bound chart keeps Brussels' midnight.
+        const picks = bound.picks.length;
+        bound.props.range = value();
+        bound.link.follow();
+        expect(bound.picks).toHaveLength(picks);
+        expect(bound.state.chart.start).toBe(midnight);
+        expect(followClock(bound.state.chart, T0 + H, bound.link.exprZone(), Infinity).start).toBe(midnight);
+        // A range of its own zone, or none, drops the other zone.
+        expect(pickerZone(reflectedTime({ start: 0, end: 1, live: true, expr: { from: 'now/d', to: 'now' }, zone: 'UTC' }, 'UTC'), 'UTC'))
+            .toBe('UTC');
+        expect(reflectedTime({ start: 0, end: 1, live: false, zone: 'Europe/Brussels' }, 'UTC').zone).toBeUndefined();
+        bound.link.leave();
+        brussels.link.leave();
     });
 
     test('the same expression in another zone is another time', () => {
