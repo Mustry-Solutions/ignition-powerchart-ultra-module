@@ -65,6 +65,11 @@ public final class TagRequests {
         return searches.incrementAndGet();
     }
 
+    /** Whether a newer search arrived after the one with this number. */
+    public boolean searchReplaced(long number) {
+        return searches.get() != number;
+    }
+
     /**
      * Tags matching the query (see {@link TagBrowser#search}), until the deadline
      * ({@link TagBrowser#SEARCH_TIMEOUT_MS} after it starts); one a newer search replaced stops
@@ -74,7 +79,7 @@ public final class TagRequests {
         if (query.length() > 200) {
             throw new IllegalArgumentException("Search text is too long.");
         }
-        return browser(rules).search(query, () -> searches.get() != number,
+        return browser(rules).search(query, () -> searchReplaced(number),
             System.currentTimeMillis() + TagBrowser.SEARCH_TIMEOUT_MS);
     }
 

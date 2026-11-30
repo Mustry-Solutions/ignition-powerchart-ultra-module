@@ -141,4 +141,22 @@ class ReadQueueTest {
         assertEquals(0, q.load()[0]);
         assertEquals(0, q.load()[1]);
     }
+
+    @Test
+    void sessionQueuesForOtherWorkRunTheirOwnShareOnTheirOwnThreads() {
+        // (Saved charts, browse and search: a pool of their own, never the query threads.)
+        ManualPool queries = new ManualPool();
+        ManualPool work = new ManualPool();
+        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
+        ReadQueue.Sessions others = new ReadQueue.Sessions(work, 2);
+        ReadQueue q = others.acquire("s1");
+        for (int i = 0; i < 5; i++) {
+            q.submit(() -> { }, () -> { });
+        }
+        assertEquals(2, work.given.size());
+        assertEquals(3, q.load()[1]);
+        assertEquals(0, queries.given.size());
+        assertEquals(0, reads.size());
+        others.release("s1");
+    }
 }

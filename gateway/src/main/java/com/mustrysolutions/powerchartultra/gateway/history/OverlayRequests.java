@@ -19,7 +19,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
 
 /**
  * The overlays of one chart: its pens' notes ({@link HistorianNotes}) and alarms
- * ({@link AlarmOverlay}). Reads go on the session's read queue as history does
+ * ({@link AlarmOverlay}). Reads and note writes go on the session's read queue as history does
  * ({@link HistoryRequests#queued}), answered when read or at the request's deadline, so a slow
  * historian or journal never holds a request thread. The tags are checked against the
  * configuration in force when the read starts and again before the answer goes out.
@@ -66,41 +66,57 @@ public final class OverlayRequests {
         });
     }
 
-    /** Adds or changes a note on a pen's tag; answered with its id. */
-    public JsonObject saveNote(Access access, ChartPermissions permissions, ChartUser user, String path, String id,
-            long time, long endTime, String text) throws Exception {
-        TagRef tag = noteTag(access, permissions, user, path);
+    /**
+     * Adds or changes a note on a pen's tag; answered with its id. Written on the read queue like
+     * the notes are read (a historian's store can be slow too), at most until the deadline: a write
+     * not started by then never starts.
+     */
+    public CompletableFuture<JsonObject> saveNote(Access access, ChartPermissions permissions, ChartUser user, String path,
+            String id, long time, long endTime, String text) throws ChartException {
+        mayNote(permissions, user);
         if (time <= 0) {
             throw new ChartException(Code.INVALID, "A note needs a time.");
         }
-        String saved;
-        try {
-            saved = notes.get().save(tag, id, time, endTime > 0 ? endTime : null, text);
-        } catch (IllegalArgumentException e) {
-            throw new ChartException(Code.INVALID, e.getMessage());
-        }
-        JsonObject out = new JsonObject();
-        out.addProperty("id", saved);
-        return out;
+        return requests.queued(access, (cancelled, deadline) -> {
+            TagRef tag = noteTag(access, permissions, user, path);
+            String saved;
+            try {
+                saved = notes.get().save(tag, id, time, endTime > 0 ? endTime : null, text);
+            } catch (IllegalArgumentException e) {
+                throw new ChartException(Code.INVALID, e.getMessage());
+            }
+            JsonObject out = new JsonObject();
+            out.addProperty("id", saved);
+            return out;
+        });
     }
 
-    public JsonObject deleteNote(Access access, ChartPermissions permissions, ChartUser user, String path, String id,
-            long time) throws Exception {
-        TagRef tag = noteTag(access, permissions, user, path);
-        try {
-            notes.get().delete(tag, id, time);
-        } catch (IllegalArgumentException e) {
-            throw new ChartException(Code.INVALID, e.getMessage());
-        }
-        return new JsonObject();
+    /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes. */
+    public CompletableFuture<JsonObject> deleteNote(Access access, ChartPermissions permissions, ChartUser user,
+            String path, String id, long time) throws ChartException {
+        mayNote(permissions, user);
+        return requests.queued(access, (cancelled, deadline) -> {
+            TagRef tag = noteTag(access, permissions, user, path);
+            try {
+                notes.get().delete(tag, id, time);
+            } catch (IllegalArgumentException e) {
+                throw new ChartException(Code.INVALID, e.getMessage());
+            }
+            return new JsonObject();
+        });
     }
 
-    private static TagRef noteTag(Access access, ChartPermissions permissions, ChartUser user, String path)
-            throws Exception {
+    private static void mayNote(ChartPermissions permissions, ChartUser user) throws ChartException {
         if (!permissions.canNote(user)) {
             throw new ChartException(Code.FORBIDDEN, user.authenticated()
                 ? "You may not add or change notes here." : "Sign in to add notes.");
         }
+    }
+
+    /** The note's tag, checked against the configuration in force just before the write. */
+    private static TagRef noteTag(Access access, ChartPermissions permissions, ChartUser user, String path)
+            throws Exception {
+        mayNote(permissions, user);
         return HistoryRequests.checkedTag(access, access.rules(), path);
     }
 

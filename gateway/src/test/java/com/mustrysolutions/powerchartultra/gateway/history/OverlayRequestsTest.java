@@ -61,9 +61,22 @@ class OverlayRequestsTest {
 
         @Override
         public List<QualifiedValue> store(List<Annotation> annotations) {
+            stored.incrementAndGet();
+            try {
+                hold.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             return List.of();
         }
     };
+
+    private final AtomicInteger stored = new AtomicInteger();
+    private static final com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions ANYONE_NOTES =
+        new com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions("Administrator", List.of(), List.of(),
+            List.of());
+    private static final com.mustrysolutions.powerchartultra.gateway.charts.ChartUser ALICE =
+        com.mustrysolutions.powerchartultra.gateway.charts.ChartUser.of("default", "alice", List.of("Operator"));
 
     private final HistoryRequests.Access access = new HistoryRequests.Access() {
         @Override
@@ -132,5 +145,39 @@ class OverlayRequestsTest {
     void alarmsWithoutAJournalSaySo() {
         assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000)
             .alarms(access, "", List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW));
+    }
+
+    @Test
+    void aNoteIsWrittenOnTheQueueNotByTheCaller() throws Exception {
+        long before = System.nanoTime();
+        var out = overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, ANYONE_NOTES, ALICE, "[default]Line1/Flow", "",
+            NOW, 0, "Filter changed");
+        assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "the caller is back at once");
+        hold.countDown();
+        assertTrue(out.get(5, TimeUnit.SECONDS).get("id").getAsString().length() > 10);
+        assertEquals(1, stored.get());
+    }
+
+    @Test
+    void aNoteWriteNotStartedByItsDeadlineNeverStarts() throws Exception {
+        ReadQueue q = new ReadQueue(pool, 1);
+        OverlayRequests o = overlays(q, 300);
+        // (A notes read holds the only place; the write waits behind it past its deadline.)
+        o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        var write = o.deleteNote(access, ANYONE_NOTES, ALICE, "[default]Line1/Flow", java.util.UUID.randomUUID().toString(),
+            NOW);
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        hold.countDown();
+        Thread.sleep(200);
+        assertEquals(0, stored.get());
+    }
+
+    @Test
+    void aUserWhoMayNotNoteIsRefusedBeforeAnythingIsQueued() {
+        var noNotes = new com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions("Administrator", List.of(),
+            List.of(), List.of("Engineer"));
+        assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, noNotes, ALICE,
+            "[default]Line1/Flow", "", NOW, 0, "x"));
     }
 }

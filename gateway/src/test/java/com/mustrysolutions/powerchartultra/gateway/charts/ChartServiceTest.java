@@ -234,4 +234,50 @@ class ChartServiceTest {
         db.exec("UPDATE pcu_owner SET config_name = 'plant' WHERE owner_slot = 1");
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> lab.listLive()).code());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void everyStatementOnTheChartDatabaseGivesUpAfterItsTimeout(TestDb db) throws Exception {
+        // (A database that hangs fails the request instead of holding its thread for ever.)
+        List<Integer> timeouts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicInteger statements = new AtomicInteger();
+        ChartStore.ConnectionSource source = () -> {
+            java.sql.Connection c = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    Object out;
+                    try {
+                        out = m.invoke(c, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if (!m.getName().equals("prepareStatement")) {
+                        return out;
+                    }
+                    statements.incrementAndGet();
+                    java.sql.PreparedStatement ps = (java.sql.PreparedStatement) out;
+                    return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[] {java.sql.PreparedStatement.class}, (p2, m2, a2) -> {
+                            if (m2.getName().equals("setQueryTimeout")) {
+                                timeouts.add((Integer) a2[0]);
+                            }
+                            try {
+                                return m2.invoke(ps, a2);
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+                });
+        };
+        ChartService s = new ChartService(new ChartStore("pcu_", source, db, "default", n -> false),
+            new ChartPermissions("Administrator", List.of(), List.of()));
+        ChartRecord c = s.create(ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
+        s.list(ALICE);
+        s.star(BOB, c.id(), true);
+        s.open(BOB, c.id());
+        s.delete(ALICE, c.id());
+        assertTrue(statements.get() > 5);
+        assertEquals(statements.get(), timeouts.size());
+        assertTrue(timeouts.stream().allMatch(t -> t == ChartStore.QUERY_TIMEOUT_S), timeouts.toString());
+    }
 }
