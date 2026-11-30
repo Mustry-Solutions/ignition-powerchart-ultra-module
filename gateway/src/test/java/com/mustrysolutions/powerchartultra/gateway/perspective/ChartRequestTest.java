@@ -103,7 +103,7 @@ class ChartRequestTest {
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
             () -> new SavedChartRequests(auth.charts(create), Long.MAX_VALUE).handle("charts.create",
                 json("{\"title\":\"Mine\",\"visibility\":\"everyone\",\"state\":{}}"))).code());
-        assertTrue(charts.listing(BOB, SavedChartRequests.MAX_LISTED).rows().stream().noneMatch(c -> c.title().equals("Mine")));
+        assertTrue(charts.listing(BOB, SavedChartRequests.MAX_LISTED, () -> { }).rows().stream().noneMatch(c -> c.title().equals("Mine")));
         // (A star and a delete, too.)
         user.set(ALICE);
         ChartRequest star = sent();
@@ -115,7 +115,7 @@ class ChartRequestTest {
             () -> new SavedChartRequests(auth.charts(delete), Long.MAX_VALUE).handle("charts.delete",
                 json("{\"id\":\"" + id + "\",\"revision\":" + revision + "}"))).code());
         assertEquals("Line 1", charts.open(ALICE, id).chart().title());
-        assertTrue(charts.listing(ALICE, SavedChartRequests.MAX_LISTED).stars().isEmpty());
+        assertTrue(charts.listing(ALICE, SavedChartRequests.MAX_LISTED, () -> { }).stars().isEmpty());
         // (At dispatch already: the delegate asks before it starts the request.)
         assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, () -> auth.sameUser(delete)).code());
     }

@@ -72,15 +72,21 @@ class ChartListTest {
         ChartService s = service(db);
         List<ChartRecord> made = made(s);
         // (A third of the first page Alice may not open: 300 she may open are within it.)
-        ChartService.Listing one = s.listing(ALICE, 300);
-        assertEquals(ChartService.LIST_PAGE, one.rows().size(), "one page read");
+        // (Kept: the newest 300 she may open and one more, nothing of what she may not open. Asked
+        // before every statement after the first page: none here.)
+        AtomicInteger asked = new AtomicInteger();
+        ChartService.Listing one = s.listing(ALICE, 300, asked::incrementAndGet);
+        assertEquals(newestOpen(made, 301), one.rows().stream().map(ChartRecord::id).toList());
+        assertEquals(0, asked.get(), "one page read");
         // (A few more and the scan goes on into the second page, past ties on its edge.)
-        ChartService.Listing two = s.listing(ALICE, 340);
-        assertEquals(2 * ChartService.LIST_PAGE, two.rows().size(), "two pages read");
-        // Every chart is read once over the pages, none left out at a page's edge.
-        ChartService.Listing all = s.listing(ALICE, MADE);
-        assertEquals(MADE, all.rows().size());
-        assertEquals(MADE, all.rows().stream().map(ChartRecord::id).distinct().count());
+        ChartService.Listing two = s.listing(ALICE, 340, asked::incrementAndGet);
+        assertEquals(341, two.rows().size());
+        assertEquals(2, asked.get(), "two pages read, then the starred rows");
+        // Every chart she may open is read once over the pages, none left out at a page's edge.
+        asked.set(0);
+        ChartService.Listing all = s.listing(ALICE, MADE, asked::incrementAndGet);
+        assertEquals(newestOpen(made, MADE), all.rows().stream().map(ChartRecord::id).toList());
+        assertEquals(3, asked.get(), "three pages read, then the starred rows");
         // The answer: the newest it lists, said to be cut, the same as reading them all would give.
         for (int listed : new int[] {300, 340, 666}) {
             SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5,
@@ -117,7 +123,7 @@ class ChartListTest {
         Charts.star(s, BOB, closed, true);
         ChartRecord was = s.open(BOB, closed).chart();
         Charts.starRow(db, Charts.store("pcu_", db, db), ALICE.source(), ALICE.userName(), closed, 5000);
-        ChartService.Listing l = s.listing(ALICE, 10);
+        ChartService.Listing l = s.listing(ALICE, 10, () -> { });
         Map<String, Integer> counts = l.counts();
         assertEquals(Map.of(inList, 1, older, 1, closed, 2), counts);
         // The favourites as before: the chart she may open with it, the other by its status only.
@@ -128,5 +134,55 @@ class ChartListTest {
         assertEquals(null, favourites.get(closed).chart());
         assertEquals(was.revision(), l.rows().stream().filter(r -> r.id().equals(closed)).findFirst().orElseThrow()
             .revision());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aScanOfChartsTheUserMayNotOpenKeepsNoneOfThem(TestDb db) throws Exception {
+        ChartService s = service(db);
+        for (int i = 0; i < MADE; i++) {
+            Charts.create(s, BOB, "Lead " + i, "", Visibility.ROLES, List.of("Lead"), "{}");
+        }
+        ChartRecord last = Charts.create(s, BOB, "Everyone", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord first = s.listing(ALICE, 10, () -> { }).rows().get(0);
+        assertEquals(last.id(), first.id());
+        assertEquals(1, s.listing(ALICE, 10, () -> { }).rows().size(), "every page read, one row kept");
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aListPastItsDeadlineBetweenPagesStopsWithWhy(TestDb db) throws Exception {
+        ChartService s = service(db);
+        made(s);
+        // (The clock passes the deadline once the first page is read.)
+        AtomicInteger reads = new AtomicInteger();
+        SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
+            5_000, () -> reads.getAndIncrement() == 0 ? 1_000 : 5_000, MADE);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> r.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject()));
+        assertEquals(ChartException.Code.TIMEOUT, e.code());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aListWhoseGrantChangesDuringTheScanIsStale(TestDb db) throws Exception {
+        ChartService s = service(db);
+        made(s);
+        // (Alice is given the Lead role while her list is read: what it kept was decided without it.)
+        ChartUser lead = ChartUser.of(ALICE.source(), ALICE.userName(), List.of("Operator", "Lead"));
+        AtomicInteger asked = new AtomicInteger();
+        SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "",
+            asked.getAndIncrement() == 0 ? ALICE : lead, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis, MADE);
+        ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> r.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject()));
+        assertEquals(ChartException.Code.STALE, e.code());
+        // (Another configuration's permissions: stale too.)
+        ChartService other = new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Lead", List.of(),
+            List.of(), List.of()));
+        AtomicInteger again = new AtomicInteger();
+        SavedChartRequests r2 = new SavedChartRequests(() -> new SavedChartRequests.Grant(
+            again.getAndIncrement() == 0 ? s : other, "", ALICE, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis, MADE);
+        assertEquals(ChartException.Code.STALE, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> r2.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject())).code());
     }
 }

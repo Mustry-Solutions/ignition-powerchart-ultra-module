@@ -95,6 +95,15 @@ public final class ChartService {
     public record Listing(List<ChartStore.Star> stars, java.util.Map<String, Integer> counts, String favouritesProblem,
             List<ChartRecord> rows) {}
 
+    /**
+     * Whether a chart list may go on reading, asked before each statement after its first: throws
+     * once the request's deadline passed, or what it was allowed when it started changed.
+     */
+    @FunctionalInterface
+    public interface Scan {
+        void check() throws ChartException;
+    }
+
     /** Changes to a chart; null leaves a field as it is. */
     public record Patch(String title, String folder, Visibility visibility, List<String> shareRoles, String state) {}
 
@@ -149,13 +158,16 @@ public final class ChartService {
      * The user's stars, then the chart rows: for an admin every chart, else only those the user may
      * be able to open (not private, or their own), scanned newest first in pages of
      * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
-     * check, {@link ChartPermissions#canRead}) or none are left; then the starred charts' rows in one
-     * read, the row kept for a chart both have; then the star counts of the charts the answer holds
-     * (the newest {@code listed} the user may open and the starred ones), none of any other.
+     * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
+     * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
+     * them); then the starred charts' rows in one read, the row kept for a chart both have; then the
+     * star counts of the charts the answer holds (the newest {@code listed} the user may open and the
+     * starred ones), none of any other. {@code scan} is asked before every statement after the first
+     * page: the request's deadline, and what it was allowed (stale once that changed).
      * {@link #readable} and {@link #favourites} then check exactly. When favourites are unavailable
      * (their table could not be created) the charts are read without them and the listing says why.
      */
-    public Listing listing(ChartUser user, int listed) throws ChartException {
+    public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
         List<ChartStore.Star> stars = List.of();
         String problem = null;
         try {
@@ -175,17 +187,27 @@ public final class ChartService {
             ChartUser candidatesOf = permissions.isAdmin(user) ? null : user;
             ChartStore.After after = null;
             while (true) {
+                if (after != null) {
+                    scan.check();
+                }
                 List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE);
+                // (Newest first: the first ones the user may open are the newest. Nothing else is kept.)
                 for (ChartRecord r : page) {
-                    rows.put(r.id(), r);
+                    if (open.size() > listed) {
+                        break;
+                    }
                     if (permissions.canRead(user, r)) {
                         open.add(r);
+                        rows.put(r.id(), r);
                     }
                 }
                 if (page.size() < LIST_PAGE || open.size() > listed) {
                     break;
                 }
                 after = ChartStore.After.of(page.get(page.size() - 1));
+            }
+            if (after != null) {
+                scan.check();
             }
             for (ChartRecord r : store.charts(stars.stream().map(ChartStore.Star::chartId).toList())) {
                 rows.put(r.id(), r);

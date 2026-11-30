@@ -33,11 +33,14 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * write made, through {@link ChartService.Guard}: the write runs under what it gives then, the
  * user's current permissions included, and only before the request's deadline), and once more
  * after the chart database has been read, right before the answer is put together, which then
- * reads nothing. An answer reads the chart rows last, after the stars and counts, in one read
- * ({@link ChartService#listing}), so what it says of a chart in its list and in its favourites is
- * one row. That last {@link Grant} decides what goes out: a chart the user may no longer read is
- * said by its status only, a list holds only the charts the user may read now. A request whose
- * chart table or user changed meanwhile is refused as stale.
+ * reads nothing. A list reads the user's stars, then the charts the user may open newest first in
+ * bounded pages, keeping only those it may list and one more, then the starred charts' rows in one
+ * statement, then the star counts of the charts it answers with ({@link ChartService#listing}), so
+ * what it says of a chart in its list and in its favourites is one row; between its statements it
+ * asks for its deadline and its {@link Grant} again, stale once that changed. That last
+ * {@link Grant} decides what goes out: a chart the user may no longer read is said by its status
+ * only, a list holds only the charts the user may read now. A request whose chart table or user
+ * changed meanwhile is refused as stale.
  */
 public final class SavedChartRequests {
 
@@ -143,7 +146,18 @@ public final class SavedChartRequests {
         Grant g = authority.now();
         // (The stars, then the charts newest first until one more than is listed, then the starred
         // charts' rows: one row says what the list and the favourites tell of a chart.)
-        ChartService.Listing l = g.charts().listing(g.user(), maxListed);
+        ChartService.Listing l = g.charts().listing(g.user(), maxListed, () -> {
+            if (deadline != Long.MAX_VALUE && clock.getAsLong() >= deadline) {
+                throw new ChartException(ChartException.Code.TIMEOUT,
+                    "The gateway did not list the saved charts in time. Try again.");
+            }
+            Grant now = again(g);
+            // (The configuration's permissions or the user's roles decide what the scan keeps.)
+            if (now.charts() != g.charts() || !now.user().equals(g.user())) {
+                throw new ChartException(ChartException.Code.STALE,
+                    "The configuration or your roles changed while the saved charts were listed. Try again.");
+            }
+        });
         // (From here on nothing is read: the answer is what the user may see now.)
         Grant n = again(g);
         java.util.Set<String> starred = new java.util.HashSet<>();
