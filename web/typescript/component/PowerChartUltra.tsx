@@ -48,7 +48,7 @@ import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog } from './Dialogs';
 import { download, exportChart, ExportTooLarge } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
-import { PowerChartProps, readProps } from './props';
+import { inDesigner, PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
 import { noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
@@ -532,11 +532,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private isDesigner(): boolean {
-        try {
-            return !!(this.props.store as unknown as { view: { page: { parent: { isDesigner: boolean } } } }).view.page.parent.isDesigner;
-        } catch {
-            return false;
-        }
+        return inDesigner(this.props.store);
     }
 
     /** The chart from props.initial: tag pens and span, within the configuration's limits (as every pen added later: the gateway reads no more). */
@@ -1047,7 +1043,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * out at once, with `end` as the end, even if a live chart moved only a little.
      */
     private writeOutput(force: boolean, end?: number) {
-        if (!this.mounted || (this.outputHold && !force)) return;
+        // (Not in the Designer, which would save it into the view: see inDesigner.)
+        if (!this.mounted || (this.outputHold && !force) || this.isDesigner()) return;
         const { chart, saved } = this.state;
         const out = {
             start: chart.start,
