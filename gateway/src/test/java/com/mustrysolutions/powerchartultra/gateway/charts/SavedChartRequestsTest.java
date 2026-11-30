@@ -201,7 +201,14 @@ class SavedChartRequestsTest {
         Charts.create(s, BOB, "Bob's shared", "", Visibility.EVERYONE, List.of(), "{}");
         SavedChartRequests r = granted(s, CAROL);
         assertEquals(2, r.handle("charts.list", new JsonObject()).getAsJsonArray("items").size());
+        // (While the scan reads: the list is stale, decided under the role it no longer has.)
         onRead.set(() -> adminRoleChanged("db|pcu_"));
+        assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class,
+            () -> r.handle("charts.list", new JsonObject())).code());
+        // (While its rows are read again, its fourth and last read after her stars, the candidates and the
+        // counts: the answer holds what she may read now.)
+        grant.set(new SavedChartRequests.Grant(s, "db|pcu_", CAROL, 5, RULES));
+        atRead(4, () -> adminRoleChanged("db|pcu_"));
         JsonObject out = r.handle("charts.list", new JsonObject());
         assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
         assertFalse(out.toString().contains("secret"), out.toString());

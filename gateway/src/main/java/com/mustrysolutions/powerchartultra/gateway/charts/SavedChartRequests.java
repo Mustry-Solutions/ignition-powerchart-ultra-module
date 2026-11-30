@@ -8,6 +8,8 @@ import static com.mustrysolutions.powerchartultra.gateway.Json.strings;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
@@ -72,7 +74,7 @@ public final class SavedChartRequests {
     private final Authority authority;
     /** The request's deadline (ms since the epoch): no write after it. */
     private final long deadline;
-    private final java.util.function.LongSupplier clock;
+    private final LongSupplier clock;
     private final int maxListed;
 
     /**
@@ -83,7 +85,7 @@ public final class SavedChartRequests {
         this(authority, deadline, System::currentTimeMillis, MAX_LISTED);
     }
 
-    SavedChartRequests(Authority authority, long deadline, java.util.function.LongSupplier clock, int maxListed) {
+    SavedChartRequests(Authority authority, long deadline, LongSupplier clock, int maxListed) {
         this.authority = authority;
         this.deadline = deadline;
         this.clock = clock;
@@ -144,8 +146,9 @@ public final class SavedChartRequests {
      */
     JsonObject list() throws Exception {
         Grant g = authority.now();
-        // (The stars, then the charts newest first until one more than is listed, then the starred
-        // charts' rows: one row says what the list and the favourites tell of a chart.)
+        // (The stars, then the charts newest first until one more than is listed, then their star
+        // counts, then the rows of every chart the answer may tell read again: one row, the last
+        // read, says what the list and the favourites tell of a chart.)
         ChartService.Listing l = g.charts().listing(g.user(), maxListed, () -> {
             if (deadline != Long.MAX_VALUE && clock.getAsLong() >= deadline) {
                 throw new ChartException(ChartException.Code.TIMEOUT,
@@ -160,12 +163,14 @@ public final class SavedChartRequests {
         });
         // (From here on nothing is read: the answer is what the user may see now.)
         Grant n = again(g);
-        java.util.Set<String> starred = new java.util.HashSet<>();
+        Set<String> starred = new HashSet<>();
         l.stars().forEach(st -> starred.add(st.chartId()));
         boolean counted = l.favouritesProblem() == null;
         JsonArray items = new JsonArray();
         List<ChartRecord> readable = ChartService.readable(n.permissions(), n.user(), l.rows());
-        boolean truncated = readable.size() > maxListed;
+        // (Cut when the scan found more than it lists, also once one of those it kept is no longer
+        // readable now.)
+        boolean truncated = l.more() || readable.size() > maxListed;
         for (ChartRecord r : ChartService.newest(readable, maxListed)) {
             items.add(stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
                 counted ? l.counts().getOrDefault(r.id(), 0) : null));
