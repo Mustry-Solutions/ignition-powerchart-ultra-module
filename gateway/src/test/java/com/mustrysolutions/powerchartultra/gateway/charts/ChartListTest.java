@@ -54,9 +54,11 @@ class ChartListTest {
     private static ChartService service(TestDb db) {
         AtomicInteger n = new AtomicInteger();
         AtomicInteger ids = new AtomicInteger();
-        // (Seven charts per moment: the newest first, then by id, across a page's edge too.)
+        // (Seven charts per moment, a thousand seconds apart: the newest first, then by id, across a
+        // page's edge too; each saved longer before a list starts than ChartService.SAVED_MEANWHILE_MS.)
         return new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(),
-            List.of()), () -> 1000 + n.getAndIncrement() / 7, () -> String.format("c%05d", ids.incrementAndGet()));
+            List.of()), () -> 1000 + n.getAndIncrement() / 7 * 1_000_000L,
+            () -> String.format("c%05d", ids.incrementAndGet()));
     }
 
     /** The newest {@code n} charts Alice may open, by the list's own rule. */
@@ -81,12 +83,12 @@ class ChartListTest {
         // (A few more and the scan goes on into the second page, past ties on its edge.)
         ChartService.Listing two = s.listing(ALICE, 340, asked::incrementAndGet);
         assertEquals(341, two.rows().size());
-        assertEquals(4, asked.get() - 3, "two pages read, then the counts and the rows");
+        assertEquals(5, asked.get() - 3, "two pages read, those saved meanwhile, then the counts and the rows");
         // Every chart she may open is read once over the pages, none left out at a page's edge.
         asked.set(0);
         ChartService.Listing all = s.listing(ALICE, MADE, asked::incrementAndGet);
         assertEquals(newestOpen(made, MADE), all.rows().stream().map(ChartRecord::id).toList());
-        assertEquals(5, asked.get(), "three pages read, then the counts and the rows");
+        assertEquals(6, asked.get(), "three pages read, those saved meanwhile, then the counts and the rows");
         // The answer: the newest it lists, said to be cut, the same as reading them all would give.
         for (int listed : new int[] {300, 340, 666}) {
             SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5,
@@ -103,6 +105,47 @@ class ChartListTest {
             .handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
         assertFalse(everything.has("truncated"));
         assertEquals(newestOpen(made, MADE).size(), everything.getAsJsonArray("items").size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartSavedWhileTheScanGoesOnIsListedThoughItMovedAheadOfTheScan(TestDb db) throws Exception {
+        long[] now = {10_000_000};
+        AtomicInteger ids = new AtomicInteger();
+        ChartService s = new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator",
+            List.of(), List.of(), List.of()), () -> now[0]++, () -> String.format("c%05d", ids.incrementAndGet()));
+        List<ChartRecord> made = new ArrayList<>();
+        for (int i = 0; i < MADE; i++) {
+            made.add(Charts.create(s, BOB, "Chart " + i, "", Visibility.EVERYONE, List.of(), "{}"));
+        }
+        // (The oldest chart, in the scan's last page, is saved as the scan is about to read its second
+        // page: it is now the newest, ahead of where the scan is. One more is made then too.)
+        ChartRecord oldest = made.get(0);
+        ChartRecord[] added = {null};
+        AtomicInteger asked = new AtomicInteger();
+        ChartService.Listing l = s.listing(ALICE, MADE + 10, () -> {
+            if (asked.incrementAndGet() == 2) {
+                try {
+                    Charts.update(s, BOB, oldest.id(), new ChartService.Patch("Saved meanwhile", null, null, null, null));
+                    added[0] = Charts.create(s, BOB, "Made meanwhile", "", Visibility.EVERYONE, List.of(), "{}");
+                } catch (ChartException e) {
+                    throw new AssertionError(e);
+                }
+            }
+        });
+        List<String> listed = l.rows().stream().map(ChartRecord::id).toList();
+        assertEquals(MADE + 1, listed.size(), "every chart once, the one made meanwhile too");
+        assertEquals(MADE + 1, listed.stream().distinct().count());
+        assertTrue(listed.contains(oldest.id()), "the chart saved meanwhile is listed");
+        assertEquals("Saved meanwhile", l.rows().stream().filter(r -> r.id().equals(oldest.id())).findFirst()
+            .orElseThrow().title());
+        assertTrue(listed.contains(added[0].id()));
+        // (Cut to fewer: the newest, those saved meanwhile first.)
+        asked.set(0);
+        ChartService.Listing few = s.listing(ALICE, 600, asked::incrementAndGet);
+        assertEquals(601, few.rows().size());
+        assertTrue(few.more());
+        assertEquals(List.of(added[0].id(), oldest.id()), few.rows().subList(0, 2).stream().map(ChartRecord::id).toList());
     }
 
     @ParameterizedTest
@@ -323,8 +366,9 @@ class ChartListTest {
         List<String> batches = rec.batches();
         assertEquals(6, batches.size(), batches.toString());
         assertEquals(3, batches.stream().filter(q -> q.contains("COUNT(*)")).count());
-        // (Asked before each statement but the first: six pages, then three batches of counts and of rows.)
-        assertEquals(6 + 3 + 3, asked.get());
+        // (Asked before each statement but the first: six pages, those saved meanwhile (none), then
+        // three batches of counts and of rows.)
+        assertEquals(6 + 1 + 3 + 3, asked.get());
         // The answer as before: every chart she may see, her stars among them.
         JsonObject out = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
             Long.MAX_VALUE, System::currentTimeMillis, SavedChartRequests.MAX_LISTED)
@@ -341,8 +385,9 @@ class ChartListTest {
         ChartService s = new ChartService(Charts.store("pcu_", rec, db), new ChartPermissions("Administrator",
             List.of(), List.of(), List.of()));
         many(db, Charts.store("pcu_", db, db));
-        // (Six pages, then the first batch of counts; the second batch's check stops the list.)
-        for (int stopAt : new int[] {8, 11}) {
+        // (Six pages and those saved meanwhile, then the first batch of counts; the second batch's
+        // check stops the list.)
+        for (int stopAt : new int[] {9, 12}) {
             rec.sql.clear();
             AtomicInteger asked = new AtomicInteger();
             ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
@@ -354,12 +399,12 @@ class ChartListTest {
             assertEquals(ChartException.Code.TIMEOUT, e.code());
             assertEquals(stopAt, asked.get());
             // (Stopped before the counts' second batch, or the rows' second batch, ran.)
-            assertEquals(stopAt == 8 ? 1 : 4, rec.batches().size(), rec.batches().toString());
+            assertEquals(stopAt == 9 ? 1 : 4, rec.batches().size(), rec.batches().toString());
         }
         // Through the requests: the deadline passes as the second batch of counts is asked.
         AtomicInteger clock = new AtomicInteger();
         SavedChartRequests late = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
-            5_000, () -> clock.incrementAndGet() < 8 ? 1_000 : 5_000, SavedChartRequests.MAX_LISTED);
+            5_000, () -> clock.incrementAndGet() < 9 ? 1_000 : 5_000, SavedChartRequests.MAX_LISTED);
         rec.sql.clear();
         assertEquals(ChartException.Code.TIMEOUT, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> late.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject())).code());
@@ -368,7 +413,7 @@ class ChartListTest {
         ChartUser lead = ChartUser.of(ALICE.source(), ALICE.userName(), List.of("Operator", "Lead"));
         AtomicInteger grants = new AtomicInteger();
         SavedChartRequests changed = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "",
-            grants.incrementAndGet() < 9 ? ALICE : lead, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis,
+            grants.incrementAndGet() < 10 ? ALICE : lead, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis,
             SavedChartRequests.MAX_LISTED);
         rec.sql.clear();
         assertEquals(ChartException.Code.STALE, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,

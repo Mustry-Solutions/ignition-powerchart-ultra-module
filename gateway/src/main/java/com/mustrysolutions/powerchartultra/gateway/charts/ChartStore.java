@@ -301,8 +301,17 @@ public final class ChartStore {
      * not made: about 95 random bits each.)
      */
     public List<ChartRecord> candidates(ChartUser user, After after, int size) throws Exception {
+        return candidates(user, after, size, Long.MIN_VALUE);
+    }
+
+    /** As above, of the charts saved after {@code savedAfter} only (epoch milliseconds; Long.MIN_VALUE: all). */
+    public List<ChartRecord> candidates(ChartUser user, After after, int size, long savedAfter) throws Exception {
         List<Object> params = new ArrayList<>();
         StringBuilder where = new StringBuilder(NOT_DELETED);
+        if (savedAfter != Long.MIN_VALUE) {
+            where.append(" AND COALESCE(updated_at, 0) > ?");
+            params.add(savedAfter);
+        }
         if (user != null) {
             // (Anything but exactly "private" may parse as shared; the exact check comes after.)
             where.append(" AND (visibility IS NULL OR visibility <> ?");

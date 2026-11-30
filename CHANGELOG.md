@@ -13,6 +13,9 @@ All notable changes to PowerChart Ultra. The format follows
   now refused as moved meanwhile. A move asked again after its answer was lost is answered with
   its replacement, also once the historian no longer lists the note it moved (before, "not
   found").
+- A chart saved while the Charts list is read (by anyone) is no longer left out of that list
+  when the list reads more than one page of 500: it moved ahead of where the list was, so the
+  list now reads the charts saved since two minutes before it started once more.
 
 ### Gateway: review round 24
 
