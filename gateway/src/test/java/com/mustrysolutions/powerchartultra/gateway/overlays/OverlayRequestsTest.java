@@ -135,11 +135,16 @@ class OverlayRequestsTest {
     }
 
     private OverlayRequests overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes) {
+        return overlays(q, timeoutMs, notes, HistoryService.Threads.NONE);
+    }
+
+    private OverlayRequests overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes,
+            HistoryService.Threads threads) {
         HistoryRequests h = new HistoryRequests((c, d) -> null, q, timer, () -> false, (l, s, k, j) -> { }, timeoutMs);
         return new OverlayRequests(h, new OverlayRequests.Readers() {
             @Override
             public HistorianNotes notes(long deadline) {
-                return new HistorianNotes(notes);
+                return new HistorianNotes(notes, threads, deadline);
             }
 
             @Override
@@ -338,8 +343,9 @@ class OverlayRequestsTest {
     private static final TagRef LEVEL = new TagRef("default", List.of("Line1", "Level"));
 
     /** A note on Line1/Level, stored at {@code NOW}: its id. */
-    private static String levelNote(Notes store) {
-        return new HistorianNotes(store).save(LEVEL, null, NOW, null, "Level probe cleaned");
+    private static String levelNote(Notes store) throws Exception {
+        return new HistorianNotes(store).save(HistorianNotesTest.at(LEVEL), null, NOW, null, "Level probe cleaned",
+            HistorianNotesTest.ANY);
     }
 
     @Test
@@ -403,5 +409,77 @@ class OverlayRequestsTest {
         // (Read again, from the one historian it is on now: sent.)
         assertEquals(1, o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1)
             .get(5, TimeUnit.SECONDS).getAsJsonArray("items").size());
+    }
+
+    // ----- a note write takes its place first, then is allowed right before it writes -----
+
+    /** Query threads whose place for a write waits for {@code during} first (a slow tag read, a full historian). */
+    private static HistoryService.Threads waitingPlace(List<String> entered, Runnable during) {
+        return new HistoryService.Threads() {
+            @Override
+            public AutoCloseable enter(TagRef tag, long deadline) {
+                entered.add("read " + tag.full());
+                return () -> { };
+            }
+
+            @Override
+            public AutoCloseable enter(TagRef tag, String historian, long deadline) {
+                entered.add("write " + historian);
+                during.run();
+                return () -> entered.add("left");
+            }
+        };
+    }
+
+    @Test
+    void aNoteRoleTakenAwayWhileTheWriteWaitsForItsPlaceWritesNothing() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        Notes store = new Notes();
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
+            () -> permissions.set(new ChartPermissions("Administrator", List.of(), List.of(), List.of("Engineer")))));
+        var write = o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.FORBIDDEN, e.toString());
+        assertEquals(0, store.stored.size());
+        // (Its place was taken by the historian the tag was allowed on, and given back.)
+        assertEquals(List.of("write Core", "left"), entered);
+    }
+
+    @Test
+    void aHistorianNoLongerAllowedWhileTheRemovalWaitsForItsPlaceRemovesNothing() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
+            () -> rules.set(rules(List.of("[default]Line1"), List.of("Timescale")))));
+        var remove = o.deleteNote(access, "[default]Line1/Level", id, NOW);
+        var e = assertThrows(ExecutionException.class, () -> remove.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals(List.of("read [default]Line1/Level", "write Core", "left"), entered);
+    }
+
+    @Test
+    void aNoteWriteWhoseRequestAnsweredWhileItWaitedForItsPlaceNeverStarts() throws Exception {
+        Notes store = new Notes();
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 300, store, waitingPlace(entered, () -> {
+            try {
+                Thread.sleep(600);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        var write = o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        long until = System.currentTimeMillis() + 2_000;
+        while (!entered.contains("left") && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        assertEquals(List.of("write null", "left"), entered);
+        assertEquals(0, store.stored.size());
     }
 }

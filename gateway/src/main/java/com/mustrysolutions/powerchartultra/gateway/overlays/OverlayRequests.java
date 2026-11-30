@@ -27,8 +27,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * queued (to refuse at once what is not allowed), when its turn comes, and right before its answer
  * goes out or its note is written. That last check reads nothing: the tags' historians are read
  * first (each still the one it was read from), then the session's user, their permissions, the
- * alarm journal and the rules are resolved as they are at that moment. A note is changed or
- * removed only on the tag its historian has it on.
+ * alarm journal and the rules are resolved as they are at that moment. A note write takes its
+ * place on the query threads by the historian its tag was allowed on before that last check, so
+ * nothing waits between the check and the write. A note is changed or removed only on the tag its
+ * historian has it on.
  */
 public final class OverlayRequests {
 
@@ -120,10 +122,11 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            TagRef tag = noteTag(access, notes, path, change ? id : null, noteTime);
+            Allowed tag = noteTag(access, notes, path, change ? id : null, noteTime);
             String saved;
             try {
-                saved = notes.save(tag, change ? id : null, time, endTime > 0 ? endTime : null, text);
+                saved = notes.save(tag, change ? id : null, time, endTime > 0 ? endTime : null, text,
+                    () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -142,9 +145,9 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            TagRef tag = noteTag(access, notes, path, id, time);
+            Allowed tag = noteTag(access, notes, path, id, time);
             try {
-                notes.delete(tag, id, time);
+                notes.delete(tag, id, time, () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -160,21 +163,29 @@ public final class OverlayRequests {
     }
 
     /**
-     * The note's tag, right before the write: its historian read from the tag; for a change or a
-     * removal ({@code id}), the note of that id read from that tag at {@code noteTime}
-     * ({@link #existing}) and the tag's historian read again (still the same one); then the user,
-     * their permissions and the rules as they are now, with nothing read in between.
+     * The note's tag and the historian it is allowed on: its historian read from the tag; for a
+     * change or a removal ({@code id}), the note of that id read from that tag at {@code noteTime}
+     * ({@link #existing}) and the tag's historian read again (still the same one). What may be
+     * written is decided later, right before the write ({@link #mayWrite}).
      */
-    private static TagRef noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
+    private static Allowed noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
             throws Exception {
         Allowed a = HistoryRequests.allowedTag(access, access.rules(), path);
         if (id != null) {
             existing(notes, a.tag(), id, noteTime);
             a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path));
         }
+        return a;
+    }
+
+    /**
+     * Right before a note is written, its place on the query threads taken: the user, their
+     * permissions and the rules as they are now, against the tag and the historian it was allowed
+     * on, with nothing read in between.
+     */
+    private static void mayWrite(Access access, Allowed tag) throws ChartException {
         mayNote(access.writer());
-        HistoryRequests.stillAllowed(access.rules(), a);
-        return a.tag();
+        HistoryRequests.stillAllowed(access.rules(), tag);
     }
 
     /**

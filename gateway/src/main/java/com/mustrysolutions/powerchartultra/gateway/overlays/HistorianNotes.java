@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
+import java.util.PriorityQueue;
 import java.util.UUID;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
@@ -19,6 +20,7 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
@@ -79,29 +81,79 @@ public final class HistorianNotes {
         this.deadline = deadline;
     }
 
-    /** One call to the historian, in its place on the query threads. */
+    /** One read of the historian, in its place on the query threads. */
     private <T> T placed(TagRef tag, java.util.function.Supplier<T> call) {
-        AutoCloseable place = threads.enter(tag, deadline);
+        return inPlace(threads.enter(tag, deadline), call);
+    }
+
+    /**
+     * The last checks right before a note is written, once its place on the query threads is
+     * taken: the grant as it is now. Reads nothing, so nothing waits between it and the write.
+     */
+    @FunctionalInterface
+    public interface Guard {
+        void check() throws Exception;
+    }
+
+    /**
+     * One write to the historian: its place on the query threads taken first, by the historian the
+     * tag was allowed on (no tag read, so nothing waits after it), then {@code guard} and the
+     * deadline, then the write. A write whose grant went or whose request has answered never starts.
+     */
+    private List<QualifiedValue> written(Allowed target, Guard guard, java.util.function.Supplier<List<QualifiedValue>> call)
+            throws Exception {
+        AutoCloseable place = threads.enter(target.tag(), target.historian(), deadline);
+        try {
+            guard.check();
+            if (pastDeadline()) {
+                throw new HistoryService.TimedOut();
+            }
+        } catch (Exception e) {
+            leave(place);
+            throw e;
+        }
+        return inPlace(place, call);
+    }
+
+    private static <T> T inPlace(AutoCloseable place, java.util.function.Supplier<T> call) {
         try {
             return call.get();
         } finally {
-            try {
-                place.close();
-            } catch (Exception ignored) {
-                // (Leaving a place does not fail.)
-            }
+            leave(place);
         }
     }
+
+    private static void leave(AutoCloseable place) {
+        try {
+            place.close();
+        } catch (Exception ignored) {
+            // (Leaving a place does not fail.)
+        }
+    }
+
+    /** A note found, until the answer is put together: {@code seq} keeps the order it was read in. */
+    private record Found(long time, long seq, TagRef tag, Annotation note, long end) {}
+
+    /** Older first, and of one time the one read first: the first to go once there are too many. */
+    private static final Comparator<Found> OLDEST_FIRST = Comparator.comparingLong(Found::time)
+        .thenComparingLong(Found::seq);
 
     /**
      * The notes on the tags that touch [start, end]: a point note inside it, a range note that
      * overlaps it. Each tag is read on its own, so a note is always tied to the pen it belongs to.
      * A tag whose historian keeps no notes is reported in {@code failed}, the others still show.
+     * Only the newest {@link #MAX_NOTES} over every tag are kept while they are read (the rest are
+     * dropped as they come, {@code truncated} says so), and no tag's read starts past the deadline.
      */
     public JsonObject query(List<TagRef> tags, long start, long end) {
-        List<JsonObject> items = new ArrayList<>();
+        PriorityQueue<Found> kept = new PriorityQueue<>(OLDEST_FIRST);
+        boolean truncated = false;
+        long seq = 0;
         JsonArray failed = new JsonArray();
         for (TagRef tag : tags) {
+            if (pastDeadline()) {
+                throw new HistoryService.TimedOut();
+            }
             List<Annotation> found;
             try {
                 found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(start), new Date(end)));
@@ -111,6 +163,8 @@ public final class HistorianNotes {
                 f.addProperty("message", e.getMessage());
                 failed.add(f);
                 continue;
+            } catch (HistoryService.TimedOut e) {
+                throw e;
             } catch (RuntimeException e) {
                 JsonObject f = new JsonObject();
                 f.addProperty("path", tag.full());
@@ -133,25 +187,24 @@ public final class HistorianNotes {
                 if (t > end || e < start) {
                     continue;
                 }
-                JsonObject o = new JsonObject();
-                o.addProperty("id", a.hasStorageId() ? a.getStorageId().toString() : "");
-                o.addProperty("path", tag.full());
-                o.addProperty("type", a.getType() == null ? "" : a.getType());
-                o.addProperty("time", t);
-                if (endDate != null && e > t) {
-                    o.addProperty("endTime", e);
+                Found n = new Found(t, seq++, tag, a, e);
+                if (kept.size() < MAX_NOTES) {
+                    kept.add(n);
+                    continue;
                 }
-                o.addProperty("text", a.getData() == null ? "" : a.getData());
-                items.add(o);
+                truncated = true;
+                if (OLDEST_FIRST.compare(n, kept.peek()) > 0) {
+                    kept.poll();
+                    kept.add(n);
+                }
             }
         }
-        items.sort(Comparator.comparingLong((JsonObject o) -> o.get("time").getAsLong()));
-        boolean truncated = items.size() > MAX_NOTES;
-        if (truncated) {
-            items = items.subList(items.size() - MAX_NOTES, items.size());
-        }
+        List<Found> items = new ArrayList<>(kept);
+        items.sort(OLDEST_FIRST);
         JsonArray out = new JsonArray();
-        items.forEach(out::add);
+        for (Found n : items) {
+            out.add(json(n));
+        }
         JsonObject result = new JsonObject();
         result.add("items", out);
         result.add("failed", failed);
@@ -159,11 +212,32 @@ public final class HistorianNotes {
         return result;
     }
 
+    private static JsonObject json(Found n) {
+        Annotation a = n.note();
+        JsonObject o = new JsonObject();
+        o.addProperty("id", a.hasStorageId() ? a.getStorageId().toString() : "");
+        o.addProperty("path", n.tag().full());
+        o.addProperty("type", a.getType() == null ? "" : a.getType());
+        o.addProperty("time", n.time());
+        if (a.getRangeEnd() != null && n.end() > n.time()) {
+            o.addProperty("endTime", n.end());
+        }
+        o.addProperty("text", a.getData() == null ? "" : a.getData());
+        return o;
+    }
+
+    private boolean pastDeadline() {
+        return deadline != Long.MAX_VALUE && System.currentTimeMillis() >= deadline;
+    }
+
     /**
-     * Stores a note on a tag: a point note at {@code time}, or a range note to {@code endTime}.
-     * With an {@code id} the existing note is replaced. Returns the note's id.
+     * Stores a note on a tag ({@code target}: the tag and the historian it was allowed on): a point
+     * note at {@code time}, or a range note to {@code endTime}. With an {@code id} the existing note
+     * is replaced. {@code guard} is asked right before the write (see {@link #written}). Returns the
+     * note's id.
      */
-    public String save(TagRef tag, String id, long time, Long endTime, String text) {
+    public String save(Allowed target, String id, long time, Long endTime, String text, Guard guard) throws Exception {
+        TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
         if (clean.isEmpty()) {
             throw new Errors.Invalid("A note needs text.");
@@ -185,7 +259,7 @@ public final class HistorianNotes {
             b.end(new Date(endTime));
         }
         Annotation note = b.build();
-        check(placed(tag, () -> store.store(List.of(note))));
+        check(written(target, guard, () -> store.store(List.of(note))));
         return storageId.toString();
     }
 
@@ -209,8 +283,9 @@ public final class HistorianNotes {
         return false;
     }
 
-    /** Removes a note from a tag. */
-    public void delete(TagRef tag, String id, long time) {
+    /** Removes a note from a tag, {@code guard} asked right before the write as {@link #save} does. */
+    public void delete(Allowed target, String id, long time, Guard guard) throws Exception {
+        TagRef tag = target.tag();
         Annotation a = Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
             .type(AnnotationType.NOTE)
@@ -218,7 +293,7 @@ public final class HistorianNotes {
             .storageId(parseId(id))
             .delete()
             .build();
-        check(placed(tag, () -> store.store(List.of(a))));
+        check(written(target, guard, () -> store.store(List.of(a))));
     }
 
     private static UUID parseId(String id) {
