@@ -149,15 +149,15 @@ class TagAccessTest {
         tag("[default]Plant/Flow", 110.0);
         TagManager tags = platform();
         TagRequests requests = new TagRequests(tags, () -> List.of("default"), new TagInfoReader(tags));
-        JsonArray bob = requests.browse(under(ENGINEER), "[default]Plant").getAsJsonArray("items");
+        JsonArray bob = requests.browse(under(ENGINEER), "[default]Plant", Long.MAX_VALUE).getAsJsonArray("items");
         assertFalse(bob.toString().contains("Dose"), bob.toString());
         assertTrue(bob.toString().contains("Flow"), bob.toString());
-        JsonArray alice = requests.browse(under(OPERATOR), "[default]Plant").getAsJsonArray("items");
+        JsonArray alice = requests.browse(under(OPERATOR), "[default]Plant", Long.MAX_VALUE).getAsJsonArray("items");
         assertTrue(alice.toString().contains("Dose"), alice.toString());
-        assertEquals(0, requests.search(under(ENGINEER), "dose", requests.searchArrived()).getAsJsonArray("items")
+        assertEquals(0, requests.search(under(ENGINEER), "dose", requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
             .size());
         // (Every folder of this provider holds the same tags.)
-        assertFalse(requests.search(under(OPERATOR), "dose", requests.searchArrived()).getAsJsonArray("items")
+        assertFalse(requests.search(under(OPERATOR), "dose", requests.searchArrived(), Long.MAX_VALUE).getAsJsonArray("items")
             .isEmpty());
     }
 
@@ -198,6 +198,6 @@ class TagAccessTest {
                 return levels.getAndSet(ENGINEER);
             }
         };
-        assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant"));
+        assertThrows(SecurityException.class, () -> requests.browse(changing, "[default]Plant", Long.MAX_VALUE));
     }
 }

@@ -3,7 +3,6 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -27,6 +26,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * configuration in force at that moment no longer shows is left out, or refused. The session's
  * security levels are taken when a request starts and must be the same right before its answer
  * is put together, else it is refused.
+ *
+ * <p>A tag's read permissions can be tightened while its folder is browsed or searched, after
+ * {@link TagBrowser} checked it and before its name, path and description go out. So the folders
+ * and tags a browse or search collected are read once more under the same levels after all their
+ * other reads (one permission read, by the request's deadline), and what they may no longer read
+ * is left out; then the rules and the levels are asked again, right before the answer.
  */
 public final class TagRequests {
 
@@ -60,7 +65,23 @@ public final class TagRequests {
     }
 
     private TagBrowser browser(PathRules rules, TagAccess.Clearance clearance) {
-        return new TagBrowser(tags, providers, rules, infos, clearance);
+        return new TagBrowser(tags, providers, rules, infos, access, clearance);
+    }
+
+    /**
+     * Of what a browse or search collected, the folders and tags {@code clearance} may still read:
+     * one permission read of their paths, made after every other read of the request, waited for
+     * until {@code deadline}.
+     */
+    private List<TagBrowser.Node> stillReadable(List<TagBrowser.Node> nodes, TagAccess.Clearance clearance,
+            long deadline) throws Exception {
+        List<TagRef> refs = new ArrayList<>();
+        for (TagBrowser.Node n : nodes) {
+            PathRules.parse(n.path()).ifPresent(refs::add);
+        }
+        Set<String> refused = access.unreadable(refs, clearance, deadline);
+        return nodes.stream().filter(n -> PathRules.parse(n.path()).map(r -> !refused.contains(TagAccess.key(r)))
+            .orElse(false)).toList();
     }
 
     /** The session still holds the security levels a request read under, right before its answer: else it is refused. */
@@ -70,7 +91,8 @@ public final class TagRequests {
         }
     }
 
-    public JsonObject browse(Rules rules, String path) throws Exception {
+    /** A folder's children, or the roots for no path; answered by {@code deadline}. */
+    public JsonObject browse(Rules rules, String path, long deadline) throws Exception {
         JsonObject out = new JsonObject();
         if (path == null || path.isBlank()) {
             // (Nothing to wait for: the roots of the rules now.)
@@ -78,13 +100,14 @@ public final class TagRequests {
         } else {
             TagAccess.Clearance c = rules.clearance();
             TagBrowser.Listing l = browser(rules.now(), c).children(path);
+            List<TagBrowser.Node> readable = stillReadable(l.items(), c, deadline);
             PathRules now = rules.now();
             sameClearance(rules, c);
             TagRef folder = PathRules.parse(path).orElseThrow();
             if (!now.allowsBrowse(folder) || !now.allowsProvider(folder.provider())) {
                 throw new SecurityException("This folder is outside the tags this chart may use.");
             }
-            out.add("items", TagBrowser.toJson(l.items().stream().filter(n -> TagBrowser.shown(now, n)).toList()));
+            out.add("items", TagBrowser.toJson(readable.stream().filter(n -> TagBrowser.shown(now, n)).toList()));
             if (l.truncated()) {
                 out.addProperty("truncated", true);
                 out.addProperty("shown", TagBrowser.MAX_CHILDREN);
@@ -106,9 +129,9 @@ public final class TagRequests {
     /**
      * Tags matching the query (see {@link TagBrowser#search}), until the deadline
      * ({@link TagBrowser#SEARCH_TIMEOUT_MS} after it starts); one a newer search replaced stops
-     * with {@link TagBrowser.Replaced}.
+     * with {@link TagBrowser.Replaced}. Answered by {@code deadline}, the request's.
      */
-    public JsonObject search(Rules rules, String query, long number) throws Exception {
+    public JsonObject search(Rules rules, String query, long number, long deadline) throws Exception {
         if (query.length() > 200) {
             throw new Errors.Invalid("Search text is too long.");
         }
@@ -121,9 +144,10 @@ public final class TagRequests {
             // (A search reads many tags once: what it read is not kept past its time.)
             infos.pruneExpired();
         }
+        List<TagBrowser.Node> readable = stillReadable(found.hits(), c, deadline);
         PathRules now = rules.now();
         sameClearance(rules, c);
-        return found.shownBy(now).toJson();
+        return new TagBrowser.Found(readable, found.complete(), found.timedOut()).shownBy(now).toJson();
     }
 
     /** Longest wait for the history settings a tag info answer checks, each time they are read. */
@@ -241,7 +265,7 @@ public final class TagRequests {
     }
 
     private static String key(TagRef t) {
-        return t.full().toLowerCase(Locale.ROOT);
+        return TagAccess.key(t);
     }
 
 }
