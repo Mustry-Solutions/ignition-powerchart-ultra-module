@@ -26,7 +26,7 @@ import {
 import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
-import { ChartSummary, SavedChart, SavedCharts, SavedState } from './SavedCharts';
+import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { hasDataIn, PenData, PenResult, sliceBracketed, sliceData, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -78,7 +78,7 @@ interface ConfigInfo {
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
     canNote?: boolean;
-    /** Every role of the user source behind the user's identity provider, to share with. */
+    /** Every role of the user source behind the user's identity provider, to share with (an older gateway's init; see charts.shareRoles). */
     sourceRoles?: string[];
     /** Why those roles cannot be listed (the identity provider has no user source here). */
     sourceRolesProblem?: string;
@@ -212,6 +212,8 @@ interface State {
     areaSize: { w: number; h: number };
     /** A click adds a trace instead of moving it (the View menu; Alt-click does it at any time). */
     multiPin: boolean;
+    /** The roles to share with, as last asked when a dialog that shares opened. */
+    shareRoles: ShareRoles | null;
 }
 
 const ANON: Me = { authenticated: false, canSave: false, canShare: false, isAdmin: false, userName: '', displayName: '', roles: [] };
@@ -259,7 +261,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
             dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
-            rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }
+            rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
         };
     }
 
@@ -502,7 +504,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // the new one may allow other tags and historians.
             this.tagOrder.reset();
             this.tagAsking.clear();
-            this.setState({ tagInfo: {}, tagLimits: {} }, () => this.start());
+            this.setState({ tagInfo: {}, tagLimits: {}, shareRoles: null }, () => this.start());
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
@@ -2296,9 +2298,28 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (saved && saved.canEdit) {
             this.saveExisting();
         } else {
-            this.setState({ dialog: { kind: 'save', mode: 'save' }, dialogError: null });
+            this.openSave('save');
         }
     };
+
+    private rolesAsked = 0;
+
+    /**
+     * Opens the Save, Save a copy, Rename or Share dialog. One that shares asks the gateway for the
+     * roles to share with (the previous answer shows meanwhile).
+     */
+    private openSave(mode: SaveMode) {
+        this.setState({ dialog: { kind: 'save', mode }, dialogError: null });
+        const u = this.state.user;
+        if (mode === 'rename' || !u.canShare) return;
+        const ask = ++this.rolesAsked;
+        // (An older gateway sent them with init, and does not know the request.)
+        const fallback = u.sourceRoles || u.sourceRolesProblem
+            ? { roles: u.sourceRoles ?? [], ...(u.sourceRolesProblem ? { problem: u.sourceRolesProblem } : {}) } : null;
+        void this.savedCharts.shareRoles(fallback).then((shareRoles) => {
+            if (this.mounted && ask === this.rolesAsked) this.setState({ shareRoles });
+        });
+    }
 
     private async saveExisting() {
         const saved = this.state.saved!;
@@ -3144,9 +3165,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onNoteMode={(on) => this.setState({ noteMode: on })}
                     onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
                     onNew={() => this.newChart(true)} onSave={this.onSave}
-                    onSaveCopy={() => this.setState({ dialog: { kind: 'save', mode: 'copy' }, dialogError: null })}
-                    onRename={() => this.setState({ dialog: { kind: 'save', mode: 'rename' }, dialogError: null })}
-                    onShare={() => this.setState({ dialog: { kind: 'save', mode: 'share' }, dialogError: null })}
+                    onSaveCopy={() => this.openSave('copy')}
+                    onRename={() => this.openSave('rename')}
+                    onShare={() => this.openSave('share')}
                     onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
@@ -3383,7 +3404,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
                     : { title: this.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
             return <SaveDialog mode={d.mode} initial={initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
-                roleSuggestions={[...new Set([...(s.user.sourceRoles ?? []), ...s.user.roles])]} rolesProblem={s.user.sourceRolesProblem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
+                roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
         }
         if (d.kind === 'delete') {
             return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}

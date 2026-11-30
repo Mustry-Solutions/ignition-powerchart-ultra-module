@@ -212,3 +212,22 @@ describe('the saved chart on screen', () => {
         expect(h.ops('charts.open')).toHaveLength(2);
     });
 });
+
+describe('the roles to share with', () => {
+    test('asked of the gateway; an older gateway that does not know the request gives init\'s roles', async () => {
+        const h = harness();
+        const asked = h.charts.shareRoles({ roles: ['Old'] });
+        h.ops('charts.shareRoles')[0].resolve({ roles: ['Engineer', 'Lead', 3], problem: '' });
+        expect(await asked).toEqual({ roles: ['Engineer', 'Lead'] });
+        const why = h.charts.shareRoles(null);
+        h.ops('charts.shareRoles')[1].resolve({ roles: [], problem: 'No user source here.' });
+        expect(await why).toEqual({ roles: [], problem: 'No user source here.' });
+        const older = h.charts.shareRoles({ roles: ['Old'], problem: 'From init.' });
+        h.ops('charts.shareRoles')[2].reject(Object.assign(new Error('Unknown request: charts.shareRoles'), { code: 'invalid' }));
+        expect(await older).toEqual({ roles: ['Old'], problem: 'From init.' });
+        // (Without roles from init, the failure is said where the roles would be.)
+        const failed = h.charts.shareRoles(null);
+        h.ops('charts.shareRoles')[3].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        expect((await failed).problem).toMatch(/could not be listed: The gateway is busy/);
+    });
+});
