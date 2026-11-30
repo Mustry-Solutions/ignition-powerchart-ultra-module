@@ -198,7 +198,8 @@ Perspective session.
   historian's), else a zero count beside a number is values the Count left out, which a line tells
   by their stored values within a budget (`HistoryService.settle`) and an average takes from the
   historian's own average of a period read as one slice, and the slices its aggregates fit: its
-  rollups, or slices on their own grid since 1970; the test historian `AggregatingHistorian`
+  rollups, or slices on their own grid since 1970, so it plans every aggregate read's slices, a
+  line's on that grid with whole edge slices (`lineSlices`) and bars' (`periodSlices`); the test historian `AggregatingHistorian`
   answers as the TimescaleDB and the Core historian do, for line and bar tests alike), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
@@ -207,22 +208,27 @@ Perspective session.
   (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
   for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`, with what only
   an export reads: a page's end by counts, its raw rows and the next window) and
-  the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (the module's own refusals as
+  the live feed (`LiveFeed`, each batch's tags read again under the session's levels before it goes
+  out, one check at a time, waited for by no thread); `Errors` what the browser is told of a failure (the module's own refusals as
   `Errors.Told`, `Errors.Invalid` for a request that is not valid; any other failure's
   own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
   browse, search with its deadline and tag info with the limits merge (`TagRequests`; a
-  tag's historian there read from the tag now, `TagInfoReader.histories`, never the cache),
-  over `TagBrowser`, `TagInfoReader` (capped caches, read as the gateway), `TagLimits` and how
+  tag's historian there read from the tag now, `TagInfoReader.histories`, never the cache; the
+  final permission pass of what browse and search collected, `stillReadable`),
+  over `TagBrowser` (which collects), `TagInfoReader` (capped caches, read as the gateway), `TagLimits` and how
   often a tag stores at most (`StoreRate`), and whether the session may read a tag by its own read
   permissions (`TagAccess`); `overlays/` notes reads and writes and alarms reads
-  (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`) and notes as historian
+  (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`; a journal read cut at 50,000
+  rows read again over its later part, `newest`) and notes as historian
   annotations (`HistorianNotes`, `TagHistoryManager.queryAnnotations`/`storeAnnotations`);
   the packages depend one way (`tags` on nothing of ours, `charts` on `tags`, `history`
   on `tags`, `overlays` on `history` and `charts`);
   `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
   context (the user from the session, the configuration selection from the props in
   `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
-  the classes above; `perspective/PlatformResources` the platform's historian and identity provider
+  the classes above; `perspective/LiveRequests` a `live` request from arrival to subscription (its
+  permission read waited for by no thread, then the selection, configuration and levels asked
+  again); `perspective/PlatformResources` the platform's historian and identity provider
   resources as the chart reads them (a historian's type kept while its resource is unchanged);
   `perspective/Authorization` what a request may do now (see the
   protocol below), with the checks of each object in the classes above
@@ -335,7 +341,8 @@ Protocol:
   configuration selection it arrived under; what it may do is never kept across a wait.
   `perspective/Authorization` is the one step that says what it may do now: the selection
   still the component's (its generation), the configuration of that name as it is now
-  (rules, permissions, chart table, alarm journal), the session's user now and its security
+  (rules, permissions, chart table, alarm journal; one whose settings did not validate is
+  refused with why, `Configurations.Active.invalid`), the session's user now and its security
   levels now (`tags/TagAccess.Clearance`, carried in the read rules). It is asked
   when a request starts, again after each read (a tag's historian and its read permissions read
   again), right before
@@ -355,8 +362,12 @@ Protocol:
   check: a tag read under the session's security levels (`Bad_AccessDenied` is a refusal). History,
   bars, export pages, notes (read and written) and alarms ask it through `HistoryRequests.allowedTag`
   and `allowedTags` before and after each read; browse, search and tag info before reading and
-  after, with the same levels again right before the answer; a live subscription at once, and each
-  value as it comes (the listener's `getSecurityContext`, a refused value stops the pen). The
+  after (browse and search: what they collected, in one read after all their other reads, by the
+  request's deadline), with the same levels again right before the answer; a live subscription
+  before it is made, each value as it comes (the listener's `getSecurityContext`, a refused value
+  stops the pen) and each batch's tags again right before it goes out (a pen refused then stops
+  unsent; a check unanswered in 5 s drops the batch, reports its pens `failed` and skips a
+  message number). The
   module's other tag reads (`TagInfoReader`) are made as the gateway, since a read without a
   context is refused for such a tag.
 - **Historians.** A read of history, bars, an export page or notes reads its tag's
@@ -395,7 +406,9 @@ Protocol:
   opens: `{roles, problem?}`), browse, search, tag info and export starts run on the
   session's work queue (threads of their own, at most 3 per session), so init, history, bars
   and live never wait behind a slow chart database, user source or tag provider; an export
-  start reads its pens' historians in one tag read, all of it by the request's deadline.
+  start reads its pens' historians in one tag read, all of it by the request's deadline. A
+  live request's permission read holds no thread either: it is awaited until the request's
+  deadline (`perspective/LiveRequests`), and the subscription is made once it answers.
 - **Timeouts.** Every chart database statement gives up after 30 s. A tag read made within a
   read on the query threads (a tag's historian, data type and store rate, and the historian its
   place on the query threads is taken by) waits until that request's deadline at most, so none
@@ -422,7 +435,9 @@ Protocol:
   without them. A line's slices the aggregates leave unsure are read one by one up to 200,000
   values and 50 reads per pen (`HistoryService.SETTLE_LIMIT`), the rest drawn uncertain.
 - **Failures.** A storage or unknown failure is answered with a plain message and a
-  reference; its own text is in the gateway log.
+  reference; its own text is in the gateway log. Of a configuration's problem a chart is told
+  why its settings are not valid; anything else (a database's text, another configuration or
+  chart table) only as "the gateway page says why" (`Configurations.Active.chartProblem`).
 
 ## Ignition 8.3 facts learned here
 

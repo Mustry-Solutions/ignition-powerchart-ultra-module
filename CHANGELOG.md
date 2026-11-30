@@ -22,6 +22,32 @@ All notable changes to PowerChart Ultra. The format follows
 - A tag's settings (unit, format, historian, limits) are read as the gateway, so a user who may
   read a tag gets its info and live values also when it has read permissions.
 
+### Gateway: live values and browse checked again before they go out, Core line slices
+
+- A live value buffered before its tag's read permissions were tightened no longer goes out: the
+  tags of each batch are read once more under the session's security levels right before it is
+  sent (one read, holding no thread); a pen they may no longer read stops and says why. A check
+  that does not answer within 5 seconds drops its values, and the chart subscribes again and
+  reads its range.
+- Browse and search read the permissions of the folders and tags they found once more after
+  reading their settings, so a tag whose permissions were tightened meanwhile is left out, with
+  its name and description.
+- A live subscription waits for its tags' read permissions without holding one of the gateway's
+  request threads, so a slow tag provider no longer holds up other charts' init, history and bars;
+  the configuration and the session's levels are asked again before it subscribes.
+- On the Core historian a line's aggregated slices are read on the historian's own grid (whole
+  hours from 00:00 UTC for hourly slices), so a spike is drawn in the slice of its own time, and
+  one in the last part of the range is no longer left out. On the TimescaleDB historian a line's
+  slices of 5 minutes or more are whole rollups.
+- A configuration whose settings do not validate (a browse root edited by hand into no tag path)
+  is refused on every request with why, instead of failing with a reference to the gateway log.
+- A chart user is no longer told another configuration's name or a chart table's name: such a
+  problem says that the gateway page (Services > PowerChart Ultra) says why.
+- The alarm overlay keeps the newest periods also when the journal holds more than 50,000
+  matching rows: a read cut there is read again over its later part.
+- On Oracle, a user of an identity provider without a name sees their stars (Oracle stores an
+  empty name as NULL).
+
 ### Gateway: chart table ownership, request deadlines, alarm overlay
 
 - A configuration whose settings cannot be read keeps the chart table it owns also when another
