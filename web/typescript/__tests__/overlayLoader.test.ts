@@ -2,7 +2,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
-import { HistorianNote, historianNotes, newNotePen, notesFocus, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
+import { answeredFor, HistorianNote, historianNotes, newNotePen, notesFocus, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
 import { parseAnnotations } from '../chart/boundPens';
 import { noteRows } from '../chart/penRows';
 import { PenState } from '../chart/state';
@@ -168,6 +168,93 @@ describe('notes', () => {
         await settle();
         expect(h.state.notesTruncated).toBe(true);
         expect(h.state.hnotes.map((n) => n.id)).toEqual(['a']);
+    });
+
+    test('after a cut-off answer, a zoom into what it left out reads again, even with no history read', async () => {
+        // A fixed 8 hours with more notes than are kept: the newest are, an earlier hour's are not.
+        const h = harness({ chart: { start: T0 - 8 * H, end: T0, live: false, alarms: false }, maxRange: 31 * DAY });
+        h.loader.afterRead();
+        const newest = Array.from({ length: 1000 }, (_, i) => note(`n${i}`, T0 - H + i * 1000));
+        h.ops('notes')[0].resolve({ items: newest, failed: [], truncated: true });
+        await settle();
+        // The same range: no read.
+        h.loader.covered(T0);
+        expect(h.ops('notes')).toHaveLength(1);
+        // Zoomed into an earlier hour (history needs no read): its notes are read.
+        h.view.chart = { start: T0 - 6 * H, end: T0 - 5 * H, live: false, alarms: false };
+        h.loader.covered(T0 - 5 * H);
+        expect(h.ops('notes')).toHaveLength(2);
+        const r = h.ops('notes')[1];
+        expect([r.payload.focusStart, r.payload.focusEnd]).toEqual([T0 - 6 * H, T0 - 5 * H]);
+        r.resolve({ items: [note('early', T0 - 5.5 * H)], failed: [], truncated: false });
+        await settle();
+        expect(h.state.notesTruncated).toBe(false);
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['early']);
+        // That answer was whole: a zoom within it reads nothing.
+        h.view.chart = { start: T0 - 5.8 * H, end: T0 - 5.2 * H, live: false, alarms: false };
+        h.loader.covered(T0 - 5.2 * H);
+        expect(h.ops('notes')).toHaveLength(2);
+    });
+
+    test('a cut-off answer with notes of the margin holds its focus whole: a zoom within it reads nothing, a pan out of it does', async () => {
+        const h = harness({ chart: { start: T0 - 8 * H, end: T0 - 4 * H, live: false, alarms: false }, maxRange: 31 * DAY });
+        h.loader.afterRead();
+        const r = h.ops('notes')[0];
+        expect([r.payload.focusStart, r.payload.focusEnd]).toEqual([T0 - 8 * H, T0 - 4 * H]);
+        // (A note after the focus: the gateway reads the margin only once the focus is whole.)
+        r.resolve({ items: [note('in', T0 - 6 * H), note('after', T0 - 3.5 * H)], failed: [], truncated: true });
+        await settle();
+        h.view.chart = { start: T0 - 7 * H, end: T0 - 5 * H, live: false, alarms: false };
+        h.loader.covered(T0 - 5 * H);
+        expect(h.ops('notes')).toHaveLength(1);
+        // Panned into the margin, whose notes the answer did not hold whole.
+        h.view.chart = { start: T0 - 6 * H, end: T0 - 3.5 * H, live: false, alarms: false };
+        h.loader.covered(T0 - 3.5 * H);
+        expect(h.ops('notes')).toHaveLength(2);
+    });
+
+    test('a range changed while a read runs is judged once its answer says it was cut off', async () => {
+        const h = harness({ chart: { start: T0 - 8 * H, end: T0, live: false, alarms: false }, maxRange: 31 * DAY });
+        h.loader.afterRead();
+        // Zoomed in while the read runs: one read at a time, nothing yet.
+        h.view.chart = { start: T0 - 6 * H, end: T0 - 5 * H, live: false, alarms: false };
+        h.loader.covered(T0 - 5 * H);
+        expect(h.ops('notes')).toHaveLength(1);
+        h.ops('notes')[0].resolve({ items: [note('late', T0 - MIN)], failed: [], truncated: true });
+        await settle();
+        expect(h.ops('notes')).toHaveLength(2);
+        expect(h.ops('notes')[1].payload.focusStart).toBe(T0 - 6 * H);
+        // A whole answer while the range moved: what it asked covers the new range, nothing more.
+        const g = harness({ chart: { start: T0 - 8 * H, end: T0, live: false, alarms: false }, maxRange: 31 * DAY });
+        g.loader.afterRead();
+        g.view.chart = { start: T0 - 6 * H, end: T0 - 5 * H, live: false, alarms: false };
+        g.loader.covered(T0 - 5 * H);
+        g.ops('notes')[0].resolve({ items: [], failed: [], truncated: false });
+        await settle();
+        expect(g.ops('notes')).toHaveLength(1);
+    });
+
+    test('live, after a cut-off answer, a zoom in reads again; the moving end is left to the timer', async () => {
+        const h = harness({ chart: { start: T0 - 8 * H, end: T0 + 5000, live: true, alarms: false }, maxRange: 31 * DAY });
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('late', T0 - MIN)], failed: [], truncated: true });
+        await settle();
+        jest.setSystemTime(T0 + 10_000);
+        h.view.chart = { start: T0 - 8 * H + 10_000, end: T0 + 15_000, live: true, alarms: false };
+        h.loader.covered(T0 + 15_000);
+        expect(h.ops('notes')).toHaveLength(1);
+        h.view.chart = { start: T0 - H + 10_000, end: T0 + 15_000, live: true, alarms: false };
+        h.loader.covered(T0 + 15_000);
+        expect(h.ops('notes')).toHaveLength(2);
+    });
+
+    test('the part of a cut-off answer that holds every note', () => {
+        const focus = { start: T0 - H, end: T0 };
+        expect(answeredFor([note('a', T0 - MIN)], focus)).toBeNull();
+        expect(answeredFor([note('a', T0 - MIN), note('b', T0 + MIN)], focus)).toEqual(focus);
+        expect(answeredFor([note('a', T0 - 2 * H)], focus)).toEqual(focus);
+        // (A range note reaching into the focus is the focus's own.)
+        expect(answeredFor([{ ...note('r', T0 - 2 * H), endTime: T0 - 30 * MIN }], focus)).toBeNull();
     });
 
     test('a note saved here shows at once and stays while the historian has not stored it yet', async () => {
