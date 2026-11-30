@@ -1,5 +1,5 @@
 import { Comparison } from '../chart/compare';
-import { HistoryLoader, LIVE_LATE_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
+import { HistoryLoader, LIVE_LATE_MS, LIVE_SKIPPED_READ_MS, LoaderHost, LoaderPen, LoaderState, LoaderView } from '../component/HistoryLoader';
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
@@ -513,6 +513,63 @@ describe('live values that may have been lost', () => {
         again.resolve({});
         await settle();
         expect(h.state.data.p1.data!.t).toEqual([T0 - MIN, T0 + 1000, T0 + 2000, T0 + 3000]);
+    });
+
+    test('values the gateway skipped (truncated batches) are read again once, later; a read that holds their time takes the mark away', async () => {
+        const h = await ready();
+        const cut = (t: number[]) => ({ ...raw(t, t.map(() => 1)), truncated: true });
+        h.loader.onLive({ p1: cut([T0 + 1000, T0 + 1100]) }, h.gen, [], [], 1);
+        expect(h.state.data.p1.data!.overrun).toBe(true);
+        jest.advanceTimersByTime(1000);
+        // A second truncated batch within the wait, then one whole: still one read.
+        h.loader.onLive({ p1: cut([T0 + 2000]) }, h.gen, [], [], 2);
+        h.loader.onLive({ p1: raw([T0 + 3000], [5]) }, h.gen, [], [], 3);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS - 1001);
+        expect(h.ops('history')).toHaveLength(1);
+        // (A timer set while timers run starts a millisecond later on the fake clock.)
+        jest.advanceTimersByTime(2);
+        expect(h.ops('history')).toHaveLength(2);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS * 3);
+        expect(h.ops('history')).toHaveLength(2);
+        const again = h.ops('history')[1];
+        h.loader.onSeries(again.payload.seq, 'p1', raw([T0 - MIN, T0 + 1100, T0 + 1500, T0 + 2000, T0 + 2500, T0 + 3000], [1, 1, 2, 1, 3, 5]));
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.overrun).toBeUndefined();
+        expect(h.state.data.p1.data!.t).toContain(T0 + 2500);
+        expect(h.said.toasts).toEqual([]);
+    });
+
+    test('skipped values the history read again does not hold are said, and the pen keeps its mark', async () => {
+        const h = await ready();
+        h.loader.onLive({ p1: { ...raw([T0 + 1000], [1]), truncated: true } }, h.gen, [], [], 1);
+        h.loader.onLive({ p1: raw([T0 + 3000], [5]) }, h.gen, [], [], 2);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        const again = h.ops('history')[1];
+        // (The historian has stored only up to before the skipped values.)
+        h.loader.onSeries(again.payload.seq, 'p1', { ...raw([T0 - MIN, T0 + 1000], [1, 1]), stored: T0 + 1000 });
+        again.resolve({});
+        await settle();
+        expect(h.state.data.p1.data!.overrun).toBe(true);
+        expect(h.said.toasts).toEqual(['Live values of p1 came faster than the chart can take: some were skipped, '
+            + 'and the history read again does not hold them.']);
+        // Said once: a later read says nothing more.
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[2].resolve({});
+        await settle();
+        expect(h.said.toasts).toHaveLength(1);
+    });
+
+    test('a truncated batch of an older subscription, or after live was switched off, reads nothing again', async () => {
+        const h = await ready();
+        h.loader.onLive({ p1: { ...raw([T0 + 1000], [1]), truncated: true } }, h.gen - 1, [], [], 1);
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        expect(h.ops('history')).toHaveLength(1);
+        h.loader.onLive({ p1: { ...raw([T0 + 2000], [1]), truncated: true } }, h.gen, [], [], 2);
+        h.state.chart = { ...h.state.chart, live: false };
+        jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+        expect(h.ops('history')).toHaveLength(1);
     });
 
     test('the gateway\'s end starting anew (numbers from 1 again) reads the history again', async () => {
