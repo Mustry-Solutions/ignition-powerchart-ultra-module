@@ -190,6 +190,25 @@ test('a sign-in typed in capitals is the same user: their private chart is still
     await context.close();
 });
 
+test('a title outside ASCII is stored and read back as written', async ({ browser }) => {
+    // (The chart tables of the dev stack are on PostgreSQL, a UTF8 database.)
+    const title = unique('E2E D\u00e9bit \u6d41\u91cf \u03a9 \ud83d\udca7');
+    const alice = await sessionAs(browser, 'alice');
+    await alice.page.getByTestId('pcu-save').click();
+    await alice.page.getByTestId('pcu-dialog-title').fill(title);
+    await alice.page.getByTestId('pcu-dialog-folder').fill('Usine \u00c9t\u00e9/\u5de5\u5834');
+    await alice.page.getByTestId('pcu-vis-private').check();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = alice.page.url().split('#')[0].split('/').pop()!;
+    await alice.context.close();
+    const again = await sessionAs(browser, 'alice', `/trends/${id}`);
+    await expect(again.page.getByTestId('pcu-title-text')).toHaveText(title);
+    await openTab(again.page, 'charts');
+    await expect(again.page.getByText(/\u5de5\u5834/).first()).toBeVisible();
+    await again.context.close();
+});
+
 test('a delete confirmed after someone saved the chart again is refused and says so', async ({ browser }) => {
     const title = unique('E2E delete race');
     const alice = await sessionAs(browser, 'alice');

@@ -177,6 +177,21 @@ class ChartServiceTest {
 
     @ParameterizedTest
     @MethodSource("databases")
+    void textOutsideAsciiIsKeptAsWritten(TestDb db) throws Exception {
+        ChartService s = open(db);
+        // (Accents, Greek, CJK, Devanagari and a character outside the Basic Multilingual Plane.)
+        String title = "D\u00e9bit \u03a9 \u6d41\u91cf \u092a\u094d\u0930\u0935\u093e\u0939 \ud83d\udca7";
+        String folder = "Usine \u00c9t\u00e9/\u5de5\u5834";
+        String state = "{\"v\":1,\"pens\":[{\"path\":\"[default]Ligne\u00e9/D\u00e9bit \u6d41\u91cf\"}]}";
+        ChartRecord c = Charts.create(s, ALICE, title, folder, Visibility.PRIVATE, List.of(), state);
+        ChartRecord read = s.open(ALICE, c.id()).chart();
+        assertEquals(title, read.title());
+        assertEquals(folder, read.folder());
+        assertEquals(state, read.state());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
     void listPutsOwnChartsFirstSortedByFolderAndTitle(TestDb db) throws Exception {
         ChartService s = open(db);
         Charts.create(s, BOB, "Shared B", "", Visibility.EVERYONE, List.of(), "{}");
