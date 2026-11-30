@@ -749,7 +749,7 @@ picker moves every chart; bind queries to its `start` and `end`.
 | `quickRanges` | the 12 above | The quick ranges, as on the chart (see *Quick ranges*). |
 | `refreshSeconds` | `10` | While live: how often `start` and `end` are written again. |
 | `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
-| `value` | | Written by the component: all of the above together with its `timeZone`, for a chart's `range`. A chart bound to it works From and To out in that zone, so it reads the same hours as the picker and the queries bound to `start` and `end`, also when the chart shows another zone. |
+| `value` | | Written by the component: all of the above together with its `timeZone` and `source` (its id, new each time it shows), for a chart's `range`. A chart bound to it works From and To out in that zone, so it reads the same hours as the picker and the queries bound to `start` and `end`, also when the chart shows another zone. |
 
 The sample project's `/dashboard` page shows it: one time range above four clean charts.
 
@@ -782,9 +782,9 @@ chart too, and the chart writes that range back to the Time Range: it then shows
 range (a zoom as "27 Nov, 17:00 to 18:46", Live off; Back brings "Last 8 hours" back), and its
 `from`, `to`, `start`, `end` and `value` follow, so whatever else is bound to it shows the same
 time. The next range picked in the Time Range moves them all again. (A chart finds its Time
-Range by the From and To it was given; two Time Ranges on a page with the same From and To are
-not told apart, and neither is written to, unless one is the Time Range the chart followed so
-far. A range no Time Range wrote, or a `start` and `end`, is written back to none.) Bind one chart of
+Range by the `source` in its value, the Time Range's own id: it writes back to that one only. A
+range without it, such as a chart's own `{"from": "now-8h", "to": "now"}` or a binding that copies
+only From and To, or a `start` and `end`, is written back to none.) Bind one chart of
 the group (or all, to the same Time Range) and leave the others unbound.
 
 Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles

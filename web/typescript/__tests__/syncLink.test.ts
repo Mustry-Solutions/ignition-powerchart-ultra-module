@@ -8,7 +8,7 @@ const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
 
 /** A chart on a page as its sync link sees it, with what the link did to its state. */
-function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string }; maxRange?: number } = {}) {
+function chart(page: object, over: { group?: string; range?: { from?: string; to?: string; timeZone?: string; source?: string }; maxRange?: number } = {}) {
     const props = { syncGroup: over.group ?? 'plant', range: over.range ?? {} };
     const state: SyncState = { chart: defaultState(T0), history: emptyHistory(), hoverT: null, groupHoverT: null };
     const picks: string[] = [];
@@ -35,12 +35,14 @@ function chart(page: object, over: { group?: string; range?: { from?: string; to
     return { link, state, props, picks };
 }
 
-/** A Time Range component on the page: what it wrote, and what the charts wrote back to it. */
+/** A Time Range component on the page: its id, what it wrote, and what the charts wrote back to it. */
+let ids = 0;
 function timeRange(page: object, from: string, to: string) {
     const written: FromTo = { from, to };
     const reflected: SharedTime[] = [];
+    const id = `tr${++ids}`;
     const source = {
-        written: () => written,
+        id,
         reflect: (t: SharedTime) => {
             reflected.push(t);
             written.from = `${t.start}`;
@@ -49,7 +51,9 @@ function timeRange(page: object, from: string, to: string) {
         }
     };
     rangeSources.add(page, source);
-    return { reflected, written };
+    /** Its value as a chart's range prop gets it. */
+    const value = () => ({ from: written.from, to: written.to, source: id });
+    return { id, reflected, written, value };
 }
 
 describe('the sync group', () => {
@@ -115,7 +119,7 @@ describe('a Time Range component', () => {
     test('each change of the range prop moves the chart once; its own time is not written back', () => {
         const page = {};
         const tr = timeRange(page, 'now-8h', 'now');
-        const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
+        const c = chart(page, { group: '', range: tr.value() });
         c.link.follow();
         c.link.follow();
         expect(c.picks).toEqual(['8h live']);
@@ -127,7 +131,7 @@ describe('a Time Range component', () => {
     test('a zoom in the chart is written back; the range prop coming back with it (or a late older one) is no new pick', () => {
         const page = {};
         const tr = timeRange(page, 'now-8h', 'now');
-        const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
+        const c = chart(page, { group: '', range: tr.value() });
         c.link.follow();
         const prev = c.state.chart;
         c.state.chart = { ...prev, start: T0 - 2 * H, end: T0 - H, live: false, expr: undefined };
@@ -136,11 +140,11 @@ describe('a Time Range component', () => {
         expect(tr.reflected).toHaveLength(1);
         // The binding brings the old value once more, then the one written: neither moves the chart.
         c.link.follow();
-        c.props.range = { from: tr.written.from, to: tr.written.to };
+        c.props.range = tr.value();
         c.link.follow();
         expect(c.picks).toEqual(['8h live']);
         // A new pick in the Time Range does.
-        c.props.range = { from: 'now-1h', to: 'now' };
+        c.props.range = { from: 'now-1h', to: 'now', source: tr.id };
         c.link.follow();
         expect(c.picks).toEqual(['8h live', '1h live']);
     });
@@ -156,11 +160,11 @@ describe('a Time Range component', () => {
     test('bound to a range no Time Range wrote, the chart writes its time back to none, also not to the one it followed before', () => {
         const page = {};
         const a = timeRange(page, 'now-8h', 'now');
-        const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
+        const c = chart(page, { group: '', range: a.value() });
         c.link.follow();
         zoom(c, T0 - 3 * H, T0 - 2 * H);
         expect(a.reflected).toHaveLength(1);
-        c.props.range = { from: a.written.from, to: a.written.to };
+        c.props.range = a.value();
         c.link.follow();
         // The view now binds the range to its own expression, not to the Time Range.
         c.props.range = { from: 'now-2h', to: 'now' };
@@ -174,9 +178,9 @@ describe('a Time Range component', () => {
         const page = {};
         const a = timeRange(page, 'now-8h', 'now');
         const b = timeRange(page, 'now-1d', 'now');
-        const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
+        const c = chart(page, { group: '', range: a.value() });
         c.link.follow();
-        c.props.range = { from: 'now-1d', to: 'now' };
+        c.props.range = b.value();
         c.link.follow();
         zoom(c, T0 - 3 * H, T0 - 2 * H);
         expect(a.reflected).toEqual([]);
@@ -186,32 +190,52 @@ describe('a Time Range component', () => {
     test('a range with a start and end only (no From and To) is followed, and no Time Range is written to', () => {
         const page = {};
         const a = timeRange(page, 'now-8h', 'now');
-        const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
+        const c = chart(page, { group: '', range: a.value() });
         c.link.follow();
         c.props.range = { start: T0 - 4 * H, end: T0 - 2 * H } as typeof c.props.range;
         c.link.follow();
         expect(c.picks).toEqual(['8h live', '2h']);
-        // Back on an expression that Time Range shows too (it wrote it, but so might the view): written to it again.
-        c.props.range = { from: 'now-8h', to: 'now' };
+        zoom(c, T0 - 5 * H, T0 - 4 * H);
+        expect(a.reflected).toEqual([]);
+        // Back on the Time Range's value: written to it again.
+        c.props.range = a.value();
         c.link.follow();
         zoom(c, T0 - 3 * H, T0 - 2 * H);
         expect(a.reflected).toHaveLength(1);
     });
 
-    test('two Time Ranges that show the same range: the one followed so far keeps the time written back', () => {
+    test('a chart\'s own range with the same From and To as a Time Range is not that Time Range\'s: a zoom moves no picker', () => {
         const page = {};
         const a = timeRange(page, 'now-8h', 'now');
         const c = chart(page, { group: '', range: { from: 'now-8h', to: 'now' } });
         c.link.follow();
-        const b = timeRange(page, 'now-1h', 'now');
-        c.props.range = { from: 'now-1h', to: 'now' };
-        // (a shows it too now: it wrote the same From and To.)
-        a.written.from = 'now-1h';
-        c.link.follow();
-        expect(c.picks).toEqual(['8h live', '1h live']);
+        expect(c.picks).toEqual(['8h live']);
         zoom(c, T0 - 3 * H, T0 - 2 * H);
+        expect(a.reflected).toEqual([]);
+        // (Nor one that names a Time Range not on this page.)
+        const other = timeRange({}, 'now-8h', 'now');
+        c.props.range = other.value();
+        c.link.follow();
+        zoom(c, T0 - 5 * H, T0 - 4 * H);
+        expect(a.reflected).toEqual([]);
+        expect(other.reflected).toEqual([]);
+    });
+
+    test('two Time Ranges that show the same range: the chart writes back only to the one its value names', () => {
+        const page = {};
+        const a = timeRange(page, 'now-8h', 'now');
+        const b = timeRange(page, 'now-8h', 'now');
+        const c = chart(page, { group: '', range: b.value() });
+        c.link.follow();
+        zoom(c, T0 - 3 * H, T0 - 2 * H);
+        expect(a.reflected).toEqual([]);
+        expect(b.reflected).toHaveLength(1);
+        // Bound to the other one now (the same From and To): that one from here on.
+        c.props.range = { from: 'now-8h', to: 'now', source: a.id };
+        c.link.follow();
+        zoom(c, T0 - 5 * H, T0 - 4 * H);
         expect(a.reflected).toHaveLength(1);
-        expect(b.reflected).toEqual([]);
+        expect(b.reflected).toHaveLength(1);
     });
 });
 
@@ -239,10 +263,10 @@ describe('a Time Range in another zone than the chart', () => {
     test('another zone with the same From and To moves the chart again; the value echoed back does not', () => {
         const page = {};
         const r = timeRange(page, 'now/d', 'now');
-        const c = chart(page, { group: '', range: { from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' } });
+        const c = chart(page, { group: '', range: { ...r.value(), timeZone: 'Europe/Brussels' } });
         c.link.follow();
         expect(c.picks).toHaveLength(1);
-        c.props.range = { from: 'now/d', to: 'now', timeZone: 'UTC' };
+        c.props.range = { ...r.value(), timeZone: 'UTC' };
         c.link.follow();
         expect(c.picks).toHaveLength(2);
         expect(c.state.chart.start).toBe(Date.UTC(2026, 10, 30));
@@ -251,7 +275,7 @@ describe('a Time Range in another zone than the chart', () => {
         c.state.chart = { ...prev, start: T0 - 2 * H, end: T0 - H, live: false, expr: undefined };
         c.link.reflect(prev);
         expect(r.reflected).toHaveLength(1);
-        c.props.range = { from: r.written.from, to: r.written.to, timeZone: 'UTC' };
+        c.props.range = { ...r.value(), timeZone: 'UTC' };
         c.link.follow();
         expect(c.picks).toHaveLength(2);
     });

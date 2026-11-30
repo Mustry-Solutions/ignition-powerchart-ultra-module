@@ -1,0 +1,494 @@
+{
+  "custom": {},
+  "params": {},
+  "propConfig": {},
+  "props": {
+    "defaultSize": {
+      "width": 1280,
+      "height": 900
+    }
+  },
+  "root": {
+    "type": "ia.container.flex",
+    "version": 0,
+    "meta": {
+      "name": "root"
+    },
+    "props": {
+      "direction": "column",
+      "style": {
+        "backgroundColor": "#f4f4f2"
+      }
+    },
+    "children": [
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
+          "name": "header"
+        },
+        "position": {
+          "shrink": 0,
+          "basis": "auto"
+        },
+        "props": {
+          "direction": "row",
+          "alignItems": "center",
+          "wrap": "wrap",
+          "style": {
+            "padding": "6px 12px",
+            "borderBottom": "1px solid #e0dfd9",
+            "gap": "4px 12px",
+            "backgroundColor": "#ffffff",
+            "minHeight": "44px"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "title"
+            },
+            "props": {
+              "style": {
+                "fontSize": "16px",
+                "fontWeight": "600"
+              },
+              "text": "PowerChart Ultra: a range of its own beside a time range"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "trends"
+            },
+            "props": {
+              "text": "Trends",
+              "url": "/trends",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "overview"
+            },
+            "props": {
+              "text": "Overview",
+              "url": "/overview",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "restricted"
+            },
+            "props": {
+              "text": "Restricted",
+              "url": "/restricted",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "timescale"
+            },
+            "props": {
+              "text": "Timescale",
+              "url": "/timescale",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "dashboard"
+            },
+            "props": {
+              "text": "Dashboard",
+              "url": "/dashboard",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "batches"
+            },
+            "props": {
+              "text": "Batches",
+              "url": "/batches",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "sync"
+            },
+            "props": {
+              "text": "Synchronised",
+              "url": "/sync",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.container.flex",
+            "version": 0,
+            "meta": {
+              "name": "spacer"
+            },
+            "position": {
+              "grow": 1
+            },
+            "props": {}
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "user"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e"
+              }
+            },
+            "position": {
+              "shrink": 0
+            },
+            "propConfig": {
+              "props.text": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}, 'Not signed in')"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "signIn"
+            },
+            "props": {
+              "text": "Sign in",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "90px"
+            },
+            "propConfig": {
+              "position.display": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "!{session.props.auth.authenticated}"
+                  }
+                }
+              }
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "login",
+                  "scope": "C",
+                  "config": {}
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "signOut"
+            },
+            "props": {
+              "text": "Sign out",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "90px"
+            },
+            "propConfig": {
+              "position.display": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "{session.props.auth.authenticated}"
+                  }
+                }
+              }
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "logout",
+                  "scope": "C",
+                  "config": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
+          "name": "bar"
+        },
+        "position": {
+          "shrink": 0
+        },
+        "props": {
+          "direction": "row",
+          "justify": "flex-end",
+          "alignItems": "center",
+          "style": {
+            "padding": "8px 12px 0 12px",
+            "gap": "8px"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "rangeLabel"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e"
+              },
+              "text": "Time range"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.timerange",
+            "version": 0,
+            "meta": {
+              "name": "timeRange"
+            },
+            "position": {
+              "shrink": 0
+            },
+            "props": {
+              "from": "now-8h",
+              "to": "now",
+              "value": {
+                "from": "now-8h",
+                "to": "now"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
+          "name": "charts"
+        },
+        "position": {
+          "grow": 1,
+          "basis": "600px"
+        },
+        "props": {
+          "direction": "column",
+          "style": {
+            "gap": "12px",
+            "padding": "12px"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "boundCaption"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e",
+                "padding": "0 2px"
+              },
+              "text": "Follows the time range above"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.chart",
+            "version": 0,
+            "meta": {
+              "name": "bound"
+            },
+            "position": {
+              "grow": 1,
+              "shrink": 0,
+              "basis": "320px"
+            },
+            "props": {
+              "configuration": "default",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlKey": "b",
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Flow"
+                  }
+                ],
+                "span": "8h",
+                "live": true,
+                "stacked": false
+              }
+            },
+            "propConfig": {
+              "props.range": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "/root/bar/timeRange.props.value"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "ownCaption"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e",
+                "padding": "0 2px"
+              },
+              "text": "Its own range, Last 8 hours too: does not move the time range"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "mustrysolutions.powerchartultra.chart",
+            "version": 0,
+            "meta": {
+              "name": "own"
+            },
+            "position": {
+              "grow": 1,
+              "shrink": 0,
+              "basis": "320px"
+            },
+            "props": {
+              "configuration": "default",
+              "chartUrl": "",
+              "newChartUrl": "",
+              "urlKey": "o",
+              "panel": {
+                "open": false,
+                "width": 320
+              },
+              "initial": {
+                "pens": [
+                  {
+                    "path": "[default]PowerChartDemo/Line1/Flow"
+                  }
+                ],
+                "span": "8h",
+                "live": true,
+                "stacked": false
+              },
+              "range": {
+                "from": "now-8h",
+                "to": "now"
+              }
+            },
+            "propConfig": {}
+          }
+        ]
+      }
+    ]
+  }
+}

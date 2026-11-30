@@ -48,6 +48,10 @@
       "title": "Limited range",
       "viewPath": "Limited"
     },
+    "/ownrange": {
+      "title": "Own range",
+      "viewPath": "OwnRange"
+    },
     "/pinned": {
       "title": "Pinned",
       "viewPath": "Pinned"
