@@ -8,7 +8,7 @@
  * so the earlier range is always in order and maps back exactly. Pure.
  */
 import { formatBoxTime, formatValue, fromWallTime, MONTHS, wallTime } from './format';
-import { CompareOffset, MAX_COMPARISONS } from './state';
+import { CompareOffset, compareShiftOk, MAX_COMPARE_SHIFT, MAX_COMPARISONS, MIN_COMPARE_SHIFT } from './state';
 import { GAP, PenData, Sample } from './series';
 import { EARLIEST } from './timeModel';
 
@@ -133,13 +133,13 @@ export function compareTime(t: number, tz: string, ref: number, seconds = false)
 export function comparisonsOf(chart: { start: number; compare: CompareOffset | null; compareShifts?: number[] },
     tz: string, bound: number[] = []): Comparison[] {
     const out: Comparison[] = [];
-    const taken = (shift: number) => out.some((c) => Math.abs(c.shift - shift) < 1000);
+    const taken = (shift: number) => out.some((c) => Math.abs(c.shift - shift) < MIN_COMPARE_SHIFT);
     if (chart.compare) {
         out.push({ key: chart.compare, shift: compareShift(chart.start, chart.compare, tz), label: COMPARE_LABEL[chart.compare],
             tag: COMPARE_LABEL[chart.compare], index: 0, source: 'preset' });
     }
     const add = (shift: number, source: 'custom' | 'binding') => {
-        if (out.length >= MAX_COMPARISONS || !(shift > 0) || taken(shift)) return;
+        if (out.length >= MAX_COMPARISONS || !compareShiftOk(Math.round(shift)) || taken(shift)) return;
         const from = chart.start - shift;
         out.push({ key: `${source === 'custom' ? 's' : 'b'}${Math.round(shift)}`, shift, label: `From ${compareTime(from, tz, chart.start)}`,
             tag: compareTime(from, tz, chart.start), index: out.length, source });
@@ -162,7 +162,15 @@ export function shiftTo(t: number, start: number, tz: string): { ok: true; shift
     if (t < EARLIEST) {
         return { ok: false, error: `${compareTime(t, tz, start, true)} is before 1 February 1970, the earliest time a chart shows.` };
     }
-    return { ok: true, shift: start - t };
+    // (The rule a link keeps comparisons by, compareShiftOk: none the chart could not keep.)
+    const shift = Math.round(start - t);
+    if (shift < MIN_COMPARE_SHIFT) {
+        return { ok: false, error: `${compareTime(t, tz, start, true)} is less than a second before the chart's start: a comparison starts at least a second earlier.` };
+    }
+    if (!compareShiftOk(shift)) {
+        return { ok: false, error: `A comparison starts less than ${Math.round(MAX_COMPARE_SHIFT / (366 * 24 * 3_600_000))} years before the chart.` };
+    }
+    return { ok: true, shift };
 }
 
 /** The times of the compareTo prop: epoch ms or ISO text, at most four, in their order. */

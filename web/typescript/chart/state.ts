@@ -465,16 +465,28 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     };
 }
 
+/** The shortest offset of a comparison (a second: two closer than that read the same period), and the longest (a century). */
+export const MIN_COMPARE_SHIFT = 1000;
+export const MAX_COMPARE_SHIFT = 100 * 366 * DAY;
+
 /**
- * Offsets of comparisons from earlier starts: positive whole milliseconds less than a
- * century, each once, nearest first, at most `max`.
+ * Whether an offset is one a comparison may have: the one rule of the editor, a binding and a
+ * link alike, so a comparison the chart shows is never one its link drops.
+ */
+export function compareShiftOk(shift: number): boolean {
+    return Number.isFinite(shift) && shift >= MIN_COMPARE_SHIFT && shift < MAX_COMPARE_SHIFT;
+}
+
+/**
+ * Offsets of comparisons from earlier starts: whole milliseconds that compareShiftOk allows,
+ * each once, nearest first, at most `max`.
  */
 export function compareShiftsOf(raw: unknown, max: number): number[] {
     if (!Array.isArray(raw)) return [];
     const out: number[] = [];
     for (const x of raw) {
         const v = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : NaN;
-        if (v >= 1000 && v < 100 * 366 * DAY && !out.some((o) => Math.abs(o - v) < 1000)) out.push(v);
+        if (compareShiftOk(v) && !out.some((o) => Math.abs(o - v) < MIN_COMPARE_SHIFT)) out.push(v);
     }
     return out.sort((a, b) => a - b).slice(0, Math.max(0, max));
 }
