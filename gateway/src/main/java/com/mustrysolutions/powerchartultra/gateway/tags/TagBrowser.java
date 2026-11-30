@@ -58,7 +58,7 @@ public final class TagBrowser {
         this.infos = infos;
     }
 
-    /** The top of the browser: the browse roots, or every tag provider. */
+    /** The top of the browser: the browse roots, or every tag provider but [System]. */
     public List<Node> roots() {
         List<Node> out = new ArrayList<>();
         if (rules.restrictsRoots()) {
