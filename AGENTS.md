@@ -181,7 +181,9 @@ Perspective session.
   at once; the resource type with its route delegate, status delegate and
   validating actions; text lists; the description move on upgrade, written onto the
   latest revision only; chart table ownership from every configuration record, disabled ones
-  too, a table passed on only once its owner verifiably left it, `Configurations.keepsTable`)
+  too (`Inventory`: one snapshot of every record, with the update over it, from which the running
+  configurations, the names shared but for case and the owners are decided; an owner that cannot be
+  read or whose name is shared but for case keeps its table), a table passed on only once its owner verifiably left it, `Configurations.keepsTable`)
   and DBTableSchema setup; `charts/` the saved-chart store (with favourites, and the owner row
   with an id new for every claim, `ChartStore.claimOf`) and service; `ChartPermissions` the pure part (who may save, share, edit,
   note, unit tested); `ChartStateRules` what a stored chart state may hold;

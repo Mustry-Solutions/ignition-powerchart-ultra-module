@@ -22,6 +22,13 @@ All notable changes to PowerChart Ultra. The format follows
 - A tag's settings (unit, format, historian, limits) are read as the gateway, so a user who may
   read a tag gets its info and live values also when it has read permissions.
 
+### Gateway: chart table ownership
+
+- A configuration whose settings cannot be read keeps the chart table it owns also when another
+  configuration has its name but for case: a third configuration on that table no longer takes it
+  (with it the private charts, under its own admin role). Which configurations run, the names
+  shared but for case and who owns which table are decided from one snapshot of every record.
+
 ### Browser: final bars after a slow read, Back on a page with two charts, paths with spaces
 
 - The final read of a fixed range's bars, once its end has settled, is no longer swallowed by a

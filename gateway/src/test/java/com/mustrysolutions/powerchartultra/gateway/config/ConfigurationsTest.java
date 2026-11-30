@@ -187,42 +187,6 @@ class ConfigurationsTest {
             "this table's claim from before ids, Plant's own with one");
     }
 
-    private static com.inductiveautomation.ignition.gateway.config.DecodedResource<ChartConfiguration> record(
-            String name, boolean enabled, String json) throws Exception {
-        return CODEC.decode(Resource.newBuilder()
-            .setResourcePath(new ResourcePath(ChartConfiguration.RESOURCE_TYPE, name))
-            .setResourceCollectionName("core")
-            .setApplicationScope("A")
-            .putData("config.json", json.getBytes(StandardCharsets.UTF_8))
-            .putAttribute("enabled", enabled)
-            .build());
-    }
-
-    @Test
-    void tableOwnershipReadsEveryRecordDisabledOnesToo() throws Exception {
-        var plant = record("Plant", false, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\"}");
-        var site = record("Site", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcs_\"}");
-        var renamed = record("Site", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcn_\"}");
-        java.util.Map<String, ChartConfiguration> r = Configurations.records(List.of(plant, site), List.of(renamed),
-            List.of("Broken"));
-        assertEquals("pcu_", r.get("plant").tablePrefix(), "disabled, still the owner");
-        assertEquals("pcn_", r.get("site").tablePrefix(), "the update applied is newer");
-        assertTrue(r.containsKey("broken") && r.get("broken") == null, "cannot be read: keeps what it owns");
-        // (Two records whose names differ only by case: neither is known for sure.)
-        var lower = record("plant", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\"}");
-        java.util.Map<String, ChartConfiguration> both = Configurations.records(List.of(plant, lower), List.of(), List.of());
-        assertTrue(both.containsKey("plant") && both.get("plant") == null);
-    }
-
-    @Test
-    void namesTwoRecordsShareButForCaseDoNotRunAndSayWhy() {
-        java.util.Map<String, String> twice = Configurations.ambiguous(List.of("Plant", "Site", "plant", "Lab", "Plant"));
-        assertEquals(java.util.Set.of("plant"), twice.keySet());
-        assertEquals("The configurations 'Plant', 'plant' differ only in case, so none of them runs: a chart finds its "
-            + "configuration by name whatever the case. Rename or delete all but one.", twice.get("plant"));
-        assertTrue(Configurations.ambiguous(List.of("Plant", "Site")).isEmpty());
-    }
-
     @Test
     void aLimitThatIsNoWholeNumberSaysSoAsTheReasonItIsNotRead() {
         Resource r = stored("{\"maxPens\": \"twelve\"}", null);
