@@ -624,7 +624,8 @@ gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 a
 a count of 0 beside a sum, values its Count left out) then has no bar, rather than the total of the
 rest of it; the legend tooltip says "Some periods
 have no bar". At most
-5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period
+5,000 bars per pen, and 200,000 bars in one answer over all the chart's bar pens (40 pens of 5,000):
+a pen past that is refused with why, unread. The periods at both ends are read whole, so a read reaches up to one period
 beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
 a month on a seven-day configuration is refused, with why). On a live chart, and on a range that ends later than now, the bars are read again every
 30 seconds.
