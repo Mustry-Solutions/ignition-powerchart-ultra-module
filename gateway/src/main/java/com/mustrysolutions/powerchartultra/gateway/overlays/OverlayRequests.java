@@ -107,7 +107,8 @@ public final class OverlayRequests {
     }
 
     /**
-     * Adds or changes a note on a pen's tag; answered with its id. Written on the read queue like
+     * Adds or changes a note on a pen's tag; answered with its id and type, and for a move whose
+     * note at its old time was not removed, why ({@code incomplete}: the new note is stored). Written on the read queue like
      * the notes are read (a historian's store can be slow too), at most until the deadline: a write
      * not started by then never starts. A change ({@code id} given) names the note's stored time
      * ({@code noteTime}): the note of that id must be on that tag at that time (see
@@ -129,7 +130,7 @@ public final class OverlayRequests {
             Allowed tag = found.tag();
             // (A change keeps a type of a script's own: its text corrected, it is still that.)
             String type = HistorianNotes.typeKept(found.note() == null ? null : found.note().getType(), endTime > 0);
-            String saved;
+            HistorianNotes.Saved saved;
             try {
                 saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
                     () -> mayWrite(access, tag));
@@ -137,8 +138,12 @@ public final class OverlayRequests {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
             JsonObject out = new JsonObject();
-            out.addProperty("id", saved);
+            out.addProperty("id", saved.id());
             out.addProperty("type", type);
+            if (saved.incomplete() != null) {
+                // (Moved, but the note at its old time is still there: the answer says why.)
+                out.addProperty("incomplete", saved.incomplete());
+            }
             return out;
         });
     }

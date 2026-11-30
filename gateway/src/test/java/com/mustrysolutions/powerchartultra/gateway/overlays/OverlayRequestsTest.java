@@ -363,9 +363,21 @@ class OverlayRequestsTest {
 
     // ----- a note is changed only on the tag it is on -----
 
-    /** Notes kept per tag, with a hook that runs at the next notes read. */
+    /** Notes kept per tag, with a hook that runs at the next notes read and one after the next store. */
     private final class Notes extends HistorianNotesTest.FakeStore {
         Runnable onQuery;
+        Runnable onStore;
+
+        @Override
+        public List<QualifiedValue> store(List<Annotation> annotations) {
+            List<QualifiedValue> out = super.store(annotations);
+            Runnable r = onStore;
+            onStore = null;
+            if (r != null) {
+                r.run();
+            }
+            return out;
+        }
 
         @Override
         public List<Annotation> query(QualifiedPath path, Date start, Date end) {
@@ -386,7 +398,7 @@ class OverlayRequestsTest {
     private static String levelNote(Notes store) throws Exception {
         return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
             null, NOW, null, "Level probe cleaned",
-            HistorianNotesTest.ANY);
+            HistorianNotesTest.ANY).id();
     }
 
     @Test
@@ -427,6 +439,23 @@ class OverlayRequestsTest {
         assertEquals("Cleaned twice", store.stored.get(0).getData());
         o.deleteNote(access, "[default]Line1/Level", moved, NOW + 1_000).get(5, TimeUnit.SECONDS);
         assertEquals(0, store.stored.size());
+    }
+
+    @Test
+    void aNoteRoleTakenAwayWhileAMoveStoresItsNewNoteKeepsTheOldOneAndTheAnswerSaysSo() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        // (Only the Engineer role may note once the new note is stored; Alice is an Operator.)
+        store.onStore = () -> permissions.set(new ChartPermissions("Administrator", List.of(), List.of(),
+            List.of("Engineer")));
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        String moved = out.get("id").getAsString();
+        assertTrue(out.get("incomplete").getAsString().contains("not complete"), out.toString());
+        assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(moved)));
     }
 
     @Test

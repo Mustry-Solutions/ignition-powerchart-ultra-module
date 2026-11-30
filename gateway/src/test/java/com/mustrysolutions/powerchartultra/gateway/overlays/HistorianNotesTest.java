@@ -116,14 +116,14 @@ class HistorianNotesTest {
             FakeStore store = new FakeStore();
             store.upsert = upsert;
             HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
-            String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY);
+            String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY).id();
             // (Its text changed: the same note, its id kept.)
-            assertEquals(id, notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 2000, null, "Second", ANY));
+            assertEquals(id, notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 2000, null, "Second", ANY).id());
             assertEquals(1, store.stored.size(), "upsert " + upsert);
             assertEquals("Second", store.stored.get(0).getData());
             assertEquals(1, notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").size());
             // (Moved, and made a range: one note, at its new time, under an id of its own.)
-            String moved = notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, 4000L, "Third", ANY);
+            String moved = notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, 4000L, "Third", ANY).id();
             assertFalse(moved.equals(id));
             assertEquals(1, store.stored.size(), "upsert " + upsert);
             assertEquals(3000, store.stored.get(0).getRangeStart().getTime());
@@ -131,7 +131,7 @@ class HistorianNotesTest {
             assertEquals("Third", store.stored.get(0).getData());
             assertNull(notes.found(FLOW, id, 2000));
             // (Its end changed only: moved too, as the Core historian's update would keep the old end.)
-            String shorter = notes.save(at(FLOW), notes.found(FLOW, moved, 3000), null, 3000, 3500L, "Third", ANY);
+            String shorter = notes.save(at(FLOW), notes.found(FLOW, moved, 3000), null, 3000, 3500L, "Third", ANY).id();
             assertEquals(1, store.stored.size());
             assertEquals(3500, store.stored.get(0).getRangeEnd().getTime());
             notes.delete(at(FLOW), shorter, 3000, ANY);
@@ -152,10 +152,12 @@ class HistorianNotesTest {
             }
         };
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
-        String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY);
-        Errors.Told e = assertThrows(Errors.Told.class,
-            () -> notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, null, "Moved", ANY));
-        assertTrue(e.getMessage().contains("could not be removed"), e.getMessage());
+        String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY).id();
+        HistorianNotes.Saved moved = notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, null, "Moved", ANY);
+        assertNotNull(moved.incomplete());
+        assertTrue(moved.incomplete().contains("could not be removed"), moved.incomplete());
+        assertTrue(moved.incomplete().contains("stored at its new time"), moved.incomplete());
+        assertFalse(moved.id().equals(id));
         assertEquals(2, store.stored.size(), "both kept, none lost");
     }
 
@@ -176,10 +178,12 @@ class HistorianNotesTest {
             }
         };
         HistorianNotes notes = new HistorianNotes(store, threads, System.currentTimeMillis() + 60_000);
-        String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY);
+        String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY).id();
         steps.clear();
-        notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, null, "Moved", () -> steps.add("allowed"));
-        assertEquals(List.of("place", "allowed", "left"), steps);
+        assertNull(notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, null, "Moved",
+            () -> steps.add("allowed")).incomplete());
+        // (Asked before each of the two writes.)
+        assertEquals(List.of("place", "allowed", "allowed", "left"), steps);
         assertEquals(1, store.stored.size());
         // (Refused at the check: nothing written, neither the new note nor the removal.)
         Annotation was = store.stored.get(0);
@@ -188,6 +192,52 @@ class HistorianNotesTest {
         }));
         assertEquals(1, store.stored.size());
         assertEquals("Moved", store.stored.get(0).getData());
+    }
+
+    @Test
+    void aMoveRefusedAfterItsNewNoteIsStoredKeepsTheOldOneAndSaysTheMoveIsNotComplete() throws Exception {
+        FakeStore store = new FakeStore();
+        HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
+        String id = notes.save(at(FLOW), null, null, 2000, null, "First", ANY).id();
+        // (Allowed for the store, the role gone before the removal.)
+        int[] asked = {0};
+        HistorianNotes.Saved moved = notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, null, "Moved", () -> {
+            if (++asked[0] > 1) {
+                throw new SecurityException("You may not add or change notes here.");
+            }
+        });
+        assertEquals(2, asked[0]);
+        assertTrue(moved.incomplete().contains("not complete"), moved.incomplete());
+        assertTrue(moved.incomplete().contains("You may not add or change notes here."), moved.incomplete());
+        assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
+        assertNotNull(notes.found(FLOW, id, 2000), "the original stays");
+        assertNotNull(notes.found(FLOW, moved.id(), 3000));
+    }
+
+    @Test
+    void aMoveWhoseDeadlinePassesAfterItsNewNoteIsStoredKeepsTheOldOne() throws Exception {
+        FakeStore setup = new FakeStore();
+        String id = new HistorianNotes(setup, HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .save(at(FLOW), null, null, 2000, null, "First", ANY).id();
+        Annotation was = setup.stored.get(0);
+        long deadline = System.currentTimeMillis() + 200;
+        FakeStore store = new FakeStore() {
+            @Override
+            public List<QualifiedValue> store(List<Annotation> annotations) {
+                List<QualifiedValue> out = super.store(annotations);
+                // (A slow store: the request has answered by the time it returns.)
+                while (System.currentTimeMillis() <= deadline) {
+                    Thread.onSpinWait();
+                }
+                return out;
+            }
+        };
+        store.stored.add(was);
+        HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, deadline);
+        HistorianNotes.Saved moved = notes.save(at(FLOW), was, null, 3000, null, "Moved", ANY);
+        assertTrue(moved.incomplete().contains("not complete"), moved.incomplete());
+        assertEquals(2, store.stored.size(), "the old note kept");
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
     }
 
     @Test
@@ -210,7 +260,7 @@ class HistorianNotesTest {
             .start(new Date(1000)).data("x").build();
         assertThrows(Errors.Invalid.class, () -> notes.save(at(FLOW), noId, null, 1000, null, "x", ANY));
         assertThrows(Errors.Invalid.class, () -> notes.save(at(FLOW), null, null, 1000, null, "x".repeat(1001), ANY));
-        assertEquals(36, notes.save(at(FLOW), null, null, 1000, null, "ok", ANY).length());
+        assertEquals(36, notes.save(at(FLOW), null, null, 1000, null, "ok", ANY).id().length());
     }
 
     @Test
@@ -241,7 +291,7 @@ class HistorianNotesTest {
     void aNoteIsHeldOnlyByItsOwnTagAtItsOwnTime() throws Exception {
         FakeStore store = new FakeStore();
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
-        String id = notes.save(at(FLOW), null, null, 5_000, null, "Filter changed", ANY);
+        String id = notes.save(at(FLOW), null, null, 5_000, null, "Filter changed", ANY).id();
         assertNotNull(notes.found(FLOW, id, 5_000));
         assertNull(notes.found(LEVEL, id, 5_000), "another tag");
         assertNull(notes.found(FLOW, id, 6_000), "another time");
@@ -257,7 +307,7 @@ class HistorianNotesTest {
         assertEquals(AnnotationType.NOTE.getType(), HistorianNotes.typeKept(null, false));
         FakeStore store = new FakeStore();
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
-        String id = notes.save(at(FLOW), null, "batch", 5_000, null, "Batch 41", ANY);
+        String id = notes.save(at(FLOW), null, "batch", 5_000, null, "Batch 41", ANY).id();
         assertEquals("batch", notes.found(FLOW, id, 5_000).getType());
         assertEquals("batch", notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").get(0).getAsJsonObject()
             .get("type").getAsString());
