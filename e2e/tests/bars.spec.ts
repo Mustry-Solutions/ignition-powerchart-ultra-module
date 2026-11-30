@@ -132,3 +132,23 @@ test('bars on the TimescaleDB historian: every stored value read and counted, no
         await expect(box).toContainText(/^60Line1\/Flow/, { timeout: 1000 });
     }).toPass({ timeout: 30_000 });
 });
+
+test('a text tag\'s bars count its stored values, and a sum of them says why not', async ({ page }) => {
+    const state = {
+        pens: [{ id: 'p1', kind: 'tag', color: '#2a78d6', path: '[default]PowerChartDemo/Line1/Mode' }],
+        live: true, span: 8 * 3_600_000
+    };
+    await openChart(page, `/trends#pcu=1.${Buffer.from(JSON.stringify(state), 'utf8').toString('base64url')}`);
+    await openTab(page, 'pens');
+    await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' }).getByTestId('pcu-pen-edit').click();
+    const mode = page.getByTestId('pcu-pen-editor');
+    await mode.getByTestId('pcu-pen-show-as').selectOption('bar');
+    const bars = mode.getByTestId('pcu-pen-bars');
+    await bars.getByTestId('pcu-bars-unit').selectOption('hour');
+    await bars.getByTestId('pcu-bars-value').selectOption('count');
+    // (Its values are text: each stored one counts.)
+    await expect(mode.getByTestId('pcu-pen-editor-stat')).toHaveText(/^\d+ bars, count per hour/, { timeout: 30_000 });
+    await bars.getByTestId('pcu-bars-value').selectOption('sum');
+    await expect(mode.getByTestId('pcu-pen-editor-stat')).toContainText('holds text', { timeout: 30_000 });
+    await expect(mode.getByTestId('pcu-pen-editor-stat')).toContainText('Count');
+});
