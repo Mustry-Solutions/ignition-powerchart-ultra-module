@@ -61,6 +61,9 @@ export function linkRefused(reason: string): string {
         : 'The chart in this link could not be read.';
 }
 
+/** What this chart last wrote, when a change of it never reached the address: matches no entry. */
+const UNWRITTEN = '\u0000unwritten';
+
 export class Address {
     constructor(private host: AddressHost) {}
 
@@ -364,10 +367,12 @@ export class Address {
      * address comes back on screen, its access checked again.
      */
     onPopState = (): void => {
-        // (A write still waiting was for the entry left behind: it never lands on this one.)
+        // (A write still waiting was for the entry left behind: it never lands on this one. What this
+        // chart last wrote is then not what is on screen, so the address is never taken as already shown.)
         if (this.urlPending) {
             clearTimeout(this.urlTimer);
             this.urlPending = false;
+            this.lastHash = UNWRITTEN;
         }
         // (A chart out of the URL never changed the address, so going back through it is not its own.)
         if (!this.host.mounted() || !this.ownsPath()) return;
