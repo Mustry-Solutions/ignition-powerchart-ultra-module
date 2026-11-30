@@ -532,6 +532,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
+        // (A clean tile that gets its controls back reads the list it did not read.)
+        if (prev.props.display === 'clean' && p.display !== 'clean' && this.state.phase === 'ready' && this.listsCharts()) {
+            void this.savedCharts.load();
+            this.savedCharts.replay();
+        }
         // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
         const pd = this.state.dialog;
         const qd = prevState.dialog;
@@ -691,12 +696,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (asked) this.openChart(asked, false);
             else this.newChart(false);
         }
-        if (this.state.config?.savesCharts) {
+        if (this.listsCharts()) {
             void this.savedCharts.load();
         }
         // (Once the user and configuration from init are in the state: React applies them later.)
         this.setState({}, () => {
-            if (this.mounted && this.state.config?.savesCharts) this.savedCharts.replay();
+            if (this.mounted && this.listsCharts()) this.savedCharts.replay();
         });
     }
 
@@ -2244,7 +2249,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.scheduleUrl();
         // The Charts list as it is now (unless it was what said so): it still had this chart, and
         // maybe more of the owner's, deleted with it.
-        if (reload) void this.savedCharts.load();
+        if (reload && this.listsCharts()) void this.savedCharts.load();
+    }
+
+    /**
+     * Whether the chart reads the saved charts' list (and sends star clicks again after a reload):
+     * not in a clean display, which shows no list and no stars. A tile still opens its own saved
+     * chart, and checks it is still there when the window comes back.
+     */
+    private listsCharts(): boolean {
+        return !!this.state.config?.savesCharts && this.props.props.display !== 'clean';
     }
 
     /** A saved live chart opens on the present with its span. */

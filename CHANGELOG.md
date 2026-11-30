@@ -105,6 +105,9 @@ All notable changes to PowerChart Ultra. The format follows
   before), and a hidden bar pen is read only when a visible calculation uses it. Each bar read
   names its stream (`bars`, `compare0bars` ...), the load of the component and its number, so the
   gateway gives up a bar read that a newer one of the same stream replaced, as it does for history.
+- A clean display (`display: "clean"`) no longer reads the list of saved charts: a dashboard of 20
+  tiles made 20 list reads at page load for a list none of them shows. A tile still opens its own
+  saved chart and checks it is still there when the window comes back.
 
 ### Live values that are never lost, comparison bars and a tile that opens its own chart
 
