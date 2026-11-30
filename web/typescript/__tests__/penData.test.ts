@@ -1,5 +1,5 @@
 import { parseBoundPens } from '../chart/boundPens';
-import { Comparison } from '../chart/compare';
+import { Comparison, comparisonsOf } from '../chart/compare';
 import { coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
 import { PenData, PenResult } from '../chart/series';
@@ -142,7 +142,7 @@ describe('the data a chart draws per pen', () => {
         const asBars = tag('p2', '[x]B', { style: 'bar', bars });
         const pens = [tag('p1', '[x]A'), asBars, calc('c1', '{#p1} + 1')];
         const chart = { pens, start: T0 - 2 * H, end: T0 };
-        const compare = { day: { p1: raw([T0 - H], [5]) } };
+        const compare = { day: { shift: day.shift, pens: { p1: raw([T0 - H], [5]) } } };
         const spec = f.barsKey(asBars)!;
         const compareBars = { day: { p2: { data: raw([T0 - H], [9]), spec, shift: 23 * H } } };
         const out = compareData({ chart, facts: f, comparisons: [day], compare, compareBars });
@@ -152,6 +152,29 @@ describe('the data a chart draws per pen', () => {
         expect(out.p2).toBeUndefined();
         const right = { day: { p2: { ...compareBars.day.p2, shift: day.shift } } };
         expect(compareData({ chart, facts: f, comparisons: [day], compare, compareBars: right }).p2[0].data.v).toEqual([9]);
+    });
+});
+
+describe('a comparison across the autumn clock change', () => {
+    test('history read for the shift before a pan is not drawn under the new one', () => {
+        // Brussels: the clocks went back on Sunday 25 October 2026, a day of 25 hours.
+        const tz = 'Europe/Brussels';
+        const pens = [tag('p1', '[x]A')];
+        // (Sunday 10:00 is 25 hours after Saturday 10:00; Monday 10:00 24 hours after Sunday's.)
+        const sun = Date.UTC(2026, 9, 25, 9);
+        const mon = Date.UTC(2026, 9, 26, 9);
+        const [before] = comparisonsOf({ start: sun, compare: 'day' }, tz);
+        const [after] = comparisonsOf({ start: mon, compare: 'day' }, tz);
+        expect(before.shift).toBe(25 * H);
+        expect(after.shift).toBe(24 * H);
+        // Read on Sunday's chart: Saturday's values, moved forward by 25 hours.
+        const compare = { day: { shift: before.shift, pens: { p1: raw([sun + H], [5]) } } };
+        const f = facts({ tz });
+        const on = (start: number, cmp: Comparison) => compareData({ chart: { pens, start, end: start + 2 * H }, facts: f, comparisons: [cmp],
+            compare, compareBars: {} });
+        expect(on(sun, before).p1[0].data.v).toEqual([5]);
+        // Panned to Monday: the same key, another shift. Nothing until Sunday's values come.
+        expect(on(mon, after).p1).toBeUndefined();
     });
 });
 
@@ -193,7 +216,7 @@ describe('the data cache', () => {
         const pens = [tag('p1', '[x]A')];
         const f = facts();
         const comparisons = [day];
-        const compare = { day: { p1: raw([T0 - H], [5]) } };
+        const compare = { day: { shift: 24 * H, pens: { p1: raw([T0 - H], [5]) } } };
         const input = { chart: { pens, start: T0 - 2 * H, end: T0 }, facts: f, comparisons, compare, compareBars: {} };
         const first = cache.compareData(input);
         expect(cache.compareData({ ...input, chart: { ...input.chart } })).toBe(first);
