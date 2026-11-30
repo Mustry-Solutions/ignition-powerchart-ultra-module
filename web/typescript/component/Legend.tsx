@@ -3,35 +3,7 @@ import { FittedLabel, fitLabel, fullLabel, PenLabel, shortestLabel, wrapLabel } 
 import { textMeasurer } from './measure';
 import { rowsOutOfView } from '../chart/traceLayout';
 import { COMPARE_DASHES } from '../chart/compare';
-import { ReadoutReading } from '../chart/readings';
-
-/** How a pen is drawn, for its swatch. */
-export type SwatchStyle = 'line' | 'area' | 'bar' | 'points' | 'lane';
-
-/** One pen in the legend: what names it and how it looks, never a value. */
-export interface LegendPen {
-    id: string;
-    label: PenLabel;
-    color: string;
-    dash: 'solid' | 'dashed' | 'dotted';
-    style: SwatchStyle;
-    /** A step lane's state colours (up to four are shown). */
-    laneColors?: string[];
-    unit: string;
-    /** Bars per period: what a bar is ("sum per hour"), and short ("sum/h") for a narrow cell. */
-    qualifier?: { long: string; short: string };
-    visible: boolean;
-    error?: string;
-    /** Nothing in the range: the swatch is drawn hollow. */
-    noData?: boolean;
-    flash?: boolean;
-    /** Tooltip lines: where the label comes from, the tag tooltip, the unit, the error. */
-    tip: string;
-    /** The Pens tab's group ("Plot 1", "Step lanes"), for the phone's Pens sheet, and its place there. */
-    group?: string;
-    groupUnits?: string;
-    groupOrder?: number;
-}
+import { LegendPen, ReadoutRow } from '../chart/legend';
 
 export type LegendMode = 'full' | 'clean' | 'phone';
 
@@ -527,11 +499,6 @@ export class Legend extends React.Component<Props, State> {
             </div>
         );
     }
-}
-
-/** A pen's row in the phone's readout: its legend entry and what it reads at the trace's time. */
-export interface ReadoutRow extends ReadoutReading {
-    pen: LegendPen;
 }
 
 interface ReadoutProps {
