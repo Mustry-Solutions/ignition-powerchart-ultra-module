@@ -3,14 +3,19 @@
  * the bars of the visible range, and each comparison's of its earlier range, moved forward. It
  * decides when to read again, keeps one read per stream at a time and drops a superseded answer,
  * and while the newest period still grows reads only the periods still open, adding them to the
- * finished bars it keeps. The chart gives it a request function and what it shows (its view); the
- * loader writes the bars into the chart's state through `update`. No React and no browser APIs
- * beyond timers, so its races are tested on their own.
+ * finished bars it keeps. It also keeps the bars' own clock (`tick`): a 30-second refresh while
+ * the latest period the chart shows part of is still open, and a final read once that period's
+ * end has settled, so a range ending 12:30 with hourly bars reads its 12:00 bar until 13:00 is
+ * settled (the chart's line history follows the range's own end). The chart gives it a request
+ * function, a clock and what it shows (its view); the loader writes the bars into the chart's
+ * state through `update`. No React and no browser APIs beyond timers, so its races are tested on
+ * their own.
  */
-import { barsRefreshFrom, mergeBars } from '../chart/bars';
+import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
+import { finalReadDue } from '../chart/timeModel';
 import { errorText } from './errors';
 import { LoadCount } from './LoadCount';
 
@@ -21,6 +26,7 @@ export interface BarPen {
     /** What its bars are read for: a read for another spec is not shown for it. */
     spec: string;
     every: number;
+    /** The period's unit: minute, hour, day, week or month. */
     unit: string;
     value: string;
 }
@@ -44,6 +50,8 @@ export interface BarsState {
 
 export interface BarsHost {
     request<T = unknown>(op: string, payload: Record<string, unknown>): Promise<T>;
+    /** The time now (ms). */
+    now(): number;
     view(): BarsView;
     /** The chart's state as it is now. */
     state(): BarsState;
@@ -98,6 +106,8 @@ export class BarsLoader {
      * way is waited for first.
      */
     private owed: number | null = null;
+    /** The range whose bars were read once more after their last period settled (made once, also when it fails). */
+    private settled: { start: number; end: number } | null = null;
 
     /** Another chart is on screen, or another configuration: answers on their way are dropped, nothing is built on. */
     reset(): void {
@@ -106,6 +116,7 @@ export class BarsLoader {
         this.queued = false;
         this.cover = null;
         this.owed = null;
+        this.settled = null;
     }
 
     dispose(): void {
@@ -119,7 +130,7 @@ export class BarsLoader {
      * until a read of the chart's own bars starts from now on.
      */
     schedule(force: boolean, final = false): void {
-        if (final && this.owed === null) this.owed = Date.now();
+        if (final && this.owed === null) this.owed = this.host.now();
         // (A read still owed is forced: what was read before it does not cover it.)
         force = force || this.owed !== null;
         const { chart, bars, comparisons } = this.host.view();
@@ -132,12 +143,34 @@ export class BarsLoader {
             if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
             return;
         }
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        const now = this.host.now();
+        const end = chart.live ? now : Math.min(chart.end, now);
         const c = this.cover;
         // (A live chart's end moves all the time: within 30 seconds of what was read counts as read.)
         if (!force && c && c.key === key && chart.start >= c.start && end <= c.end + (chart.live ? 30_000 : 1)) return;
         clearTimeout(this.timer);
         this.timer = setTimeout(() => this.query(), force ? 0 : 200);
+    }
+
+    /**
+     * The chart's clock (every few seconds). While the latest bar period the chart shows part of is
+     * still open (live, or a period ending later than now, also past a fixed range's end), the bars
+     * are read again every 30 seconds; once that period's end has settled, once more
+     * (finalReadDue), as the read before may have come just before it.
+     */
+    tick(): void {
+        const now = this.host.now();
+        const { chart, bars, tz } = this.host.view();
+        const until = barsEnd(chart.end, bars, tz);
+        if (chart.live || until > now) {
+            if (now - this.at >= 30_000) this.schedule(true);
+            return;
+        }
+        const range = { start: chart.start, end: until, live: false };
+        if (finalReadDue(range, this.at || null, now, this.settled)) {
+            this.settled = { start: range.start, end: range.end };
+            this.schedule(true, true);
+        }
     }
 
     /** What bars are read for: the bar pens' settings and the comparisons (each reads its own bars). */
@@ -174,10 +207,14 @@ export class BarsLoader {
         const { chart, bars: pens, tz, comparisons } = this.host.view();
         if (!pens.length) return;
         const start = chart.start;
-        const now = Date.now();
+        const now = this.host.now();
         const end = chart.live ? now : Math.min(chart.end, now);
-        // (A range whose newest period still grows: any read of it on its way is as new as can be.)
-        const growing = chart.live || chart.end > now;
+        // (The gateway reads the latest period whole, past a fixed range's end up to now: while it
+        // is open, the range's newest bar still grows, and any read of it on its way is as new as
+        // can be. What a read covers runs to that period's end or now.)
+        const lastEnd = barsEnd(end, pens, tz);
+        const growing = chart.live || lastEnd > now;
+        const readTo = Math.min(lastEnd, now);
         const key = this.keyOf(pens, comparisons);
         this.at = now;
         const pensKey = JSON.stringify(pens.map((p) => [p.id, p.spec]));
@@ -233,7 +270,7 @@ export class BarsLoader {
                         }
                         return { barData };
                     });
-                    this.done.bars = { inputs: pensKey, start, end, at: now };
+                    this.done.bars = { inputs: pensKey, start, end: readTo, at: now };
                 } catch (e) {
                     if (!mine()) return;
                     this.cover = null;
