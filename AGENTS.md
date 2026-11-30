@@ -202,8 +202,10 @@ Perspective session.
   `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
   context (the user from the session, the configuration selection from the props in
   `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
-  the classes above; the authorization itself is in them (`HistoryRequests.Access`, asked
-  before a read and before its data goes out, `ChartService`, `PathRules`);
+  the classes above; `perspective/Authorization` what a request may do now (see the
+  protocol below), with the checks of each object in the classes above
+  (`HistoryRequests.Access`, `OverlayRequests.Access`, `SavedChartRequests.Authority`,
+  `TagRequests.Rules`, `ChartService`, `PathRules`);
   `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
   `resources/mounted/configurations-page.js` the gateway page (Services >
   PowerChart Ultra, `/app/services/powerchart-ultra`).
@@ -253,16 +255,31 @@ Every request is checked on
 the gateway: the user comes from the session, the configuration from the
 component's props (read on the session queue), every tag path against the
 configuration's roots and historians. A request carries the configuration selection it
-arrived under, checked when it starts, before a saved-chart write, and again as its answer
-(or a history pen, or each pen of a bars answer) goes out: once the component switches
-configuration, nothing read under the old one is sent and export tokens are dropped.
+arrived under; what it may do is never kept across a wait. `perspective/Authorization`
+is the one step that says what it may do now: the selection still the component's (its
+generation), the configuration of that name as it is now (rules, permissions, chart table,
+alarm journal) and the session's user now. It is asked when a request starts, again after
+each read (a tag's historian read again), right before every write (a saved chart, a star,
+a note), and right before every answer that carries protected data goes out (each history
+pen, each pen of a bars answer as the answer is put together, an export page, notes,
+alarms, a saved chart, the chart list, browse, search, tag info, the share roles). That
+last check reads nothing, so nothing waits between it and the send or write, and the
+request checks its own object against it: the chart the user may read or change now
+(`SavedChartRequests`), each tag inside the roots and the historian its data came from,
+the range actually read with a bar's whole edge periods (`HistoryRequests.stillAllowed`,
+`publishable`, `OverlayRequests`, `ExportPager`), the folders and tags shown
+(`TagRequests`). A request whose chart table or user changed meanwhile is refused as
+`stale`; once the component switches configuration, nothing read under the old one is
+sent and export tokens are dropped.
 History, bars, export pages, notes (read and written) and alarms never hold
 a request thread: they are read on the session's `ReadQueue` (at most 1,000 waiting per
 session, 10,000 on the gateway; a replaced or expired read leaves it unread) and
-answered when read or at the request's deadline. Saved charts, browse, search and tag
-info run on the session's work queue (threads of their own, at most 3 per session), so
-init, history, bars, live and export starts never wait behind a slow chart database or
-tag provider; every chart database statement gives up after 30 s. A tag search ends
+answered when read or at the request's deadline. Saved charts, the share roles
+(`charts.shareRoles`, asked when the share dialog opens: `{roles, problem?}`), browse,
+search, tag info and export starts run on the session's work queue (threads of their own,
+at most 3 per session), so init, history, bars and live never wait behind a slow chart
+database, user source or tag provider; an export start reads its pens' historians in one
+tag read, all of it by the request's deadline; every chart database statement gives up after 30 s. A tag search ends
 after 30 s with what it found, and a newer search of the chart stops the one before.
 Timeouts are staggered: one platform read 90 s, a
 history request 120 s, the browser 150 s (`web/typescript/component/gateway.ts`). These

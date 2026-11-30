@@ -25,6 +25,15 @@ All notable changes to PowerChart Ultra. The format follows
 - What a read sends is checked against the configuration in force when it ends, export pages
   included: a browse root removed, a historian no longer allowed or the configuration disabled
   while it ran keeps the data from going out.
+- No request keeps what it was allowed across a wait. Right before an answer that carries
+  protected data goes out, and right before every write, the gateway resolves again which
+  configuration the chart uses, that configuration as it is then and who the session's user is
+  then, and checks the answer's own object against it: each history pen and each pen of a bars
+  answer (its tag, the historian its data came from and the whole periods read), export pages,
+  notes and alarms (from the alarm journal named then), saved charts and the chart list (a chart
+  the user may no longer read goes out by its status only), browse, search and tag info. A note,
+  a saved chart or a star is written under the user's permissions at that moment: an admin role,
+  a note role, a browse root or an allowed historian changed while a request waited applies to it.
 - Bars: a bar's sum, average, count, minimum and maximum are made from good and uncertain values
   only. The historians' own aggregates count bad samples too (the Core historian sums and counts
   them, the TimescaleDB historian sums them), so slices with bad samples are read raw.

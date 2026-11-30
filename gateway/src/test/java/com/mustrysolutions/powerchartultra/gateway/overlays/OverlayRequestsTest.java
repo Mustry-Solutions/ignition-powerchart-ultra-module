@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
@@ -75,13 +78,16 @@ class OverlayRequestsTest {
     };
 
     private final AtomicInteger stored = new AtomicInteger();
-    private static final com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions ANYONE_NOTES =
-        new com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions("Administrator", List.of(), List.of(),
-            List.of());
-    private static final com.mustrysolutions.powerchartultra.gateway.charts.ChartUser ALICE =
-        com.mustrysolutions.powerchartultra.gateway.charts.ChartUser.of("default", "alice", List.of("Operator"));
+    private static final ChartPermissions ANYONE_NOTES = new ChartPermissions("Administrator", List.of(), List.of(),
+        List.of());
+    private static final ChartUser ALICE = ChartUser.of("default", "alice", List.of("Operator"));
 
-    private final HistoryRequests.Access access = new HistoryRequests.Access() {
+    /** Who writes, the journal and each tag's historian as the configuration and tags say now. */
+    private final AtomicReference<ChartPermissions> permissions = new AtomicReference<>(ANYONE_NOTES);
+    private final AtomicReference<String> journal = new AtomicReference<>("Journal");
+    private final AtomicReference<String> historian = new AtomicReference<>("Core");
+
+    private final OverlayRequests.Access access = new OverlayRequests.Access() {
         @Override
         public Rules rules() {
             Rules r = rules.get();
@@ -92,8 +98,18 @@ class OverlayRequestsTest {
         }
 
         @Override
+        public OverlayRequests.Writer writer() {
+            return new OverlayRequests.Writer(permissions.get(), ALICE);
+        }
+
+        @Override
+        public String alarmJournal() {
+            return journal.get();
+        }
+
+        @Override
         public String historian(TagRef tag) {
-            return "Core";
+            return historian.get();
         }
 
         @Override
@@ -107,9 +123,41 @@ class OverlayRequestsTest {
         }
     };
 
+    private static Rules rules(List<String> roots, List<String> historians) {
+        return new Rules(new PathRules(roots, historians), 7 * 86_400_000L, 7, 20, 1_000_000);
+    }
+
+    /** Alarms read from a journal that waits until {@code hold} opens. */
+    private final AtomicReference<String> readFrom = new AtomicReference<>();
+
     private OverlayRequests overlays(ReadQueue q, long timeoutMs) {
         HistoryRequests h = new HistoryRequests((c, d) -> null, q, timer, () -> false, (l, s, k, j) -> { }, timeoutMs);
-        return new OverlayRequests(h, () -> new HistorianNotes(slowStore), () -> null);
+        return new OverlayRequests(h, new OverlayRequests.Readers() {
+            @Override
+            public HistorianNotes notes(long deadline) {
+                return new HistorianNotes(slowStore);
+            }
+
+            @Override
+            public JsonObject alarms(String j, List<TagRef> tags, long start, long end, long deadline) {
+                readFrom.set(j);
+                queried.incrementAndGet();
+                try {
+                    hold.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return new JsonObject();
+            }
+        });
+    }
+
+    /** Waits until the store or journal has been asked {@code n} times. */
+    private void untilQueried(int n) throws InterruptedException {
+        long until = System.currentTimeMillis() + 5_000;
+        while (queried.get() < n && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
     }
 
     @Test
@@ -146,15 +194,16 @@ class OverlayRequestsTest {
 
     @Test
     void alarmsWithoutAJournalSaySo() {
+        journal.set("");
         assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000)
-            .alarms(access, "", List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW));
+            .alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW));
     }
 
     @Test
     void aNoteIsWrittenOnTheQueueNotByTheCaller() throws Exception {
         long before = System.nanoTime();
-        var out = overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, ANYONE_NOTES, ALICE, "[default]Line1/Flow", "",
-            NOW, 0, "Filter changed");
+        var out = overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, "[default]Line1/Flow", "", NOW, 0,
+            "Filter changed");
         assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(1), "the caller is back at once");
         hold.countDown();
         assertTrue(out.get(5, TimeUnit.SECONDS).get("id").getAsString().length() > 10);
@@ -167,8 +216,7 @@ class OverlayRequestsTest {
         OverlayRequests o = overlays(q, 300);
         // (A notes read holds the only place; the write waits behind it past its deadline.)
         o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
-        var write = o.deleteNote(access, ANYONE_NOTES, ALICE, "[default]Line1/Flow", java.util.UUID.randomUUID().toString(),
-            NOW);
+        var write = o.deleteNote(access, "[default]Line1/Flow", java.util.UUID.randomUUID().toString(), NOW);
         var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
         hold.countDown();
@@ -178,9 +226,82 @@ class OverlayRequestsTest {
 
     @Test
     void aUserWhoMayNotNoteIsRefusedBeforeAnythingIsQueued() {
-        var noNotes = new com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions("Administrator", List.of(),
-            List.of(), List.of("Engineer"));
-        assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000).saveNote(access, noNotes, ALICE,
+        permissions.set(new ChartPermissions("Administrator", List.of(), List.of(), List.of("Engineer")));
+        assertThrows(ChartException.class, () -> overlays(new ReadQueue(pool, 1), 10_000).saveNote(access,
             "[default]Line1/Flow", "", NOW, 0, "x"));
+    }
+
+    // ----- what changes while a request waits applies to it -----
+
+    /** A note write queued behind a notes read that holds the only place. */
+    private CompletableFuture<JsonObject> writeBehindARead() throws Exception {
+        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000);
+        o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        untilQueried(1);
+        return o.saveNote(access, "[default]Line1/Flow", "", NOW, 0, "Filter changed");
+    }
+
+    @Test
+    void aNoteRoleTakenAwayWhileTheWriteWaitedWritesNothing() throws Exception {
+        var write = writeBehindARead();
+        // (Only the Engineer role may note now; Alice is an Operator.)
+        permissions.set(new ChartPermissions("Administrator", List.of(), List.of(), List.of("Engineer")));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.FORBIDDEN, e.toString());
+        assertEquals(0, stored.get());
+    }
+
+    @Test
+    void aBrowseRootRemovedWhileTheWriteWaitedWritesNothing() throws Exception {
+        var write = writeBehindARead();
+        rules.set(rules(List.of("[default]Line2"), List.of()));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(0, stored.get());
+    }
+
+    @Test
+    void aHistorianNoLongerAllowedWhileTheWriteWaitedWritesNothing() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        var write = writeBehindARead();
+        rules.set(rules(List.of("[default]Line1"), List.of("Timescale")));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(0, stored.get());
+    }
+
+    @Test
+    void notesOfAHistorianNoLongerAllowedWhenTheReadEndsAreNotSent() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core")));
+        var out = overlays(new ReadQueue(pool, 1), 10_000).notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        untilQueried(1);
+        rules.set(rules(List.of("[default]Line1"), List.of("Timescale")));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+    }
+
+    @Test
+    void alarmsAreReadFromTheJournalNamedWhenTheirTurnComesAndNotSentWhenItChanged() throws Exception {
+        var out = overlays(new ReadQueue(pool, 1), 10_000).alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        untilQueried(1);
+        assertEquals("Journal", readFrom.get());
+        journal.set("Other");
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+    }
+
+    @Test
+    void alarmsOfATagOutsideTheRootsNowAreNotSent() throws Exception {
+        var out = overlays(new ReadQueue(pool, 1), 10_000).alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        untilQueried(1);
+        rules.set(rules(List.of("[default]Line2"), List.of()));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
     }
 }

@@ -25,7 +25,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 class TagBrowserTest {
 
     /** A provider whose folder holds {@code n} tags, named in reverse order, and two folders. */
-    private static TagManager tags(int n) {
+    static TagManager tags(int n) {
         List<NodeDescription> kids = new ArrayList<>();
         for (int i = n - 1; i >= 0; i--) {
             kids.add(NodeDescription.newBuilder().name(String.format("Tag%05d", i)).objectType(TagObjectType.AtomicTag).build());

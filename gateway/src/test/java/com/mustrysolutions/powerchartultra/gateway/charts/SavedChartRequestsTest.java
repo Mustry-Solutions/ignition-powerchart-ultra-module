@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
@@ -45,6 +46,12 @@ class SavedChartRequestsTest {
                     } catch (java.lang.reflect.InvocationTargetException e) {
                         throw e.getCause();
                     }
+                    if (m.getName().equals("prepareStatement") && String.valueOf(args[0]).startsWith("SELECT")) {
+                        Runnable r = onRead.getAndSet(null);
+                        if (r != null) {
+                            r.run();
+                        }
+                    }
                     if (failAfterStar.get() && m.getName().equals("prepareStatement")
                             && String.valueOf(args[0]).startsWith("INSERT INTO pcu_favourite")) {
                         down.set(true);
@@ -54,9 +61,14 @@ class SavedChartRequestsTest {
         };
         AtomicLong clock = new AtomicLong(1000);
         AtomicInteger ids = new AtomicInteger();
-        return new ChartService(new ChartStore("pcu_", source, db),
-            new ChartPermissions("Administrator", List.of(), List.of()), clock::incrementAndGet, () -> "chart" + ids.incrementAndGet());
+        store = new ChartStore("pcu_", source, db);
+        return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of()), clock::incrementAndGet,
+            () -> "chart" + ids.incrementAndGet());
     }
+
+    /** Run once at the next read of the chart database (a change made while a request reads). */
+    private final AtomicReference<Runnable> onRead = new AtomicReference<>();
+    private ChartStore store;
 
     private static SavedChartRequests requests(ChartService s, ChartUser u) {
         return new SavedChartRequests(s, u, 5, new PathRules(List.of("[default]Line1"), List.of()));
@@ -122,18 +134,101 @@ class SavedChartRequestsTest {
         ChartService s = service();
         ChartRecord c = s.create(ALICE, "Mine", "", Visibility.EVERYONE, List.of(), "{}");
         // (The chart switched to another configuration while these requests waited.)
-        SavedChartRequests late = new SavedChartRequests(s, ALICE, 5, new PathRules(List.of(), List.of()), () -> {
-            throw new IllegalStateException("configuration changed");
+        SavedChartRequests late = new SavedChartRequests(() -> {
+            throw new ChartException(ChartException.Code.STALE, "configuration changed");
         });
-        assertThrows(IllegalStateException.class, () -> late.handle("charts.create", json("{\"title\":\"New\"}")));
-        assertThrows(IllegalStateException.class, () -> late.handle("charts.update",
+        assertThrows(ChartException.class, () -> late.handle("charts.create", json("{\"title\":\"New\"}")));
+        assertThrows(ChartException.class, () -> late.handle("charts.update",
             json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Renamed\"}}")));
-        assertThrows(IllegalStateException.class, () -> late.handle("charts.star", json("{\"id\":\"" + c.id() + "\"}")));
-        assertThrows(IllegalStateException.class, () -> late.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertThrows(ChartException.class, () -> late.handle("charts.star", json("{\"id\":\"" + c.id() + "\"}")));
+        assertThrows(ChartException.class, () -> late.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertThrows(ChartException.class, () -> late.handle("charts.list", new JsonObject()));
         assertEquals(1, s.list(ALICE).size());
         assertEquals("Mine", s.list(ALICE).get(0).title());
         assertFalse(s.isStarred(ALICE, c.id()));
-        // (Reading is not a write: the list still answers, and is checked as it goes out.)
-        assertEquals(1, late.handle("charts.list", new JsonObject()).getAsJsonArray("items").size());
+    }
+
+    // ----- what changes while a request waits applies to it -----
+
+    static final ChartUser CAROL = ChartUser.of("default", "carol", List.of("Administrator"));
+    private static final PathRules RULES = new PathRules(List.of("[default]Line1"), List.of());
+
+    /** What the requests are granted: swapped while one runs, as an edit on the gateway page would. */
+    private final AtomicReference<SavedChartRequests.Grant> grant = new AtomicReference<>();
+
+    private SavedChartRequests granted(ChartService s, ChartUser u) {
+        grant.set(new SavedChartRequests.Grant(s, "db|pcu_", u, 5, RULES));
+        return new SavedChartRequests(grant::get);
+    }
+
+    /** The admin role becomes another one: Carol (Administrator) is no admin any more. */
+    private void adminRoleChanged(String storage) {
+        SavedChartRequests.Grant g = grant.get();
+        grant.set(new SavedChartRequests.Grant(new ChartService(store, new ChartPermissions("Supervisor", List.of(),
+            List.of())), storage, g.user(), g.maxPens(), g.rules()));
+    }
+
+    @Test
+    void aPrivateChartOpenedWhileTheAdminRoleChangesIsNotSent() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Bob's secret", "", Visibility.PRIVATE, List.of(), "{\"pens\":[]}");
+        SavedChartRequests r = granted(s, CAROL);
+        // (As an admin, Carol may open it; the role changes while the chart is read.)
+        onRead.set(() -> adminRoleChanged("db|pcu_"));
+        JsonObject out = r.handle("charts.open", json("{\"id\":\"" + c.id() + "\"}"));
+        assertEquals("noAccess", out.get("status").getAsString(), out.toString());
+        assertFalse(out.has("chart"));
+        assertFalse(out.toString().contains("secret"), out.toString());
+    }
+
+    @Test
+    void aListReadWhileTheAdminRoleChangesHoldsOnlyWhatTheUserMayReadNow() throws Exception {
+        ChartService s = service();
+        s.create(BOB, "Bob's secret", "", Visibility.PRIVATE, List.of(), "{}");
+        s.create(BOB, "Bob's shared", "", Visibility.EVERYONE, List.of(), "{}");
+        SavedChartRequests r = granted(s, CAROL);
+        assertEquals(2, r.handle("charts.list", new JsonObject()).getAsJsonArray("items").size());
+        onRead.set(() -> adminRoleChanged("db|pcu_"));
+        JsonObject out = r.handle("charts.list", new JsonObject());
+        assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
+        assertFalse(out.toString().contains("secret"), out.toString());
+        // (And what is shown says what Carol may do now: no edit of Bob's chart.)
+        assertFalse(out.getAsJsonArray("items").get(0).getAsJsonObject().get("canEdit").getAsBoolean());
+    }
+
+    @Test
+    void aWriteWaitingWhileTheAdminRoleChangesRunsUnderTheRoleInForceThen() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Bob's", "", Visibility.EVERYONE, List.of(), "{}");
+        // (The request arrived while Carol was admin; the role changed while it waited for its turn.)
+        SavedChartRequests r = granted(s, CAROL);
+        adminRoleChanged("db|pcu_");
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.update",
+            json("{\"id\":\"" + c.id() + "\",\"revision\":" + c.revision() + ",\"patch\":{\"title\":\"Carol's\"}}")));
+        assertEquals(ChartException.Code.FORBIDDEN, e.code());
+        assertThrows(ChartException.class, () -> r.handle("charts.delete", json("{\"id\":\"" + c.id() + "\"}")));
+        assertEquals("Bob's", s.open(BOB, c.id()).chart().title());
+    }
+
+    @Test
+    void aStateOutsideTheBrowseRootsInForceWhenItIsWrittenIsNotSaved() throws Exception {
+        ChartService s = service();
+        SavedChartRequests r = granted(s, ALICE);
+        SavedChartRequests.Grant g = grant.get();
+        grant.set(new SavedChartRequests.Grant(g.charts(), g.storage(), g.user(), g.maxPens(),
+            new PathRules(List.of("[default]Line2"), List.of())));
+        assertThrows(ChartException.class, () -> r.handle("charts.create",
+            json("{\"title\":\"Flows\",\"state\":{\"pens\":[{\"path\":\"[default]Line1/Flow\"}]}}")));
+        assertEquals(0, s.list(ALICE).size());
+    }
+
+    @Test
+    void aRequestWhoseChartTableChangedMeanwhileIsRefusedAsStale() throws Exception {
+        ChartService s = service();
+        ChartRecord c = s.create(BOB, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+        SavedChartRequests r = granted(s, ALICE);
+        onRead.set(() -> adminRoleChanged("otherdb|pcu_"));
+        var e = assertThrows(ChartException.class, () -> r.handle("charts.open", json("{\"id\":\"" + c.id() + "\"}")));
+        assertEquals(ChartException.Code.STALE, e.code());
     }
 }

@@ -241,6 +241,35 @@ public final class TagInfoReader {
         }
     }
 
+    /** Drops every expired entry now (after a search, which reads many tags once). */
+    public void pruneExpired() {
+        long now = System.currentTimeMillis();
+        infoCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
+        limitCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
+        gapCache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
+    }
+
+    /**
+     * The history providers of these tags, read from the tags now (never the cache), in one read,
+     * waited for at most until {@code deadline}; by lower-case full path, empty when one cannot be read.
+     */
+    public Map<String, String> historyProviders(List<TagRef> refs, long deadline) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (refs.isEmpty()) {
+            return out;
+        }
+        List<TagPath> paths = new ArrayList<>();
+        for (TagRef r : refs) {
+            paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
+        }
+        long wait = Math.max(1, Math.min(30_000, deadline - System.currentTimeMillis()));
+        List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
+        for (int i = 0; i < refs.size(); i++) {
+            out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
+        }
+        return out;
+    }
+
     /** Drops the expired entries, then the oldest until the cache is back under its size. */
     static <T> void prune(Map<String, Entry<T>> cache, long now) {
         cache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);

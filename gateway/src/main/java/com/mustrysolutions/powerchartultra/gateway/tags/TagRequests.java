@@ -21,6 +21,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * The tag requests of one chart: browse, search and tag info, under the configuration's rules
  * and through the session's tag manager (so tag security applies). A search ends at its
  * deadline with what it found, and a newer search of the chart stops the one before.
+ *
+ * <p>The rules are asked for ({@link Rules#now}) when a request starts, to decide what to read,
+ * and again once the tags have been read, right before the answer is put together: what the
+ * configuration in force at that moment no longer shows is left out, or refused.
  */
 public final class TagRequests {
 
@@ -41,18 +45,28 @@ public final class TagRequests {
         this.infos = infos;
     }
 
+    /** The rules in force, resolved afresh on every call; throws when the request may no longer go on. */
+    public interface Rules {
+        PathRules now() throws Exception;
+    }
+
     private TagBrowser browser(PathRules rules) {
         return new TagBrowser(tags, providers, rules, infos);
     }
 
-    public JsonObject browse(PathRules rules, String path) throws Exception {
-        TagBrowser b = browser(rules);
+    public JsonObject browse(Rules rules, String path) throws Exception {
         JsonObject out = new JsonObject();
         if (path == null || path.isBlank()) {
-            out.add("items", TagBrowser.toJson(b.roots()));
+            // (Nothing to wait for: the roots of the rules now.)
+            out.add("items", TagBrowser.toJson(browser(rules.now()).roots()));
         } else {
-            TagBrowser.Listing l = b.children(path);
-            out.add("items", TagBrowser.toJson(l.items()));
+            TagBrowser.Listing l = browser(rules.now()).children(path);
+            PathRules now = rules.now();
+            TagRef folder = PathRules.parse(path).orElseThrow();
+            if (!now.allowsBrowse(folder) || !now.allowsProvider(folder.provider())) {
+                throw new SecurityException("This folder is outside the tags this chart may use.");
+            }
+            out.add("items", TagBrowser.toJson(l.items().stream().filter(n -> TagBrowser.shown(now, n)).toList()));
             if (l.truncated()) {
                 out.addProperty("truncated", true);
                 out.addProperty("shown", TagBrowser.MAX_CHILDREN);
@@ -76,12 +90,19 @@ public final class TagRequests {
      * ({@link TagBrowser#SEARCH_TIMEOUT_MS} after it starts); one a newer search replaced stops
      * with {@link TagBrowser.Replaced}.
      */
-    public JsonObject search(PathRules rules, String query, long number) throws Exception {
+    public JsonObject search(Rules rules, String query, long number) throws Exception {
         if (query.length() > 200) {
             throw new IllegalArgumentException("Search text is too long.");
         }
-        return browser(rules).search(query, () -> searchReplaced(number),
-            System.currentTimeMillis() + TagBrowser.SEARCH_TIMEOUT_MS);
+        TagBrowser.Found found;
+        try {
+            found = browser(rules.now()).find(query, () -> searchReplaced(number),
+                System.currentTimeMillis() + TagBrowser.SEARCH_TIMEOUT_MS);
+        } finally {
+            // (A search reads many tags once: what it read is not kept past its time.)
+            infos.pruneExpired();
+        }
+        return found.shownBy(rules.now()).toJson();
     }
 
     /**
@@ -90,8 +111,9 @@ public final class TagRequests {
      * their limits; with {@code fresh}, those are read from the tags rather than the cache (at
      * most every 5 seconds per chart): the chart asks so every 15 seconds while such a pen is shown.
      */
-    public JsonObject tagInfo(PathRules rules, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
+    public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
             throws Exception {
+        PathRules rules = rulesNow.now();
         if (paths.size() > (long) maxPens * 2 + 10 || limitPaths.size() > (long) maxPens + 10) {
             throw new IllegalArgumentException("Too many tags.");
         }
@@ -126,12 +148,16 @@ public final class TagRequests {
             boolean readFresh = fresh && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
             limits = infos.readLimits(withLimits, readFresh);
         }
+        // (What was read, against the rules in force now.)
+        PathRules now = rulesNow.now();
         for (TagRef t : ok) {
             String k = key(t);
             TagInfo i = info.get(k);
-            if (i == null || !i.exists()) {
+            if (!now.allowsTag(t)) {
+                items.add(t.full(), Errors.error("forbidden", "This tag is outside the tags this chart may use."));
+            } else if (i == null || !i.exists()) {
                 items.add(t.full(), Errors.error("notFound", "This tag does not exist."));
-            } else if (i.historyEnabled() && !rules.allowsHistorian(i.historyProvider())) {
+            } else if (i.historyEnabled() && !now.allowsHistorian(i.historyProvider())) {
                 items.add(t.full(), Errors.error("forbidden", "This tag's historian is not allowed here."));
             } else {
                 TagInfoReader.LimitInfo l = limits.get(k);
