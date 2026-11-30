@@ -194,4 +194,26 @@ class ConfigurationsTest {
         assertEquals("A limit is a whole number, or empty for no limit: twelve", Configurations.unreadableWhy(e));
         assertEquals("IllegalStateException", Configurations.unreadableWhy(new IllegalStateException()));
     }
+
+    @Test
+    void aClaimThatCouldNotBeWrittenKeepsTheStoreAndOnlyATableAnotherKeepsSwitchesSavingOff() throws Exception {
+        ChartConfiguration c = CODEC.decode(stored("{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\"}", null))
+            .config();
+        var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
+            throw new java.sql.SQLException("not used");
+        }, new SchemaSetup());
+        var service = new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions());
+        Configurations.Active a = new Configurations.Active("Plant", c, service, null);
+        // (The claim's own write failed: the database's failure, tried again at the next use.)
+        Configurations.Active kept = Configurations.failedCheck(a, new com.mustrysolutions.powerchartultra.gateway.charts
+            .ChartException(com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code.STORAGE,
+                "The chart table's owner could not be recorded (ref 1)."));
+        assertTrue(kept.charts() == service, "the store stays");
+        assertTrue(kept.problem().contains("could not be recorded"), kept.problem());
+        assertTrue(Configurations.failedCheck(a, new java.sql.SQLException("down")).charts() == service);
+        Configurations.Active off = Configurations.failedCheck(a,
+            new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owned("belongs to configuration 'Site'"));
+        assertTrue(off.charts() == null);
+        assertEquals("belongs to configuration 'Site'", off.problem());
+    }
 }
