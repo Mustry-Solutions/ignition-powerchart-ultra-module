@@ -10,6 +10,33 @@ All notable changes to PowerChart Ultra. The format follows
 - A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.
+- Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
+  allows; its description says "Empty: 200".
+
+### Gateway: historians read as the tags say now, TimescaleDB bars from rollups that fit
+
+- History, bars, exports and notes ask the platform for a tag's history through its tag provider
+  (`prov:default:/tag:Plant/Flow`). The path made from `[default]Plant/Flow` before put the
+  provider in a historian's place: with a historian of the tag provider's name, 8.3.6 read that
+  historian, another tag's history maybe. A tag provider named with a ":" is refused as no path.
+- Tag info decides on a tag's limits by its historian read from the tag now, before the limits are
+  read and again right before the answer, never from the minute's cache: a tag moved to a historian
+  the chart may not read gets no limits read or sent. Browse and search show a tag only by its
+  historian as the tag says now, and the info they send carries it.
+- Bars on the TimescaleDB historian come from its aggregates only in slices its rollups fit: its
+  sums, minima and maxima of 5 minutes or more come from UTC rollups, each counted in the slice it
+  starts in, so a chart in Asia/Kolkata (UTC+5:30) reads hourly bars in half hours and a day's bars
+  in 45 minutes, never an hour cut in two. A slice is taken from its rollups only when they hold
+  the values it counts (their sum over their mean is its count), else it is read raw: a rollup not
+  yet refreshed after store and forward caught up no longer gives a wrong bar.
+- The TimescaleDB historian's share of good is read as the percentage it is (0 to 100), also for
+  lines: a slice with one good sample in a hundred (1.0) was taken as wholly good.
+- An export page is charged against the limit in force after it was read (a limit lowered meanwhile
+  counts), and says that limit: the browser checks the file's own size by it.
+- A search that cuts a folder at its limit says it is not complete; when it found nothing, the side
+  panel says no tag matched in the part searched, not that none matches.
+- A saved chart's pen of any kind but bound and calculated has its path checked, as the browser
+  opens it as a tag pen.
 
 ### Browser: links, Delete, bar refreshes and the phone readout
 

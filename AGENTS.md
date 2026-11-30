@@ -185,7 +185,9 @@ Perspective session.
   `TagHistoryManager` (`HistoryService`, with its
   quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
 good by sample, else the stored values, all its raw reads within one counted budget per pen, above it the aggregates marked
-`qualityMixed`, a period lacking an aggregate left out as `incomplete`), the bucket
+`qualityMixed`, a period lacking an aggregate left out as `incomplete`), what is known of a
+  historian's aggregates by its type (`HistorianType`: its share of good by sample and on which
+  scale, the slices its rollups fit), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -195,7 +197,8 @@ good by sample, else the stored values, all its raw reads within one counted bud
   the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (the module's own refusals as
   `Errors.Told`, `Errors.Invalid` for a request that is not valid; any other failure's
   own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
-  browse, search with its deadline and tag info with the limits merge (`TagRequests`),
+  browse, search with its deadline and tag info with the limits merge (`TagRequests`; a
+  tag's historian there read from the tag now, `TagInfoReader.histories`, never the cache),
   over `TagBrowser`, `TagInfoReader` (capped caches), `TagLimits` and how often a tag
   stores at most (`StoreRate`); `overlays/` notes reads and writes and alarms reads
   (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`) and notes as historian
@@ -307,9 +310,10 @@ Protocol:
 - **Historians.** A read of history, bars, an export page or notes reads its tag's
   historian before the read and again after it; its data goes out only when both name the
   same historian and the final check still allows that one (else `HistoryRequests.Moved`,
-  the chart reads it again). The platform's read itself is built from the tag path alone and
-  finds the tag's historian on its own: the guarantee is these names compared around the
-  read, not a read aimed at a historian. A note write takes its place on the query threads
+  the chart reads it again). The platform's read itself is built from the tag path through its
+  tag provider (`HistoryService.qualified`, `prov:default:/tag:Plant/Flow`) and finds the tag's
+  historian on its own: the guarantee is these names compared around the read, not a read aimed
+  at a historian. A note write takes its place on the query threads
   by the historian its tag was allowed on, then the final check and the deadline, then the
   write, with nothing read in between.
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: an answer
@@ -432,6 +436,24 @@ Protocol:
   `TagHistoryQueryParams` holds neither (8.3.6, checked in the jars): a read ends when its
   historian ends it, or by an exception from the writer or an interrupt, both logged as
   errors by the platform.
+- A history path made with `QualifiedPathUtils.toPathFromHistoricalString("[default]Plant/Flow")`
+  is `histprov:default:/tag:Plant/Flow`: the tag provider in a historian's place. With no historian
+  of that name the platform finds the tag's own historian; with one (a tag provider `Timescale`
+  beside the historian `Timescale`), it reads that historian, and the TimescaleDB historian then
+  answers with the history of a tag of that path in any provider. `prov:Timescale:/tag:Plant/Flow`
+  (`QualifiedPath.Builder().setProvider(..).setTag(..)`) reads the provider's own tag from the
+  historian it names, on the Core and the TimescaleDB historian alike (8.3.6, checked). A bracket
+  `[gw:System]` is a path of another kind.
+- PctGood: the Core historian gives a fraction weighed by time (0.0099997 for one good sample in a
+  hundred stored evenly, 0.99999972 for an hour of only good ones), the TimescaleDB historian a
+  percentage by sample (1.0 for one good in a hundred, 0.1 for one in a thousand, 100.0 for all),
+  and its Sum, Minimum, Maximum and Average count bad samples too (8.3.6, checked).
+- The TimescaleDB historian (its source): Count and PctGood of a slice from the stored values;
+  Sum, Minimum, Maximum and Average of a slice of 5 minutes or more from its rollups (5-minute
+  buckets under an hour, hours above), on UTC, each in the slice its start falls in, the slices
+  starting at the read's start, and a rollup starting at the read's end as one slice more. A
+  rollup holds new values in real time, but one stored late into a refreshed bucket only after
+  the next refresh (every 5 minutes, every hour).
 - The Core historian gives a String tag's Count as text (`"4"`) and an empty
   slice's Count as no value with `Bad_NotFound`.
 - What a tag stores (8.3.6, checked): sample mode Periodic with a historical

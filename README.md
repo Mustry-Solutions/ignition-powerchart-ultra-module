@@ -197,7 +197,7 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 
 | Setting | Meaning |
 |---|---|
-| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
+| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
 | Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to (also while it is disabled), and one that is renamed or deleted hands them on to the next configuration that uses them. |
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
@@ -205,7 +205,7 @@ Each named configuration (**Services > PowerChart Ultra**) has:
 | Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
 | Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider but `[System]` (the gateway's own tags), which a chart then neither shows nor reads; name a root under `[System]` to trend those. |
-| Maximum pens, range (days), export points | Limits per chart: 1 to 100 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): no limit (a chart still holds at most 200 pens, an export at most 20,000,000 points). |
+| Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range, 20,000,000 points per export. |
 | State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's. |
 | Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
 
@@ -281,6 +281,13 @@ and why, the configuration's status shows it, and the table is made once it can
 be (Test Connection, or a use a minute later). A star is matched to its user
 exactly, case and all, as a chart's owner is, also on a database that compares
 text without case.
+
+Text columns take the types of the connection's database translator: on SQL Server
+`NVARCHAR(255)` and `NVARCHAR(MAX)` (Unicode, whatever the database's collation), on
+PostgreSQL and MySQL `VARCHAR(255)` and `TEXT`, on Oracle `VARCHAR2(255)` and `NCLOB`. Those
+`VARCHAR` columns hold what the database's character set holds: a title, folder or tag path
+outside it (`Débit`, `流量`) is stored as `?` or refused. Use a Unicode database (PostgreSQL `UTF8`, MySQL
+and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and SQLite.
 
 ## Saved charts and sharing
 
@@ -592,7 +599,11 @@ median). On a historian that says per sample whether a slice holds a bad value (
 historian, whose share of good counts samples) it uses the historian's Sum, Count, Minimum and
 Maximum per period instead, or per slice that fits every period exactly (an hour for days on the
 days the clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes),
-added up, for the slices whose share of good is whole. A slice with a bad sample is read value by
+added up, for the slices whose share of good is whole. Its sums, minima and maxima of 5 minutes or
+more come from rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it
+starts in, so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly
+bars are read in half hours, a day's bars in 45 minutes. A slice whose rollups do not hold the values
+it counts (one not yet refreshed after store and forward caught up) is read value by value too. A slice with a bad sample is read value by
 value, as the historians' aggregates count bad samples too, and so is one whose aggregate for the
 bar's value is missing or marked bad (a minimum of 0 at bad quality). The Core historian weighs its
 share of good by time, which cannot tell a bad sample held a moment, so its bars are read value
