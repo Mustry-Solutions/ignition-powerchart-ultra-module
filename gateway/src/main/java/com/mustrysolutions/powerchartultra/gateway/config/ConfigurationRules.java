@@ -2,7 +2,9 @@ package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.io.Reader;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -116,7 +118,7 @@ public final class ConfigurationRules {
             return Optional.of("Not saved: the saved charts of '" + before.name() + "' (their number could not be read just now) "
                 + "would stop showing, as it would use other tables. Tick Switch Chart Storage to switch.");
         }
-        String charts = n == 1 ? "1 saved chart" : String.format(java.util.Locale.ROOT, "%,d saved charts", n);
+        String charts = n == 1 ? "1 saved chart" : String.format(Locale.ROOT, "%,d saved charts", n);
         return Optional.of("Not saved: " + charts + " would stop showing. Tick Switch Chart Storage to switch (see the warning above).");
     }
 
@@ -127,9 +129,9 @@ public final class ConfigurationRules {
      */
     public static Optional<String> check(Collection<DecodedResource<ChartConfiguration>> toStore, String copiedFrom,
                                          Collection<DecodedResource<ChartConfiguration>> stored) {
-        java.util.Map<String, String> submitted = new java.util.HashMap<>();
+        Map<String, String> submitted = new HashMap<>();
         for (DecodedResource<ChartConfiguration> r : toStore) {
-            String other = r.name() == null ? null : submitted.put(r.name().toLowerCase(java.util.Locale.ROOT), r.name());
+            String other = r.name() == null ? null : submitted.put(r.name().toLowerCase(Locale.ROOT), r.name());
             if (other != null && !other.equals(r.name())) {
                 return Optional.of(caseTwin(r.name(), other));
             }
@@ -269,7 +271,7 @@ public final class ConfigurationRules {
             long min = limit.getValue()[0];
             long max = limit.getValue()[1];
             if (v < min || v > max) {
-                return Optional.of(String.format(java.util.Locale.ROOT, "%s must be from %,d to %,d.", label, min, max));
+                return Optional.of(String.format(Locale.ROOT, "%s must be from %,d to %,d.", label, min, max));
             }
         }
         return Optional.empty();

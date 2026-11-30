@@ -1,12 +1,15 @@
 package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.inductiveautomation.ignition.common.alarming.config.AlarmConfiguration;
@@ -135,10 +138,10 @@ public final class TagInfoReader {
         return readAll(List.of(tag), deadline).get(key(tag));
     }
 
-    /** A {@link java.util.concurrent.TimeoutException} once {@code deadline} has passed. */
-    static void pastDeadline(long deadline) throws java.util.concurrent.TimeoutException {
+    /** A {@link TimeoutException} once {@code deadline} has passed. */
+    static void pastDeadline(long deadline) throws TimeoutException {
         if (deadline != Long.MAX_VALUE && System.currentTimeMillis() >= deadline) {
-            throw new java.util.concurrent.TimeoutException("The tag provider did not answer in time.");
+            throw new TimeoutException("The tag provider did not answer in time.");
         }
     }
 
@@ -154,7 +157,7 @@ public final class TagInfoReader {
     /**
      * The tag's history provider, read from the tag itself now (never the cache): for checks of
      * the allowed historians before and after a history read. Empty when it cannot be read; a
-     * {@link java.util.concurrent.TimeoutException} when it is not read by {@code deadline}.
+     * {@link TimeoutException} when it is not read by {@code deadline}.
      */
     public String historyProvider(TagRef tag, long deadline) throws Exception {
         List<QualifiedValue> v = readAsGateway(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
@@ -220,7 +223,7 @@ public final class TagInfoReader {
     /**
      * The limits of these tags, by lower-case path: from the cache (a minute) unless {@code fresh}.
      * A tag that is being read already is not read again: this waits for that read. Every read and
-     * wait ends by {@code deadline} (a {@link java.util.concurrent.TimeoutException} past it), and a
+     * wait ends by {@code deadline} (a {@link TimeoutException} past it), and a
      * read cut short by it keeps nothing in the cache.
      */
     public Map<String, LimitInfo> readLimits(List<TagRef> refs, boolean fresh, long deadline) throws Exception {
@@ -269,7 +272,7 @@ public final class TagInfoReader {
         for (Map.Entry<String, CompletableFuture<LimitInfo>> w : waiting.entrySet()) {
             try {
                 out.put(w.getKey(), w.getValue().get(waitFor(deadline), TimeUnit.MILLISECONDS));
-            } catch (java.util.concurrent.ExecutionException e) {
+            } catch (ExecutionException e) {
                 // (The read this waited for failed: that tag's limits are not known this time.)
             }
         }
@@ -413,7 +416,7 @@ public final class TagInfoReader {
         cache.entrySet().removeIf(e -> now - e.getValue().at >= TTL_MS);
         int over = cache.size() - MAX_ENTRIES * 9 / 10;
         if (over > 0) {
-            cache.entrySet().stream().sorted(java.util.Comparator.comparingLong(e -> e.getValue().at)).limit(over)
+            cache.entrySet().stream().sorted(Comparator.comparingLong(e -> e.getValue().at)).limit(over)
                 .map(Map.Entry::getKey).toList().forEach(cache::remove);
         }
     }

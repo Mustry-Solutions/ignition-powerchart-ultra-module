@@ -1,5 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
+import java.util.List;
 import java.util.Map;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -30,8 +31,8 @@ public final class ConfigurationStatus {
 
     public static final ResourceStatusDelegate DELEGATE = new ResourceStatusDelegate() {
         @Override
-        public java.util.List<String> getInstanceHealthCheckAliases() {
-            return java.util.List.of(CHECK);
+        public List<String> getInstanceHealthCheckAliases() {
+            return List.of(CHECK);
         }
 
         @Override

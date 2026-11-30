@@ -9,17 +9,21 @@ import static com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorizat
 
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -307,7 +311,7 @@ public final class HistoryRequests {
         String load = loadId == null ? "" : loadId;
         AtomicReference<Mark> newest = load.isEmpty() ? null : newest(barStream(stream));
         BooleanSupplier superseded = () -> stopped.getAsBoolean() || (newest != null && replaced(newest, load, seq));
-        Map<String, Result> series = new java.util.LinkedHashMap<>();
+        Map<String, Result> series = new LinkedHashMap<>();
         List<Answer> answers = new ArrayList<>();
         long inAnswer = 0;
         for (BarPen pen : pens) {
@@ -444,7 +448,7 @@ public final class HistoryRequests {
      * stored at its new time), and returns the final one when it ends.
      */
     public interface Write {
-        JsonObject write(BooleanSupplier cancelled, long deadline, java.util.function.Consumer<JsonObject> done)
+        JsonObject write(BooleanSupplier cancelled, long deadline, Consumer<JsonObject> done)
             throws Exception;
     }
 
@@ -466,7 +470,7 @@ public final class HistoryRequests {
      */
     public CompletableFuture<JsonObject> queued(Access access, long deadline, Write write) {
         CompletableFuture<JsonObject> out = new CompletableFuture<>();
-        java.util.concurrent.atomic.AtomicReference<JsonObject> done = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicReference<JsonObject> done = new AtomicReference<>();
         BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
         reads.submit(() -> {
             if (cancelled.getAsBoolean()) {
@@ -484,7 +488,7 @@ public final class HistoryRequests {
             } catch (Exception e) {
                 failed(out, done.get(), e);
             }
-        }, () -> out.completeExceptionally(new java.util.concurrent.RejectedExecutionException("busy")),
+        }, () -> out.completeExceptionally(new RejectedExecutionException("busy")),
             () -> cancelled.getAsBoolean() || System.currentTimeMillis() >= deadline,
             () -> out.completeExceptionally(stopped.getAsBoolean() ? new HistoryService.Superseded()
                 : new HistoryService.TimedOut()), deadline);
@@ -509,11 +513,11 @@ public final class HistoryRequests {
 
     /** One pen's answer, given once: the read's, or the timeout's at the deadline, whichever is first. */
     private static final class Answer {
-        private final java.util.function.Consumer<Result> out;
+        private final Consumer<Result> out;
         private final AtomicBoolean given = new AtomicBoolean();
         final CompletableFuture<Void> done = new CompletableFuture<>();
 
-        Answer(java.util.function.Consumer<Result> out) {
+        Answer(Consumer<Result> out) {
             this.out = out;
         }
 
@@ -577,7 +581,7 @@ public final class HistoryRequests {
         if (e instanceof HistoryService.TimedOut) {
             return error("timeout", e.getMessage());
         }
-        if (e instanceof java.util.concurrent.TimeoutException) {
+        if (e instanceof TimeoutException) {
             // (A tag read that did not end by the request's deadline.)
             return error("timeout", "The tag provider did not answer in time.");
         }
