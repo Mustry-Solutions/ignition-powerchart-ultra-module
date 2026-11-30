@@ -164,7 +164,8 @@ activation, no fee per gateway.
   reads: notes written by scripts show on the chart, and notes made on the chart
   are seen by every chart and script. Any historian that keeps annotations works
   (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
-  from the Pens tab. Annotations you bind (batches, shifts, ...) show too.
+  from the Pens tab. Annotations you bind (batches, shifts, ...) show too. Notes
+  off (View menu) hides every note, the chart's own and bound ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
   legend and the hover values; no buttons, no time selection, no zoom, and the

@@ -288,17 +288,20 @@ Perspective session.
     the view's chart and links, the snapshot left as it is), and a range as the zoom history
     keeps it and a sync group shares it, with its expression and that expression's zone
     (`KeptRange`), brought back by Back and Reset as it is now (`restore`); every range within
-    the times any chart shows, whatever its configuration (`inTime`: from 1970 to the year 9999,
-    at most 100 years, `MAX_SPAN`).
+    the times any chart shows, whatever its configuration (`inTime`: from 1 February 1970 UTC,
+    `EARLIEST`, to the year 9999, at most 100 years, `MAX_SPAN`).
   - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges (a time no
     Date holds or a day the calendar has not is no time; a fixed Time Range value is the instants
     it was written with, `fixedBound`).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends.
-  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart).
+  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart) and
+    a binding's annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
-  - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`).
+  - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`), the instant a day starts in a zone
+    by Java's rule, as the gateway's `Periods` has it (`startOfDay`), and a typed time to the
+    millisecond, a field left alone keeping its instant (`inputTime`).
   - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
   - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
     they are drawn.
@@ -328,7 +331,8 @@ Perspective session.
   - `penData.ts`: the data per pen and per comparison with calculated pens and the cache that
     keeps them (a comparison's history and bars kept with the shift they were read for;
     calculated pens worked out only for the pens asked for, each result bounded by its inputs
-    before it is made, `CalcOptions`, `CalcTooLarge`).
+    before it is made, `CalcOptions`, `CalcTooLarge`; with that budget, the series an expression
+    aligns are bounded by it too, not by the chart's `calc.MAX_POINTS`).
   - `actions.ts`: the toolbar's actions for a user and a chart and why a chart cannot open.
   - `editor.ts`: where an editor opens and its step from pen to pen.
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
@@ -377,7 +381,9 @@ Perspective session.
     `seq`).
   - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
     rule, `notesRange`; a note stored or removed, shown only on the chart and configuration it
-    was asked for, and the notes as the chart draws them, `historianNotes`).
+    was asked for, and the notes as the chart draws them, `historianNotes`; the notes it shows,
+    the one set its plot, note flags and notes list are made from, none while Notes is off,
+    `shownNotes`).
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
     of their answers, star clicks kept across a reload; a clean display reads no list).
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
