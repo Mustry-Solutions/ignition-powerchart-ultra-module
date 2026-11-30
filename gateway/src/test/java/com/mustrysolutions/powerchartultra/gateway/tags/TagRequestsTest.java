@@ -72,10 +72,10 @@ class TagRequestsTest {
     @Test
     void tagInfoReadWhileTheRootsChangeRefusesWhatTheyNoLongerAllow() throws Exception {
         JsonObject items = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Other")), 20,
-            List.of("[default]Plant/Tag00001"), List.of(), false).getAsJsonObject("items");
+            List.of("[default]Plant/Tag00001"), List.of(), false, FAR).getAsJsonObject("items");
         assertEquals("forbidden", items.getAsJsonObject("[default]Plant/Tag00001").get("error").getAsString());
         JsonObject kept = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Plant")), 20,
-            List.of("[default]Plant/Tag00001"), List.of(), false).getAsJsonObject("items");
+            List.of("[default]Plant/Tag00001"), List.of(), false, FAR).getAsJsonObject("items");
         // (Allowed still: this provider has no such tag.)
         assertEquals("notFound", kept.getAsJsonObject("[default]Plant/Tag00001").get("error").getAsString());
     }
@@ -84,14 +84,14 @@ class TagRequestsTest {
     void everyTagInfoItemIsKeyedByThePathAsAskedSpacesAndAll() throws Exception {
         List<String> asked = List.of("[default]Plant/Tag00001 ", "[default] Plant/Tag00001", "[default]Other/Tag00001 ");
         JsonObject items = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Plant")), 20, asked,
-            List.of(), false).getAsJsonObject("items");
+            List.of(), false, FAR).getAsJsonObject("items");
         assertEquals(new java.util.TreeSet<>(asked), items.keySet());
         assertEquals("notFound", items.getAsJsonObject("[default]Plant/Tag00001 ").get("error").getAsString());
         assertEquals("notFound", items.getAsJsonObject("[default] Plant/Tag00001").get("error").getAsString());
         assertEquals("forbidden", items.getAsJsonObject("[default]Other/Tag00001 ").get("error").getAsString());
         // (Refused once read, as asked too.)
         JsonObject later = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Other")), 20,
-            List.of(" [default]Plant/Tag00001"), List.of(), false).getAsJsonObject("items");
+            List.of(" [default]Plant/Tag00001"), List.of(), false, FAR).getAsJsonObject("items");
         assertEquals(java.util.Set.of(" [default]Plant/Tag00001"), later.keySet());
         assertEquals("forbidden", later.getAsJsonObject(" [default]Plant/Tag00001").get("error").getAsString());
     }
@@ -108,6 +108,9 @@ class TagRequestsTest {
     private volatile Runnable onHistory = () -> { };
     /** Tags the session may not read by their read permissions now, lower-case full path. */
     private final java.util.Set<String> denied = ConcurrentHashMap.newKeySet();
+
+    /** Reads of a property this matches (lower-case full path) are never answered. */
+    private volatile java.util.function.Predicate<String> hangs = k -> false;
 
     private void tag(String path, String historian) {
         String p = path.toLowerCase(Locale.ROOT);
@@ -128,6 +131,11 @@ class TagRequestsTest {
                     return CompletableFuture.completedFuture(Results.of(kids));
                 }
                 if (method.getName().equals("readAsync")) {
+                    for (Object o : (List<?>) args[0]) {
+                        if (hangs.test(((TagPath) o).toStringFull().toLowerCase(Locale.ROOT))) {
+                            return new CompletableFuture<>();
+                        }
+                    }
                     List<QualifiedValue> out = new ArrayList<>();
                     for (Object o : (List<?>) args[0]) {
                         String k = ((TagPath) o).toStringFull().toLowerCase(Locale.ROOT);
@@ -170,14 +178,14 @@ class TagRequestsTest {
     void tagInfoReadsNoLimitsOfATagWhoseHistorianIsNoLongerAllowedThoughTheCacheSaysOtherwise() throws Exception {
         tag("[default]Plant/Flow", "Core");
         TagRequests r = liveRequests();
-        JsonObject first = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of(), false)
+        JsonObject first = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of(), false, FAR)
             .getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("Core", first.get("historyProvider").getAsString());
         // (The tag moves to a historian this chart may not read; its info is in the cache for a minute.)
         historian("[default]Plant/Flow", "Other");
         reads.clear();
         JsonObject now = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"),
-            true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("forbidden", now.get("error").getAsString(), now.toString());
         assertTrue(reads.stream().noneMatch(k -> k.endsWith(".alarms")), "its alarms were not read: " + reads);
     }
@@ -188,21 +196,21 @@ class TagRequestsTest {
         TagRequests r = liveRequests();
         onAlarms = () -> historian("[default]Plant/Flow", "Other");
         JsonObject gone = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"),
-            true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("forbidden", gone.get("error").getAsString(), gone.toString());
         // (To another historian the chart may read: the info, with that historian, but not limits read under the first.)
         historian("[default]Plant/Flow", "Core");
         onAlarms = () -> historian("[default]Plant/Flow", "Core2");
         r = liveRequests();
         JsonObject moved = r.tagInfo(historians("Core", "Core2"), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("Core2", moved.get("historyProvider").getAsString(), moved.toString());
         assertTrue(!moved.has("limits"), moved.toString());
         // (Unchanged: its limits go with it.)
         onAlarms = () -> { };
         historian("[default]Plant/Flow", "Core");
         JsonObject kept = r.tagInfo(historians("Core", "Core2"), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), false).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), false, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertTrue(kept.has("limits"), kept.toString());
     }
 
@@ -213,19 +221,19 @@ class TagRequestsTest {
         values.remove("[default]plant/flow.historyenabled");
         TagRequests r = liveRequests();
         JsonObject refused = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("forbidden", refused.get("error").getAsString(), refused.toString());
         assertTrue(refused.get("message").getAsString().contains("cannot be read"), refused.toString());
         assertTrue(reads.stream().noneMatch(k -> k.endsWith(".alarms")), "its alarms were not read: " + reads);
         assertEquals(0, r.browse(historians("Core"), "[default]Plant", FAR).getAsJsonArray("items").size());
         // (No historians named: nothing to establish, its info and limits go out.)
         JsonObject open = liveRequests().tagInfo(historians(), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertTrue(open.has("limits"), open.toString());
         // (A tag that says it stores no history is shown with its limits, whatever historian it names.)
         values.put("[default]plant/flow.historyenabled", false);
         JsonObject none = liveRequests().tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertTrue(none.has("limits"), none.toString());
     }
 
@@ -234,7 +242,7 @@ class TagRequestsTest {
         tag("[default]Plant/Flow", "Core");
         values.remove("[default]plant/flow.historyprovider");
         JsonObject refused = liveRequests().tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"),
-            List.of("[default]Plant/Flow"), true).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+            List.of("[default]Plant/Flow"), true, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
         assertEquals("forbidden", refused.get("error").getAsString(), refused.toString());
         assertTrue(refused.get("message").getAsString().contains("cannot be read"), refused.toString());
     }
@@ -289,5 +297,52 @@ class TagRequestsTest {
         onHistory = () -> { };
         denied.clear();
         assertEquals(1, r.browse(historians(), "[default]Plant", FAR).getAsJsonArray("items").size());
+    }
+
+    // ----- tag info ends by the request's deadline -----
+
+    @Test
+    void tagInfoWhoseTagProviderDoesNotAnswerEndsByTheRequestsDeadline() throws Exception {
+        tag("[default]Plant/Flow", "Core");
+        // (Its permissions, its info, its history settings, its limits: each one not answered in turn.)
+        for (String hung : List.of("[default]plant/flow", "[default]plant/flow.datatype",
+                "[default]plant/flow.historyprovider", "[default]plant/flow.alarms")) {
+            hangs = k -> k.equals(hung);
+            TagRequests r = liveRequests();
+            long started = System.currentTimeMillis();
+            assertThrows(java.util.concurrent.TimeoutException.class, () -> r.tagInfo(historians("Core"), 20,
+                List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"), true, started + 300), hung);
+            long took = System.currentTimeMillis() - started;
+            assertTrue(took < 5_000, hung + " waited " + took + " ms");
+        }
+        // (A limits read cut short keeps nothing: the next one reads them.)
+        hangs = k -> k.endsWith(".alarms");
+        TagRequests r = liveRequests();
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> r.tagInfo(historians("Core"), 20,
+            List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"), false, System.currentTimeMillis() + 300));
+        hangs = k -> false;
+        reads.clear();
+        JsonObject item = r.tagInfo(historians("Core"), 20, List.of("[default]Plant/Flow"), List.of("[default]Plant/Flow"),
+            false, FAR).getAsJsonObject("items").getAsJsonObject("[default]Plant/Flow");
+        assertTrue(item.has("limits"), item.toString());
+        assertTrue(reads.stream().anyMatch(k -> k.endsWith(".alarms")), "read again: " + reads);
+    }
+
+    @Test
+    void tagInfoReadPastItsDeadlineSendsNoAnswer() throws Exception {
+        tag("[default]Plant/Flow", "Core");
+        TagRequests r = liveRequests();
+        PathRules rules = new PathRules(List.of(), List.of("Core"));
+        AtomicInteger calls = new AtomicInteger();
+        long deadline = System.currentTimeMillis() + 200;
+        // (Every read answered at once; the rules asked right before the answer come after the deadline.)
+        TagRequests.Rules late = () -> {
+            if (calls.getAndIncrement() > 0) {
+                Thread.sleep(Math.max(0, deadline - System.currentTimeMillis()) + 50);
+            }
+            return rules;
+        };
+        assertThrows(java.util.concurrent.TimeoutException.class, () -> r.tagInfo(late, 20, List.of("[default]Plant/Flow"),
+            List.of(), false, deadline));
     }
 }
