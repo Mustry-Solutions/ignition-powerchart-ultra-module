@@ -50,21 +50,22 @@ class WideRowsTest {
 
     @Test
     void slicesWithBadSamplesAreLeftToARawReadAndNeighboursJoin() {
-        // (Measured on 8.3.6: Core sums, counts and takes the min and max of bad samples, a share of
-        // good of 0.999999722 for an hour of only good ones; TimescaleDB counts only good samples,
-        // sums the bad ones, and gives the share as a percentage.)
+        // (Measured on 8.3.6: TimescaleDB counts only good and uncertain samples, sums the bad ones,
+        // and gives its share of good by sample as a percentage; only a slice whose share is whole,
+        // exactly, has no bad sample. A share weighed by time, as the Core historian's, is never
+        // whole: 0.999999722 for an hour of only good samples, about the same with one bad one.)
         long h = 3_600_000;
         PeriodBars bars = new PeriodBars(new long[] {0, 4 * h}, PeriodBars.Value.AVERAGE);
         BarReader.SliceWriter w = new BarReader.SliceWriter(bars, h);
-        w.write(slice(0, 12, 2, 5, 7, 0.999999722), ALL_GOOD);
-        w.write(slice(h, 113, 3, 3, 60, 0.333), ALL_GOOD);
-        w.write(slice(2 * h, 103, 2, 1, 100, 66.67), ALL_GOOD);
+        w.write(slice(0, 12, 2, 5, 7, 100.0), ALL_GOOD);
+        w.write(slice(h, 113, 3, 3, 60, 66.67), ALL_GOOD);
+        w.write(slice(2 * h, 103, 2, 1, 100, 0.999999722), ALL_GOOD);
         w.write(slice(3 * h, 20, 2, 10, 10, 100.0), ALL_GOOD);
         assertEquals(2, w.rows == 4 ? w.mixed().get(0).length : -1);
         assertEquals(1, w.mixed().size());
         assertEquals(h, w.mixed().get(0)[0]);
         assertEquals(3 * h, w.mixed().get(0)[1]);
-        // Only the two all-good slices so far: (12 + 20) / 4.
+        // Only the two whole slices so far: (12 + 20) / 4.
         assertEquals(8.0, bars.barValue(0), 1e-9);
     }
 

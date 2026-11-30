@@ -95,6 +95,14 @@ public final class HistoryRequests {
         /** Whether the tag's own data type is discrete (never averaged). */
         boolean discrete(TagRef tag);
 
+        /**
+         * Whether this historian's share of good per slice counts stored samples (see
+         * {@link BarReader#goodBySample}); false when that is not known.
+         */
+        default boolean goodBySample(String historian) {
+            return false;
+        }
+
         /** The longest time between the tag's stored values that is no gap (see {@link Gaps}); 0: none. */
         long gapAfter(TagRef tag);
     }
@@ -525,7 +533,10 @@ public final class HistoryRequests {
             TagRef tag = before.tag();
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
-            JsonObject series = new BarReader(historians.reader(superseded, deadline)).bars(tag, edges, value);
+            // (Its aggregates only on a historian that says per sample which slices hold no bad one.)
+            String historian = before.historian() != null ? before.historian() : access.historian(tag);
+            boolean bySample = historian != null && access.goodBySample(historian);
+            JsonObject series = new BarReader(historians.reader(superseded, deadline), bySample).bars(tag, edges, value);
             Allowed after = afterRead(access, start, end, before);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);

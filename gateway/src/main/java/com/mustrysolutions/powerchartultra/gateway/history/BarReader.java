@@ -60,16 +60,43 @@ public final class BarReader {
         }
     }
 
+    /**
+     * The historian types whose share of good per slice (PctGood) counts stored samples, not time,
+     * so a whole share says no sample in the slice was bad: the TimescaleDB historian (good and
+     * uncertain samples of all of them, checked on 8.3.6). The Core historian weighs its share by
+     * time (a bad sample followed a millisecond later by a good one leaves it whole) and counts bad
+     * samples too, and neither historian leaves bad samples out of an aggregate when asked to
+     * ignore bad quality (checked).
+     */
+    static final java.util.Set<String> GOOD_BY_SAMPLE = java.util.Set.of("timescaledb-historian");
+
+    /** Whether a historian of this type (its profile type, as its configuration names it) counts its share of good by sample. */
+    public static boolean goodBySample(String historianType) {
+        return historianType != null && GOOD_BY_SAMPLE.contains(historianType.trim().toLowerCase(java.util.Locale.ROOT));
+    }
+
     private final HistoryService history;
     private final Budget medians;
+    private final boolean bySample;
 
+    /** For a historian whose share of good is not known to count samples: every bar from the stored values. */
     public BarReader(HistoryService history) {
-        this(history, MEDIANS);
+        this(history, false);
+    }
+
+    /** With {@code goodBySample}: the historian's share of good counts samples (see {@link #goodBySample}). */
+    public BarReader(HistoryService history, boolean goodBySample) {
+        this(history, MEDIANS, goodBySample);
     }
 
     BarReader(HistoryService history, Budget medians) {
+        this(history, medians, false);
+    }
+
+    BarReader(HistoryService history, Budget medians, boolean goodBySample) {
         this.history = history;
         this.medians = medians;
+        this.bySample = goodBySample;
     }
 
     /** Most slices of one bar read through the historian's aggregates. */
@@ -85,14 +112,17 @@ public final class BarReader {
      *
      * <p>A bar is made from good and uncertain values only, and the historians' aggregates are not:
      * the Core historian sums, counts and takes the minimum and maximum of bad samples too, the
-     * TimescaleDB historian counts only good samples but sums the bad ones (8.3.6, checked). So the
-     * aggregates are used only for slices whose share of good samples is whole; the other slices
-     * are read raw, their bad values left out.
+     * TimescaleDB historian counts only good and uncertain samples but sums the bad ones (8.3.6,
+     * checked). So the aggregates are used only where the historian says per sample that a slice
+     * holds no bad one: on a historian whose share of good counts samples ({@link #goodBySample}),
+     * for slices whose share is whole. Every other slice, and every bar on any other historian, is
+     * read raw, its bad values left out. A share weighed by time never decides: a bad sample held
+     * for a millisecond hardly moves it.
      */
     public JsonObject bars(TagRef tag, long[] edges, PeriodBars.Value value) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
-        if (value != PeriodBars.Value.MEDIAN) {
+        if (value != PeriodBars.Value.MEDIAN && bySample) {
             try {
                 PeriodBars out = new PeriodBars(edges, value);
                 if (barsFromSlices(tag, edges, out)) {
@@ -223,22 +253,20 @@ public final class BarReader {
      * left out. A slice is empty only when its count says so: 0, or no count with
      * {@code Bad_NotFound} (how the Core historian answers a slice with nothing stored). A count
      * that cannot be read otherwise (none, text that is no number, another bad quality) may stand
-     * for stored values, so that slice is read raw. A slice whose share of good is not whole (or not
-     * known), or that lacks a good aggregate the bar's value needs, is not added either: its time is
-     * kept in {@link #mixed()}, to be read raw.
+     * for stored values, so that slice is read raw. A slice whose share of good samples is not
+     * whole (or not known), or that lacks a good aggregate the bar's value needs, is not added
+     * either: its time is kept in {@link #mixed()}, to be read raw. (Only for a historian whose
+     * share counts samples, see {@link BarReader#goodBySample}: whole is all of them, exactly.)
      */
     static final class SliceWriter extends HistoryService.Writer {
         private final PeriodBars bars;
         private final long slice;
-        /** All good: at most the share the Core historian leaves out of a slice of only good samples (1 ms). */
-        private final double whole;
         private final List<long[]> mixed = new java.util.ArrayList<>();
         int rows;
 
         SliceWriter(PeriodBars bars, long slice) {
             this.bars = bars;
             this.slice = slice;
-            this.whole = 1 - 2.0 / Math.max(2, slice);
         }
 
         /** The stretches of slices to read raw, neighbours joined, in time order. */
@@ -266,7 +294,7 @@ public final class BarReader {
             // Bad samples in it (or no share to tell): its aggregates count them too. A count marked
             // bad, or no usable aggregate for the value the bar shows (a minimum of 0 at bad quality,
             // no maximum at all): the slice is read raw as well.
-            if (!(HistoryService.fraction(good) >= whole) || HistoryService.column(qualities, 2) == Series.BAD
+            if (!(HistoryService.fraction(good) >= 1.0) || HistoryService.column(qualities, 2) == Series.BAD
                     || !usable(sum, lo, hi)) {
                 mixed(t);
                 return;
