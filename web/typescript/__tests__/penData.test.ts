@@ -1,0 +1,204 @@
+import { parseBoundPens } from '../chart/boundPens';
+import { Comparison } from '../chart/compare';
+import { coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
+import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
+import { PenData, PenResult } from '../chart/series';
+import { PenState } from '../chart/state';
+
+const H = 3_600_000;
+const T0 = Date.UTC(2026, 10, 30, 12);
+
+const tagInfo = (over: Partial<TagNodeInfo> = {}): TagNodeInfo => ({
+    path: '[default]Line1/Flow', name: 'Flow', friendlyName: '', unit: 'm³/h', format: '0.0', dataType: 'Float8', discrete: false,
+    history: true, historyProvider: 'Core', ...over
+});
+
+const facts = (over: Partial<PenFactsInput> = {}) => new PenFacts({ tagInfo: {}, tagLimits: {}, bound: [], tz: 'UTC', stateColors: [], ...over });
+
+const tag = (id: string, path: string, over: Partial<PenState> = {}): PenState =>
+    ({ id, kind: 'tag', path, color: '#2a78d6', visible: true, axis: 'auto', line: 'linear', ...over });
+const bound = (id: string, ref: string, over: Partial<PenState> = {}): PenState =>
+    ({ id, kind: 'bound', ref, color: '#eb6834', visible: true, axis: 'auto', line: 'linear', ...over });
+const calc = (id: string, expr: string, over: Partial<PenState> = {}): PenState =>
+    ({ id, kind: 'calc', expr, color: '#1baf7a', visible: true, axis: 'auto', line: 'linear', ...over });
+
+const raw = (t: number[], v: number[]): PenData => ({ mode: 'raw', t, v });
+
+describe('pen facts', () => {
+    test('a pen\'s own setting first, then its tag\'s info or its binding', () => {
+        const f = facts({
+            tagInfo: { '[default]line1/flow': tagInfo({ friendlyName: 'Line 1 flow' }), '[default]line2/flow': { error: 'Not allowed here.' } },
+            bound: parseBoundPens([{ id: 'lab', name: 'Lab pH', unit: 'pH', format: '0.00', style: 'points', data: [] }])
+        });
+        const flow = tag('p1', '[default]Line1/Flow');
+        expect([f.name(flow), f.unit(flow), f.format(flow)]).toEqual(['Line 1 flow', 'm³/h', '0.0']);
+        expect(f.name({ ...flow, name: 'Mine', unit: 'l/s' })).toBe('Mine');
+        expect(f.unit({ ...flow, unit: '' })).toBe('');
+        // A tag whose info could not be read: its path's last part, and why.
+        const other = tag('p2', '[default]Line2/Flow');
+        expect(f.name(other)).toBe('Flow');
+        expect(f.info(other)).toBeUndefined();
+        expect(f.infoError(other)).toBe('Not allowed here.');
+        const lab = bound('p3', 'lab');
+        expect([f.name(lab), f.unit(lab), f.format(lab), f.style(lab)]).toEqual(['Lab pH', 'pH', '0.00', 'points']);
+        expect(f.name(bound('p4', 'gone'))).toBe('gone');
+        expect(f.name(calc('c1', '{p1} * 2'))).toBe('{p1} * 2');
+    });
+
+    test('a Boolean tag is a lane of False and True; bars per period only for a numeric tag drawn as bars', () => {
+        const f = facts({ tagInfo: { '[default]pump': tagInfo({ dataType: 'Boolean', discrete: true }), '[default]line1/flow': tagInfo() } });
+        const pump = tag('p1', '[default]Pump');
+        expect(f.discrete(pump)).toBe(true);
+        expect(f.states(pump)).toEqual({ 0: 'False', 1: 'True' });
+        const bars = { every: 1, unit: 'hour' as const, value: 'sum' as const };
+        const flow = tag('p2', '[default]Line1/Flow', { style: 'bar', bars });
+        expect(f.barsKey(flow)).toBe(JSON.stringify(['[default]Line1/Flow', bars, 'UTC']));
+        // (Its unit as shown: a rate added up is no amount in m³/h.)
+        expect(f.shownUnit(flow)).not.toBe('m³/h');
+        expect(f.barsKey({ ...flow, style: 'line' })).toBeNull();
+        expect(f.barsKey({ ...pump, style: 'bar', bars })).toBeNull();
+    });
+
+    test('state colours: the configuration\'s, then the chart\'s, then the binding\'s', () => {
+        const f = facts({ stateColors: ['Auto = #00aa00', 'Cleaning = #2f6fb0'],
+            bound: parseBoundPens([{ id: 'mode', states: { 1: { label: 'Auto', color: '#111111' } }, data: [] }]) });
+        expect(f.stateColors(tag('p1', '[x]Mode', { stateColors: { Cleaning: '#ffffff' } }))).toMatchObject({ Cleaning: '#ffffff' });
+        expect(f.stateColors(bound('p2', 'mode'))).toMatchObject({ 1: '#111111' });
+        expect(facts().stateColors(tag('p1', '[x]Mode'))).toBeUndefined();
+    });
+
+    test('a tag\'s limits once read; a tag that could not be read offers none', () => {
+        const f = facts({ tagInfo: { '[x]a': tagInfo({ path: '[x]A' }), '[x]b': { error: 'gone' } },
+            tagLimits: { '[x]a': { levels: { hi: { value: 80, alarm: 'High' } }, eng: { low: 0, high: 100 } } } });
+        expect(f.limitSource(tag('p1', '[x]A'))).toEqual({ levels: { hi: { value: 80, from: 'alarm High' } }, eng: { low: 0, high: 100 } });
+        expect(f.limitSource(tag('p2', '[x]B'))).toEqual({ levels: {} });
+        expect(f.limitSource(tag('p3', '[x]C'))).toBeUndefined();
+    });
+
+    test('a calculation\'s reference: an id first, a name only when one pen has it', () => {
+        const f = facts();
+        const pens = [tag('p1', '[x]A', { name: 'Flow' }), tag('p2', '[x]B', { name: 'Same' }), tag('p3', '[x]C', { name: 'Same' })];
+        expect(f.resolve(pens, 'p2')?.id).toBe('p2');
+        expect(f.resolve(pens, 'flow')?.id).toBe('p1');
+        expect(f.resolve(pens, 'Same')).toBeUndefined();
+        expect(f.resolve(pens, '#p9')).toBeUndefined();
+        // (A stored id reference never matches a pen merely named like it.)
+        expect(f.resolve([tag('p1', '[x]A', { name: '#p2' })], '#p2')).toBeUndefined();
+    });
+});
+
+describe('the data a chart draws per pen', () => {
+    test('a tag pen shows its history, or its bars once read for its setting (nothing until then)', () => {
+        const bars = { every: 1, unit: 'hour' as const, value: 'sum' as const };
+        const f = facts();
+        const line = tag('p1', '[x]A');
+        const asBars = tag('p2', '[x]B', { style: 'bar', bars });
+        const spec = f.barsKey(asBars)!;
+        const history = { p1: { data: raw([1], [5]) }, p2: { data: raw([1], [6]) } };
+        const chart = { pens: [line, asBars], start: 0, end: 10 };
+        expect(penData({ chart, facts: f, data: history, barData: {}, coverWanted: 10 })).toEqual({ p1: history.p1, p2: {} });
+        const stale = { p2: { data: raw([1], [7]), spec: 'another' } };
+        expect(penData({ chart, facts: f, data: history, barData: stale, coverWanted: 10 }).p2).toEqual({});
+        const read = { p2: { data: raw([1], [8]), spec } };
+        expect(penData({ chart, facts: f, data: history, barData: read, coverWanted: 10 }).p2).toBe(read.p2);
+    });
+
+    test('a bound pen shows its rows only for the range its binding covers', () => {
+        const rows = [[T0 - 3 * H, 1], [T0 - 2 * H, 2], [T0 - H, 3]];
+        const def = (start: number, end: number) => parseBoundPens([{ id: 'lab', data: rows, start, end }]);
+        const chart = { pens: [bound('p1', 'lab'), bound('p2', 'gone')], start: T0 - 4 * H, end: T0 };
+        const run = (b: ReturnType<typeof def>) => penData({ chart, facts: facts({ bound: b }), data: {}, barData: {}, coverWanted: T0 });
+        // Rows for another range (the binding has not caught up yet): nothing for now.
+        expect(run(def(T0 - 10 * H, T0 - 6 * H)).p1).toEqual({});
+        // Covering only up to an hour ago: drawn to there, not held beyond.
+        const part = run(def(T0 - 4 * H, T0 - 90 * 60_000)).p1.data!;
+        expect(part.heldUntil).toBe(T0 - 90 * 60_000);
+        expect(run(def(T0 - 4 * H, T0)).p1.data!.heldUntil).toBeUndefined();
+        expect(run(def(T0 - 4 * H, T0)).p2.error?.code).toBe('notFound');
+        expect(coverStates(def(T0 - 10 * H, T0 - 6 * H), chart.start, T0)).toBe('1');
+        expect(coverStates(def(T0 - 4 * H, T0 - H), chart.start, T0)).toBe('2');
+        expect(coverStates(def(T0 - 4 * H, T0), chart.start, T0)).toBe('0');
+        expect(withinCover(raw([1, 2, 3], [1, 2, 3]), 2.5, 10_000)).toMatchObject({ heldUntil: 2.5 });
+    });
+
+    test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {
+        const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{#p1} * 2'), calc('c2', '{#c1} + {#p1}'), calc('c3', '{#c3} + 1'),
+            calc('c4', '{#p9} + 1'), calc('c5', '{A} - 1')];
+        const out = evaluateCalcs(pens, { p1: { data: { ...raw([1, 2], [3, 4]), heldUntil: 1.5 } } }, facts());
+        expect(out.c1.data!.v).toEqual([6, 8]);
+        expect(out.c1.data!.heldUntil).toBe(1.5);
+        expect(out.c2.data!.v).toEqual([9, 12]);
+        expect(out.c3.error?.message).toBe('This expression refers to itself.');
+        expect(out.c4.error?.message).toBe('The pen it used ({p9}) is no longer on this chart.');
+        expect(out.c5.data!.v).toEqual([2, 3]);
+        expect(evaluateCalcs(pens.slice(0, 2), { p1: { error: { code: 'x', message: 'Not read.' } } }, facts()).c1.error?.message)
+            .toBe('{#p1}: Not read.');
+    });
+
+    test('each comparison: a tag pen\'s earlier history, a bar pen only its bars for the same shift, a calculation over them', () => {
+        const day: Comparison = { key: 'day', index: 0, shift: 24 * H, label: '1 day earlier', tag: '-1d', source: 'preset' };
+        const bars = { every: 1, unit: 'hour' as const, value: 'sum' as const };
+        const f = facts();
+        const asBars = tag('p2', '[x]B', { style: 'bar', bars });
+        const pens = [tag('p1', '[x]A'), asBars, calc('c1', '{#p1} + 1')];
+        const chart = { pens, start: T0 - 2 * H, end: T0 };
+        const compare = { day: { p1: raw([T0 - H], [5]) } };
+        const spec = f.barsKey(asBars)!;
+        const compareBars = { day: { p2: { data: raw([T0 - H], [9]), spec, shift: 23 * H } } };
+        const out = compareData({ chart, facts: f, comparisons: [day], compare, compareBars });
+        expect(out.p1.map((c) => c.data.v)).toEqual([[5]]);
+        expect(out.c1.map((c) => c.data.v)).toEqual([[6]]);
+        // (Bars read for another shift, as before a change of daylight saving time, are not shown.)
+        expect(out.p2).toBeUndefined();
+        const right = { day: { p2: { ...compareBars.day.p2, shift: day.shift } } };
+        expect(compareData({ chart, facts: f, comparisons: [day], compare, compareBars: right }).p2[0].data.v).toEqual([9]);
+    });
+});
+
+describe('the data cache', () => {
+    test('worked out again only when an input changed, by identity', () => {
+        const cache = new PenDataCache();
+        const f = facts();
+        const pens = [tag('p1', '[x]A')];
+        const data: Record<string, PenResult> = { p1: { data: raw([1], [1]) } };
+        const input = { chart: { pens, start: 0, end: 10 }, facts: f, data, barData: {}, coverWanted: 10 };
+        const first = cache.penData(input);
+        // A new chart object with the same pens, a new facts object with the same inputs: the same value.
+        expect(cache.penData({ ...input, chart: { pens, start: 1, end: 11 }, facts: new PenFacts({ ...f.input }) })).toBe(first);
+        // New data: worked out again.
+        const fresh = { ...data };
+        const next = cache.penData({ ...input, data: fresh });
+        expect(next).not.toBe(first);
+        expect(next).toEqual(first);
+        // Other tag info (it says which pens are bars and lanes): worked out again too.
+        expect(cache.penData({ ...input, data: fresh, facts: facts({ tagInfo: {} }) })).not.toBe(next);
+    });
+
+    test('a bound pen that falls behind the range, or catches up, is a change', () => {
+        const cache = new PenDataCache();
+        const b = parseBoundPens([{ id: 'lab', data: [[T0 - H, 1]], start: T0 - 2 * H, end: T0 - H }]);
+        const f = facts({ bound: b });
+        const input = { chart: { pens: [bound('p1', 'lab')], start: T0 - 2 * H, end: T0 }, facts: f, data: {}, barData: {}, coverWanted: T0 - H };
+        const covered = cache.penData(input);
+        expect(covered.p1.data!.heldUntil).toBeUndefined();
+        // The chart asks for more than the binding covers: held to its end now.
+        const behind = cache.penData({ ...input, coverWanted: T0 });
+        expect(behind).not.toBe(covered);
+        expect(behind.p1.data!.heldUntil).toBe(T0 - H);
+    });
+
+    test('comparisons: worked out again for another range, comparison list or earlier data', () => {
+        const cache = new PenDataCache();
+        const day: Comparison = { key: 'day', index: 0, shift: 24 * H, label: '1 day earlier', tag: '-1d', source: 'preset' };
+        const pens = [tag('p1', '[x]A')];
+        const f = facts();
+        const comparisons = [day];
+        const compare = { day: { p1: raw([T0 - H], [5]) } };
+        const input = { chart: { pens, start: T0 - 2 * H, end: T0 }, facts: f, comparisons, compare, compareBars: {} };
+        const first = cache.compareData(input);
+        expect(cache.compareData({ ...input, chart: { ...input.chart } })).toBe(first);
+        expect(cache.compareData({ ...input, chart: { pens, start: T0 - 3 * H, end: T0 } })).not.toBe(first);
+        const again = cache.compareData(input);
+        expect(cache.compareData({ ...input, compare: { ...compare } })).not.toBe(again);
+    });
+});
