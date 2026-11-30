@@ -662,11 +662,13 @@ Protocol:
   the user's stars, then the candidates newest first in pages of 500 (`ChartService.LIST_PAGE`)
   until one more chart the user may open than it lists, or none are left, keeping only those,
   then the star counts of those and the starred charts only, then the rows of those same charts
-  read again in one statement, the rows its answer is built from (`ChartService.listing`): every
-  title, visibility and owner it tells is as stored at that last read, checked against the grant
-  then, and it never says two things of one chart (`ChartService.Scan` asked before every
-  statement after the first, the star counts included: the deadline, and the grant, stale once
-  the configuration's permissions or the user's roles changed); a write asks its
+  read again, each once, the rows its answer is built from (`ChartService.listing`); the counts
+  and the rows in statements of at most 1,000 ids each (`ChartStore.MAX_IDS`, well under SQL
+  Server's 2,100 parameters): every title, visibility and owner it tells is as stored at that
+  read, checked against the grant once all are read, and it never says two things of one chart
+  (`ChartService.Scan` asked before every statement after the first, before each batch of the
+  counts and of the rows too: the deadline, and the grant, stale once the configuration's
+  permissions or the user's roles changed, so no batch starts past either); a write asks its
   `ChartService.Guard` (`Authorization` again, the request's deadline) on the connection it
   writes with right before its statement, after every read it made, and an update or delete
   only writes the revision it checked. A delete names the revision the user confirmed and is

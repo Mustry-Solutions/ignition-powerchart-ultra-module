@@ -225,6 +225,157 @@ class ChartListTest {
         }
     }
 
+    /** More charts than SQL Server takes parameters in one statement (2,100). */
+    static final int MANY = 2_600;
+
+    /** The statements a store ran, each with how many parameters it bound. */
+    static final class Recorder implements ChartStore.ConnectionSource {
+        final TestDb db;
+        final List<String> sql = java.util.Collections.synchronizedList(new ArrayList<>());
+
+        Recorder(TestDb db) {
+            this.db = db;
+        }
+
+        @Override
+        public java.sql.Connection open() throws java.sql.SQLException {
+            java.sql.Connection c = db.open();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[] {java.sql.Connection.class}, (proxy, m, args) -> {
+                    Object out = call(m, c, args);
+                    if (m.getName().equals("prepareStatement") && args != null && args[0] instanceof String q) {
+                        java.sql.PreparedStatement ps = (java.sql.PreparedStatement) out;
+                        return java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                            new Class<?>[] {java.sql.PreparedStatement.class}, (p2, m2, a2) -> {
+                                if (m2.getName().startsWith("execute")) {
+                                    sql.add(q);
+                                }
+                                return call(m2, ps, a2);
+                            });
+                    }
+                    return out;
+                });
+        }
+
+        private static Object call(java.lang.reflect.Method m, Object target, Object[] args) throws Throwable {
+            try {
+                return m.invoke(target, args);
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw e.getCause();
+            }
+        }
+
+        static int parameters(String sql) {
+            return (int) sql.chars().filter(ch -> ch == '?').count();
+        }
+
+        /** The statements run that read the rows or the star counts of given charts. */
+        List<String> batches() {
+            return sql.stream().filter(q -> q.contains("chart_id IN")).toList();
+        }
+    }
+
+    /** {@link #MANY} charts Bob saved for everyone, each stored at once; Alice stars every fourth. */
+    private static List<String> many(TestDb db, ChartStore store) throws Exception {
+        store.ensureSchema();
+        List<String> ids = new ArrayList<>();
+        try (java.sql.Connection c = db.open(); java.sql.PreparedStatement ps = c.prepareStatement("INSERT INTO "
+                + store.table() + " (chart_id, owner_source, owner_user, owner_name, title, folder, visibility, "
+                + "share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
+                + "VALUES (?, 'default', 'bob', 'Bob', ?, '', 'everyone', '[]', '{}', ?, ?, 'bob', 1, 0)")) {
+            for (int i = 0; i < MANY; i++) {
+                String id = String.format("m%05d", i);
+                ids.add(id);
+                ps.setString(1, id);
+                ps.setString(2, "Chart " + i);
+                ps.setLong(3, 1000 + i);
+                ps.setLong(4, 1000 + i);
+                ps.addBatch();
+            }
+            ps.executeBatch();
+        }
+        for (int i = 0; i < MANY; i += 4) {
+            Charts.starRow(db, store, ALICE.source(), ALICE.userName(), ids.get(i), 5000 + i);
+        }
+        return ids;
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aListOfThousandsReadsItsCountsAndRowsInBatchesOfAtMostAThousandParameters(TestDb db) throws Exception {
+        Recorder rec = new Recorder(db);
+        ChartService s = new ChartService(Charts.store("pcu_", rec, db), new ChartPermissions("Administrator",
+            List.of(), List.of(), List.of()));
+        List<String> made = many(db, Charts.store("pcu_", db, db));
+        rec.sql.clear();
+        AtomicInteger asked = new AtomicInteger();
+        ChartService.Listing l = s.listing(ALICE, SavedChartRequests.MAX_LISTED, asked::incrementAndGet);
+        // Every chart read once, the newest first, with its stars counted.
+        assertEquals(MANY, l.rows().size());
+        assertEquals(MANY, l.rows().stream().map(ChartRecord::id).distinct().count());
+        assertEquals(made.get(MANY - 1), l.rows().get(0).id());
+        assertEquals(MANY / 4, l.counts().size());
+        assertTrue(l.counts().values().stream().allMatch(n -> n == 1));
+        // No statement binds more than a thousand: the counts in three, the rows in three.
+        for (String q : rec.sql) {
+            assertTrue(Recorder.parameters(q) <= ChartStore.MAX_IDS, Recorder.parameters(q) + " in " + q);
+        }
+        List<String> batches = rec.batches();
+        assertEquals(6, batches.size(), batches.toString());
+        assertEquals(3, batches.stream().filter(q -> q.contains("COUNT(*)")).count());
+        // (Asked before each statement but the first: six pages, then three batches of counts and of rows.)
+        assertEquals(6 + 3 + 3, asked.get());
+        // The answer as before: every chart she may see, her stars among them.
+        JsonObject out = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
+            Long.MAX_VALUE, System::currentTimeMillis, SavedChartRequests.MAX_LISTED)
+            .handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
+        assertEquals(MANY, out.getAsJsonArray("items").size());
+        assertEquals(MANY / 4, out.getAsJsonArray("favourites").size());
+        assertFalse(out.has("truncated"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void noBatchStartsPastTheDeadlineOrAfterTheGrantChanged(TestDb db) throws Exception {
+        Recorder rec = new Recorder(db);
+        ChartService s = new ChartService(Charts.store("pcu_", rec, db), new ChartPermissions("Administrator",
+            List.of(), List.of(), List.of()));
+        many(db, Charts.store("pcu_", db, db));
+        // (Six pages, then the first batch of counts; the second batch's check stops the list.)
+        for (int stopAt : new int[] {8, 11}) {
+            rec.sql.clear();
+            AtomicInteger asked = new AtomicInteger();
+            ChartException e = org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+                () -> s.listing(ALICE, SavedChartRequests.MAX_LISTED, () -> {
+                    if (asked.incrementAndGet() == stopAt) {
+                        throw new ChartException(ChartException.Code.TIMEOUT, "late");
+                    }
+                }));
+            assertEquals(ChartException.Code.TIMEOUT, e.code());
+            assertEquals(stopAt, asked.get());
+            // (Stopped before the counts' second batch, or the rows' second batch, ran.)
+            assertEquals(stopAt == 8 ? 1 : 4, rec.batches().size(), rec.batches().toString());
+        }
+        // Through the requests: the deadline passes as the second batch of counts is asked.
+        AtomicInteger clock = new AtomicInteger();
+        SavedChartRequests late = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5, RULES),
+            5_000, () -> clock.incrementAndGet() < 8 ? 1_000 : 5_000, SavedChartRequests.MAX_LISTED);
+        rec.sql.clear();
+        assertEquals(ChartException.Code.TIMEOUT, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> late.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject())).code());
+        assertEquals(1, rec.batches().size(), rec.batches().toString());
+        // A role given while the counts are read: stale, and no batch after it.
+        ChartUser lead = ChartUser.of(ALICE.source(), ALICE.userName(), List.of("Operator", "Lead"));
+        AtomicInteger grants = new AtomicInteger();
+        SavedChartRequests changed = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "",
+            grants.incrementAndGet() < 9 ? ALICE : lead, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis,
+            SavedChartRequests.MAX_LISTED);
+        rec.sql.clear();
+        assertEquals(ChartException.Code.STALE, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
+            () -> changed.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject())).code());
+        assertEquals(1, rec.batches().size(), rec.batches().toString());
+    }
+
     private static List<String> ids(com.inductiveautomation.ignition.common.gson.JsonArray items) {
         List<String> out = new ArrayList<>();
         items.forEach(e -> out.add(e.getAsJsonObject().get("id").getAsString()));

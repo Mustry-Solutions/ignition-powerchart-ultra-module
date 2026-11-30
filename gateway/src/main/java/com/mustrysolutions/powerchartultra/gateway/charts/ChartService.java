@@ -28,9 +28,11 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  *
  * <p>The one boundary between a request and the chart table. A list reads the user's stars, then
  * the candidates newest first in bounded pages until it has found one more chart the user may
- * open than it lists, then the starred charts' rows in one statement, the one row an answer uses
- * for a chart it lists and has among the favourites ({@link #listing}), so one answer never says
- * two things of one chart. A write asks its {@link Guard} when it starts, and again on
+ * open than it lists, then the star counts of those and the starred charts, then the rows of those
+ * same charts read again, each once, in statements of at most {@link ChartStore#MAX_IDS} ids: the
+ * one row an answer uses for a chart it lists and has among the favourites ({@link #listing}), so
+ * one answer never says two things of one chart. Before every statement but its first, each batch
+ * of the counts and of the rows included, it asks its {@link Scan}: the deadline and the grant. A write asks its {@link Guard} when it starts, and again on
  * the connection it writes with, right before its statement, after every read it made: the chart
  * it changes is checked against the {@link Rights} given then, and the statement itself holds the
  * row to the revision that was checked ({@link ChartStore#update}, {@link ChartStore#markDeleted}),
@@ -166,11 +168,13 @@ public final class ChartService {
      * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
      * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
      * them); then the star counts of the charts kept and the starred ones, none of any other; then
-     * the rows of those same charts read again in one statement, the rows the answer is built from,
-     * so every title, visibility and owner it tells is as stored at that last read (a chart made
-     * private while the scan went on is left out by {@link #readable} and {@link #favourites}).
-     * {@code scan} is asked before every statement after the first: the request's deadline, and
-     * what it was allowed (stale once that changed). When favourites are unavailable (their table
+     * the rows of those same charts read again, each once, the rows the answer is built from, so
+     * every title, visibility and owner it tells is as stored at that read (a chart made private
+     * while the scan went on is left out by {@link #readable} and {@link #favourites}). The counts
+     * and the rows are read in statements of at most {@link ChartStore#MAX_IDS} ids. {@code scan}
+     * is asked before every statement after the first, before each of those batches too: the
+     * request's deadline, and what it was allowed (stale once that changed), so no batch starts
+     * past the deadline or after the grant changed. When favourites are unavailable (their table
      * could not be created) the charts are read without them and the listing says why.
      */
     public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
@@ -220,11 +224,10 @@ public final class ChartService {
         stars.forEach(st -> shown.add(st.chartId()));
         Map<String, Integer> counts = Map.of();
         if (problem == null && !shown.isEmpty()) {
-            statements.next();
             try {
-                counts = store.starCounts(shown);
+                counts = store.starCounts(shown, statements::next);
             } catch (Exception e) {
-                if (store.favouriteProblem() == null) {
+                if (statements.stoppedBy(e) || store.favouriteProblem() == null) {
                     throw e instanceof ChartException c ? c : storage("read your favourites", e);
                 }
                 stars = List.of();
@@ -234,10 +237,9 @@ public final class ChartService {
         // (The rows the answer tells, read last: what the scan saw of them may have changed since.)
         List<ChartRecord> rows = new ArrayList<>();
         if (!shown.isEmpty()) {
-            statements.next();
             try {
                 Map<String, ChartRecord> read = new HashMap<>();
-                store.charts(shown).forEach(r -> read.put(r.id(), r));
+                store.charts(shown, statements::next).forEach(r -> read.put(r.id(), r));
                 // (In the scan's order, newest first, then the stars.)
                 for (String id : shown) {
                     ChartRecord r = read.get(id);
@@ -258,6 +260,8 @@ public final class ChartService {
     private static final class Statements {
         private final Scan scan;
         private boolean first = true;
+        /** What {@code scan} stopped the list with, null while it goes on. */
+        private ChartException stop;
 
         Statements(Scan scan) {
             this.scan = scan;
@@ -265,9 +269,19 @@ public final class ChartService {
 
         void next() throws ChartException {
             if (!first) {
-                scan.check();
+                try {
+                    scan.check();
+                } catch (ChartException e) {
+                    stop = e;
+                    throw e;
+                }
             }
             first = false;
+        }
+
+        /** Whether {@code e} is {@code scan} stopping the list, never a favourites problem. */
+        boolean stoppedBy(Exception e) {
+            return e != null && e == stop;
         }
     }
 
