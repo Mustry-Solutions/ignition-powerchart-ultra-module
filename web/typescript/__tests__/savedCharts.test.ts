@@ -128,6 +128,43 @@ describe('stars', () => {
     });
 });
 
+describe('the list', () => {
+    test('an answer to an older list than the one shown is not shown, nor is its failure', async () => {
+        const h = harness();
+        void h.charts.load();
+        void h.charts.load();
+        const [older, newer] = h.ops('charts.list');
+        newer.resolve({ items: [summary('b')], favourites: [] });
+        await settle();
+        older.resolve({ items: [summary('a'), summary('removed')], favourites: [] });
+        await settle();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['b']);
+        void h.charts.load();
+        void h.charts.load();
+        const [third, fourth] = h.ops('charts.list').slice(2);
+        fourth.resolve({ items: [summary('c')], favourites: [] });
+        await settle();
+        third.reject(new Error('The chart database is down.'));
+        await settle();
+        expect(h.state.chartsError).toBeNull();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['c']);
+    });
+
+    test('answers in the order asked are each shown, the newest last', async () => {
+        const h = harness();
+        void h.charts.load();
+        void h.charts.load();
+        const [older, newer] = h.ops('charts.list');
+        older.reject(new Error('Busy.'));
+        await settle();
+        expect(h.state.chartsError).toBe('Busy.');
+        newer.resolve({ items: [summary('b')], favourites: [] });
+        await settle();
+        expect(h.state.chartsError).toBeNull();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['b']);
+    });
+});
+
 describe('the saved chart on screen', () => {
     test('an open answered for a chart that is no longer asked for is dropped', async () => {
         const h = harness();
@@ -228,21 +265,17 @@ describe('the saved chart on screen', () => {
 });
 
 describe('the roles to share with', () => {
-    test('asked of the gateway; an older gateway that does not know the request gives init\'s roles', async () => {
+    test('asked of the gateway; a failure is said where the roles would be', async () => {
         const h = harness();
-        const asked = h.charts.shareRoles({ roles: ['Old'] });
+        const asked = h.charts.shareRoles();
         h.ops('charts.shareRoles')[0].resolve({ roles: ['Engineer', 'Lead', 3], problem: '' });
         expect(await asked).toEqual({ roles: ['Engineer', 'Lead'] });
-        const why = h.charts.shareRoles(null);
+        const why = h.charts.shareRoles();
         h.ops('charts.shareRoles')[1].resolve({ roles: [], problem: 'No user source here.' });
         expect(await why).toEqual({ roles: [], problem: 'No user source here.' });
-        const older = h.charts.shareRoles({ roles: ['Old'], problem: 'From init.' });
-        h.ops('charts.shareRoles')[2].reject(Object.assign(new Error('Unknown request: charts.shareRoles'), { code: 'invalid' }));
-        expect(await older).toEqual({ roles: ['Old'], problem: 'From init.' });
-        // (Without roles from init, the failure is said where the roles would be.)
-        const failed = h.charts.shareRoles(null);
-        h.ops('charts.shareRoles')[3].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
-        expect((await failed).problem).toMatch(/could not be listed: The gateway is busy/);
+        const failed = h.charts.shareRoles();
+        h.ops('charts.shareRoles')[2].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        expect(await failed).toEqual({ roles: [], problem: 'The roles to share with could not be listed: The gateway is busy.' });
     });
 });
 
@@ -316,5 +349,19 @@ describe('a switch of configuration', () => {
         await settle();
         expect(h.state.charts![0]).toMatchObject({ starred: true, stars: 1 });
         expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
+    });
+
+    test('a click waiting behind one on its way is not sent under the new configuration', async () => {
+        const h = harness();
+        h.charts.star('a', true);
+        h.charts.star('a', false);
+        expect(h.ops('charts.star')).toHaveLength(1);
+        h.switchTo('other');
+        h.ops('charts.star')[0].resolve({ starred: true, stars: 3 });
+        await settle();
+        // (The old queue sent nothing more through the chart's gateway end, now the new configuration's.)
+        expect(h.ops('charts.star')).toHaveLength(1);
+        expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
+        expect(h.said.toasts).toEqual([]);
     });
 });

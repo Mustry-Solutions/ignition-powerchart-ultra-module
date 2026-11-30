@@ -5,7 +5,7 @@
  * "now" follows the clock (live). Rounding works in the chart's time zone: "now/d" is
  * today 00:00 as From and tomorrow 00:00 as To. Pure.
  */
-import { formatInput, fromInputValue, fromWallTime, MONTHS, wallTime } from './format';
+import { formatInput, fromInputValue, fromWallTime, MONTHS, validTimeZone, wallTime } from './format';
 import { ChartState, DAY, HOUR } from './state';
 import { tick } from './timeModel';
 
@@ -167,16 +167,36 @@ export function resolveRange(from: string, to: string, tz: string, now: number, 
         ? { ok: true, start, end, live, expr: { from: compact(from), to: compact(to) } } : { ok: true, start, end, live };
 }
 
+/** A bound range: a Time Range component's value, or start and end in epoch milliseconds. */
+export interface BoundRange {
+    from?: string;
+    to?: string;
+    start?: number;
+    end?: number;
+    /** The zone From and To are said in (a Time Range writes its own); absent: the chart's. */
+    timeZone?: string;
+}
+
+/** The zone a bound range's From and To are said in: its own when it names a valid one, else the chart's. */
+export function boundZone(r: BoundRange, tz: string): string {
+    return r.timeZone && validTimeZone(r.timeZone) ? r.timeZone : tz;
+}
+
 /**
- * A bound range (a Time Range component's value, or start and end in epoch milliseconds) as the
- * whole range it stands for, null when it says no range. Never cut to a chart's maximum range: a
- * chart shows the part it may (see pickRange and clipOf) and shares the whole with its group.
+ * A bound range as the whole range it stands for, null when it says no range. From and To are
+ * worked out in the zone they are said in (a Time Range's, see boundZone), so "Today so far" of a
+ * Brussels picker is Brussels' today on a chart in UTC too; a fixed range keeps the instants the
+ * Time Range wrote with them. Never cut to a chart's maximum range: a chart shows the part it may
+ * (see pickRange and clipOf) and shares the whole with its group.
  */
-export function boundRange(r: { from?: string; to?: string; start?: number; end?: number }, tz: string, now: number):
+export function boundRange(r: BoundRange, tz: string, now: number):
     { start: number; end: number; live: boolean; expr?: RangeExpr } | null {
     if (r.from || r.to) {
-        const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', tz, now);
-        return res.ok ? { start: res.start, end: res.end, live: res.live, ...(res.expr ? { expr: res.expr } : {}) } : null;
+        const res = resolveRange(r.from ?? 'now-8h', r.to ?? 'now', boundZone(r, tz), now);
+        if (!res.ok) return null;
+        // (Live: worked out now, as the Time Range does every so often; its instants are from then.)
+        const given = !res.live && r.start !== undefined && r.end !== undefined && r.end > r.start;
+        return { start: given ? r.start! : res.start, end: given ? r.end! : res.end, live: res.live, ...(res.expr ? { expr: res.expr } : {}) };
     }
     if (r.start !== undefined && r.end !== undefined && r.end > r.start) {
         return { start: r.start, end: Math.min(r.end, now), live: r.end >= now - 1000 };

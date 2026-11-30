@@ -5,13 +5,13 @@ import {
 import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
-import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
+import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
     foldComparisons, parseCompareTimes, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatInput, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
@@ -21,12 +21,14 @@ import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } f
 import { textMeasurer } from './measure';
 import { Address, linkRefused } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
-import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
+import { AlarmEvent, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
-import { evaluateCalcs, PenDataCache } from '../chart/penData';
+import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
-import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
-import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { BarsLoader, BarsState, BarsView } from './BarsLoader';
+import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
+import { LoadCount } from './LoadCount';
+import { HistorianNote, historianNotes, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenData, PenResult, windowOf } from '../chart/series';
@@ -41,13 +43,15 @@ import {
 import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
-import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
-import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
+import { noteFlags } from '../chart/flags';
+import { gapText, ReadingContext, readoutReading, readoutTrace, TraceView, traceView } from '../chart/readings';
+import { Legend, LegendMode, LegendPen, Readout, ReadoutRow } from './Legend';
+import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
-import { ExportTooLarge, runExport } from './exporter';
+import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
-import { BoundRow, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
+import { BoundRow, NoteRow, PenRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
@@ -64,8 +68,8 @@ interface ConfigInfo {
     problem?: string;
     /** The configuration's limits; null: no limit (pens: the gateway's limit, see penLimit). */
     maxPens: number | null;
-    /** The most pens a chart may have here, as the gateway counts (an older gateway does not say). */
-    penLimit?: number;
+    /** The most pens a chart may have here, as the gateway counts. */
+    penLimit: number;
     maxRangeMs: number | null;
     maxExportPoints: number | null;
     alarms: boolean;
@@ -76,10 +80,6 @@ interface ConfigInfo {
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
     canNote?: boolean;
-    /** Every role of the user source behind the user's identity provider, to share with (an older gateway's init; see charts.shareRoles). */
-    sourceRoles?: string[];
-    /** Why those roles cannot be listed (the identity provider has no user source here). */
-    sourceRolesProblem?: string;
     /** May star charts: signed in, with a chart database. */
     canStar?: boolean;
     /** The identity source the user signed in through (with the username, who the gateway says owns a chart). */
@@ -138,8 +138,8 @@ interface State {
     data: Record<string, PenResult>;
     /** Pens shown as one bar per period: their bars, with the read they are for. */
     barData: Record<string, PenResult & { spec: string }>;
-    /** Tag pens' earlier data per comparison (by its key), then per pen. */
-    compare: Record<string, Record<string, PenData>>;
+    /** Tag pens' earlier data per comparison (by its key), with the shift it was read for. */
+    compare: Record<string, CompareHistory>;
     /** Bar pens' bars of each comparison's earlier period (by its key), then per pen, with the shift they were read for. */
     compareBars: Record<string, Record<string, CompareBars>>;
     /** The compareTo prop's times as offsets from the chart's start when they were applied. */
@@ -256,7 +256,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.futureTicker = window.setInterval(() => {
             const c = this.state.chart;
             // Bars per period: the newest period grows, read again every 30 seconds while it does.
-            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.loader.barsAt >= 30_000) this.scheduleBars(true);
+            if (this.mounted && (c.live || c.end > Date.now()) && Date.now() - this.bars.at >= 30_000) this.scheduleBars(true);
             if (!this.mounted || c.live || c.end <= Date.now() || this.state.loading > 0) return;
             if (Date.now() - (this.state.loaded?.asOf ?? 0) >= 30_000) this.scheduleQuery(true);
         }, 5_000);
@@ -383,6 +383,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.limitsTicker);
         this.areaObserver?.disconnect();
         this.loader.dispose();
+        this.bars.dispose();
         this.overlays.dispose();
     }
 
@@ -399,7 +400,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (id) this.openChart(id, false);
             else if (this.state.saved) this.newChart(false);
         }
-        if (prev.props.configuration !== p.configuration && this.state.phase === 'ready') {
+        if (prev.props.configuration !== p.configuration) {
+            // (Also while starting or after a failed start: the start under the old one ends, its
+            // init answer is not used, and the chart starts again under the new one.)
             this.switchConfiguration();
             return;
         }
@@ -450,6 +453,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.scheduleOutput();
             this.address.scheduleUrl();
         }
+        if (prev.props.timeZone !== p.timeZone) {
+            // Bars fall on the zone's clock and calendar, and a comparison's shift may follow it:
+            // read for the new zone (bars read for another zone are not shown).
+            this.scheduleQuery(false);
+            this.scheduleBars(true);
+        }
         if (prevState.bindingShifts !== this.state.bindingShifts && prevState.chart === chart) {
             // The view's comparisons changed: read them, and tell bound pens how far back to read.
             this.scheduleQuery(false);
@@ -470,19 +479,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * search start again too, see its generation). A new chart generation drops the replies; the
      * chart on screen stays, unsaved, and is read again under the new configuration once its init
      * is in (start). A saved chart the view asks for (its chartId, or the page's path) opens again
-     * there, with its access checked under the new configuration.
+     * there, with its access checked under the new configuration. A chart that had not started yet
+     * (its init on its way) or could not start starts anew.
      */
     private switchConfiguration() {
         this.configGen++;
         this.chartGen++;
         this.tags.reset();
         this.loader.reset();
+        this.bars.reset();
         this.overlays.reset();
         this.savedCharts.reset();
         if (!this.address.requestedChartId()) this.address.routeId = null;
         const d = this.state.dialog;
         const about = this.aboutSaved(d);
-        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
+        const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
+        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
             dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy }, () => this.start());
     }
 
@@ -545,10 +557,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const configGen = this.configGen;
         const current = () => this.mounted && configGen === this.configGen;
         try {
-            const init = await this.request<{ user: Me; configuration: ConfigInfo; penLimit?: number }>('init');
+            const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!current()) return;
-            // (The gateway's pen limit, with the configuration or beside it; an older gateway sends none.)
-            const config = { ...init.configuration, penLimit: init.configuration.penLimit ?? init.penLimit };
+            const config = init.configuration;
             maxPens = penLimit(config);
             const notice: Notice | null = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
@@ -798,6 +809,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** History, comparisons, bars and live values: read and kept by the loader, written into this state. */
+    /** One count for this load's history, comparison and bar reads (see LoadCount). */
+    private loadCount = new LoadCount();
+
+    private bars = new BarsLoader({
+        request: (op, payload) => this.request(op, payload),
+        view: () => this.loaderView(),
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof BarsState> | null),
+        mounted: () => this.mounted,
+        toast: (text) => this.toast(text)
+    }, this.loadCount);
+
     private loader = new HistoryLoader({
         request: (op, payload) => this.request(op, payload),
         view: () => this.loaderView(),
@@ -813,7 +836,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         failed: (text) => this.setState({ notice: { kind: 'error', text } }),
         afterRead: () => this.overlays.afterRead(),
         covered: (end) => this.overlays.covered(end)
-    });
+    }, this.loadCount);
 
     /** The plot's width in pixels (before the first layout, the component's less the axes). */
     private plotWidth(): number {
@@ -821,7 +844,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** What the loader reads for: the range, the tag pens it needs and how wide the plot is. */
-    private loaderView(): LoaderView {
+    private loaderView(): LoaderView & BarsView {
         const chart = this.state.chart;
         const reads = this.readPens(chart);
         return {
@@ -841,7 +864,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private scheduleBars(force: boolean) {
-        this.loader.scheduleBars(force);
+        this.bars.schedule(force);
     }
 
     private syncLive() {
@@ -886,18 +909,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return pen ? this.shortLabel(pen) : path;
     }
 
-    /** The pen a historian note belongs to. */
-    private notePen(n: HistorianNote): PenState | undefined {
-        return this.state.chart.pens.find((p) => p.kind === 'tag' && p.path && p.path.toLowerCase() === n.path.toLowerCase());
-    }
-
-    /** Historian notes as the chart draws them: in their pen's colour. */
+    /** Historian notes as the chart draws them (none while notes are hidden). */
     private historianNotes(): Note[] {
-        if (!this.state.showNotes) return [];
-        return this.state.hnotes.map((n) => {
-            const pen = this.notePen(n);
-            return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen?.color, penId: pen?.id };
-        });
+        return this.state.showNotes ? historianNotes(this.state.hnotes, this.state.chart.pens) : [];
     }
 
     /** Tag pens a note can be put on: their tags' historians keep it. */
@@ -920,15 +934,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         this.setState({ dialogBusy: true, dialogError: null });
         try {
-            const path = d.edit?.path ?? pen.path;
-            // (A change names the note's stored time: the gateway finds it there on its tag first.)
-            const r = await this.request<{ id: string }>('notes.save', { path, id: d.edit?.id ?? '', noteTime: d.edit?.time ?? 0,
-                time: v.time, endTime: v.endTime ?? 0, text: v.text });
+            await this.overlays.saveNote(d.edit, pen.path, v);
             if (!this.mounted) return;
-            const note: HistorianNote = { id: r.id, path, type: v.endTime ? 'range' : 'note', time: v.time,
-                endTime: v.endTime ?? undefined, text: v.text };
             this.setState({ dialog: null, dialogBusy: false });
-            this.overlays.noteSaved(note);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -937,10 +945,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private deleteNote = async (n: HistorianNote) => {
         this.setState({ dialogBusy: true, dialogError: null });
         try {
-            await this.request('notes.delete', { path: n.path, id: n.id, time: n.time });
+            await this.overlays.deleteNote(n);
             if (!this.mounted) return;
             this.setState({ dialog: null, dialogBusy: false });
-            this.overlays.noteDeleted(n);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -1310,9 +1317,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return r.ok ? { ...c, start: r.start, end: r.end, live: r.live } : { ...c, expr: undefined };
     }
 
-    /** The clock moved: a live range follows it, a calendar-bound one keeps its start there. */
+    /** The clock moved: a live range follows it, a calendar-bound one keeps its start there (in a bound Time Range's zone). */
     private tickChart(c: ChartState, now: number): ChartState {
-        return followClock(c, now, this.tz, this.maxRange);
+        return followClock(c, now, this.sync.exprZone(), this.maxRange);
     }
     private onShift = (direction: -1 | 1) => this.setChart(shiftHalf(this.state.chart, direction, this.now()));
     private onZoomOut = () => this.setChart(zoomOut(this.state.chart, this.now(), this.maxRange));
@@ -1567,9 +1574,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private afterChartChange(chart: ChartState, url = true) {
         // Series still streaming for the chart that was on screen are dropped from here on.
         this.loader.reset();
+        this.bars.reset();
         this.applyCompareTo(chart);
         this.refreshTagInfo(chart);
         this.scheduleQuery(true);
+        this.scheduleBars(true);
         this.syncLive();
         this.syncTicker();
         if (url) this.address.scheduleUrl();
@@ -1641,10 +1650,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (mode === 'rename' || !u.canShare) return;
         const ask = ++this.rolesAsked;
         const gen = this.configGen;
-        // (An older gateway sent them with init, and does not know the request.)
-        const fallback = u.sourceRoles || u.sourceRolesProblem
-            ? { roles: u.sourceRoles ?? [], ...(u.sourceRolesProblem ? { problem: u.sourceRolesProblem } : {}) } : null;
-        void this.savedCharts.shareRoles(fallback).then((shareRoles) => {
+        void this.savedCharts.shareRoles().then((shareRoles) => {
             if (this.mounted && ask === this.rolesAsked && gen === this.configGen) this.setState({ shareRoles });
         });
     }
@@ -1777,55 +1783,32 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.outputHold = true;
         }
         try {
-            // A bound pen that follows the range may not have its rows for this range yet:
-            // wait a little for the binding, then refuse rather than export old rows.
-            const used = this.neededPens(chart);
-            const behind = () => chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id))
-                .map((p) => ({ p, def: this.boundPens().find((b) => b.id === p.ref) }))
-                .filter((x) => x.def && !boundCovers(x.def, start, end));
-            for (let waited = 0; behind().length && waited < 10_000; waited += 250) {
-                if (waited === 0) this.setState({ exporting: 'Waiting for bound pen data…' });
-                await new Promise((r) => window.setTimeout(r, 250));
-                if (!this.mounted) return;
-            }
-            const missing = chart.pens.filter((p) => p.kind === 'bound' && used.has(p.id)
-                && !this.boundPens().some((b) => b.id === p.ref));
-            if (missing.length) {
-                throw new Error(`${missing.map((p) => `${this.facts().name(p)} (no bound pen '${p.ref}' in props.boundPens)`).join(', ')}: `
-                    + 'nothing to export for it.');
-            }
-            const late = behind();
-            if (late.length) {
-                throw new Error(`${late.map((x) => this.facts().name(x.p)).join(', ')}: the binding has not delivered rows `
-                    + 'for this range yet. Try again in a moment.');
-            }
+            const ready = await waitForBound(chart.pens, this.neededPens(chart), start, end, {
+                bound: () => this.boundPens(),
+                mounted: () => this.mounted,
+                waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
+                sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
+                name: (p) => this.facts().name(p)
+            });
+            if (!ready) return;
             this.outputHold = false;
             this.scheduleOutput();
-            // The rows of the pens as they were when the export started, by their references,
-            // even if the chart is edited while it runs: the rows as bound, not the gap points
-            // the chart draws between them.
-            const bound = this.boundPens();
-            const boundOf = (p: PenState): PenData | undefined => bound.find((b) => b.id === p.ref)?.rows;
-            const msg = await runExport({
+            const msg = await runExport(exportRequest({
                 kind,
+                pens: chart.pens,
+                visible,
                 tags,
+                bound: this.boundPens(),
                 // (Columns named by the tag's whole path, or the name set on the chart.)
-                pens: visible.map((p) => ({ id: p.id, name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p), source: this.penSource(p),
-                    kind: p.kind, data: p.kind === 'bound' ? boundOf(p) : undefined })),
-                calculate: (raw) => {
-                    const inputs: Record<string, PenResult> = {};
-                    chart.pens.forEach((p) => {
-                        if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
-                        else if (p.kind === 'bound' && boundOf(p)) inputs[p.id] = { data: boundOf(p) };
-                    });
-                    return evaluateCalcs(chart.pens, inputs, this.facts());
-                },
+                column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
+                    source: this.penSource(p) }),
+                calculate: (pens, inputs) => evaluateCalcs(pens, inputs, this.facts()),
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,
                 request: (op, payload) => this.request(op, payload),
                 progress: (text) => this.mounted && this.setState({ exporting: text })
-            });
+            }));
             if (this.mounted) {
                 this.setState({ exporting: null });
                 this.toast(`Exported ${msg}`);
@@ -1945,29 +1928,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             beyond: beyond ? `${formatValue(v as number, pen.bars?.value === 'count' ? '' : format, unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
     }
 
-    /** Flags for the notes on screen, at the top of the plot of each note's pen. */
+    /** Flags for the notes on screen, at the top of the plot of each note's pen (chart/flags.ts). */
     private noteFlags(g: Geometry | null, layout: AxisLayout | null): NoteFlag[] {
         if (!g || !layout) return [];
         const c = this.state.chart;
-        const notes = [...c.notes, ...this.boundNotes(), ...this.historianNotes()];
-        const out: NoteFlag[] = [];
-        for (const n of notes) {
-            const end = n.t2 ?? n.t;
-            if (end < c.start || n.t > c.end) continue;
-            let rect = g.plots[0] ?? g.lanes[0];
-            if (n.penId) {
-                const lane = layout.lanes.indexOf(n.penId);
-                const axis = layout.axes.find((a) => a.penIds.includes(n.penId!));
-                rect = lane >= 0 ? g.lanes[lane] : axis ? g.plots[axis.plot] : rect;
-            }
-            if (!rect) continue;
-            const when = n.t2 ? `${formatLong(n.t, this.tz)} to ${formatLong(n.t2, this.tz)}` : formatLong(n.t, this.tz);
-            const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
-            const editable = n.id.startsWith('h:') && this.canNote();
-            out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
-                text: `${n.text}\n${when}${pen ? `\nOn ${this.shortLabel(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${this.noteSource(n.id)}`}`, open: editable });
-        }
-        return out;
+        return noteFlags({ notes: [...c.notes, ...this.boundNotes(), ...this.historianNotes()], chart: c, geometry: g, layout, tz: this.tz,
+            label: (pen) => this.shortLabel(pen), editable: (id) => id.startsWith('h:') && this.canNote(), source: (id) => this.noteSource(id) });
     }
 
     /** Where a note that cannot be changed here comes from, and so where to change it. */
@@ -1981,73 +1947,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const n = this.state.hnotes.find((x) => `h:${x.id}` === id);
         if (n && this.canNote()) this.setState({ dialog: { kind: 'note', t: n.time, edit: n }, dialogError: null });
     };
-
-    /** The alarm periods in the range: what, on which pen, how urgent, when; a click shows it. */
-    private renderAlarmList() {
-        const c = this.state.chart;
-        const items = this.state.alarms.slice().sort((a, b) => b.active - a.active);
-        return (
-            <div className="pcu-alarmlist" role="dialog" aria-label="Alarm periods" data-testid="pcu-alarm-list" tabIndex={-1}
-                ref={this.focusOnOpen}>
-                <div className="pcu-alarmlist__head">
-                    <span>{plural(items.length, 'alarm period')} in this range</span>
-                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-alarm-list-close"
-                        onClick={() => this.setState({ alarmList: false })}>×</button>
-                </div>
-                <table>
-                    <thead><tr><th>Alarm</th><th>Pen</th><th>Priority</th><th>Active</th><th>Cleared</th></tr></thead>
-                    <tbody>
-                        {items.map((a, i) => {
-                            const pen = c.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
-                            return (
-                                <tr key={`${a.path}${a.active}${i}`} data-testid="pcu-alarm-row" tabIndex={0}
-                                    title="Show this period on the chart"
-                                    onClick={() => this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') this.showPeriod(a.active, a.clear ?? Date.now(), a.clear === undefined); }}>
-                                    <td className="pcu-alarmlist__name"><span className="pcu-alarmlist__dot" style={{ background: alarmColor(a.priorityLevel) }} />{a.label || a.name}</td>
-                                    <td className="pcu-alarmlist__pen">{pen ? this.shortLabel(pen) : a.path}</td>
-                                    <td className="pcu-alarmlist__prio">{a.priority}</td>
-                                    <td className="pcu-alarmlist__from">{formatShort(a.active, this.tz, 'date')}</td>
-                                    <td className={a.clear ? 'pcu-alarmlist__cleared' : 'pcu-alarmlist__active'}>{a.clear ? formatShort(a.clear, this.tz, 'date') : 'Still active'}</td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                </table>
-            </div>
-        );
-    }
-
-    /**
-     * Every comparison, from the legend's "+N" (those that do not fit in its head): each with its
-     * dash and start, and a tap brings it forward on the chart (again: lets go), as its key does.
-     */
-    private renderCompareList(comparisons: Comparison[], what: (c: Comparison) => string, on: number | null, tap: (k: number) => void) {
-        const s = this.state;
-        return (
-            <div className="pcu-alarmlist pcu-cmplist" role="dialog" aria-label="Comparisons" data-testid="pcu-compare-list" tabIndex={-1}
-                ref={this.focusOnOpen}>
-                <div className="pcu-alarmlist__head">
-                    <span>{plural(comparisons.length, 'comparison')}: tap one to bring it forward</span>
-                    <button type="button" className="pcu-icon" aria-label="Close" data-testid="pcu-compare-list-close"
-                        onClick={() => this.setState({ cmpList: false })}>×</button>
-                </div>
-                {comparisons.map((c) => (
-                    <button key={c.key} type="button" className={`pcu-cmplist__row${on === c.index ? ' pcu-cmplist__row--on' : ''}`}
-                        data-testid="pcu-compare-list-row" data-key={c.key} aria-pressed={s.cmpPinned === c.index}
-                        title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash.`}
-                        onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
-                        onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
-                        onClick={() => tap(c.index)}>
-                        <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
-                            compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
-                        <span className="pcu-cmplist__label">{c.label}</span>
-                        <span className="pcu-cmplist__state">{s.cmpPinned === c.index ? 'In front' : ''}</span>
-                    </button>
-                ))}
-            </div>
-        );
-    }
 
     /** Zooms to a period with some room on both sides; one still going stays live to now. */
     private showPeriod(a: number, b: number, active = false) {
@@ -2132,97 +2031,40 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.updatePens((ps) => ps.map((x) => ({ ...x, visible: alone ? true : x.id === id })));
     };
 
-    /** The legend's head, right of the prefix: comparisons, the alarm count, errors. */
+    /** The legend's head, right of the prefix: comparisons, the alarm count, errors (LegendHead). */
     private legendHead(pens: RenderPen[], comparisons: Comparison[], clean: boolean): React.ReactNode {
         const s = this.state;
         const chart = s.chart;
-        const items: React.ReactNode[] = [];
-        if (pens.some((x) => x.visible)) {
-            const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
-            // As many as the head has room for beside the shared folders (and the alarm count); the
-            // rest in "+N", whose tooltip names them. The head never runs off the legend.
-            const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
-            const prefix = clean ? '' : this.penLabels().prefix;
-            const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
-            const widths = comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14);
-            const shown = foldComparisons(widths, room, 44);
-            // Pointing at a comparison (or the keyboard on it) brings its curves and x-trace boxes forward
-            // and fades the rest, so crossing curves of earlier batches can be told apart; a tap keeps it so.
-            const on = emphasisedCompare(this.emphasis(comparisons));
-            const tap = (k: number) => this.setState((st) => ({ cmpPinned: st.cmpPinned === k ? null : k }));
-            comparisons.slice(0, shown).forEach((c) => items.push(
-                <span key={c.key} className={`pcu-legend__compare${on === c.index ? ' pcu-legend__compare--on' : ''}`} data-testid="pcu-legend-compare"
-                    data-key={c.key} role="button" tabIndex={0} aria-pressed={s.cmpPinned === c.index}
-                    title={`${what(c)}, drawn in a lighter shade on the same axes, in this dash. Point at it or tap it to bring it forward.`}
-                    onPointerEnter={(e) => { if (e.pointerType === 'mouse') this.pointCompare(c.index); }}
-                    onPointerLeave={(e) => { if (e.pointerType === 'mouse') this.pointCompare(null); }}
-                    // (Moved to with the keyboard only: a click focuses it too, and is a tap.)
-                    onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) this.pointCompare(c.index); }}
-                    onBlur={() => this.pointCompare(null)}
-                    onClick={() => tap(c.index)}
-                    onKeyDown={(e) => {
-                        if (e.key !== 'Enter' && e.key !== ' ') return;
-                        e.preventDefault();
-                        tap(c.index);
-                    }}>
-                    <Swatch pen={{ color: compareColor('#52514e', c.index), dash: 'solid', style: 'line' }}
-                        compareDash={COMPARE_DASHES[c.index % COMPARE_DASHES.length]} />
-                    {c.label}
-                </span>
-            ));
-            if (shown < comparisons.length) {
-                const rest = comparisons.slice(shown);
-                // (A button: a touch screen has no tooltip. It lists every comparison, each with its
-                // dash, to bring forward with a tap as the keys in the head do.)
-                items.push(
-                    <span key="compare-more" className="pcu-alarms-wrap">
-                        <button type="button" className="pcu-legend__compare pcu-legend__compare--more" data-testid="pcu-legend-compare-more"
-                            aria-haspopup="dialog" aria-expanded={s.cmpList}
-                            title={rest.map((c) => `${c.label}: ${what(c).toLowerCase()}`).join('\n')}
-                            onClick={() => this.setState({ cmpList: !s.cmpList })}>
-                            {shown === 0 ? `${comparisons.length} comparisons` : `+${rest.length}`}
-                        </button>
-                        {s.cmpList && this.renderCompareList(comparisons, what, on, tap)}
-                    </span>
-                );
-            }
-        }
-        // A comparison whose earlier bars could not be read for some pens says so beside it (the
-        // pens' own bars still show).
-        for (const c of pens.some((x) => x.visible) ? comparisons : []) {
+        const visible = pens.some((x) => x.visible);
+        const what = (c: Comparison) => `The same pens ${c.source === 'preset' ? c.label.toLowerCase() : `from ${formatLong(chart.start - c.shift, this.tz)}`}`;
+        // As many comparisons as the head has room for beside the shared folders (and the alarm
+        // count); the rest in "+N", whose tooltip names them. The head never runs off the legend.
+        const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
+        const prefix = clean ? '' : this.penLabels().prefix;
+        const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
+        const shown = visible ? foldComparisons(comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14), room, 44) : 0;
+        // A comparison whose earlier bars could not be read for some pens says so beside it.
+        const compareErrors = (visible ? comparisons : []).flatMap((c) => {
             const failed = chart.pens.filter((p) => p.visible && this.facts().barsKey(p) !== null).map((p) => ({ p, b: s.compareBars[c.key]?.[p.id] }))
                 .filter(({ p, b }) => b && b.error && b.spec === this.facts().barsKey(p) && b.shift === c.shift);
-            if (!failed.length) continue;
-            const names = failed.map(({ p }) => this.shortLabel(p)).join(', ');
-            const why = failed[0].b!.error!.message;
-            items.push(<span key={`compare-error-${c.key}`} className="pcu-legend__error" data-testid="pcu-compare-error" data-key={c.key}
-                title={`The bars of ${c.label.toLowerCase()} could not be read for ${names}: ${why}`}>⚠ {c.label}: {names}</span>);
-        }
-        if (s.alarmError && chart.alarms) {
-            items.push(<span key="alarm-error" className="pcu-legend__error" title={s.alarmError}>⚠ Alarms: {s.alarmError}</span>);
-        }
-        if (!s.alarmError && chart.alarms && s.config?.alarms) {
-            items.push(
-                <span key="alarms" className="pcu-alarms-wrap">
-                    <button type="button" className="pcu-link pcu-legend__alarms" data-testid="pcu-alarm-count" disabled={s.alarms.length === 0}
-                        aria-expanded={s.alarmList}
-                        title={s.alarmsTruncated ? 'The journal has more alarms in this range: zoom in to see them all' : 'Click for the list of alarm periods'}
-                        onClick={() => this.setState({ alarmList: !s.alarmList })}>
-                        {s.alarms.length === 0 ? 'No alarms' : plural(s.alarms.length, 'alarm period')}
-                        {s.alarmsTruncated ? ', more not shown' : ''}{s.alarms.length ? ' ▾' : ''}
-                    </button>
-                    {s.alarmList && s.alarms.length > 0 && this.renderAlarmList()}
-                </span>
-            );
-        }
-        if (s.notesError && s.showNotes && !clean) {
-            items.push(<span key="notes-error" className="pcu-legend__error" title={s.notesError}>⚠ Notes</span>);
-        } else if (s.notesTruncated && s.showNotes && !clean) {
-            items.push(<span key="notes-more" className="pcu-legend__more" data-testid="pcu-notes-truncated"
-                title="The historians have more notes in this range than the chart shows (the newest are shown): zoom in to see them all">
-                Notes: more not shown</span>);
-        }
-        return items.length ? items : null;
+            return failed.length ? [{ key: c.key, label: c.label, names: failed.map(({ p }) => this.shortLabel(p)).join(', '), why: failed[0].b!.error!.message }] : [];
+        });
+        const alarms = s.alarmError && chart.alarms ? { error: s.alarmError }
+            : chart.alarms && s.config?.alarms ? {
+                list: s.alarms, truncated: s.alarmsTruncated, open: s.alarmList, toggle: () => this.setState({ alarmList: !this.state.alarmList }),
+                penOf: (a: AlarmEvent) => {
+                    const pen = chart.pens.find((p) => p.path && a.path.toLowerCase().includes(p.path.replace(/^\[[^\]]*\]/, '').toLowerCase()));
+                    return pen ? this.shortLabel(pen) : a.path;
+                },
+                show: (a: number, b: number, active: boolean) => this.showPeriod(a, b, active)
+            } : null;
+        const notes = s.notesError && s.showNotes && !clean ? { error: s.notesError } : s.notesTruncated && s.showNotes && !clean ? 'truncated' as const : null;
+        const head = { comparisons: visible ? comparisons : [], compareErrors, alarms, notes };
+        if (!headShows(head)) return null;
+        return <LegendHead {...head} shown={shown} what={what} tz={this.tz} focusRef={this.focusOnOpen}
+            focus={{ on: emphasisedCompare(this.emphasis(comparisons)), pinned: s.cmpPinned, point: (i) => this.pointCompare(i),
+                tap: (k) => this.setState((st) => ({ cmpPinned: st.cmpPinned === k ? null : k })) }}
+            compareListOpen={s.cmpList} toggleCompareList={() => this.setState({ cmpList: !this.state.cmpList })} />;
     }
 
     /** Rows the folded legend shows, by the component's height (spec: 3, 2 or 1; clean 2 or 1; phone 3). */
@@ -2272,22 +2114,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private renderReadout(pens: RenderPen[]) {
         const chart = this.state.chart;
-        const traces = chart.traces.filter((t) => t >= chart.start && t <= chart.end).sort((a, b) => a - b);
-        if (!traces.length) return null;
-        const picked = this.state.readoutPin;
-        const index = picked !== undefined && traces.includes(picked) ? traces.indexOf(picked) : traces.length - 1;
-        const t = traces[index];
+        const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
+        if (!at) return null;
         const ctx = this.readingContext();
         const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible)
-            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, t, ctx, lp.label.full) }));
-        const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
+            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, at.t, ctx, lp.label.full) }));
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
-            <Readout time={formatLong(t, this.tz)}
-                index={index} count={traces.length} rows={rows} width={this.state.areaSize.w || this.state.size.w}
+            <Readout time={formatLong(at.t, this.tz)}
+                index={at.index} count={at.count} rows={rows} width={this.state.areaSize.w || this.state.size.w}
                 // (Its rows scroll within: the legend's room, at least the time and two rows.)
                 height={this.legendH > 0 ? Math.max(100, this.legendH) : Math.round((this.state.areaSize.h || this.state.size.h) * 0.42)}
-                onPrev={() => go(index - 1)} onNext={() => go(index + 1)} onClose={() => this.onRemoveTrace(t)} />
+                onPrev={() => this.setState({ readoutPin: at.step(-1) })} onNext={() => this.setState({ readoutPin: at.step(1) })}
+                onClose={() => this.onRemoveTrace(at.t)} />
         );
     }
 
@@ -2375,7 +2214,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
         const noteRows: NoteRow[] = [
             ...(s.showNotes ? s.hnotes : []).map((n) => {
-                const pen = this.notePen(n);
+                const pen = notePen(n, this.state.chart.pens);
                 return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.shortLabel(pen) : n.path,
                     color: pen?.color, historian: true };
             }),
@@ -2713,7 +2552,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ok="Discard changes" busy={false} error={null} onOk={this.onRevert} onClose={close} />;
         }
         const notePens = this.canNote() ? this.notePens() : [];
-        const editPen = d.edit ? this.notePen(d.edit) : undefined;
+        const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;
         return <NoteDialog t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
             hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}

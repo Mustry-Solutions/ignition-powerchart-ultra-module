@@ -1,5 +1,6 @@
 import { buildTable, columnName, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, toCsv, xlsxEntries } from '../chart/exportData';
-import { ExportTooLarge, readTags } from '../component/exporter';
+import { BOUND_WAIT_MS, BoundWaitHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
+import { PenState } from '../chart/state';
 import { crc32, unzipStored, zip } from '../chart/zip';
 import { parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
@@ -225,3 +226,77 @@ describe('export reads', () => {
             .rejects.toBeInstanceOf(ExportTooLarge);
     });
 });
+
+describe('an export waits for its bound pens', () => {
+    const START = T0 - 3_600_000;
+    const pen = (id: string, over: Partial<PenState>): PenState => ({ id, kind: 'bound', color: '#000', visible: true, axis: 'auto', line: 'linear', ...over });
+    const lab = pen('p1', { ref: 'lab' });
+    const def = (covers: { start: number; end: number } | undefined) =>
+        parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 1 }], ...(covers ?? {}) }]);
+    /** A chart whose binding answers after `after` ms of waiting (never: Infinity). */
+    function host(after: number, start = START) {
+        let waited = 0;
+        const said: string[] = [];
+        let mounted = true;
+        const h: BoundWaitHost & { said: string[]; waited: () => number; leave: () => void } = {
+            bound: () => def(waited >= after ? { start, end: T0 } : { start: start - 7_200_000, end: T0 - 3_600_000 }),
+            mounted: () => mounted,
+            waiting: () => said.push('waiting'),
+            sleep: async (ms) => { waited += ms; },
+            name: (p) => p.ref!,
+            said, waited: () => waited, leave: () => { mounted = false; }
+        };
+        return h;
+    }
+
+    test('a binding that covers the range already: no wait', async () => {
+        const h = host(0);
+        expect(await waitForBound([lab], new Set(['p1']), START, T0, h)).toBe(true);
+        expect(h.said).toEqual([]);
+        expect(h.waited()).toBe(0);
+    });
+
+    test('a binding that answers within the wait: said once, then ready', async () => {
+        const h = host(2000);
+        expect(await waitForBound([lab], new Set(['p1']), START, T0, h)).toBe(true);
+        expect(h.said).toEqual(['waiting']);
+        expect(h.waited()).toBe(2000);
+    });
+
+    test('a binding still behind after the wait is refused with the pen\'s name; a pen not used is not waited for', async () => {
+        const h = host(Infinity);
+        await expect(waitForBound([lab], new Set(['p1']), START, T0, h)).rejects.toThrow(/lab: the binding has not delivered rows for this range yet/);
+        expect(h.waited()).toBe(BOUND_WAIT_MS);
+        const idle = host(Infinity);
+        expect(await waitForBound([lab], new Set(), START, T0, idle)).toBe(true);
+        expect(idle.waited()).toBe(0);
+    });
+
+    test('a bound pen not in props.boundPens says so; a chart that went away stops waiting', async () => {
+        const h = host(0);
+        await expect(waitForBound([pen('p2', { ref: 'gone' })], new Set(['p2']), START, T0, h)).rejects.toThrow(/gone \(no bound pen 'gone' in props.boundPens\)/);
+        const away = host(Infinity);
+        const sleep = away.sleep;
+        away.sleep = async (ms) => { await sleep(ms); away.leave(); };
+        expect(await waitForBound([lab], new Set(['p1']), START, T0, away)).toBe(false);
+    });
+
+    test('the export\'s input: the visible pens as columns, bound rows as bound, calculations over raw and bound rows', () => {
+        const flow: PenState = { id: 'p3', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const sum: PenState = { id: 'p4', kind: 'calc', expr: '{#p1} + {#p3}', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const hidden = { ...lab, visible: false };
+        const seen: Array<Record<string, unknown>> = [];
+        const r = exportRequest({
+            kind: 'csv', pens: [hidden, flow, sum], visible: [flow, sum], tags: [{ id: 'p3', path: flow.path! }], bound: def(undefined),
+            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: (_pens, inputs) => { seen.push(inputs); return {}; },
+            info: { title: '', start: START, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: () => Promise.reject(new Error('no')), progress: () => undefined
+        });
+        expect(r.pens.map((p) => [p.id, p.name, p.kind])).toEqual([['p3', 'p3', 'tag'], ['p4', 'p4', 'calc']]);
+        r.calculate({ p3: { mode: 'raw', t: [T0], v: [2] } });
+        expect(Object.keys(seen[0]).sort()).toEqual(['p1', 'p3']);
+        expect((seen[0].p1 as { data: { v: unknown[] } }).data.v).toEqual([1]);
+    });
+});
+

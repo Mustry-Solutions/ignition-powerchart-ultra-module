@@ -1,6 +1,7 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
 import { formatBoxDate, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
+import { GOOD, PenData } from './series';
 import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
@@ -229,4 +230,63 @@ export function capLabelInset(flagged: boolean): number {
 export function capTraceY(plotTop: number, plotHeight: number, above: boolean, boxHeight: number): number {
     return above ? plotTop + capLabelInset(true) + CAP_LABEL_H + 3 + boxHeight / 2
         : plotTop + plotHeight - CAP_LABEL_GAP - CAP_LABEL_H - 3 - boxHeight / 2;
+}
+
+/**
+ * How long after a bar's period ended values for it may still reach the historian (store and
+ * forward): a bar that ended less than this before a read is read again with the open ones.
+ */
+export const BAR_SETTLE_MS = 60_000;
+
+/**
+ * Where a refresh of bars read up to `readEnd` at `readAt` starts: the first bar that was not
+ * finished then, because its period ended after the range read (it was still open, or cut at the
+ * range's end) or less than BAR_SETTLE_MS before the read (values for it may still have been on
+ * their way). The bars before it are finished and kept. With no such bar, the end of the last one
+ * (a later period starts there or after). Null when there is nothing to build on (no bars, or none
+ * with their periods): the whole range is read again. A comparison's bars, moved forward, give
+ * both times moved forward too.
+ */
+export function barsRefreshFrom(d: PenData | undefined, readEnd: number, readAt = readEnd): number | null {
+    if (!d?.ends || !d.t.length) return null;
+    const settled = Math.min(readEnd, readAt - BAR_SETTLE_MS);
+    for (let i = 0; i < d.t.length; i++) if (d.ends[i] > settled) return d.t[i];
+    return d.ends[d.ends.length - 1];
+}
+
+/**
+ * The bars kept before `from` followed by the bars a refresh read from there; kept bars whose
+ * period ended by `keepFrom` (out of view on the left, a live chart moved on) are left out. What
+ * the refresh says of the whole (its value, mode) is taken from it; a flag either part has stays.
+ */
+export function mergeBars(kept: PenData, fresh: PenData, from: number, keepFrom = -Infinity): PenData {
+    let lo = 0;
+    while (kept.ends && lo < kept.t.length && kept.ends[lo] <= keepFrom) lo++;
+    let hi = lo;
+    while (hi < kept.t.length && kept.t[hi] < from) hi++;
+    const n = hi - lo;
+    const m = fresh.t.length;
+    const part = <T>(a: T[]) => a.slice(lo, hi);
+    const out: PenData = { ...kept, ...fresh, t: [...part(kept.t), ...fresh.t], v: [...part(kept.v), ...fresh.v] };
+    for (const [k, v] of Object.entries(kept)) {
+        if (v === true) (out as unknown as Record<string, unknown>)[k] = true;
+    }
+    const join = <T>(a: T[] | undefined, b: T[] | undefined, fill: T): T[] | undefined =>
+        a || b ? [...(a ? part(a) : new Array<T>(n).fill(fill)), ...(b ?? new Array<T>(m).fill(fill))] : undefined;
+    const set = <K extends keyof PenData>(k: K, v: PenData[K] | undefined) => {
+        if (v === undefined) delete out[k];
+        else out[k] = v;
+    };
+    set('ends', join(kept.ends, fresh.ends, 0));
+    set('counts', kept.counts && fresh.counts ? join(kept.counts, fresh.counts, 0) : undefined);
+    set('q', join(kept.q, fresh.q, GOOD));
+    set('min', kept.min || fresh.min ? join(kept.min, fresh.min, null) : undefined);
+    set('max', kept.max || fresh.max ? join(kept.max, fresh.max, null) : undefined);
+    if (kept.exact || fresh.exact) {
+        const exact: Record<number, string> = {};
+        for (const [i, v] of Object.entries(kept.exact ?? {})) if (+i >= lo && +i < hi) exact[+i - lo] = v;
+        for (const [i, v] of Object.entries(fresh.exact ?? {})) exact[+i + n] = v;
+        set('exact', exact);
+    }
+    return out;
 }

@@ -212,12 +212,14 @@ export class StarQueue {
     private wanted = new Map<string, boolean>();
     private sending = new Set<string>();
     private changes = 0;
+    private closed = false;
 
     constructor(private readonly send: (id: string, on: boolean) => Promise<StarReply>,
         private readonly settled: (id: string, outcome: StarOutcome) => void) {}
 
     /** The user wants the chart starred, or not. */
     set(id: string, on: boolean): void {
+        if (this.closed) return;
         this.changes++;
         this.wanted.set(id, on);
         if (!this.sending.has(id)) void this.flush(id);
@@ -241,6 +243,14 @@ export class StarQueue {
         return this.wanted.has(id);
     }
 
+    /**
+     * Nothing more is sent (the chart switched to another configuration, whose queue is another):
+     * a request on its way is still answered to `settled`, a later click waiting for it is dropped.
+     */
+    close(): void {
+        this.closed = true;
+    }
+
     private async flush(id: string): Promise<void> {
         const on = this.wanted.get(id)!;
         this.sending.add(id);
@@ -251,6 +261,11 @@ export class StarQueue {
             outcome = { error, on };
         }
         this.sending.delete(id);
+        if (this.closed) {
+            this.wanted.delete(id);
+            this.settled(id, outcome);
+            return;
+        }
         if (this.wanted.get(id) !== on) {
             // Changed while this was on its way: the newer wish goes now, this answer is old.
             void this.flush(id);

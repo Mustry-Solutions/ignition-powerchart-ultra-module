@@ -1,6 +1,7 @@
 /**
  * Loads a chart's data from the gateway: history of the visible range per tag pen, each
- * comparison's earlier history, bars per period, and live values appended as they come. It
+ * comparison's earlier history, and live values appended as they come (bars per period are
+ * BarsLoader's). It
  * decides when to read again, keeps replies in order (a superseded reply is dropped), and keeps
  * live values that the historian has not stored yet. The chart gives it a request function and
  * what it shows (its view); the loader writes the data into the chart's state through `update`.
@@ -8,26 +9,16 @@
  */
 import { compareTooCoarse, Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison, shiftForward } from '../chart/compare';
-import { CompareBars } from '../chart/penData';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
+import { CompareHistory } from '../chart/penData';
 import { codeOf, errorText } from './errors';
+import { LoadCount } from './LoadCount';
 
 /** A tag pen whose history is read. */
 export interface LoaderPen {
     id: string;
     path: string;
     discrete: boolean;
-}
-
-/** A tag pen shown as one bar per period: what its bars are read for. */
-export interface BarPen {
-    id: string;
-    path: string;
-    /** What its bars are read for: a read for another spec is not shown for it. */
-    spec: string;
-    every: number;
-    unit: string;
-    value: string;
 }
 
 /** What the chart shows now, as the loader reads it. */
@@ -38,8 +29,6 @@ export interface LoaderView {
      * visible calculated pens, except those drawn as bars per period (penReads).
      */
     pens: LoaderPen[];
-    /** Tag pens drawn as bars per period whose bars are needed (visible, or used by a visible calculation). */
-    bars: BarPen[];
     /** The plot's width in pixels. */
     width: number;
     comparisons: Comparison[];
@@ -48,18 +37,12 @@ export interface LoaderView {
     tz: string;
 }
 
-export type { CompareBars };
-
 /** The part of the chart's state the loader writes. */
 export interface LoaderState {
     chart: { start: number; end: number; live: boolean };
     data: Record<string, PenResult>;
-    /** Bars per period, with the spec they were read for. */
-    barData: Record<string, PenResult & { spec: string }>;
-    /** Tag pens' earlier data per comparison (by its key), then per pen. */
-    compare: Record<string, Record<string, PenData>>;
-    /** Bar pens' bars of each comparison's earlier period (by its key), moved forward, then per pen. */
-    compareBars: Record<string, Record<string, CompareBars>>;
+    /** Tag pens' earlier data per comparison (by its key), with the shift it was read for. */
+    compare: Record<string, CompareHistory>;
     loading: number;
     loaded: Loaded | null;
 }
@@ -104,26 +87,8 @@ interface CompareRead {
     errors: string[];
 }
 
-/** A random name for one load of the component (see HistoryLoader.nextSeq). */
-function newLoadId(): string {
-    const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-    if (c?.randomUUID) return c.randomUUID();
-    return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-}
-
-/** A bar read on its way: what it was read for and the range it covers. */
-interface BarsRead {
-    /** Its stream on the gateway: "bars" (the chart's own), "compare0bars" to "compare3bars". */
-    stream: string;
-    /** Its number in this load of the component (see nextSeq): a newer one of its stream replaces it. */
-    seq: number;
-    inputs: string;
-    start: number;
-    end: number;
-}
-
 export class HistoryLoader {
-    constructor(private host: LoaderHost) {}
+    constructor(private host: LoaderHost, private count = new LoadCount()) {}
 
     private querySeq = 0;
     private queryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -182,15 +147,6 @@ export class HistoryLoader {
     /** Counts chart changes (reset), part of the live subscription's key. */
     private resets = 0;
 
-    private barsTimer: ReturnType<typeof setTimeout> | undefined;
-    /** When bars were last read, and the range they cover. */
-    barsAt = 0;
-    private barsCover: { start: number; end: number; key: string } | null = null;
-    /** Per stream (see BarsRead), the bar read on its way: its answer is shown while it is still there. */
-    private barsReads: Record<string, BarsRead> = {};
-    /** A bar read was asked for while an equivalent one was on its way: once that is in, the range is checked again. */
-    private barsQueued = false;
-
     /** Another chart is on screen: series still streaming for the one before are dropped from here on. */
     reset(): void {
         this.resets++;
@@ -204,15 +160,11 @@ export class HistoryLoader {
         this.compareReads = {};
         this.liveBuffer = {};
         this.liveSubs = {};
-        this.barsReads = {};
-        this.barsQueued = false;
-        this.barsCover = null;
     }
 
     /** The component goes away: timers stop, and the live subscription ends. */
     dispose(): void {
         clearTimeout(this.queryTimer);
-        clearTimeout(this.barsTimer);
         if (this.liveRetry) clearTimeout(this.liveRetry);
         this.liveRetry = null;
         this.watchLive(false);
@@ -236,130 +188,6 @@ export class HistoryLoader {
             this.host.update(() => ({ loaded: frozen }));
         }
         if (this.inFlight) this.inFlight = { ...this.inFlight, live: false, coveredUntil: this.frozenEnd };
-    }
-
-    // ----- bars per period -----
-
-    /**
-     * Bars per period are read on their own (the gateway sums, averages ... per period), when
-     * a pen's setting changes, when the range leaves what was read, and every 30 seconds while
-     * the newest period still grows (live, or a range ending later than now).
-     */
-    scheduleBars(force: boolean): void {
-        const { chart, bars, comparisons } = this.host.view();
-        const key = this.barsKey(bars, comparisons);
-        if (!bars.length) {
-            this.barsCover = null;
-            const s = this.host.state();
-            if (Object.keys(s.barData).length || Object.keys(s.compareBars).length) this.host.update(() => ({ barData: {}, compareBars: {} }));
-            return;
-        }
-        const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
-        const c = this.barsCover;
-        // (A live chart's end moves all the time: within 30 seconds of what was read counts as read.)
-        if (!force && c && c.key === key && chart.start >= c.start && end <= c.end + (chart.live ? 30_000 : 1)) return;
-        clearTimeout(this.barsTimer);
-        this.barsTimer = setTimeout(() => this.queryBars(), force ? 0 : 200);
-    }
-
-    /** What bars are read for: the bar pens' settings and the comparisons (each reads its own bars). */
-    private barsKey(bars: BarPen[], comparisons: Comparison[]): string {
-        return JSON.stringify([bars.map((p) => [p.id, p.spec]), comparisons.map((c) => [c.key, c.shift])]);
-    }
-
-    /**
-     * The bars of the visible range, and each comparison's of its earlier range. Each is one read
-     * at a time: while one for the same pens and setting covering the range is on its way (a
-     * slow historian, the 30-second refresh coming again), no other starts, and its answer is
-     * shown when it comes; once it is in, the range is checked again. A read whose pens,
-     * setting, comparison or range changed is given up for a new one.
-     */
-    private async queryBars(): Promise<void> {
-        const { chart, bars: pens, tz, comparisons } = this.host.view();
-        if (!pens.length) return;
-        const start = chart.start;
-        const now = Date.now();
-        const end = chart.live ? now : Math.min(chart.end, now);
-        // (A range whose newest period still grows: any read of it on its way is as new as can be.)
-        const growing = chart.live || chart.end > now;
-        const key = this.barsKey(pens, comparisons);
-        this.barsAt = now;
-        const pensKey = JSON.stringify(pens.map((p) => [p.id, p.spec]));
-        // (Reads by their stream on the gateway: the chart's own, and one per comparison slot. A
-        // newer read of a stream replaces the one before there, so it does here too.)
-        const streams = new Set(['bars', ...comparisons.map((_, slot) => `compare${slot}bars`)]);
-        for (const k of Object.keys(this.barsReads)) if (!streams.has(k)) delete this.barsReads[k];
-        const kept = new Set(comparisons.map((c) => c.key));
-        if (Object.keys(this.host.state().compareBars).some((k) => !kept.has(k))) {
-            this.host.update((s) => ({ compareBars: Object.fromEntries(Object.entries(s.compareBars).filter(([k]) => kept.has(k))) }));
-        }
-        const payload = pens.map((p) => ({ key: p.id, path: p.path, every: p.every, unit: p.unit, value: p.value }));
-        const reads: Array<Promise<void>> = [];
-        // A read for these inputs, unless an equivalent one is on its way.
-        const begin = (slot: string, inputs: string, a: number, b: number, run: (read: BarsRead, mine: () => boolean) => Promise<void>): boolean => {
-            const f = this.barsReads[slot];
-            if (f && f.inputs === inputs && a >= f.start - 1 && (growing || b <= f.end + 1)) {
-                this.barsQueued = true;
-                return false;
-            }
-            const read: BarsRead = { stream: slot, seq: this.nextBarsSeq(), inputs, start: a, end: b };
-            this.barsReads[slot] = read;
-            const mine = () => this.host.mounted() && this.barsReads[slot] === read;
-            reads.push(run(read, mine).finally(() => {
-                if (this.barsReads[slot] === read) delete this.barsReads[slot];
-            }));
-            return true;
-        };
-        begin('bars', pensKey, start, end, async (read, mine) => {
-            try {
-                const res = await this.host.request('bars', { stream: read.stream, loadId: this.loadId, seq: read.seq, start, end, tz, pens: payload }) as
-                    { pens?: Record<string, unknown> };
-                if (!mine()) return;
-                const barData: Record<string, PenResult & { spec: string }> = {};
-                for (const p of pens) barData[p.id] = { ...readSeries(res?.pens?.[p.id]), spec: p.spec };
-                this.host.update(() => ({ barData }));
-            } catch (e) {
-                if (!mine()) return;
-                this.barsCover = null;
-                const barData: Record<string, PenResult & { spec: string }> = {};
-                for (const p of pens) barData[p.id] = { error: { code: 'error', message: errorText(e) }, spec: p.spec };
-                this.host.update(() => ({ barData }));
-            }
-        });
-        // (What is read counts from when its read started: one still on its way, its own range.)
-        const ownRead = this.barsReads.bars;
-        if (ownRead) this.barsCover = { start: ownRead.start, end: ownRead.end, key };
-        // Each comparison's bars: the same periods and value of the earlier range, moved forward
-        // (read to the earlier range's own end, as a comparison's history is), kept with the
-        // shift they were read for.
-        comparisons.forEach((cmp, slot) => {
-            const until = chart.live ? now : Math.min(chart.end, now + cmp.shift - 1000);
-            const shift = cmp.shift;
-            begin(`compare${slot}bars`, JSON.stringify([pensKey, cmp.key, shift, tz]), start, until, async (barsRead, mine) => {
-                let res: { pens?: Record<string, unknown> } | null = null;
-                let failed: unknown = null;
-                try {
-                    res = await this.host.request('bars', { stream: barsRead.stream, loadId: this.loadId, seq: barsRead.seq,
-                        start: start - shift, end: until - shift, tz, pens: payload }) as { pens?: Record<string, unknown> };
-                } catch (e) {
-                    failed = e;
-                }
-                if (!mine()) return;
-                const read: Record<string, CompareBars> = {};
-                for (const p of pens) {
-                    const r = failed ? { error: { code: 'error', message: errorText(failed) } } : readSeries(res?.pens?.[p.id]);
-                    read[p.id] = { ...(r.data ? { data: { ...shiftForward(r.data, shift), heldUntil: until } } : { error: r.error }), spec: p.spec, shift };
-                }
-                if (failed) this.host.toast(`The comparison (${cmp.label.toLowerCase()}) of the bars could not be loaded: ${errorText(failed)}`);
-                this.host.update((s) => ({ compareBars: { ...s.compareBars, [cmp.key]: read } }));
-            });
-        });
-        if (!reads.length) return;
-        await Promise.all(reads);
-        if (this.barsQueued && !Object.keys(this.barsReads).length && this.host.mounted()) {
-            this.barsQueued = false;
-            this.scheduleBars(false);
-        }
     }
 
     // ----- history -----
@@ -518,7 +346,7 @@ export class HistoryLoader {
             cover: { start: chart.start, end: end + ahead, aggregated: false, width }, buffer: {}, errors: [] };
         this.compareReads[slot] = read;
         if (!pens.length) {
-            if (this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
+            if (this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
             return;
         }
         // (Each comparison reads the pens at the resolution one read of them would have.)
@@ -542,7 +370,7 @@ export class HistoryLoader {
             }
             const buffer = read.buffer;
             const missing = pens.filter((p) => read.errors.includes(p.id) || !(p.id in buffer));
-            this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: buffer } }));
+            this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: buffer } } }));
             if (missing.length) {
                 this.host.toast(`No comparison (${cmp.label.toLowerCase()}) for ${missing.map((p) => this.host.penName(p.id)).join(', ')}: `
                     + 'its earlier data could not be read.');
@@ -556,34 +384,25 @@ export class HistoryLoader {
         } catch (e) {
             // The chart itself still shows; the comparison says why it is missing.
             if (mine()) {
-                this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: {} } }));
+                this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
                 this.host.toast(`The comparison (${cmp.label.toLowerCase()}) could not be loaded: ${errorText(e)}`);
             }
         }
     }
 
-    /**
-     * History requests are numbered per load of the component: `loadId` names this load, `seq`
-     * counts its requests from 1. Perspective keeps a page (and the component's gateway end,
-     * which drops a request older than the newest of its stream) when the tab reloads: a new
-     * load id tells it the numbers start again, whatever the browser's clock says.
-     */
-    private readonly loadId = newLoadId();
-    private requests = 0;
-
-    private nextSeq(): number {
-        this.querySeq = ++this.requests;
-        return this.querySeq;
+    /** History requests are numbered per load of the component (see LoadCount), as bar reads are. */
+    private get loadId(): string {
+        return this.count.loadId;
     }
 
-    /** Bar reads are numbered in the same count: each of their streams on the gateway keeps its newest. */
-    private nextBarsSeq(): number {
-        return ++this.requests;
+    private nextSeq(): number {
+        this.querySeq = this.count.next();
+        return this.querySeq;
     }
 
     private nextCompareSeq(): number {
         // (One count for both: a series names its read by its number alone.)
-        this.compareSeq = ++this.requests;
+        this.compareSeq = this.count.next();
         return this.compareSeq;
     }
 

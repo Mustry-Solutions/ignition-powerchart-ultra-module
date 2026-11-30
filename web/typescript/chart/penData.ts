@@ -15,6 +15,15 @@ import { ChartState, PenState } from './state';
 /** A bar pen's bars of a comparison's earlier period, moved forward by the shift they were read for. */
 export type CompareBars = PenResult & { spec: string; shift: number };
 
+/**
+ * Tag pens' history of a comparison's earlier period, per pen, moved forward by the shift it was
+ * read for (a preset's shift changes across a change of daylight saving time).
+ */
+export interface CompareHistory {
+    shift: number;
+    pens: Record<string, PenData>;
+}
+
 /** What the chart's own data is assembled from. */
 export interface PenDataInput {
     chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
@@ -35,8 +44,8 @@ export interface CompareInput {
     chart: Pick<ChartState, 'pens' | 'start' | 'end'>;
     facts: PenFacts;
     comparisons: Comparison[];
-    /** Tag pens' earlier data per comparison (by its key), then per pen. */
-    compare: Record<string, Record<string, PenData>>;
+    /** Tag pens' earlier data per comparison (by its key), with the shift it was read for. */
+    compare: Record<string, CompareHistory>;
     /** Bar pens' bars of each comparison's earlier period (by its key), then per pen. */
     compareBars: Record<string, Record<string, CompareBars>>;
 }
@@ -100,7 +109,10 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
     const value: Record<string, CompareCurve[]> = {};
     for (const cmp of input.comparisons) {
         const shift = cmp.shift;
-        const read = input.compare[cmp.key] ?? {};
+        // (Only history moved forward by this comparison's shift, as for bars: while the history
+        // for a new shift is read, the old one is not drawn an hour off.)
+        const h = input.compare[cmp.key];
+        const read = h && h.shift === shift ? h.pens : {};
         const inputs: Record<string, PenResult> = {};
         for (const p of chart.pens) {
             const spec = facts.barsKey(p);

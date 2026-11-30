@@ -3,8 +3,10 @@
  * by page from the gateway (bound pens come from their binding, calculated pens are
  * evaluated on the raw data), then written as CSV or xlsx and downloaded.
  */
+import { boundCovers, BoundPenDef } from '../chart/boundPens';
 import { buildTable, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, toCsv, xlsxEntries } from '../chart/exportData';
-import { PenData, readSeries } from '../chart/series';
+import { PenData, PenResult, readSeries } from '../chart/series';
+import { PenState } from '../chart/state';
 import { zip, ZipEntry } from '../chart/zip';
 import { errorText } from './errors';
 
@@ -32,6 +34,97 @@ interface Page {
 }
 
 export class ExportTooLarge extends Error {}
+
+/** Longest wait for a bound pen's binding to deliver the rows of the range exported, and how often it is looked at. */
+export const BOUND_WAIT_MS = 10_000;
+export const BOUND_POLL_MS = 250;
+
+/** What the wait for bound pens reads of the chart as it is now. */
+export interface BoundWaitHost {
+    /** The bound pens' definitions now (a binding may answer while the export waits). */
+    bound(): BoundPenDef[];
+    mounted(): boolean;
+    /** Says that the export waits for a binding. */
+    waiting(): void;
+    sleep(ms: number): Promise<void>;
+    name(p: PenState): string;
+}
+
+/**
+ * A bound pen that follows the range may not have its rows for the range exported yet: waits a
+ * little for its binding (up to BOUND_WAIT_MS), then refuses rather than export old rows. `used`:
+ * the pens the file needs (visible ones and the inputs of visible calculations). True when every
+ * bound pen used has its rows; false when the chart went away meanwhile. Throws when one is not in
+ * props.boundPens, or its binding is still behind.
+ */
+export async function waitForBound(pens: PenState[], used: Set<string>, start: number, end: number, host: BoundWaitHost): Promise<boolean> {
+    const mine = pens.filter((p) => p.kind === 'bound' && used.has(p.id));
+    const behind = () => mine.map((p) => ({ p, def: host.bound().find((b) => b.id === p.ref) }))
+        .filter((x) => x.def && !boundCovers(x.def, start, end));
+    for (let waited = 0; behind().length && waited < BOUND_WAIT_MS; waited += BOUND_POLL_MS) {
+        if (waited === 0) host.waiting();
+        await host.sleep(BOUND_POLL_MS);
+        if (!host.mounted()) return false;
+    }
+    const missing = mine.filter((p) => !host.bound().some((b) => b.id === p.ref));
+    if (missing.length) {
+        throw new Error(`${missing.map((p) => `${host.name(p)} (no bound pen '${p.ref}' in props.boundPens)`).join(', ')}: `
+            + 'nothing to export for it.');
+    }
+    const late = behind();
+    if (late.length) {
+        throw new Error(`${late.map((x) => host.name(x.p)).join(', ')}: the binding has not delivered rows `
+            + 'for this range yet. Try again in a moment.');
+    }
+    return true;
+}
+
+/** The chart as an export starts: its pens, what they are called in the file, and how calculations are made. */
+export interface ExportChart {
+    kind: 'csv' | 'xlsx';
+    /** Every pen of the chart (calculations refer to hidden ones too). */
+    pens: PenState[];
+    /** The pens in the file, in order: the visible ones. */
+    visible: PenState[];
+    /** Tag pens to read raw: id and path. */
+    tags: Array<{ id: string; path: string }>;
+    /** The bound pens' definitions when the export starts. */
+    bound: BoundPenDef[];
+    /** A pen's column: its name, unit and source. */
+    column(p: PenState): { name: string; unit: string; source: string };
+    /** The calculated pens over their inputs (penData's evaluateCalcs). */
+    calculate(pens: PenState[], inputs: Record<string, PenResult>): Record<string, PenResult>;
+    info: ExportInfo;
+    maxPoints: number | null;
+    request<T>(op: string, payload: Record<string, unknown>): Promise<T>;
+    progress(text: string): void;
+}
+
+/**
+ * An export of the chart as it was when the export started, whatever is edited while it runs:
+ * bound pens by their references, with their rows as bound (not the gap points the chart draws
+ * between them), and calculated pens over the raw rows of their inputs.
+ */
+export function exportRequest(c: ExportChart): ExportRequest {
+    const rowsOf = (p: PenState): PenData | undefined => c.bound.find((b) => b.id === p.ref)?.rows;
+    return {
+        kind: c.kind,
+        tags: c.tags,
+        pens: c.visible.map((p) => ({ id: p.id, ...c.column(p), kind: p.kind, data: p.kind === 'bound' ? rowsOf(p) : undefined })),
+        calculate: (raw) => {
+            const inputs: Record<string, PenResult> = {};
+            c.pens.forEach((p) => {
+                if (raw[p.id]) inputs[p.id] = { data: raw[p.id] };
+                else if (p.kind === 'bound' && rowsOf(p)) inputs[p.id] = { data: rowsOf(p) };
+            });
+            return c.calculate(c.pens, inputs);
+        },
+        info: c.info,
+        maxPoints: c.maxPoints,
+        request: c.request,
+        progress: c.progress
+    };
+}
 
 /** Most pages read for one pen: far beyond any export budget, so a loop that never ends stops. */
 const MAX_PAGES = 100_000;

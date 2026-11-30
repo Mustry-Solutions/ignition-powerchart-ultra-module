@@ -1,5 +1,6 @@
 import { rowsOutOfView } from '../chart/traceLayout';
 import { barCutWords, barPeriodWords } from '../chart/bars';
+import { readoutTrace } from '../chart/readings';
 
 describe('a phone readout that scrolls', () => {
     test('counts the rows above and below what is in view, rows of any height', () => {
@@ -81,3 +82,17 @@ describe('a bar\'s x-trace box', () => {
         expect(p.maxWidth).toBeGreaterThanOrEqual(boxWidth(chars));
     });
 });
+
+describe('the trace a phone readout shows', () => {
+    test('the newest trace in the range, or the one picked while it is there; the arrows go round', () => {
+        expect(readoutTrace([], 0, 100, undefined)).toBeNull();
+        expect(readoutTrace([150], 0, 100, undefined)).toBeNull();
+        const r = readoutTrace([70, 10, 40, 150], 0, 100, undefined)!;
+        expect([r.t, r.index, r.count]).toEqual([70, 2, 3]);
+        expect([r.step(1), r.step(-1), r.step(-3)]).toEqual([10, 40, 70]);
+        expect(readoutTrace([70, 10, 40], 0, 100, 10)!.index).toBe(0);
+        // A picked trace that is gone (removed, or out of the range): the newest again.
+        expect(readoutTrace([70, 10, 40], 20, 100, 10)!.t).toBe(70);
+    });
+});
+
