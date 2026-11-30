@@ -135,64 +135,148 @@ public final class HistorianNotes {
         .thenComparingLong(Found::seq);
 
     /**
+     * Most notes the historians hand over for one read, over every tag and window: the platform
+     * gives each window's notes as a whole list, so this bounds what one read holds. Past it the
+     * read stops, the answer {@code truncated}.
+     */
+    static final int READ_BUDGET = 50 * MAX_NOTES;
+
+    /** The first window of a tag's notes, read back from the range's end. */
+    static final long FIRST_WINDOW_MS = 3_600_000L;
+
+    /** The shortest window a tag's notes are read in, however many one holds. */
+    static final long MIN_WINDOW_MS = 1_000L;
+
+    /**
+     * The next window's length after one of {@code length} gave {@code read} notes: longer while
+     * they are few, shorter once they are many, so that each holds about as many as are kept.
+     */
+    static long nextWindow(long length, int read) {
+        if (read > MAX_NOTES) {
+            return Math.max(MIN_WINDOW_MS, length / 2);
+        }
+        if (read < MAX_NOTES / 10) {
+            return length > Long.MAX_VALUE / 4 ? Long.MAX_VALUE / 2 : length * 4;
+        }
+        return read < MAX_NOTES / 4 && length <= Long.MAX_VALUE / 2 ? length * 2 : length;
+    }
+
+    /** What identifies one note in two windows: its storage id, else all it holds. */
+    private static String key(Annotation a, long t, long e) {
+        if (a.hasStorageId()) {
+            return a.getStorageId().toString();
+        }
+        return t + "|" + e + "|" + a.getType() + "|" + a.getData();
+    }
+
+    /** The newest notes, at most {@link #MAX_NOTES}: {@code n} offered, false when one went for it. */
+    private static boolean keep(PriorityQueue<Found> kept, Found n) {
+        if (kept.size() < MAX_NOTES) {
+            kept.add(n);
+            return true;
+        }
+        if (OLDEST_FIRST.compare(n, kept.peek()) > 0) {
+            kept.poll();
+            kept.add(n);
+        }
+        return false;
+    }
+
+    /**
      * The notes on the tags that touch [start, end]: a point note inside it, a range note that
      * overlaps it. Each tag is read on its own, so a note is always tied to the pen it belongs to.
      * A tag whose historian keeps no notes is reported in {@code failed}, the others still show.
-     * Only the newest {@link #MAX_NOTES} over every tag are kept while they are read (the rest are
-     * dropped as they come, {@code truncated} says so), and no tag's read starts past the deadline.
+     *
+     * <p>The platform's annotation read has no paging and no limit (8.3.6): it hands over every
+     * note of the range at once. So each tag is read in windows newest first, from the range's
+     * end, each window as long as its notes allow ({@link #nextWindow}), a note seen in two windows
+     * (a range note, or one on their edge) kept once. Only the newest {@link #MAX_NOTES} over every
+     * tag are kept; a tag's older windows are left unread once some are known to be left out and
+     * none of them could be among the kept ones. The read stops once the historians handed over
+     * {@link #READ_BUDGET} notes, and no window's read starts past the deadline. {@code truncated}
+     * says some of the range's notes are not in the answer.
      */
     public JsonObject query(List<TagRef> tags, long start, long end) {
         PriorityQueue<Found> kept = new PriorityQueue<>(OLDEST_FIRST);
         boolean truncated = false;
         long seq = 0;
+        int read = 0;
         JsonArray failed = new JsonArray();
+        tags:
         for (TagRef tag : tags) {
-            if (pastDeadline()) {
-                throw new HistoryService.TimedOut();
-            }
-            List<Annotation> found;
-            try {
-                found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(start), new Date(end)));
-            } catch (HistoryService.Busy e) {
-                JsonObject f = new JsonObject();
-                f.addProperty("path", tag.full());
-                f.addProperty("message", e.getMessage());
-                failed.add(f);
-                continue;
-            } catch (HistoryService.TimedOut e) {
-                throw e;
-            } catch (RuntimeException e) {
-                JsonObject f = new JsonObject();
-                f.addProperty("path", tag.full());
-                // (Its own text stays in the log: a historian's message can name hosts and tables.)
-                log.debugf("Notes of %s could not be read: %s", tag.full(), e.toString());
-                f.addProperty("message", "This tag's historian could not give its notes.");
-                failed.add(f);
-                continue;
-            }
-            if (found == null) {
-                continue;
-            }
-            for (Annotation a : found) {
-                if (a == null || a.isDeleted() || a.getRangeStart() == null) {
-                    continue;
-                }
-                long t = a.getRangeStart().getTime();
-                Date endDate = a.getRangeEnd();
-                long e = endDate == null ? t : endDate.getTime();
-                if (t > end || e < start) {
-                    continue;
-                }
-                Found n = new Found(t, seq++, tag, a, e);
-                if (kept.size() < MAX_NOTES) {
-                    kept.add(n);
-                    continue;
-                }
+            if (read >= READ_BUDGET) {
                 truncated = true;
-                if (OLDEST_FIRST.compare(n, kept.peek()) > 0) {
-                    kept.poll();
-                    kept.add(n);
+                break;
+            }
+            PriorityQueue<Found> own = new PriorityQueue<>(OLDEST_FIRST);
+            boolean cut = false;
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            long to = end;
+            long length = FIRST_WINDOW_MS;
+            while (true) {
+                if (pastDeadline()) {
+                    throw new HistoryService.TimedOut();
                 }
+                long from = to - start <= length ? start : to - length;
+                long windowStart = from;
+                long windowEnd = to;
+                List<Annotation> found;
+                try {
+                    found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(windowStart),
+                        new Date(windowEnd)));
+                } catch (HistoryService.Busy e) {
+                    failed.add(failure(tag, e.getMessage()));
+                    continue tags;
+                } catch (HistoryService.TimedOut e) {
+                    throw e;
+                } catch (RuntimeException e) {
+                    // (Its own text stays in the log: a historian's message can name hosts and tables.)
+                    log.debugf("Notes of %s could not be read: %s", tag.full(), e.toString());
+                    failed.add(failure(tag, "This tag's historian could not give its notes."));
+                    continue tags;
+                }
+                int got = found == null ? 0 : found.size();
+                read += got;
+                for (Annotation a : found == null ? List.<Annotation>of() : found) {
+                    if (a == null || a.isDeleted() || a.getRangeStart() == null) {
+                        continue;
+                    }
+                    long t = a.getRangeStart().getTime();
+                    Date endDate = a.getRangeEnd();
+                    long e = endDate == null ? t : endDate.getTime();
+                    if (t > end || e < start || !seen.add(key(a, t, e))) {
+                        continue;
+                    }
+                    cut |= !keep(own, new Found(t, seq++, tag, a, e));
+                }
+                if (from <= start) {
+                    break;
+                }
+                if (read >= READ_BUDGET) {
+                    // (Older notes of this tag, and every later tag's, left unread.)
+                    cut = true;
+                    break;
+                }
+                // (Once some are known to be left out, a window whose every note is older than
+                // the oldest kept is not read: none of its notes would be.)
+                boolean known = truncated || cut || kept.size() + own.size() > MAX_NOTES;
+                long floor = Long.MIN_VALUE;
+                if (kept.size() == MAX_NOTES) {
+                    floor = kept.peek().time();
+                }
+                if (own.size() == MAX_NOTES) {
+                    floor = Math.max(floor, own.peek().time());
+                }
+                if (known && from < floor) {
+                    cut = true;
+                    break;
+                }
+                to = from;
+                length = nextWindow(length, got);
+            }
+            truncated |= cut;
+            for (Found n : own) {
+                truncated |= !keep(kept, n);
             }
         }
         List<Found> items = new ArrayList<>(kept);
@@ -206,6 +290,13 @@ public final class HistorianNotes {
         result.add("failed", failed);
         result.addProperty("truncated", truncated);
         return result;
+    }
+
+    private static JsonObject failure(TagRef tag, String message) {
+        JsonObject f = new JsonObject();
+        f.addProperty("path", tag.full());
+        f.addProperty("message", message);
+        return f;
     }
 
     private static JsonObject json(Found n) {
@@ -228,12 +319,21 @@ public final class HistorianNotes {
 
     /**
      * Stores a note on a tag ({@code target}: the tag and the historian it was allowed on): a point
-     * note at {@code time}, or a range note to {@code endTime}. With an {@code id} the existing note
-     * is replaced, keeping the type it has ({@code type}, see {@link #typeKept}; null for a new
-     * one): a script's own type (say "batch") stays that, a note or range is stored as what it is
-     * now. {@code guard} is asked right before the write (see {@link #written}). Returns the note's id.
+     * note at {@code time}, or a range note to {@code endTime}. {@code was} is the note it changes,
+     * as its historian has it now (see {@link #found}); null for a new one. A change keeps the type
+     * the note has ({@code type}, see {@link #typeKept}): a script's own type (say "batch") stays
+     * that, a note or range is stored as what it is now. {@code guard} is asked right before the
+     * write (see {@link #written}). Returns the note's id.
+     *
+     * <p>A historian stores an annotation it is handed as a new one, also one with the id of a note
+     * it keeps (the Core historian then lists both, 8.3.6); only one marked as updated replaces the
+     * note of its id, and the Core historian's update changes its type and text, never its times. So
+     * a change of the text keeps the note and its id, marked as updated; a change of its time or end
+     * stores the note as a new one, with an id of its own, then removes the one it replaces, in one
+     * place on the query threads after the one check (should the removal fail, the note is there
+     * twice, never lost).
      */
-    public String save(Allowed target, String id, String type, long time, Long endTime, String text, Guard guard)
+    public String save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard)
             throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
@@ -246,7 +346,11 @@ public final class HistorianNotes {
         if (endTime != null && endTime <= time) {
             throw new Errors.Invalid("A note's end comes after its start.");
         }
-        UUID storageId = id == null || id.isBlank() ? UUID.randomUUID() : parseId(id);
+        if (was != null && (!was.hasStorageId() || was.getRangeStart() == null)) {
+            throw new Errors.Invalid("This note has no id to change it by.");
+        }
+        boolean inPlace = was != null && sameTimes(was, time, endTime);
+        UUID storageId = inPlace ? was.getStorageId() : UUID.randomUUID();
         Annotation.Builder b = Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
             .type(typeKept(type, endTime != null))
@@ -256,9 +360,35 @@ public final class HistorianNotes {
         if (endTime != null) {
             b.end(new Date(endTime));
         }
+        if (inPlace) {
+            b.lastUpdated(new Date());
+        }
         Annotation note = b.build();
-        check(written(target, guard, () -> store.store(List.of(note))));
+        if (was == null || inPlace) {
+            check(written(target, guard, () -> store.store(List.of(note))));
+            return storageId.toString();
+        }
+        Annotation old = removal(tag, was.getStorageId(), was.getRangeStart().getTime());
+        written(target, guard, () -> {
+            check(store.store(List.of(note)));
+            List<QualifiedValue> removed = store.store(List.of(old));
+            try {
+                check(removed);
+            } catch (Errors.Told e) {
+                throw new Errors.Told("The note was stored at its new time, but the one at its old time could not "
+                    + "be removed: " + e.getMessage());
+            }
+            return removed;
+        });
         return storageId.toString();
+    }
+
+    /** Whether the note keeps its start and its end (or stays a point note). */
+    static boolean sameTimes(Annotation was, long time, Long endTime) {
+        long start = was.getRangeStart().getTime();
+        Date e = was.getRangeEnd();
+        boolean point = e == null || e.getTime() <= start;
+        return start == time && (endTime == null ? point : !point && e.getTime() == endTime);
     }
 
     /**
@@ -296,15 +426,19 @@ public final class HistorianNotes {
 
     /** Removes a note from a tag, {@code guard} asked right before the write as {@link #save} does. */
     public void delete(Allowed target, String id, long time, Guard guard) throws Exception {
-        TagRef tag = target.tag();
-        Annotation a = Annotation.newBuilder()
+        Annotation a = removal(target.tag(), parseId(id), time);
+        check(written(target, guard, () -> store.store(List.of(a))));
+    }
+
+    /** The removal of the note of this id on this tag, starting at {@code time}. */
+    private static Annotation removal(TagRef tag, UUID id, long time) {
+        return Annotation.newBuilder()
             .path(HistoryService.qualified(tag))
             .type(AnnotationType.NOTE)
             .start(new Date(time))
-            .storageId(parseId(id))
+            .storageId(id)
             .delete()
             .build();
-        check(written(target, guard, () -> store.store(List.of(a))));
     }
 
     private static UUID parseId(String id) {

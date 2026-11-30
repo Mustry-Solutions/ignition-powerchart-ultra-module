@@ -135,6 +135,13 @@ public final class TagInfoReader {
         return readAll(List.of(tag), deadline).get(key(tag));
     }
 
+    /** A {@link java.util.concurrent.TimeoutException} once {@code deadline} has passed. */
+    static void pastDeadline(long deadline) throws java.util.concurrent.TimeoutException {
+        if (deadline != Long.MAX_VALUE && System.currentTimeMillis() >= deadline) {
+            throw new java.util.concurrent.TimeoutException("The tag provider did not answer in time.");
+        }
+    }
+
     /** Longest wait for one tag read. */
     static final long READ_WAIT_MS = 30_000;
 
@@ -205,11 +212,18 @@ public final class TagInfoReader {
         return out;
     }
 
+    /** As {@link #readLimits(List, boolean, long)}, each read waited for 30 s at most. */
+    public Map<String, LimitInfo> readLimits(List<TagRef> refs, boolean fresh) throws Exception {
+        return readLimits(refs, fresh, Long.MAX_VALUE);
+    }
+
     /**
      * The limits of these tags, by lower-case path: from the cache (a minute) unless {@code fresh}.
-     * A tag that is being read already is not read again: this waits for that read.
+     * A tag that is being read already is not read again: this waits for that read. Every read and
+     * wait ends by {@code deadline} (a {@link java.util.concurrent.TimeoutException} past it), and a
+     * read cut short by it keeps nothing in the cache.
      */
-    public Map<String, LimitInfo> readLimits(List<TagRef> refs, boolean fresh) throws Exception {
+    public Map<String, LimitInfo> readLimits(List<TagRef> refs, boolean fresh, long deadline) throws Exception {
         Map<String, LimitInfo> out = new LinkedHashMap<>();
         Map<String, CompletableFuture<LimitInfo>> waiting = new LinkedHashMap<>();
         List<TagRef> mine = new ArrayList<>();
@@ -237,7 +251,7 @@ public final class TagInfoReader {
         if (!mine.isEmpty()) {
             long version = clock.incrementAndGet();
             try {
-                Map<String, LimitInfo> read = readLimitsNow(mine);
+                Map<String, LimitInfo> read = readLimitsNow(mine, deadline);
                 for (TagRef r : mine) {
                     String k = key(r);
                     LimitInfo li = read.getOrDefault(k, new LimitInfo(Map.of(), null, null, false));
@@ -254,7 +268,7 @@ public final class TagInfoReader {
         }
         for (Map.Entry<String, CompletableFuture<LimitInfo>> w : waiting.entrySet()) {
             try {
-                out.put(w.getKey(), w.getValue().get(60, TimeUnit.SECONDS));
+                out.put(w.getKey(), w.getValue().get(waitFor(deadline), TimeUnit.MILLISECONDS));
             } catch (java.util.concurrent.ExecutionException e) {
                 // (The read this waited for failed: that tag's limits are not known this time.)
             }
@@ -419,14 +433,14 @@ public final class TagInfoReader {
         return new int[] {infoCache.size(), limitCache.size(), gapCache.size()};
     }
 
-    private Map<String, LimitInfo> readLimitsNow(List<TagRef> refs) throws Exception {
+    private Map<String, LimitInfo> readLimitsNow(List<TagRef> refs, long deadline) throws Exception {
         List<TagPath> paths = new ArrayList<>();
         for (TagRef r : refs) {
             for (String p : LIMIT_PROPS) {
                 paths.add(TagPathParser.parse(r.full() + "." + p));
             }
         }
-        List<QualifiedValue> values = readAsGateway(paths).get(30, TimeUnit.SECONDS);
+        List<QualifiedValue> values = readAsGateway(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         // Every alarm of every tag (to MAX_ALARMS each), read in batches.
         List<String> owners = new ArrayList<>();
         List<String> names = new ArrayList<>();
@@ -461,9 +475,12 @@ public final class TagInfoReader {
         int step = ALARM_BATCH * ALARM_PROPS.length;
         for (int from = 0; from < alarmPaths.size(); from += step) {
             List<TagPath> batch = alarmPaths.subList(from, Math.min(alarmPaths.size(), from + step));
+            pastDeadline(deadline);
             try {
-                read.addAll(readAsGateway(new ArrayList<>(batch)).get(30, TimeUnit.SECONDS));
+                read.addAll(readAsGateway(new ArrayList<>(batch)).get(waitFor(deadline), TimeUnit.MILLISECONDS));
             } catch (Exception e) {
+                // (Cut short by the request's deadline: no limits, rather than some kept as none.)
+                pastDeadline(deadline);
                 // (A batch that cannot be read counts as alarms that cannot be read: none of them set a level.)
                 for (int k = 0; k < batch.size(); k++) {
                     read.add(null);

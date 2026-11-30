@@ -150,9 +150,6 @@ public final class TagRequests {
         return new TagBrowser.Found(readable, found.complete(), found.timedOut()).shownBy(now).toJson();
     }
 
-    /** Longest wait for the history settings a tag info answer checks, each time they are read. */
-    static final long HISTORY_WAIT_MS = 30_000;
-
     /**
      * Info for pens that came from a saved chart or URL; refused paths say so per path. Only the
      * tags in {@code limitPaths} (pens that show limits from their tag) have their alarms read for
@@ -168,9 +165,13 @@ public final class TagRequests {
      * historian, so it never counts as storing none. The info sent carries the settings of that last read.
      * Every item is keyed by its path as asked (spaces and all), so the chart finds it under the path
      * it holds; two paths asked for one tag each get its info.
+     *
+     * <p>Every read (permissions, info, history settings, limits) ends by {@code deadline}, the
+     * request's: a tag provider that does not answer by then fails the request with a
+     * {@link java.util.concurrent.TimeoutException}, and an answer is put together only before it.
      */
-    public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
-            throws Exception {
+    public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh,
+            long deadline) throws Exception {
         PathRules rules = rulesNow.now();
         TagAccess.Clearance clearance = rulesNow.clearance();
         if (paths.size() > (long) maxPens * 2 + 10 || limitPaths.size() > (long) maxPens + 10) {
@@ -192,9 +193,9 @@ public final class TagRequests {
             }
         }
         // (A tag the session's security levels may not read is refused before anything of it is read.)
-        Set<String> refused = new HashSet<>(access.unreadable(ok, clearance, System.currentTimeMillis() + HISTORY_WAIT_MS));
+        Set<String> refused = new HashSet<>(access.unreadable(ok, clearance, deadline));
         List<TagRef> readable = ok.stream().filter(t -> !refused.contains(key(t))).toList();
-        Map<String, TagInfo> info = infos.readAll(readable);
+        Map<String, TagInfo> info = infos.readAll(readable, deadline);
         // (Limits only of tags that exist and may be shown here, each once.)
         Set<String> wanted = new HashSet<>();
         for (String p : limitPaths) {
@@ -207,8 +208,7 @@ public final class TagRequests {
                 candidates.add(t);
             }
         }
-        Map<String, TagInfoReader.History> before = infos.histories(candidates,
-            System.currentTimeMillis() + HISTORY_WAIT_MS);
+        Map<String, TagInfoReader.History> before = infos.histories(candidates, deadline);
         List<TagRef> withLimits = new ArrayList<>();
         for (TagRef t : candidates) {
             TagInfoReader.History h = before.get(key(t));
@@ -221,7 +221,7 @@ public final class TagRequests {
             long now = System.currentTimeMillis();
             long last = lastFreshInfo.get();
             boolean readFresh = fresh && now - last >= FRESH_INFO_MS && lastFreshInfo.compareAndSet(last, now);
-            limits = infos.readLimits(withLimits, readFresh);
+            limits = infos.readLimits(withLimits, readFresh, deadline);
         }
         // (What was read, against the tags' historians and the rules in force now.)
         List<TagRef> existing = new ArrayList<>();
@@ -231,11 +231,13 @@ public final class TagRequests {
                 existing.add(t);
             }
         }
-        Map<String, TagInfoReader.History> after = infos.histories(existing, System.currentTimeMillis() + HISTORY_WAIT_MS);
+        Map<String, TagInfoReader.History> after = infos.histories(existing, deadline);
         // (Read permissions again once everything was read, then the same security levels right before the answer.)
-        refused.addAll(access.unreadable(readable, clearance, System.currentTimeMillis() + HISTORY_WAIT_MS));
+        refused.addAll(access.unreadable(readable, clearance, deadline));
         PathRules now = rulesNow.now();
         sameClearance(rulesNow, clearance);
+        // (Past the deadline the browser has its answer, a timeout: nothing more goes out.)
+        TagInfoReader.pastDeadline(deadline);
         for (TagRef t : ok) {
             String k = key(t);
             TagInfo i = info.get(k);
