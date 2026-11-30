@@ -1,0 +1,49 @@
+---
+title: PowerChart Ultra
+description: A free, open source trend component for Ignition 8.3 Perspective. Raw historian data, one time model, readable axes, and saved charts you can share.
+template: splash
+editUrl: false
+hero:
+  tagline: A free, open source trend component for Ignition 8.3 Perspective. Raw historian data, one time model, readable axes, and saved charts you can share by link, privately or with roles.
+  actions:
+    - text: Introduction
+      link: introduction/
+      icon: right-arrow
+    - text: Install
+      link: admin/install/
+      variant: minimal
+    - text: Using the chart
+      link: guide/chart/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+![A PowerChart Ultra chart with four plots and two state lanes](../../assets/trend.png)
+
+<CardGrid>
+	<Card title="Data you can trust" icon="approve-check">
+		Every stored value, not a resampled grid. Long ranges are aggregated to the chart's width with
+		a min/max band. Bad quality and times with nothing stored are shown as gaps, never as a line.
+	</Card>
+	<Card title="Any historian" icon="seti:db">
+		Tag pens read through Ignition 8.3's history API, so the Core historian, SQL historians, the
+		Mustry TimescaleDB historian and others all work. Bind pens for data that is in no historian.
+	</Card>
+	<Card title="One time model" icon="seti:clock">
+		One time picker with quick ranges and Grafana-style expressions (`now-8h`, `now/d`), arrows,
+		zoom out and Live. Live appends new values; it never re-reads the window.
+	</Card>
+	<Card title="Saved and shared" icon="star">
+		Save charts in folders, star favourites, share them with everyone or with roles. The whole
+		chart is also in the link, so an unsaved chart can be shared too.
+	</Card>
+	<Card title="Built for plants" icon="setting">
+		Per-unit axes, plots per unit, step lanes for states, limits from alarm setpoints, bars per
+		period, period comparisons, calculated pens, historian notes and alarm overlays.
+	</Card>
+	<Card title="Free and open" icon="open-book">
+		Apache-2.0, no trial, no activation, no fee per gateway. Every request is checked on the
+		gateway against a named configuration.
+	</Card>
+</CardGrid>

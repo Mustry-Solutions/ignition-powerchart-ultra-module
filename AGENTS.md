@@ -150,6 +150,10 @@ A change applies without a gateway restart.
   `main` through pull requests.
 - Agent instructions live in this file only; never add `CLAUDE.md`.
 - Never use em dashes or en dashes in prose.
+- The manual in `site/` (Astro Starlight) copies README sections, the changelog, the props
+  schemas and `ChartConfiguration`'s annotations into pages when it builds
+  (`site/scripts/sync-docs.mjs`): renaming a copied `##` heading of the README fails the build
+  until the script's list follows. `cd site && npm run build && npm run check-links`.
 
 ## Build, test and dev loop
 
