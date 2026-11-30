@@ -2299,8 +2299,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private async saveExisting() {
         const saved = this.state.saved!;
         const state = this.state.chart;
-        const r = await this.savedCharts.update(saved, { state });
-        if (!this.mounted) return;
+        // (A second click while the first save is on its way is not sent again.)
+        const r = await this.savedCharts.save(saved, state);
+        if (!this.mounted || !r) return;
         if (r.ok && !r.current) {
             // Another chart is on screen now: the reply belongs to the one that was saved.
             this.toast('Saved.');
