@@ -11,6 +11,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * The history reads of one Perspective session: at most {@link #RUNNING} of them on the
@@ -20,7 +21,8 @@ import java.util.function.BooleanSupplier;
  *
  * <p>The same gate, over threads of their own, takes a session's other work that can block (saved
  * charts on the chart database, browsing and searching tags), so that work never waits behind
- * history reads, nor the requests every chart needs at once behind it.
+ * history reads, nor the requests every chart needs at once behind it; it too gives a place back at
+ * its request's deadline.
  *
  * <p>A session's places are its allowance, not the threads: a read still running past its
  * request's deadline (a historian that never answers keeps the platform's read, which cannot be
@@ -62,7 +64,7 @@ public final class ReadQueue {
 
     /** The places of the reads running now. */
     private final List<Place> places = new ArrayList<>();
-    private final java.util.function.LongSupplier clock;
+    private final LongSupplier clock;
 
     private final Executor pool;
     private final int max;
@@ -86,7 +88,7 @@ public final class ReadQueue {
     }
 
     ReadQueue(Executor pool, int max, int maxWaiting, AtomicInteger waitingAll, int maxWaitingAll,
-            java.util.function.LongSupplier clock) {
+            LongSupplier clock) {
         this.clock = clock;
         this.pool = pool;
         this.max = Math.max(1, max);
@@ -217,7 +219,9 @@ public final class ReadQueue {
 
     /**
      * Hands the read to the shared threads; false when they refuse it (then it has been
-     * answered with {@code refused} and its place is free for the caller to pass on).
+     * answered with {@code refused} and its place is free for the caller to pass on). A place that
+     * {@link #tick} gave back meanwhile (its deadline came while the threads were asked) was passed
+     * on there already: then true, so it is given back once only.
      */
     private boolean start(Read r) {
         Place place = new Place(r.deadline());
@@ -240,7 +244,9 @@ public final class ReadQueue {
             });
             return true;
         } catch (RejectedExecutionException e) {
+            boolean ours;
             synchronized (this) {
+                ours = !place.free;
                 place.free = true;
                 places.remove(place);
             }
@@ -249,7 +255,7 @@ public final class ReadQueue {
             } catch (RuntimeException ignored) {
                 // (Answered as far as it can be.)
             }
-            return false;
+            return !ours;
         }
     }
 
@@ -308,7 +314,7 @@ public final class ReadQueue {
     public static final class Sessions {
         private final Executor pool;
         private final int running;
-        private final java.util.function.LongSupplier clock;
+        private final LongSupplier clock;
         private final Map<String, ReadQueue> queues = new ConcurrentHashMap<>();
         private final AtomicInteger waitingAll = new AtomicInteger();
 
@@ -321,7 +327,7 @@ public final class ReadQueue {
             this(pool, running, System::currentTimeMillis);
         }
 
-        Sessions(Executor pool, int running, java.util.function.LongSupplier clock) {
+        Sessions(Executor pool, int running, LongSupplier clock) {
             this.pool = pool;
             this.running = running;
             this.clock = clock;
