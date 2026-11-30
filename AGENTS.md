@@ -266,7 +266,14 @@ Perspective session.
   unit, format, lane, states and their colours by layer (binding, chart, configuration), style, bars key, limits from its source,
   calculation references, from the tag info and bindings handed in), the data per pen and
   per comparison with calculated pens and the cache that keeps them (`penData.ts`; a
-  comparison's history and bars kept with the shift they were read for), plus
+  comparison's history and bars kept with the shift they were read for), the toolbar's actions
+  for a user and a chart and why a chart cannot open (`actions.ts`), step-lane segments and state
+  colours (`discrete.ts`), where an editor opens and its step from pen to pen (`editor.ts`), the
+  modal parts open in a window, the newest per chart keeping the focus (`focusStack.ts`), the pixel
+  geometry of plots, lanes and axes (`layout.ts`), bars and points at one spacing (`marks.ts`), the
+  groups the Pens tab and the phone's Pens sheet list pens in (`penGroups.ts`), the order of replies
+  to reads that overlap (`replyOrder.ts`), the Show as choice and the pen settings for each
+  (`showAs.ts`), the words and order of favourites (`favourites.ts`), plus
   small browser registries shared by the charts on a page (sync
   groups in `sync.ts`, with a Time Range's range and the zone of an expression a chart wrote
   back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`, `tickTime`,
@@ -314,7 +321,11 @@ Perspective session.
   (`exportRequest`), its reads (`readTags`, with its read and file budgets) and its file;
   `LegendHead.tsx`, the legend's head with the comparison and alarm lists, plain components
   the chart hands what they show (`Legend.tsx` with the phone readout, which glides to its cues
-  with its own animation so a new trace's reset to the top stops it); and
+  with its own animation so a new trace's reset to the top stops it); `ChartSettings.tsx`, the
+  chart's settings sheet (what the Plots and View menus set); `Sheet.tsx`, the editor sheet
+  (docked, below the chart or taking it over, modal for the keyboard) and its sections;
+  `Star.tsx`, a chart's star and what a failed star click says; `focusTrap.ts`, the window's one
+  `FocusStack` of open editors and dialogs and the control the focus goes back to; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a

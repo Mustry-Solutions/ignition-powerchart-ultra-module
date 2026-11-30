@@ -429,6 +429,11 @@ def labPens(output):
 			"t": system.date.toMillis(r["sampled_at"]),
 			"v": r["value"],
 			"q": 192 if r["approved"] else "Uncertain"})
+	# A yield per finished batch, at its end (made up from the batch id), drawn as bars.
+	yields = system.db.runPrepQuery(
+		"SELECT ended_at, round((95 + abs(hashtext(batch_id)) % 40 / 10.0)::numeric, 1) AS yield FROM batches "
+		"WHERE ended_at BETWEEN ? AND ? ORDER BY ended_at",
+		[system.date.fromMillis(long(start)), system.date.fromMillis(long(end))], "powerchart")
 	return [
 		# start and end say which range the rows cover, so the chart knows when they lag.
 		# limits: the pH spec (Lo and Hi) and the action limits (LoLo and HiHi), as a band and lines.
@@ -439,6 +444,10 @@ def labPens(output):
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
 			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["t_stamp", "value"],
 				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
+		# The README's Batch yield: bars unless the chart shows it otherwise.
+		{"id": "batch-yield", "name": "Batch yield", "unit": "%", "style": "bar", "visible": False,
+			"start": long(start), "end": long(end),
+			"data": [[system.date.toMillis(r["ended_at"]), float(r["yield"])] for r in yields]},
 	]
 
 

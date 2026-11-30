@@ -286,6 +286,50 @@ test.describe('ways to show a pen', () => {
     });
 });
 
+test.describe('a bound pen drawn as bars', () => {
+    /** The style the link keeps for the pen of a binding. */
+    const styleInLink = (page: import('@playwright/test').Page, ref: string) => page.evaluate((r) => {
+        const m = /pcu=1\.([A-Za-z0-9_-]+)/.exec(location.hash);
+        if (!m) return 'no state';
+        const json = atob(m[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const pens = JSON.parse(new TextDecoder().decode(Uint8Array.from(json, (c) => c.charCodeAt(0)))).pens as
+            Array<{ ref?: string; style?: string; line?: string }>;
+        const pen = pens.find((p) => p.ref === r);
+        return pen ? `${pen.style ?? 'unset'}/${pen.line ?? 'linear'}` : 'no pen';
+    }, ref);
+
+    test('Line and Step line override its binding, also once the link is opened again', async ({ page }) => {
+        await openChart(page);
+        await openTab(page, 'tags');
+        await page.locator('[data-testid=pcu-bound][data-id=batch-yield]').click();
+        await preset(page, '7d');
+        const swatch = page.getByTestId('pcu-legend-item').filter({ hasText: 'Batch yield' }).locator('.pcu-legend__swatch');
+        // As its binding asks: bars.
+        await expect(swatch.locator('rect')).toHaveCount(2);
+        await openTab(page, 'pens');
+        await page.getByTestId('pcu-pen').filter({ hasText: 'Batch yield' }).getByTestId('pcu-pen-edit').click();
+        const editor = page.getByTestId('pcu-pen-editor');
+        await expect(editor.getByTestId('pcu-pen-show-as')).toHaveValue('bar');
+        await expect.poll(() => styleInLink(page, 'batch-yield')).toBe('unset/linear');
+        await editor.getByTestId('pcu-pen-show-as').selectOption('line');
+        await expect(editor.getByTestId('pcu-pen-show-as')).toHaveValue('line');
+        await expect(swatch.locator('line')).toHaveCount(1);
+        await expect.poll(() => styleInLink(page, 'batch-yield')).toBe('line/linear');
+        await editor.getByTestId('pcu-pen-show-as').selectOption('step');
+        await expect(editor.getByTestId('pcu-pen-show-as')).toHaveValue('step');
+        await expect(swatch.locator('line')).toHaveCount(1);
+        await expect.poll(() => styleInLink(page, 'batch-yield')).toBe('line/step');
+        // Opened again from the link: still a step line, not the binding's bars.
+        await page.reload();
+        await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+        await expect(swatch.locator('line')).toHaveCount(1);
+        await openTab(page, 'pens');
+        await page.getByTestId('pcu-pen').filter({ hasText: 'Batch yield' }).getByTestId('pcu-pen-edit').click();
+        await expect(page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-show-as')).toHaveValue('step');
+    });
+});
+
 test('one time range on the dashboard moves every tile', async ({ page }) => {
     await page.goto('/data/perspective/client/powerchart/dashboard');
     const charts = page.locator('[data-testid=pcu-root][data-display=clean]');

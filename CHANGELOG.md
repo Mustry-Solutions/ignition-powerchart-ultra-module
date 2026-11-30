@@ -62,6 +62,21 @@ All notable changes to PowerChart Ultra. The format follows
 - An alarm overlay with more than 2,000 periods keeps the newest, as notes do, not the oldest: the
   end of the range (now, on a live chart) is never the part cut off.
 
+### Browser: Show as on bound pens, year and month offsets, Designer descriptions
+
+- Line and Step line in a pen's Show as now override a bound pen's own style (the README's Batch
+  yield, bound as bars): they are kept with the chart and in links as the style `line`, where
+  before they cleared the choice and the pen went back to its binding's bars. A bound pen with no
+  style set still draws as its binding asks.
+- A relative offset in years or months works out the year and month first and then keeps the day
+  within that month: `now-1y` on 29 February 2024 is 28 February 2023 (was 29 March 2023), and
+  `now-1M` on 31 March is the last day of February.
+- The props' descriptions the Designer shows match the component: the gateway page is under
+  Services > PowerChart Ultra, the clean display's legend sits under the plot and holds no values,
+  and every field of the view's pens, bound pens, annotations, panel and output is described.
+- The sample's Trends page has the README's Batch yield as a bound pen (bars per finished batch).
+- README: the Development section's addresses are those of the local dev stack.
+
 ### Browser: bars past a fixed range's end, a Time Range in another zone, notes on hidden pens
 
 - A fixed range whose end falls inside a bar's period (12:30 with hourly bars) reads that bar

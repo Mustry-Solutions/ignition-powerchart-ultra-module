@@ -58,7 +58,7 @@ export interface PenState {
     visible: boolean;
     axis: AxisSide;
     line: LineMode;
-    /** How it is drawn when it is not a step lane. Unset: a line. */
+    /** How it is drawn when it is not a step lane. Unset: as its binding asks, else a line. */
     style?: PenStyle;
     /** Shown as bars: one bar per period (unset: a bar per point as the chart reads it). */
     bars?: BarSpec;
@@ -345,7 +345,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }
-        if (typeof p.style === 'string' && (PEN_STYLES as string[]).includes(p.style) && p.style !== 'line') {
+        // (A line is kept for a bound pen only, where it overrides the binding's style: elsewhere it is
+        // what an unset style draws.)
+        if (typeof p.style === 'string' && (PEN_STYLES as string[]).includes(p.style) && (p.style !== 'line' || kind === 'bound')) {
             pen.style = p.style as PenStyle;
         }
         const bars = barSpecOf(p.bars);
