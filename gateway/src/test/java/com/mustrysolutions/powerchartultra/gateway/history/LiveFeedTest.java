@@ -169,6 +169,24 @@ class LiveFeedTest {
     }
 
     @Test
+    void aLongTextValueGoesOutCutAsHistoryCutsIt() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Batch", "Report"))), 1000, 1, null, ALL));
+        String report = "Batch 7 report: ".repeat(1_000);
+        value(listeners, "[default]Batch/Report", report, 1000);
+        value(listeners, "[default]Batch/Report", report + "!", 2000);
+        feed.flush();
+        com.inductiveautomation.ignition.common.gson.JsonArray v = sent.get(0).getAsJsonObject("series")
+            .getAsJsonObject("p1").getAsJsonArray("v");
+        assertEquals(Series.chartText(report), v.get(0).getAsString());
+        assertTrue(v.get(0).getAsString().length() < 400);
+        assertTrue(!v.get(0).getAsString().equals(v.get(1).getAsString()), "two values, two states");
+        feed.stop();
+    }
+
+    @Test
     void aPenMovedToAnotherTagDropsWhatWasBufferedForTheOldTag() throws Exception {
         List<JsonObject> sent = new ArrayList<>();
         Map<String, TagChangeListener> listeners = new LinkedHashMap<>();

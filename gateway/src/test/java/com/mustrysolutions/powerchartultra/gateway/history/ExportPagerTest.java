@@ -268,6 +268,8 @@ class ExportPagerTest {
             long bytes = 0;
             for (int i = 0; i < v.size(); i++) {
                 bytes += v.get(i).getAsString().length();
+                // (Whole: only a chart is sent long text cut, see Series.MAX_CHART_TEXT.)
+                assertEquals(text, v.get(i).getAsString());
                 times.add(o.getAsJsonArray("t").get(i).getAsLong());
             }
             // (A page ends once its text reaches the page's budget: one value past it at most.)
