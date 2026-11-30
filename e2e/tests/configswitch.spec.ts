@@ -1,4 +1,5 @@
-import { expect, openChart, openTab, preset, test } from './helpers';
+import { Page } from '@playwright/test';
+import { chartAction, expect, openChart, openTab, preset, sessionAs, test, unique } from './helpers';
 
 // The sample's /switch page: two buttons set the chart's configuration from the gateway, as a
 // binding would. The restricted configuration reads only Line1.
@@ -47,4 +48,92 @@ test('a switch of configuration reads the chart again under the new one: history
     await expect(row('Line2/Flow').locator('.pcu-error')).toHaveCount(0, { timeout: 30_000 });
     await expect(row('Line2/Flow').locator('.pcu-pen__stat')).toContainText(/^24 bars/, { timeout: 30_000 });
     await expect(row('Line2/Pressure').locator('.pcu-pen__stat')).toContainText(/points/, { timeout: 30_000 });
+});
+
+const configure = async (page: Page, name: 'Default' | 'Restricted') => {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByText(name.toLowerCase(), { exact: true })).toBeVisible();
+};
+
+/** Saves the chart on screen as a new private chart; returns its id (from the Charts list: /switch keeps no chart in its path). */
+async function saveNew(page: Page, title: string): Promise<string> {
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(title);
+    await openTab(page, 'charts');
+    const item = page.getByTestId('pcu-charts-mine').getByTestId('pcu-chart-item').filter({ hasText: title });
+    await expect(item).toHaveCount(1, { timeout: 30_000 });
+    return (await item.getAttribute('data-id'))!;
+}
+
+async function remove(page: Page, title: string): Promise<void> {
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(title);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+}
+
+const mine = (page: Page, title: string) => page.getByTestId('pcu-charts-mine').getByTestId('pcu-chart-item').filter({ hasText: title });
+
+test('a switch of configuration: the saved chart opened from the list goes, its list too, and the tag tree and search start again', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const { context, page } = await sessionAs(browser, 'bob', '/switch');
+    const title = unique('E2E switch');
+    await saveNew(page, title);
+
+    // The tag tree under the default configuration's root, with Line2 open, and a search.
+    await openTab(page, 'tags');
+    const folder = (path: string) => page.locator(`[data-testid=pcu-folder][data-path="[default]PowerChartDemo${path}"]`);
+    await folder('/Line2').click();
+    await expect(page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line2/Flow"]')).toBeVisible();
+    await page.getByTestId('pcu-search').fill('Pressure');
+    await expect(page.getByRole('tree', { name: 'Matching tags' }).locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line2/Pressure"]'))
+        .toBeVisible({ timeout: 30_000 });
+
+    // Restricted (another chart table, Line1 only): nothing of the default configuration's saved chart, list or tree stays.
+    await configure(page, 'Restricted');
+    await expect(page.getByTestId('pcu-title-text')).toHaveText('Unsaved chart', { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-star')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-search')).toHaveValue('');
+    await expect(page.getByRole('tree', { name: 'Matching tags' })).toHaveCount(0);
+    await expect(folder('/Line1')).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 });
+    await expect(page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]')).toBeVisible();
+    await expect(folder('/Line2')).toHaveCount(0);
+    await expect(page.locator('[data-testid=pcu-tag][data-path^="[default]PowerChartDemo/Line2"]')).toHaveCount(0);
+    await openTab(page, 'charts');
+    await expect(page.getByTestId('pcu-charts-mine')).toBeVisible({ timeout: 30_000 });
+    await expect(mine(page, title)).toHaveCount(0);
+
+    // Back: the view asks for no saved chart, so the chart stays unsaved; the list has it again.
+    await configure(page, 'Default');
+    await expect(mine(page, title)).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-title-text')).toHaveText('Unsaved chart');
+    await openTab(page, 'tags');
+    await expect(folder('/Line2')).toBeVisible({ timeout: 30_000 });
+    await openTab(page, 'charts');
+    await mine(page, title).click();
+    await remove(page, title);
+    await context.close();
+});
+
+test('a switch of configuration: a saved chart the view asks for opens again under the new one, with its access checked there', async ({ browser }) => {
+    test.setTimeout(120_000);
+    const { context, page } = await sessionAs(browser, 'bob', '/switch');
+    const title = unique('E2E switch asked');
+    const id = await saveNew(page, title);
+    await openChart(page, `/switch/${id}`);
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+
+    // Restricted has another chart table: no chart of that id there.
+    await configure(page, 'Restricted');
+    await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link.', { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-title-text')).toHaveText('Unsaved chart');
+
+    // Back under the default configuration it opens again.
+    await configure(page, 'Default');
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await remove(page, title);
+    await context.close();
 });

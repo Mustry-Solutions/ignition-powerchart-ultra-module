@@ -232,7 +232,8 @@ good by sample, else the stored values), the bucket
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
   Back and a pasted link), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
-  of a shorter maximum range, the range prop followed and written back);
+  of a shorter maximum range, the range prop followed and written back, only to the Time
+  Range that wrote the From and To it follows now);
   `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
   and bars and keeps live values, with the request function and the chart's view
   and state handed in (its races are Jest tested; a bar read names its stream,
@@ -241,7 +242,11 @@ good by sample, else the stored values), the bucket
   alarm periods and historian notes (with the notes range rule, `notesRange`);
   `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
   the order of their answers, star clicks kept across a reload; a clean display
-  reads no list); `errors.ts`, a failed request's text and code; `measure.ts`, text
+  reads no list); `TagInfoLoader.ts`, the same for tag info and limits (what is not known
+  or asked yet, limits read again, the order of their answers). A switch of configuration
+  (the chart's `configGen`) resets each of them: nothing asked under the old one lands, the
+  saved chart on screen and its list go (a chart the view asks for opens again), and
+  `SidePanel` starts its tag tree and search again on the same generation; `errors.ts`, a failed request's text and code; `measure.ts`, text
   widths from a canvas for the label fitting in `chart/names.ts`; `exporter.ts`, an
   export's reads (`readTags`, with its read and file budgets) and its file; and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
