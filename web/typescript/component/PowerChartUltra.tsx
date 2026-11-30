@@ -171,6 +171,7 @@ interface State {
     favourites: Favourite<ChartSummary>[] | null;
     /** Why favourites are unavailable (the gateway could not create their table), if they are. */
     favouritesProblem: string | null;
+    chartsTruncated: boolean;
     /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
     starStatus: Record<string, StarStatus>;
     exporting: string | null;
@@ -240,7 +241,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             notice: null, toast: null, data: {}, barData: {}, compare: {}, compareBars: {}, bindingShifts: [], loading: 0, loaded: null, tagInfo: {}, tagLimits: {}, alarms: [],
             alarmError: null, alarmsTruncated: false, history: emptyHistory(), hoverT: null, groupHoverT: null, size: { w: 800, h: 400 },
             panelOpen: props.props.panel.open, tab: props.props.readOnly ? 'pens' : 'tags', panMode: false, noteMode: false,
-            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, starStatus: {}, exporting: null,
+            dialog: null, dialogBusy: false, dialogError: null, charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {}, exporting: null,
             hnotes: [], notesError: null, notesTruncated: false, showNotes: true, dropping: false, alarmList: false, cmpList: false, flashPen: null, pointPen: null, cmpPinned: null, multiPin: false,
             rootSize: { w: 0, h: 0 }, areaSize: { w: 0, h: 0 }, shareRoles: null
         };
@@ -2110,6 +2111,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
                             currentChartId={s.saved?.id ?? null} generation={this.configGen}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
+                            chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
                             starStatus={s.starStatus}
                             onStar={(id, on) => this.savedCharts.star(id, on)}
                             onClearRemoved={(ids) => ids.forEach((id) => this.savedCharts.star(id, false))}
