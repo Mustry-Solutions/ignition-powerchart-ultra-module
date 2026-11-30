@@ -416,7 +416,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   keeps that page in its link and its own saved chart in its own entry
   (`#side=...`), also when its `chartId` binding asks for that chart; the
   recipient's chart opens it, with its access checked, whatever their own
-  binding asks for.
+  binding asks for, also when that binding comes after the link opened: the
+  link's chart stays while its entry is the chart's, until the user shows
+  another chart there.
 
 ### Favourites
 
