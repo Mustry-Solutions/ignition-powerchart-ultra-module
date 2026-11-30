@@ -73,6 +73,16 @@ describe('export table, edge cases', () => {
         const neg = { name: 'N', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0], v: ['-5'] } };
         expect(toCsv(buildTable([neg], T0, T0), 'UTC')).toContain(',"\'-5"');
     });
+
+    test('xlsx: characters XML does not allow are left out, a character past U+FFFF kept', () => {
+        const p = { name: 'Text', unit: '', source: 'x', data: { mode: 'raw' as const, t: [T0],
+            v: ['a\ufffeb\uffffc\ud800d\udc00e\u0001f\ud83d\ude00g'] } };
+        const info = { title: '', start: T0, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' };
+        const files = unzipStored(concat(zip(xlsxEntries(buildTable([p], T0, T0), [p], info))));
+        const data = new TextDecoder().decode(files.get('xl/worksheets/sheet2.xml'));
+        expect(data).toContain('>abcdef\ud83d\ude00g</t>');
+        expect(data).not.toMatch(/[\ufffe\uffff]/);
+    });
 });
 
 describe('a CSV file in parts', () => {

@@ -269,9 +269,11 @@ export function excelDate(t: number, tz: string): number {
 
 function xml(s: string): string {
     return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!))
-        // Characters XML 1.0 does not allow.
+        // Characters XML 1.0 does not allow: control characters, U+FFFE and U+FFFF, and a half of a
+        // surrogate pair without its other half (a pair, a character past U+FFFF, stays).
         // eslint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+        .replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff\ufffe\uffff]/g, (c) => (c.length === 2 ? c : ''));
 }
 
 function colName(i: number): string {
