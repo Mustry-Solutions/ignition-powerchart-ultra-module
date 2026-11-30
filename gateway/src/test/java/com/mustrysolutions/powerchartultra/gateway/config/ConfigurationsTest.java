@@ -41,7 +41,7 @@ class ConfigurationsTest {
      * The platform's store as a test sees it: a push lands only on the revision it was made from,
      * and {@code between} is an admin's edit that lands right after the module read the resource.
      */
-    private static class Store implements Configurations.Writer {
+    private static class Store implements Rewrites.Writer {
         Resource current;
         Resource between;
         final List<Resource> pushed = new ArrayList<>();
@@ -59,7 +59,7 @@ class ConfigurationsTest {
 
         @Override
         public CompletableFuture<Void> push(Resource changed, ResourceSignature base) {
-            if (!base.equals(Configurations.signature(current))) {
+            if (!base.equals(Rewrites.signature(current))) {
                 conflicts++;
                 // (As the platform refuses it, 8.3.6.)
                 return CompletableFuture.failedFuture(new PushException("MODIFY illegal: signature mismatch"));
@@ -76,12 +76,12 @@ class ConfigurationsTest {
         store.current = stored("{\"browseRoots\": [\"[default]Plant\"]}", "Plant trends");
         // The admin narrows the browse roots right after the module read the configuration.
         store.between = stored("{\"browseRoots\": [\"[default]Plant/Line1\"]}", "Plant trends");
-        assertTrue(Configurations.rewrite(store, "default", r -> Configurations.UPGRADE_ACTOR,
-            Configurations::descriptionMoved));
+        assertTrue(Rewrites.rewrite(store, "default", r -> Rewrites.UPGRADE_ACTOR,
+            Rewrites::descriptionMoved));
         assertEquals(1, store.conflicts);
         assertEquals(List.of("[default]Plant/Line1"), CODEC.decode(store.current).config().browseRoots());
         assertEquals("Plant trends", store.current.getDocumentation());
-        assertEquals(Optional.empty(), Configurations.legacyDescription(store.current));
+        assertEquals(Optional.empty(), Rewrites.legacyDescription(store.current));
     }
 
     @Test
@@ -89,7 +89,7 @@ class ConfigurationsTest {
         Store store = new Store();
         store.current = stored("{\"switchChartStorage\": true, \"maxPens\": 20}", null);
         store.between = stored("{\"switchChartStorage\": true, \"maxPens\": 5}", null);
-        assertTrue(Configurations.rewrite(store, "default", r -> "admin", Configurations::switchCleared));
+        assertTrue(Rewrites.rewrite(store, "default", r -> "admin", Rewrites::switchCleared));
         ChartConfiguration now = CODEC.decode(store.current).config();
         assertFalse(now.switchChartStorage());
         assertEquals(5, now.maxPens());
@@ -105,7 +105,7 @@ class ConfigurationsTest {
         };
         store.current = stored("{\"switchChartStorage\": true}", null);
         assertThrows(java.util.concurrent.ExecutionException.class,
-            () -> Configurations.rewrite(store, "default", r -> "admin", Configurations::switchCleared));
+            () -> Rewrites.rewrite(store, "default", r -> "admin", Rewrites::switchCleared));
     }
 
     @Test
@@ -114,7 +114,7 @@ class ConfigurationsTest {
         store.current = stored("{\"switchChartStorage\": true}", null);
         // (Someone else cleared it already.)
         store.between = stored("{\"switchChartStorage\": false}", null);
-        assertFalse(Configurations.rewrite(store, "default", r -> "admin", Configurations::switchCleared));
+        assertFalse(Rewrites.rewrite(store, "default", r -> "admin", Rewrites::switchCleared));
         assertEquals(List.of(), store.pushed);
     }
 
@@ -140,28 +140,28 @@ class ConfigurationsTest {
         return new ChartConfiguration(connection, prefix, "", List.of(), List.of(), List.of(), List.of(), 5, 5, "", 5000, null);
     }
 
-    private static final Configurations.Claims NO_CLAIMS = c -> Optional.empty();
+    private static final TableOwnership.Claims NO_CLAIMS = c -> Optional.empty();
 
     @Test
     void aTableIsHandedOnOnlyOnceItsOwnerVerifiablyLeftIt() {
         ChartConfiguration site = on("db", "pcu_");
         // (Plant, on pcu_, was renamed Site; a new Plant was made on pcn_. The table still records Plant.)
         java.util.Map<String, ChartConfiguration> tables = java.util.Map.of("site", site, "plant", on("db", "pcn_"));
-        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, tables, NO_CLAIMS), "another prefix, another table");
+        assertFalse(OwnershipFixtures.keepsTable("Plant", "x", "Site", site, tables, NO_CLAIMS), "another prefix, another table");
         // (While Plant still names pcu_ on the same connection, it keeps it; deleted, it hands it on.)
-        assertTrue(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("DB", "PCU_")), NO_CLAIMS));
-        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("site", site), NO_CLAIMS));
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("DB", "PCU_")), NO_CLAIMS));
+        assertFalse(OwnershipFixtures.keepsTable("Plant", "x", "Site", site, java.util.Map.of("site", site), NO_CLAIMS));
         // (Two configurations that swapped names each take their own table.)
         java.util.Map<String, ChartConfiguration> swapped = java.util.Map.of("a", on("db", "t2_"), "b", on("db", "t1_"));
-        assertFalse(Configurations.keepsTable("A", "x", "B", on("db", "t1_"), swapped, NO_CLAIMS));
-        assertFalse(Configurations.keepsTable("B", "x", "A", on("db", "t2_"), swapped, NO_CLAIMS));
+        assertFalse(OwnershipFixtures.keepsTable("A", "x", "B", on("db", "t1_"), swapped, NO_CLAIMS));
+        assertFalse(OwnershipFixtures.keepsTable("B", "x", "A", on("db", "t2_"), swapped, NO_CLAIMS));
         // (A configuration that cannot be read may name any table: it keeps what it owns.)
         java.util.Map<String, ChartConfiguration> unread = new java.util.HashMap<>();
         unread.put("plant", null);
-        assertTrue(Configurations.keepsTable("Plant", "x", "Site", site, unread, NO_CLAIMS));
-        assertFalse(Configurations.keepsTable("site", "x", "Site", site, tables, NO_CLAIMS), "its own claim");
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "x", "Site", site, unread, NO_CLAIMS));
+        assertFalse(OwnershipFixtures.keepsTable("site", "x", "Site", site, tables, NO_CLAIMS), "its own claim");
         // (One that saves no charts uses no table.)
-        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("", "pcu_")), NO_CLAIMS));
+        assertFalse(OwnershipFixtures.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("", "pcu_")), NO_CLAIMS));
     }
 
     @Test
@@ -169,20 +169,20 @@ class ConfigurationsTest {
         ChartConfiguration site = on("siteDb", "pcu_");
         java.util.Map<String, ChartConfiguration> tables = java.util.Map.of("plant", on("plantDb", "pcu_"), "site", site);
         // (The two connection names may reach one database.)
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables, NO_CLAIMS), "cannot be read");
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables, NO_CLAIMS), "cannot be read");
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
             c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c1"))),
             "the same claim: the same table");
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
             c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Lab", "c2"))),
             "not Plant's claim there");
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+        assertTrue(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
             c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", null))),
             "a claim from before ids");
-        assertFalse(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+        assertFalse(OwnershipFixtures.keepsTable("Plant", "c1", "Site", site, tables,
             c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("plant", "c2"))),
             "another claim of Plant: another table");
-        assertFalse(Configurations.keepsTable("Plant", null, "Site", site, tables,
+        assertFalse(OwnershipFixtures.keepsTable("Plant", null, "Site", site, tables,
             c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c2"))),
             "this table's claim from before ids, Plant's own with one");
     }
@@ -201,7 +201,7 @@ class ConfigurationsTest {
             .config();
         var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
             throw new java.sql.SQLException("not used");
-        }, new SchemaSetup());
+        }, new SchemaSetup(), null, null, com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owners.NONE);
         var service = new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions());
         Configurations.Active a = new Configurations.Active("Plant", c, service, null);
         // (The claim's own write failed: the database's failure, tried again at the next use.)
@@ -225,7 +225,7 @@ class ConfigurationsTest {
             null)).config();
         var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
             throw new java.sql.SQLException("not used");
-        }, new SchemaSetup());
+        }, new SchemaSetup(), null, null, com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Owners.NONE);
         return new Configurations.Active("Plant", c,
             new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions()), problem);
     }

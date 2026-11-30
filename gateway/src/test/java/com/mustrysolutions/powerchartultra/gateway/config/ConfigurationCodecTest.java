@@ -74,12 +74,12 @@ class ConfigurationCodecTest {
             .putAttribute("enabled", true)
             .putAttribute("description", " Sample project trends ")
             .build();
-        assertEquals(Optional.of("Sample project trends"), Configurations.legacyDescription(legacy));
+        assertEquals(Optional.of("Sample project trends"), Rewrites.legacyDescription(legacy));
         Resource moved = legacy.toBuilder().setDocumentation("Sample project trends").removeAttribute("description").build();
-        assertEquals(Optional.empty(), Configurations.legacyDescription(moved));
+        assertEquals(Optional.empty(), Rewrites.legacyDescription(moved));
         // Its own description wins over an old attribute.
         Resource both = legacy.toBuilder().setDocumentation("Own").build();
-        assertEquals(Optional.empty(), Configurations.legacyDescription(both));
+        assertEquals(Optional.empty(), Rewrites.legacyDescription(both));
     }
 
     @Test

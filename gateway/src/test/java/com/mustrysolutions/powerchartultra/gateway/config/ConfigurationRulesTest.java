@@ -70,6 +70,28 @@ class ConfigurationRulesTest {
     }
 
     @Test
+    void aRenameIsRefusedWhileItsChartTableCannotKeepItsClaimThroughIt() throws Exception {
+        String key = "1d7f3c52-0b1e-4a8e-9b61-2f4c5d6e7a80";
+        DecodedResource<ChartConfiguration> plant = ChartConfiguration.META.getCodec().decode(resource("Plant", DEFAULT)
+            .resource().toBuilder().putAttribute("uuid", key).build());
+        DecodedResource<ChartConfiguration> site = resource("Site", DEFAULT);
+        java.util.List<String> asked = new java.util.ArrayList<>();
+        ConfigurationRules.RenameGuard guard = (name, k, c) -> {
+            asked.add(name + " " + k + " " + c.tablePrefix());
+            return Optional.of("Not renamed: why");
+        };
+        // (Asked with the stored configuration's name, key and settings.)
+        assertEquals(Optional.of("Not renamed: why"), ConfigurationRules.checkRename(site, "Plant", List.of(plant), guard));
+        assertEquals(List.of("Plant " + key + " pcu_"), asked);
+        assertEquals(Optional.empty(), ConfigurationRules.checkRename(site, "Plant", List.of(plant),
+            (name, k, c) -> Optional.empty()));
+        // (A name refused as it is never reaches its table.)
+        asked.clear();
+        assertTrue(ConfigurationRules.checkRename(resource("-x", DEFAULT), "Plant", List.of(plant), guard).isPresent());
+        assertEquals(List.of(), asked);
+    }
+
+    @Test
     void aBadPrefixRootOrStateColourIsRefusedWithTheReason() throws Exception {
         assertTrue(check("a", "{\"tablePrefix\": \"x; drop\"}", List.of()).orElseThrow().startsWith("Table prefix"));
         assertTrue(check("a", "{\"browseRoots\": \"Plant/Line1\"}", List.of()).isPresent());

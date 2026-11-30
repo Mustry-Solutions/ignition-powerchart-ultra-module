@@ -127,11 +127,11 @@ final class Inventory {
 
     /**
      * Every record with its name, key and settings (null when they cannot be read), for chart table
-     * ownership ({@link Configurations#keepsTable}).
+     * ownership ({@link TableOwnership#keepsTable}).
      */
-    Configurations.TableOwners owners() {
-        return new Configurations.TableOwners(entries.values().stream()
-            .map(e -> new Configurations.TableOwners.Owner(e.name(), e.key(), e.config())).toList());
+    TableOwnership.TableOwners owners() {
+        return new TableOwnership.TableOwners(entries.values().stream()
+            .map(e -> new TableOwnership.TableOwners.Owner(e.name(), e.key(), e.config())).toList());
     }
 
     /** The names that two or more of {@code names} share but for case, in lower case, with why they do not run. */

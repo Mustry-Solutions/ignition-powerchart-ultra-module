@@ -15,6 +15,22 @@ final class Charts {
 
     private Charts() {}
 
+    /** A store that claims its table for no configuration. */
+    static ChartStore store(String prefix, ChartStore.ConnectionSource source, ChartStore.SchemaInstaller installer) {
+        return new ChartStore(prefix, source, installer, null, null, ChartStore.Owners.NONE);
+    }
+
+    /** A store for the configuration {@code owner} without a key, which claims its table on use. */
+    static ChartStore store(String prefix, ChartStore.ConnectionSource source, ChartStore.SchemaInstaller installer,
+            String owner, ChartStore.Owners others) {
+        return new ChartStore(prefix, source, installer, owner, null, others);
+    }
+
+    /** Claims the table of {@code prefix} for the configuration {@code owner} without a key, as its store does on use. */
+    static void claim(TestDb db, String prefix, String owner, ChartStore.Owners others) throws Exception {
+        store(prefix, db::open, db, owner, others).ensureSchema();
+    }
+
     /** A guard that always grants the user under the service's permissions. */
     static ChartService.Guard as(ChartService s, ChartUser user) {
         return () -> new ChartService.Rights(user, s.permissions());
