@@ -252,6 +252,69 @@ class ExportPagerTest {
     }
 
     @Test
+    void aPageOfLongTextValuesEndsByItsTextAndEveryPointGoesOutOnce() throws Exception {
+        TestHistorian h = new TestHistorian().every(START, START + 30_000 * 1_000L - 1, 1_000);
+        String text = "x".repeat(4096);
+        h.valueOf = p -> text;
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        List<Long> times = new ArrayList<>();
+        int pages = 0;
+        while (true) {
+            JsonObject o = x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
+            JsonArray v = o.getAsJsonArray("v");
+            long bytes = 0;
+            for (int i = 0; i < v.size(); i++) {
+                bytes += v.get(i).getAsString().length();
+                times.add(o.getAsJsonArray("t").get(i).getAsLong());
+            }
+            // (A page ends once its text reaches the page's budget: one value past it at most.)
+            assertTrue(bytes <= ExportPager.PAGE_BYTES + text.length(), "page " + pages + ": " + bytes);
+            pages++;
+            if (o.get("done").getAsBoolean()) {
+                break;
+            }
+        }
+        assertEquals(30_000, times.size());
+        assertEquals(30_000, new java.util.HashSet<>(times).size(), "each once");
+        for (int i = 1; i < times.size(); i++) {
+            assertTrue(times.get(i) > times.get(i - 1));
+        }
+        assertTrue(pages >= 14, "ended by its text, not its points: " + pages);
+    }
+
+    @Test
+    void anExportWhoseValuesComeToMoreTextThanItMayHoldIsRefusedNamingTheRange() throws Exception {
+        // (8,400 values of 64 KiB: 525 MiB of text, in far fewer points than the point budgets.)
+        TestHistorian h = new TestHistorian().every(START, START + 8_400 * 1_000L - 1, 1_000);
+        String text = "y".repeat(64 * 1024);
+        h.valueOf = p -> text;
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        Errors.Invalid e = assertThrows(Errors.Invalid.class, () -> exportAll(x, token, access, h));
+        assertTrue(e.getMessage().contains("more than 512 MiB of text"), e.getMessage());
+        assertTrue(e.getMessage().contains(java.time.Instant.ofEpochMilli(START) + " to "
+            + java.time.Instant.ofEpochMilli(START + DAY)), e.getMessage());
+        assertEquals(0, x.size(), "the export is dropped");
+    }
+
+    @Test
+    void aValueCountsTowardsTheTextBudgetsByItsText() {
+        assertEquals(ExportPager.NUMBER_SIZE, ExportPager.textSize(12.5));
+        assertEquals(ExportPager.NUMBER_SIZE, ExportPager.textSize(null));
+        assertEquals(ExportPager.NUMBER_SIZE, ExportPager.textSize("Auto"));
+        assertEquals(4096, ExportPager.textSize("z".repeat(4096)));
+        // (A writer keeps the first value whatever its size, so a page always moves on.)
+        Series out = new Series(Series.Mode.RAW);
+        ExportPager.ExportWriter w = new ExportPager.ExportWriter(out, 0, 0, ExportPager.PAGE, 100);
+        QualityCode[] good = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
+        w.write(new Object[] {"p", "w".repeat(500), 192, new java.util.Date(5)}, good);
+        w.write(new Object[] {"p", "w", 192, new java.util.Date(6)}, good);
+        assertEquals(1, out.size());
+        assertTrue(w.limited);
+    }
+
+    @Test
     void anExportPageReadsThroughThePointsSentBeforeWithoutKeepingThem() {
         Series out = new Series(Series.Mode.RAW);
         ExportPager.ExportWriter w = new ExportPager.ExportWriter(out, 5, 15_000, ExportPager.PAGE);
