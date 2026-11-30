@@ -1,3 +1,4 @@
+import { editorOn } from '../chart/editor';
 import { Address, AddressHost, AddressProps } from '../component/Address';
 import { ChartState, defaultState, PenState } from '../chart/state';
 import { decodeEntry, encodeEntry, encodeState, stateOf, withStateInHash } from '../chart/urlState';
@@ -7,6 +8,12 @@ const BASE = '/data/perspective/client/demo';
 
 const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#2a78d6', visible: true, axis: 'auto', line: 'linear' };
 const withPen = (c: ChartState): ChartState => ({ ...c, pens: [pen] });
+
+/** An unsaved chart's entry as the chart writes it (marked so). */
+const entryOf = (c: ChartState) => encodeEntry(c, null, true);
+
+/** The saved chart a chart is asked for without a new link, '' for none. */
+const asked = (h: { address: Address }) => h.address.askedId() ?? '';
 
 /** A chart on a page of a project, with the address bar, the history and what the address asked of the chart. */
 function harness(over: Partial<AddressProps> = {}, page: object = {}) {
@@ -43,10 +50,9 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
             pushState: (_s: unknown, _t: string, url?: string | URL | null) => write('push', url),
             replaceState: (_s: unknown, _t: string, url?: string | URL | null) => write('replace', url)
         }),
-        openChart: (id, state) => asked.push(`open ${id}${state ? ' with state' : ''}`),
-        // (As the chart does: a new chart with the address left as it is has no saved chart's route.)
-        newChart: () => { asked.push('new'); address.routeId = null; },
-        linked: (_s, history) => asked.push(history ? 'linked from history' : 'linked'),
+        // (What the chart's one transition is asked for: the chart itself is not here.)
+        go: (to, from) => asked.push(to.kind === 'saved' ? `open ${to.id}${to.state ? ' with state' : ''}`
+            : to.kind === 'linked' ? (from === 'history' ? 'linked from history' : 'linked') : 'new'),
         notice: (text) => asked.push(`notice ${text}`),
         redraw: () => asked.push('redraw')
     };
@@ -106,13 +112,13 @@ describe('reading the address', () => {
     test('a chartId the address no longer shows (after New or Delete) is stale; the path\'s own id counts', () => {
         const h = harness({ chartId: 'old' });
         // The new-chart page with the old parameter: none.
-        expect(h.address.requestedChartId()).toBe('');
+        expect(asked(h)).toBe('');
         h.loc.pathname = `${BASE}/trends/fresh`;
-        expect(h.address.requestedChartId()).toBe('fresh');
+        expect(asked(h)).toBe('fresh');
         h.address.release();
         // A chart that does not own the path honours its own chartId.
         const tile = harness({ chartId: 'old', display: 'clean' });
-        expect(tile.address.requestedChartId()).toBe('old');
+        expect(asked(tile)).toBe('old');
         tile.address.release();
     });
 
@@ -121,18 +127,19 @@ describe('reading the address', () => {
         h.loc.pathname = `${BASE}/trends/abc`;
         h.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), null), 'pcu');
         // The link's chart and its state, as the chart starts with the binding still empty.
-        expect(h.address.requestedChartId()).toBe('abc');
-        const entry = h.address.linkedEntry(T0);
-        expect(entry?.ok && entry.entry.state?.pens).toHaveLength(1);
+        expect(asked(h)).toBe('abc');
+        const start = h.address.atStart(T0).to;
+        expect(start.kind === 'saved' && start.id).toBe('abc');
+        expect(start.kind === 'saved' && start.state?.pens).toHaveLength(1);
         // The binding comes: the same chart, nothing to open again.
         h.props.chartId = 'abc';
-        expect(h.address.requestedChartId()).toBe('abc');
+        expect(asked(h)).toBe('abc');
         // The new-chart page and any other page of the project name none.
         h.props.chartId = '';
         h.loc.pathname = `${BASE}/trends`;
-        expect(h.address.requestedChartId()).toBe('');
+        expect(asked(h)).toBe('');
         h.loc.pathname = `${BASE}/overview`;
-        expect(h.address.requestedChartId()).toBe('');
+        expect(asked(h)).toBe('');
         h.address.release();
     });
 });
@@ -155,7 +162,7 @@ describe('writing the address', () => {
         h.shown.chart = withPen(defaultState(T0, 3_600_000));
         h.address.scheduleUrl();
         jest.advanceTimersByTime(1_000);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
         warn.mockRestore();
         h.address.release();
     });
@@ -165,14 +172,14 @@ describe('writing the address', () => {
         h.shown.chart = withPen(defaultState(T0));
         h.address.scheduleUrl();
         jest.advanceTimersByTime(0);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
         h.shown.chart = withPen(defaultState(T0, 3_600_000));
         h.address.scheduleUrl();
         h.address.scheduleUrl();
         jest.advanceTimersByTime(399);
-        expect(stateOf(h.loc.hash, 'pcu')).not.toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).not.toBe(entryOf(h.shown.chart));
         jest.advanceTimersByTime(1);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
         // (Written, so the hash change it makes is not taken for a pasted link.)
         h.address.onHashChange();
         expect(h.asked).toEqual([]);
@@ -187,7 +194,7 @@ describe('writing the address', () => {
         h.shown.chart = withPen(defaultState(T0, 3_600_000));
         h.address.scheduleUrl();
         h.address.flushUrl();
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
         h.address.release();
     });
 
@@ -213,7 +220,7 @@ describe('writing the address', () => {
         h.shown.chart = { ...shown, band: false };
         h.address.scheduleUrl();
         jest.advanceTimersByTime(400);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
         h.address.release();
     });
 
@@ -233,7 +240,7 @@ describe('writing the address', () => {
         const first = harness({ urlKey: 'line2' }, page);
         first.loc.hash = '#pcu=1.other&top';
         first.shown.chart = withPen(defaultState(T0));
-        expect(first.address.link()).toBe(`http://gw${BASE}/trends#line2=${encodeState(first.shown.chart)}`);
+        expect(first.address.link()).toBe(`http://gw${BASE}/trends#line2=${entryOf(first.shown.chart)}`);
         // A chart behind another with its key (out of the URL): no entry at all, not the other chart's.
         const keeper = harness({}, page);
         const behind = harness({}, page);
@@ -265,14 +272,14 @@ describe('an unsaved chart without pens', () => {
         h.shown.chart = { ...defaultState(T0), notes: [{ id: 'n1', t: T0 - 3_600_000, text: 'Valve opened' }] };
         h.address.scheduleUrl();
         jest.advanceTimersByTime(400);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
-        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(entryOf(h.shown.chart));
         // A fixed range picked, no pens and no notes.
         h.shown.chart = { ...defaultState(T0), start: T0 - 7_200_000, end: T0 - 3_600_000, live: false };
         h.address.scheduleUrl();
         jest.advanceTimersByTime(400);
-        expect(stateOf(h.loc.hash, 'pcu')).toBe(encodeState(h.shown.chart));
-        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
+        expect(stateOf(h.loc.hash, 'pcu')).toBe(entryOf(h.shown.chart));
+        expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(entryOf(h.shown.chart));
         h.address.release();
     });
 });
@@ -412,7 +419,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const link = new URL(secondary.address.link());
         expect(link.pathname).toBe(`${BASE}/trends/primary`);
         const entry = decodeEntry(stateOf(link.hash, 'side')!, T0);
-        expect(entry).toEqual({ ok: true, entry: { chartId: 'secondary', state: null } });
+        expect(entry).toEqual({ ok: true, entry: { chartId: 'secondary', state: null, unsaved: false } });
         // Changed since it was saved: the state on top of its id.
         secondary.shown.chart = { ...theirs, band: false };
         const changed = decodeEntry(stateOf(new URL(secondary.address.link()).hash, 'side')!, T0);
@@ -432,16 +439,16 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const { primary, secondary, release } = page();
         // (Its own chartId without a link's entry.)
         secondary.props.chartId = 'tile';
-        expect(secondary.address.requestedChartId()).toBe('tile');
+        expect(asked(secondary)).toBe('tile');
         const hash = withStateInHash('', encodeEntry(null, 'secondary'), 'side');
         for (const h of [primary, secondary]) h.loc.hash = hash;
-        expect(primary.address.linkedEntry(T0)).toBeNull();
-        expect(secondary.address.linkedEntry(T0)).toEqual({ ok: true, entry: { chartId: 'secondary', state: null } });
+        expect(primary.address.atStart(T0)).toEqual({ to: { kind: 'saved', id: 'primary', state: null }, refused: null });
+        expect(secondary.address.atStart(T0)).toEqual({ to: { kind: 'saved', id: 'secondary', state: null }, refused: null });
         // (The path names the first chart's saved chart, also before its chartId binding came.)
-        expect(primary.address.requestedChartId()).toBe('primary');
+        expect(asked(primary)).toBe('primary');
         primary.props.chartId = 'primary';
-        expect(primary.address.requestedChartId()).toBe('primary');
-        expect(secondary.address.requestedChartId()).toBe('secondary');
+        expect(asked(primary)).toBe('primary');
+        expect(asked(secondary)).toBe('secondary');
         secondary.props.chartId = '';
         // Pasted into the tab: the saved chart opens through the gateway, as saved or with the state on top.
         secondary.loc.hash = withStateInHash('', encodeEntry(null, 'secondary'), 'side');
@@ -506,7 +513,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         secondary.shown.saved = { id: 'secondary', state: theirs };
         const link = new URL(secondary.address.link());
         expect(link.pathname).toBe(`${BASE}/trends/primary`);
-        expect(decodeEntry(stateOf(link.hash, 'side')!, T0)).toEqual({ ok: true, entry: { chartId: 'secondary', state: null } });
+        expect(decodeEntry(stateOf(link.hash, 'side')!, T0)).toEqual({ ok: true, entry: { chartId: 'secondary', state: null, unsaved: false } });
         // The address of that chart as saved keeps no entry; changed, the entry names it beside the state.
         secondary.address.scheduleUrl();
         jest.advanceTimersByTime(0);
@@ -531,10 +538,10 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const recipient = page();
         recipient.secondary.props.chartId = 'yours';
         recipient.secondary.loc.hash = link.hash;
-        const entry = recipient.secondary.address.linkedEntry(T0);
-        expect(entry?.ok && entry.entry.chartId).toBe('mine');
-        expect(entry?.ok && entry.entry.state?.band).toBe(false);
-        expect(recipient.secondary.address.requestedChartId()).toBe('mine');
+        const { to } = recipient.secondary.address.atStart(T0);
+        expect(to.kind === 'saved' && to.id).toBe('mine');
+        expect(to.kind === 'saved' && to.state?.band).toBe(false);
+        expect(asked(recipient.secondary)).toBe('mine');
         // Pasted into a tab that shows the page already: the same.
         recipient.secondary.loc.hash = link.hash;
         recipient.secondary.address.onHashChange();
@@ -553,8 +560,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         // The recipient's chart starts before its binding came: the link's saved chart opens with the state.
         const { secondary, release } = page();
         secondary.loc.hash = link.hash;
-        expect(secondary.address.linkedEntry(T0)?.ok).toBe(true);
-        expect(secondary.address.reroute()).toEqual({ id: 'mine', changed: true });
+        expect(secondary.address.atStart(T0).to).toMatchObject({ kind: 'saved', id: 'mine' });
         secondary.shown.chart = { ...theirs, band: false };
         secondary.shown.saved = { id: 'mine', state: theirs };
         secondary.address.navigate('mine', false);
@@ -562,20 +568,20 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         jest.advanceTimersByTime(0);
         // The binding comes: the address names the chart already, so nothing opens and the state stays.
         secondary.props.chartId = 'yours';
-        expect(secondary.address.reroute()).toEqual({ id: 'mine', changed: false });
-        expect(secondary.address.requestedChartId()).toBe('mine');
+        expect(secondary.address.onChartIdChange()).toBeNull();
+        expect(asked(secondary)).toBe('mine');
         // (Also after the user changed it further: the entry still names the link's chart.)
         secondary.shown.chart = { ...theirs, band: true, live: false };
         jest.advanceTimersByTime(400);
         secondary.address.scheduleUrl();
         jest.advanceTimersByTime(400);
         secondary.props.chartId = 'yours again';
-        expect(secondary.address.reroute()).toEqual({ id: 'mine', changed: false });
+        expect(secondary.address.onChartIdChange()).toBeNull();
         // The user opens another chart: the link no longer counts, and the chartId does again.
         secondary.shown.saved = { id: 'other', state: theirs };
         secondary.address.navigate('other', true);
         secondary.props.chartId = 'yours';
-        expect(secondary.address.reroute()).toEqual({ id: 'yours', changed: true });
+        expect(secondary.address.onChartIdChange()).toEqual({ kind: 'saved', id: 'yours', state: null });
         expect(secondary.asked).toEqual([]);
         release();
     });
@@ -583,10 +589,9 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
     test('a link\'s chart counts while its entry is the chart\'s: Back past it, the chartId again', () => {
         const { secondary, release } = page();
         secondary.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), 'linked'), 'side');
-        secondary.address.linkedEntry(T0);
-        expect(secondary.address.reroute().id).toBe('linked');
+        expect(secondary.address.atStart(T0).to).toMatchObject({ kind: 'saved', id: 'linked' });
         secondary.props.chartId = 'late';
-        expect(secondary.address.reroute()).toEqual({ id: 'linked', changed: false });
+        expect(secondary.address.onChartIdChange()).toBeNull();
         // Back past the link: the entry is gone, so the chart the page asks for opens.
         const linked = withPen(defaultState(T0));
         secondary.shown.saved = { id: 'linked', state: linked };
@@ -596,7 +601,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         secondary.loc.hash = '';
         secondary.address.onHashChange();
         expect(secondary.asked).toEqual(['open late']);
-        expect(secondary.address.requestedChartId()).toBe('late');
+        expect(asked(secondary)).toBe('late');
         release();
     });
 
@@ -604,7 +609,7 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const { secondary, release } = page();
         const theirs = withPen(defaultState(T0));
         secondary.props.chartId = 'first';
-        expect(secondary.address.reroute()).toEqual({ id: 'first', changed: true });
+        expect(secondary.address.onChartIdChange()).toEqual({ kind: 'saved', id: 'first', state: null });
         secondary.shown.saved = { id: 'first', state: theirs };
         secondary.shown.chart = { ...theirs, band: false };
         secondary.address.navigate('first', false);
@@ -613,10 +618,10 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         expect(decodeEntry(stateOf(secondary.loc.hash, 'side')!, T0)).toMatchObject({ ok: true, entry: { chartId: 'first' } });
         // (A selector on the view picks another chart: it opens.)
         secondary.props.chartId = 'second';
-        expect(secondary.address.reroute()).toEqual({ id: 'second', changed: true });
+        expect(secondary.address.onChartIdChange()).toEqual({ kind: 'saved', id: 'second', state: null });
         // (A chart restarting after a switch of configuration reads its own entry as no link.)
-        expect(secondary.address.linkedEntry(T0)).toBeNull();
-        expect(secondary.address.requestedChartId()).toBe('second');
+        expect(secondary.address.atStart(T0).to).toEqual({ kind: 'saved', id: 'second', state: null });
+        expect(asked(secondary)).toBe('second');
         release();
     });
 
@@ -633,15 +638,151 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
     });
 });
 
+describe('an unsaved chart\'s link to the second chart (no saved chart in its entry)', () => {
+    /** The sender's second chart, unsaved (its chartId asks for one of the sender's, shown before New), and its link. */
+    function unsavedLink(): string {
+        const sender = page2();
+        sender.secondary.props.chartId = 'senders';
+        sender.secondary.shown.chart = withPen(defaultState(T0, 3_600_000));
+        sender.secondary.shown.saved = null;
+        const link = new URL(sender.secondary.address.link()).hash;
+        sender.release();
+        return link;
+    }
+
+    function page2() {
+        const scope = {};
+        const primary = harness({}, scope);
+        const secondary = harness({ urlKey: 'side' }, scope);
+        for (const h of [primary, secondary]) h.loc.pathname = `${BASE}/trends/primary`;
+        return { primary, secondary, release: () => [primary, secondary].forEach((h) => h.address.release()) };
+    }
+
+    test('it carries the unsaved mark, not the sender\'s chartId', () => {
+        const entry = decodeEntry(stateOf(unsavedLink(), 'side')!, T0);
+        expect(entry.ok && entry.entry).toMatchObject({ chartId: null, unsaved: true });
+    });
+
+    test('a recipient whose chartId names a saved chart they may edit: the link opens as an unsaved chart, never on theirs', () => {
+        const link = unsavedLink();
+        const { secondary, release } = page2();
+        secondary.props.chartId = 'yours';
+        secondary.loc.hash = link;
+        const { to } = secondary.address.atStart(T0);
+        // (Not "open yours with state": Save would write the link's state onto the recipient's saved chart.)
+        expect(to.kind).toBe('linked');
+        expect(to.kind === 'linked' && to.state.end - to.state.start).toBe(3_600_000);
+        expect(secondary.address.routeId).toBeNull();
+        expect(secondary.address.askedId()).toBeNull();
+        // The chart shows it and writes it back (unsaved, marked): a chartId binding that comes then opens nothing.
+        secondary.shown.chart = to.kind === 'linked' ? to.state : defaultState(T0);
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        secondary.props.chartId = 'yours too';
+        expect(secondary.address.onChartIdChange()).toBeNull();
+        // Changed further, still the link's unsaved chart.
+        secondary.shown.chart = { ...secondary.shown.chart, band: false };
+        jest.advanceTimersByTime(400);
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(400);
+        secondary.props.chartId = 'yours';
+        expect(secondary.address.onChartIdChange()).toBeNull();
+        // Saved as a new chart: the link no longer counts, and the chartId does again.
+        secondary.shown.saved = { id: 'new one', state: secondary.shown.chart };
+        secondary.address.navigate('new one', false);
+        secondary.props.chartId = 'later';
+        expect(secondary.address.onChartIdChange()).toEqual({ kind: 'saved', id: 'later', state: null });
+        expect(secondary.asked).toEqual([]);
+        release();
+    });
+
+    test('a recipient whose chartId names a saved chart they may not read: the link opens all the same, that chart is never asked for', () => {
+        const link = unsavedLink();
+        // As the page starts, and pasted into a tab that shows the page already (its bound chart refused there).
+        const { secondary, release } = page2();
+        secondary.props.chartId = 'private to someone else';
+        secondary.loc.hash = link;
+        expect(secondary.address.atStart(T0).to.kind).toBe('linked');
+        const pasted = page2();
+        pasted.secondary.props.chartId = 'private to someone else';
+        pasted.secondary.loc.hash = link;
+        pasted.secondary.address.onHashChange();
+        expect(pasted.secondary.asked).toEqual(['linked']);
+        expect(pasted.secondary.address.routeId).toBeNull();
+        // (A link made before the mark: a second chart's entry without a saved chart is an unsaved chart too.)
+        const old = page2();
+        old.secondary.props.chartId = 'private to someone else';
+        old.secondary.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'side');
+        expect(old.secondary.address.atStart(T0).to.kind).toBe('linked');
+        old.secondary.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0, 7_200_000))), 'side');
+        old.secondary.address.onHashChange();
+        expect(old.secondary.asked).toEqual(['linked']);
+        for (const p of [{ release }, pasted, old]) p.release();
+    });
+
+    test('a saved chart\'s link still opens that chart with its state, over the recipient\'s chartId', () => {
+        const { secondary, release } = page2();
+        secondary.props.chartId = 'yours';
+        secondary.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), 'mine'), 'side');
+        const { to } = secondary.address.atStart(T0);
+        expect(to.kind === 'saved' && to.id).toBe('mine');
+        expect(to.kind === 'saved' && to.state?.pens).toHaveLength(1);
+        release();
+    });
+
+    test('the chart that owns the path: an unsaved chart\'s entry on a saved chart\'s page is that unsaved chart', () => {
+        // (A view without a new-chart page keeps the saved chart's path after New.)
+        const h = harness({ newChartUrl: '' });
+        h.loc.pathname = `${BASE}/trends/abc`;
+        h.loc.hash = withStateInHash('', entryOf(withPen(defaultState(T0))), 'pcu');
+        expect(h.address.atStart(T0).to.kind).toBe('linked');
+        h.props.chartId = 'abc';
+        expect(h.address.onChartIdChange()).toBeNull();
+        // Back and Forward to it, and pasted into the tab: the same.
+        h.loc.hash = withStateInHash('', entryOf(withPen(defaultState(T0, 3_600_000))), 'pcu');
+        h.address.onPopState();
+        h.loc.hash = withStateInHash('', entryOf(withPen(defaultState(T0, 7_200_000))), 'pcu');
+        h.address.onHashChange();
+        expect(h.asked).toEqual(['linked from history', 'linked']);
+        expect(h.address.routeId).toBeNull();
+        h.address.release();
+    });
+});
+
+describe('the chart\'s one transition closes the editors of the chart before', () => {
+    test('a calculated pen\'s draft, then browser Back to a chart with the same pen id: the draft is not that chart\'s', () => {
+        const h = harness();
+        // (As the chart counts its generations: each Navigation it is asked for moves it on, newGeneration.)
+        let gen = 0;
+        const chart = { go: () => { gen++; } };
+        h.loc.pathname = `${BASE}/trends/a`;
+        h.address.navigate('a', false);
+        const draft = { kind: 'calc', editId: 'c1', gen };
+        expect(editorOn(draft, gen)).toBe(true);
+        // Back to chart b, which has a pen c1 too.
+        h.loc.pathname = `${BASE}/trends/b`;
+        h.address.onPopState();
+        expect(h.asked).toEqual(['open b']);
+        chart.go();
+        // The editor is closed, and its submit refused.
+        expect(editorOn(draft, gen)).toBe(false);
+        // An editor opened on b is b's.
+        const onB = { kind: 'calc', editId: 'c1', gen };
+        expect(editorOn(onB, gen)).toBe(true);
+        expect(editorOn(null, gen)).toBe(false);
+        h.address.release();
+    });
+});
+
 describe('the entry a chart starts with', () => {
     test('a link\'s entry is read; the one the chart wrote itself (it starts again after a switch of configuration) is not', () => {
         const h = harness();
         h.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'pcu');
-        expect(h.address.linkedEntry(T0)?.ok).toBe(true);
+        expect(h.address.atStart(T0).to.kind).toBe('linked');
         h.shown.chart = withPen(defaultState(T0, 3_600_000));
         h.address.scheduleUrl();
         jest.advanceTimersByTime(0);
-        expect(h.address.linkedEntry(T0)).toBeNull();
+        expect(h.address.atStart(T0).to.kind).toBe('view');
         h.address.release();
     });
 });

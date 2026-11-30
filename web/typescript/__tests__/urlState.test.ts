@@ -160,12 +160,24 @@ describe('an entry with a saved chart in it (a chart that does not own the page\
         const state = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A', color: '#2a78d6' }], live: true, span: 3_600_000 }, NOW);
         expect(encodeEntry(null, null)).toBeNull();
         expect(encodeEntry(state, null)).toBe(encodeState(state));
-        expect(decodeEntry(encodeEntry(state, null)!, NOW)).toEqual({ ok: true, entry: { chartId: null, state } });
-        expect(decodeEntry(encodeEntry(null, 'abc')!, NOW)).toEqual({ ok: true, entry: { chartId: 'abc', state: null } });
+        expect(decodeEntry(encodeEntry(state, null)!, NOW)).toEqual({ ok: true, entry: { chartId: null, state, unsaved: false } });
+        expect(decodeEntry(encodeEntry(null, 'abc')!, NOW)).toEqual({ ok: true, entry: { chartId: 'abc', state: null, unsaved: false } });
         const both = decodeEntry(encodeEntry(state, 'abc')!, NOW);
-        expect(both).toEqual({ ok: true, entry: { chartId: 'abc', state } });
+        expect(both).toEqual({ ok: true, entry: { chartId: 'abc', state, unsaved: false } });
         // (An older reader takes it for the state alone.)
         const plain = decodeState(encodeEntry(state, 'abc')!, NOW);
+        expect(plain.ok && plain.state).toEqual(state);
+    });
+
+    test('an unsaved chart\'s state is marked so; a link made before the mark reads as before', () => {
+        const state = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A', color: '#2a78d6' }], live: true, span: 3_600_000 }, NOW);
+        const marked = encodeEntry(state, null, true)!;
+        expect(decodeEntry(marked, NOW)).toEqual({ ok: true, entry: { chartId: null, state, unsaved: true } });
+        // (Nothing to mark without a state; a saved chart's id is never marked.)
+        expect(encodeEntry(null, null, true)).toBeNull();
+        expect(decodeEntry(encodeEntry(state, 'abc', true)!, NOW)).toEqual({ ok: true, entry: { chartId: 'abc', state, unsaved: false } });
+        // (Its state is the same chart for a reader that knows no mark.)
+        const plain = decodeState(marked, NOW);
         expect(plain.ok && plain.state).toEqual(state);
     });
 

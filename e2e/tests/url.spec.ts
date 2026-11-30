@@ -69,6 +69,53 @@ test('browser Back after New shows the chart of the address again', async ({ pag
     await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link');
 });
 
+test('an editor open on one chart closes when browser Back shows another with the same pen ids', async ({ page }) => {
+    test.setTimeout(150_000);
+    await openChart(page);
+    await signIn(page, 'alice');
+    await openChart(page);
+    const save = async (title: string) => {
+        await page.getByTestId('pcu-save').click();
+        await page.getByTestId('pcu-dialog-title').fill(title);
+        await page.getByTestId('pcu-vis-private').check();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    };
+    // Chart A, then a new chart B over a day with the same pens (p1, p2), both saved.
+    const titleA = unique('E2E editor A');
+    const titleB = unique('E2E editor B');
+    await save(titleA);
+    const a = page.url().split('#')[0];
+    await chartAction(page, 'pcu-new');
+    await expect(page).toHaveURL(/\/trends(#.*)?$/);
+    await preset(page, '1d');
+    await save(titleB);
+    const b = page.url().split('#')[0];
+    // A calculated pen's draft on B, naming its pens.
+    await page.getByTestId('pcu-tab-tags').click();
+    await page.getByTestId('pcu-add-calc').click();
+    await page.getByTestId('pcu-calc-expr').fill('{p1} * 2');
+    await expect(page.getByTestId('pcu-calc-dialog')).toBeVisible();
+    // Back to the chart before (the new chart over a day): the draft is gone, nothing added to that chart.
+    await page.goBack();
+    await expect(page.getByTestId('pcu-title-text')).not.toHaveText(titleB, { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-calc-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('pcu-legend')).not.toContainText('* 2');
+    // Back again to A: the same.
+    await page.goBack();
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(titleA, { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-calc-dialog')).toHaveCount(0);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+    expect(a).toContain('/trends/');
+    await page.goto(b);
+    await expect(page.getByTestId('pcu-title-text')).toHaveText(titleB, { timeout: 60_000 });
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+});
+
 test('a link whose tag path has stray spaces gets the tag\'s unit, and the address holds the path as the gateway reads it', async ({ page }) => {
     await openChart(page, `/trends#pcu=${encodeStateForTest([' [default] PowerChartDemo/Line1/Flow '])}`);
     const legend = page.getByTestId('pcu-legend');
