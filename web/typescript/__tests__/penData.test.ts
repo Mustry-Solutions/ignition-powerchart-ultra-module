@@ -136,6 +136,22 @@ describe('the data a chart draws per pen', () => {
         expect(withinCover(raw([1, 2, 3], [1, 2, 3]), 2.5, 10_000)).toMatchObject({ heldUntil: 2.5 });
     });
 
+    test('a bound pen whose range is not one shows none of its rows and says why, also in a comparison', () => {
+        const rows = [[T0 - 3 * H, 1], [T0 - H, 3]];
+        const b = parseBoundPens([{ id: 'lab', data: rows, start: T0 - 4 * H, end: null }]);
+        const chart = { pens: [bound('p1', 'lab')], start: T0 - 4 * H, end: T0 };
+        const r = penData({ chart, facts: facts({ bound: b }), data: {}, barData: {}, coverWanted: T0 }).p1;
+        expect(r.data).toBeUndefined();
+        expect(r.error).toEqual({ code: 'badCover', message: expect.stringMatching(/Bound pen 'lab': it gives a start but no end for its rows/) });
+        expect(coverStates(b, chart.start, T0)).toBe('3');
+        const day: Comparison = { key: 'day', index: 0, shift: 24 * H, label: '1 day earlier', tag: '-1d', source: 'preset' };
+        const earlier = [[T0 - 27 * H, 1], [T0 - 25 * H, 3]];
+        const cmp = (o: object) => compareData({ chart, facts: facts({ bound: parseBoundPens([{ id: 'lab', data: earlier, ...o }]) }),
+            comparisons: [day], compare: {}, compareBars: {} }).p1;
+        expect(cmp({ start: T0 - 28 * H, end: T0 })?.[0].data.v.length).toBeGreaterThan(0);
+        expect(cmp({ start: T0 - 28 * H, end: null })).toBeUndefined();
+    });
+
     test('calculated pens over their inputs: in order, a missing input, a loop and a cut said', () => {
         const pens = [tag('p1', '[x]A', { name: 'A' }), calc('c1', '{#p1} * 2'), calc('c2', '{#c1} + {#p1}'), calc('c3', '{#c3} + 1'),
             calc('c4', '{#p9} + 1'), calc('c5', '{A} - 1')];

@@ -354,6 +354,30 @@ describe('bound pens that follow the range', () => {
         const [q] = parseBoundPens([{ id: 'y', data: [] }]);
         expect(boundCovers(q, 0, 1e13)).toBe(true);
     });
+
+    test('only a binding that gives neither start nor end has no range; part of one, or one that is none, covers nothing', () => {
+        const T = 1_000_000_000_000;
+        const parse = (o: object) => parseBoundPens([{ id: 'x', data: [[T, 1]], ...o }])[0];
+        expect(parse({ start: null, end: null }).coverProblem).toBeUndefined();
+        expect(parse({ start: null, end: null }).covers).toBeUndefined();
+        const cases: Array<[object, RegExp]> = [
+            [{ start: T, end: null }, /a start but no end/],
+            [{ start: T }, /a start but no end/],
+            [{ end: T }, /an end but no start/],
+            [{ start: T + 1, end: T }, /its end is before its start/],
+            [{ start: 'later', end: T }, /its start is not a time/],
+            [{ start: T, end: NaN }, /its end is not a time/],
+            [{ start: -5, end: T }, /its start is not a time/]
+        ];
+        for (const [o, why] of cases) {
+            const p = parse(o);
+            expect(p.covers).toBeUndefined();
+            expect(p.coverProblem).toMatch(why);
+            expect(boundCovers(p, T, T)).toBe(false);
+            expect(boundCovers(p, 0, 1e13)).toBe(false);
+        }
+        expect(parse({ start: new Date(T), end: String(T + 1000) }).covers).toEqual({ start: T, end: T + 1000 });
+    });
 });
 
 describe('bound pens, discrete text', () => {

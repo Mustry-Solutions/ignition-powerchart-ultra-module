@@ -5,7 +5,7 @@
  * assembled from is handed in, and PenDataCache works it out again only when one of those inputs
  * changed (by identity), so the chart and its options are not rebuilt on every render. Pure.
  */
-import { BoundPenDef } from './boundPens';
+import { BoundPenDef, coverWords } from './boundPens';
 import { calculate, CalcError, evaluationOrder, parse, references } from './calc';
 import { CompareCurve, Comparison, shiftForward } from './compare';
 import { PenFacts } from './penFacts';
@@ -57,11 +57,11 @@ function boundBehind(b: BoundPenDef | undefined, start: number): boolean {
 
 /**
  * Per range-bound pen, how its rows stand to the range on screen: 1 for another range, 2 for one
- * that ends before the end wanted, 0 for covered. Part of what is shown, so part of the cache key.
+ * that ends before the end wanted, 3 for a range that is not one, 0 for covered. Part of what is shown, so part of the cache key.
  */
 export function coverStates(bound: BoundPenDef[], start: number, coverWanted: number): string {
     const wanted = coverWanted - 1000;
-    return bound.map((b) => (!b.covers ? 0 : boundBehind(b, start) ? 1 : b.covers.end < wanted ? 2 : 0)).join('');
+    return bound.map((b) => (b.coverProblem ? 3 : !b.covers ? 0 : boundBehind(b, start) ? 1 : b.covers.end < wanted ? 2 : 0)).join('');
 }
 
 /**
@@ -89,7 +89,9 @@ export function penData(input: PenDataInput): Record<string, PenResult> {
             const b = facts.binding(p);
             // A binding that says its rows are for another range (it has not caught up with
             // a move yet) shows nothing for now rather than old readings.
+            // One whose range is not one says why, and shows none of its rows.
             out[p.id] = !b ? { error: { code: 'notFound', message: `No bound pen '${p.ref}' in props.boundPens.` } }
+                : b.coverProblem ? { error: { code: 'badCover', message: coverWords(b) } }
                 : boundBehind(b, chart.start) ? {} : { data: b.covers ? withinCover(b.data, b.covers.end, input.coverWanted) : b.data };
         }
     }
@@ -134,7 +136,7 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
                 // The part of the earlier period the binding covers (it may trail the newest
                 // part between output writes): drawn up to there, not held beyond it.
                 const coverEnd = b?.covers ? Math.min(e, b.covers.end) : e;
-                if (b && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
+                if (b && !b.coverProblem && (!b.covers || b.covers.start <= a + 1000) && coverEnd > a) {
                     // The earlier period's rows, with the row before it (a step or a
                     // sparse line holds its value from there, as the chart itself draws
                     // it) and, for a line, the row after it (the values in between); no

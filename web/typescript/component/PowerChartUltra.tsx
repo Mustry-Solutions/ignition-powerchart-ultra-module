@@ -46,7 +46,8 @@ import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog } from './Dialogs';
-import { download, exportChart, ExportTooLarge } from './exporter';
+import { ChartOutput } from './ChartOutput';
+import { download, exportChart, ExportTooLarge, NothingStored } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { inDesigner, PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
@@ -219,7 +220,6 @@ const NO_PAGE = {};
 export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, State> {
     private delegate: PowerChartDelegate | null = null;
     private unsubscribe: Array<() => void> = [];
-    private outputTimer = 0;
     private ticker = 0;
     private mounted = false;
     private boundCache: { raw: unknown; pens: BoundPenDef[] } = { raw: undefined, pens: [] };
@@ -380,7 +380,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.removeEventListener('popstate', this.address.onPopState);
         window.removeEventListener('pagehide', this.address.flushUrl);
         this.unsubscribe.forEach((u) => u());
-        window.clearTimeout(this.outputTimer);
+        this.output.dispose();
         window.clearInterval(this.ticker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
@@ -459,10 +459,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.syncLive();
             this.syncTicker();
             this.address.scheduleUrl();
-            this.scheduleOutput();
+            this.output.schedule();
         }
         if (prevState.saved !== this.state.saved) {
-            this.scheduleOutput();
+            this.output.schedule();
             this.address.scheduleUrl();
         }
         if (prev.props.timeZone !== p.timeZone) {
@@ -475,7 +475,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // The view's comparisons changed: read them, and tell bound pens how far back to read.
             this.scheduleQuery(false);
             this.scheduleBars(false);
-            this.scheduleOutput();
+            this.output.schedule();
         }
     }
 
@@ -740,13 +740,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             compareBars: s.compareBars });
     }
 
-    /**
-     * The end a range-bound pen should cover now: the end the chart last asked for (a live
-     * chart tells its bindings only every twentieth of its span, so "now" would always look
-     * uncovered), or a fixed range's end.
-     */
+    /** The end a range-bound pen should cover now (ChartOutput.coverWanted). */
     private coverWanted(chart: ChartState): number {
-        return chart.live ? (this.lastOutput?.end ?? chart.end) : chart.end;
+        return this.output.coverWanted(chart.live, chart.end);
     }
 
     // ----- pen descriptions -----
@@ -1028,53 +1024,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- URL and outputs -----
 
-    private lastOutput: { start: number; end: number; dataStart: number; live: boolean; chartId: string; title: string; changed: boolean } | null = null;
-
-    private scheduleOutput() {
-        window.clearTimeout(this.outputTimer);
-        this.outputTimer = window.setTimeout(() => this.writeOutput(false), 500);
-    }
-
-    /** While set (an export waiting for its bound pens, exporter's holdOutput), props.output waits (only a forced write goes out). */
-    private outputHold = false;
-
-    /**
-     * Writes props.output. With `force` (an export about to check its bound pens) it goes
-     * out at once, with `end` as the end, even if a live chart moved only a little.
-     */
-    private writeOutput(force: boolean, end?: number) {
+    /** props.output: the range bindings read, sampled while live and held for an export (ChartOutput.ts). */
+    private output = new ChartOutput({
         // (Not in the Designer, which would save it into the view: see inDesigner.)
-        if (!this.mounted || (this.outputHold && !force) || this.isDesigner()) return;
-        const { chart, saved } = this.state;
-        const out = {
-            start: chart.start,
-            end: end ?? chart.end,
-            // A comparison needs the binding's rows of the earlier period too.
-            dataStart: chart.start - Math.max(0, ...this.comparisons().map((c) => c.shift)),
-            live: chart.live,
-            chartId: saved?.id ?? '',
-            title: saved?.title ?? '',
-            changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0
-        };
-        const last = this.lastOutput;
-        // A live chart moves every tick: tell bindings only when it moved a twentieth of
-        // its span, so a query binding on output does not run every second.
-        if (!force && last && out.live && last.live && out.chartId === last.chartId && out.title === last.title
-            && out.changed === last.changed && out.end - out.start === last.end - last.start
-            && out.start - out.dataStart === last.start - last.dataStart
-            && Math.abs(out.start - last.start) < Math.min((out.end - out.start) / 20,
-                // (with a comparison, often enough that the earlier period stays covered)
-                out.dataStart < out.start ? (out.start - out.dataStart) / 4 : Infinity)) {
-            return;
-        }
-        try {
-            this.props.store.props.write('output', out);
-            // Only what was written counts as asked (a binding is judged against it).
-            this.lastOutput = out;
-        } catch {
-            // Read-only in some designer states.
-        }
-    }
+        writable: () => this.mounted && !this.isDesigner(),
+        now: () => {
+            const { chart, saved } = this.state;
+            return { start: chart.start, end: chart.end, live: chart.live, shifts: this.comparisons().map((c) => c.shift),
+                chartId: saved?.id ?? '', title: saved?.title ?? '', changed: saved ? !sameChart(chart, saved.state) : chart.pens.length > 0 };
+        },
+        write: (out) => this.props.store.props.write('output', out),
+        setTimer: (fn, ms) => window.setTimeout(fn, ms),
+        clearTimer: (id) => window.clearTimeout(id)
+    });
 
     // ----- chart state changes -----
 
@@ -1642,7 +1604,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.syncLive();
         this.syncTicker();
         if (url) this.address.scheduleUrl();
-        this.scheduleOutput();
+        this.output.schedule();
     }
 
     /** A new chart; with `nav` false the address is left as it is (browser Back restored it). */
@@ -1703,8 +1665,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         const title = this.state.saved?.title ?? '';
         const now = Date.now();
-        const start = chart.start;
-        const end = chart.live ? now : Math.min(chart.end, now);
+        // (The one range the file and the bindings are read for.)
+        const range = this.output.capture(chart.live ? now : Math.min(chart.end, now));
         const visible = chart.pens.filter((p) => p.visible);
         if (!visible.length) {
             this.toast('Add pens before exporting.');
@@ -1725,19 +1687,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
                     source: this.penSource(p) }),
                 calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, this.facts(), opts),
-                info: { title, start, end, timeZone: this.tz, exportedAt: now,
+                range,
+                info: { title, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,
                 request: (op, payload) => this.request(op, payload)
             }, {
-                holdOutput: (until) => {
-                    this.writeOutput(true, until);
-                    this.outputHold = true;
-                },
-                releaseOutput: () => {
-                    this.outputHold = false;
-                    this.scheduleOutput();
-                },
+                output: this.output,
                 bound: () => this.boundPens(),
                 mounted: () => this.mounted,
                 waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
@@ -1751,7 +1707,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 this.toast(`Exported ${msg}`);
             }
         } catch (e) {
-            if (this.mounted) {
+            if (this.mounted && e instanceof NothingStored) {
+                this.setState({ exporting: null });
+                this.toast(e.message);
+            } else if (this.mounted) {
                 this.setState({ exporting: null, notice: { kind: 'error', text: e instanceof ExportTooLarge
                     ? `Export too large. ${e.message}` : `Export failed: ${errorText(e)}` } });
             }
