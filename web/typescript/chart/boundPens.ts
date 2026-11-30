@@ -17,6 +17,7 @@
  */
 import { boundLimitsOf, LimitSource } from './limits';
 import { BAD, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
+import { Note } from './state';
 
 export interface BoundPenDef {
     id: string;
@@ -345,6 +346,26 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             ...(gapAfter ? { gapAfter } : {}),
             ...(boundLimitsOf(o.limits) ? { limits: boundLimitsOf(o.limits) } : {})
         });
+    });
+    return out;
+}
+
+/**
+ * The annotations a binding on the view gives (props.annotations: time, optional endTime, text,
+ * colour), as notes with ids of their own (`bound0`, `bound1`, ...); an entry without a time is
+ * left out, an end not after its time ignored.
+ */
+export function parseAnnotations(raw: unknown): Note[] {
+    if (!Array.isArray(raw)) return [];
+    const out: Note[] = [];
+    raw.forEach((a, i) => {
+        if (!a || typeof a !== 'object') return;
+        const o = a as Record<string, unknown>;
+        const t = parseTime(o.time);
+        if (t === null) return;
+        const t2 = parseTime(o.endTime);
+        out.push({ id: `bound${i}`, t, t2: t2 !== null && t2 > t ? t2 : undefined, text: String(o.text ?? ''),
+            color: typeof o.color === 'string' ? o.color : undefined });
     });
     return out;
 }

@@ -5,7 +5,7 @@ import {
 import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
-import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
+import { BoundPenDef, parseAnnotations, parseBoundPens } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
     compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
@@ -25,12 +25,12 @@ import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
-import { HistorianNote, historianNotes, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { HistorianNote, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, Note, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, penDash,
     penLimit, PenLimitSource, PenState, sameChart, tagPath
 } from '../chart/state';
 import {
@@ -682,20 +682,21 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return this.boundCache.pens;
     }
 
-    private boundNotes(): Note[] {
+    private notesCache: { key: unknown[]; value: ShownNotes } = { key: [], value: shownNotes(false, { historian: [], own: [], bound: [] }, []) };
+
+    /**
+     * The notes on screen, the one set the plot, the note flags and the notes list are made from:
+     * the historians', the chart's own and a binding's annotations, none while Notes is off (the
+     * notes themselves kept). The same object while none of them changed.
+     */
+    private shownNotes(): ShownNotes {
+        const s = this.state;
         const raw = this.props.props.annotations;
-        if (!Array.isArray(raw)) return [];
-        const out: Note[] = [];
-        raw.forEach((a, i) => {
-            if (!a || typeof a !== 'object') return;
-            const o = a as Record<string, unknown>;
-            const t = parseTime(o.time);
-            if (t === null) return;
-            const t2 = parseTime(o.endTime);
-            out.push({ id: `bound${i}`, t, t2: t2 !== null && t2 > t ? t2 : undefined, text: String(o.text ?? ''),
-                color: typeof o.color === 'string' ? o.color : undefined });
-        });
-        return out;
+        const key = [s.showNotes, s.hnotes, s.chart.notes, raw, s.chart.pens];
+        if (key.every((k, i) => k === this.notesCache.key[i])) return this.notesCache.value;
+        const value = shownNotes(s.showNotes, { historian: s.hnotes, own: s.chart.notes, bound: parseAnnotations(raw) }, s.chart.pens);
+        this.notesCache = { key, value };
+        return value;
     }
 
     /** The data per pen and per comparison, worked out again only when an input changed (chart/penData.ts). */
@@ -961,11 +962,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private pathName(path: string): string {
         const pen = this.state.chart.pens.find((p) => p.path && p.path.toLowerCase() === path.toLowerCase());
         return pen ? this.shortLabel(pen) : path;
-    }
-
-    /** Historian notes as the chart draws them (none while notes are hidden). */
-    private historianNotes(): Note[] {
-        return this.state.showNotes ? historianNotes(this.state.hnotes, this.state.chart.pens) : [];
     }
 
     /** Tag pens a note can be put on: their tags' historians keep it. */
@@ -1936,13 +1932,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Option, axis layout and geometry, rebuilt only when what they show changed. */
     private chartModel(pens: RenderPen[], data: Record<string, PenResult>) {
         const chart = this.state.chart;
-        const notes = [...chart.notes, ...this.boundNotes(), ...this.historianNotes()];
+        const notes = this.shownNotes().drawn;
         // (The pens as drawn are part of the key, by content: their limits, read again from a tag, and
         // their data, bars per period too, change without any other input changing.)
-        const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, this.state.hnotes,
-            this.state.showNotes,
-            this.state.tagInfo, this.props.props.boundPens, this.props.props.annotations, this.tz, this.state.loaded,
-            this.props.props.display];
+        const key = [chart, data, this.compareData(), this.state.size.w, this.state.size.h, this.state.alarms, notes,
+            this.state.tagInfo, this.props.props.boundPens, this.tz, this.state.loaded, this.props.props.display];
         if (key.every((k, i) => k === this.optionCache.key[i]) && sameRenderPens(pens, this.optionCache.pens)) {
             return this.optionCache;
         }
@@ -1988,7 +1982,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private noteFlags(g: Geometry | null, layout: AxisLayout | null): NoteFlag[] {
         if (!g || !layout) return [];
         const c = this.state.chart;
-        return noteFlags({ notes: [...c.notes, ...this.boundNotes(), ...this.historianNotes()], chart: c, geometry: g, layout, tz: this.tz,
+        return noteFlags({ notes: this.shownNotes().drawn, chart: c, geometry: g, layout, tz: this.tz,
             label: (pen) => this.shortLabel(pen), editable: (id) => id.startsWith('h:') && this.canNote(), source: (id) => this.noteSource(id) });
     }
 
@@ -2190,7 +2184,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const onPaths = new Set(chart.pens.filter((x) => x.kind === 'tag').map((x) => (x.path ?? '').toLowerCase()));
         const onBound = new Set(chart.pens.filter((x) => x.kind === 'bound').map((x) => x.ref ?? ''));
         const penRows = this.penRows(data, layout);
-        const rowsOfNotes = noteRows({ chart, historian: s.showNotes ? s.hnotes : [], bound: this.boundNotes(),
+        const shown = this.shownNotes();
+        const rowsOfNotes = noteRows({ chart, historian: shown.historian, own: shown.own, bound: shown.bound,
             penOf: (n) => notePen(n, chart.pens), label: (pen) => this.shortLabel(pen) });
         const boundRows: BoundRow[] = this.boundPens().map((b) => ({ id: b.id, name: b.name, unit: b.unit, points: b.rows.t.length, skipped: b.skipped }));
         // (Read only, a chart that can never be saved is named by its pens.)

@@ -2,7 +2,9 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
 import { EARLIEST } from '../chart/timeModel';
-import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
+import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
+import { parseAnnotations } from '../chart/boundPens';
+import { noteRows } from '../chart/penRows';
 import { PenState } from '../chart/state';
 
 const MIN = 60_000;
@@ -242,6 +244,26 @@ describe('notes', () => {
             { id: 'h:a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' },
             { id: 'h:b', t: T0, t2: undefined, text: 'b', color: undefined, penId: undefined }
         ]);
+    });
+
+    test('Notes off hides the historians\' notes, the chart\'s own and a binding\'s, from the plot, the flags and the list alike', () => {
+        const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#111', visible: true, axis: 'auto', line: 'linear' };
+        const own = [{ id: 'n1', t: T0, text: 'Mine' }];
+        const bound = parseAnnotations([{ time: T0, endTime: T0 + MIN, text: 'Batch 12', color: '#0a0' }, { text: 'no time' }, null]);
+        expect(bound).toEqual([{ id: 'bound0', t: T0, t2: T0 + MIN, text: 'Batch 12', color: '#0a0' }]);
+        const notes = { historian: [note('a', T0)], own, bound };
+        const on = shownNotes(true, notes, [pen]);
+        expect(on.drawn.map((n) => n.id)).toEqual(['n1', 'bound0', 'h:a']);
+        const off = shownNotes(false, notes, [pen]);
+        expect(off).toEqual({ historian: [], own: [], bound: [], drawn: [] });
+        // (The plot and the flags are made from `drawn`, the notes list from the parts.)
+        const chart = { start: T0 - MIN, end: T0 + 2 * MIN };
+        const rows = (s: typeof on) => noteRows({ chart, historian: s.historian, own: s.own, bound: s.bound,
+            penOf: () => pen, label: () => 'Level' }).map((r) => r.id);
+        expect(rows(on)).toEqual(['h:a', 'n1', 'bound0']);
+        expect(rows(off)).toEqual([]);
+        // The notes themselves are kept: turned on again, all of them are back.
+        expect(shownNotes(true, notes, [pen]).drawn).toHaveLength(3);
     });
 
     test('an older read\'s answer is dropped; a failed tag is named', async () => {

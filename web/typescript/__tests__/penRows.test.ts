@@ -141,7 +141,8 @@ describe('the notes list', () => {
     test('historian notes on their pen, the chart\'s own and a binding\'s, those reaching into the range', () => {
         const pens = [tag('f', '[default]Line1/Flow', { color: '#ff0000' })];
         const rows = noteRows({
-            chart: { start: T0 - H, end: T0, notes: [{ id: 'n1', t: T0 - H / 2, text: 'Mine' }, { id: 'n2', t: T0 - 3 * H, t2: T0 - 2 * H, text: 'Earlier' }] },
+            chart: { start: T0 - H, end: T0 },
+            own: [{ id: 'n1', t: T0 - H / 2, text: 'Mine' }, { id: 'n2', t: T0 - 3 * H, t2: T0 - 2 * H, text: 'Earlier' }],
             historian: [{ id: '7', path: '[default]line1/flow', time: T0 - 2 * H, endTime: T0 - H / 2, text: 'Clean' },
                 { id: '8', path: '[default]Other', time: T0 - H / 4, text: 'Elsewhere' }],
             bound: [{ id: 'bound0', t: T0 - H / 3, text: 'Batch 12' }],

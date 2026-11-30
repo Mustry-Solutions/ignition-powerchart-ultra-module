@@ -186,10 +186,12 @@ export interface HistorianNoteIn {
 }
 
 export interface NoteRowInput {
-    chart: Pick<ChartState, 'start' | 'end' | 'notes'>;
-    /** Historian notes (none while they are not shown). */
+    chart: Pick<ChartState, 'start' | 'end'>;
+    /** Historian notes (none while notes are not shown). */
     historian: HistorianNoteIn[];
-    /** Annotations from a binding on the view: listed, read only. */
+    /** The chart's own notes (none while notes are not shown). */
+    own: Note[];
+    /** Annotations from a binding on the view (none while notes are not shown): listed, read only. */
     bound: Note[];
     /** The pen a historian note is on, if it is on the chart. */
     penOf(n: HistorianNoteIn): PenState | undefined;
@@ -206,7 +208,7 @@ export function noteRows(input: NoteRowInput): NoteRow[] {
             return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? input.label(pen) : n.path,
                 color: pen?.color, historian: true };
         }),
-        ...chart.notes.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
+        ...input.own.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: '', color: n.color, historian: false })),
         // (Annotations from a binding, such as batches, are listed too; they are read only.)
         ...input.bound.map((n) => ({ id: n.id, t: n.t, t2: n.t2, text: n.text, pen: 'From the view', color: n.color, historian: true, readOnly: true }))
     ].filter((n) => (n.t2 ?? n.t) >= chart.start && n.t <= chart.end);
