@@ -91,6 +91,9 @@ export const LIVE_SKIPPED_READ_MS = 5_000;
  */
 const TRANSIENT = ['busy', 'timeout'];
 
+/** The wait before a read that did not come through is made again: 10 s, then twice as long each time, up to a minute. */
+const backoff = (failures: number) => Math.min(60_000, 10_000 * 2 ** Math.min(failures, 3));
+
 /** The gateway's answer to a live subscription (perspective/LiveRequests). */
 interface LiveAnswer {
     gen?: number;
@@ -101,17 +104,47 @@ interface LiveAnswer {
     refused?: unknown[];
 }
 
+/** The range a comparison's read covers, as the chart shows it, what for and how it was read. */
+interface CompareCover {
+    /** What it was read for (see compareKeyOf). */
+    readKey: string;
+    start: number;
+    end: number;
+    aggregated: boolean;
+    width: number;
+    /** The read's plan, which a read again of some pens keeps. */
+    rawLimit: number;
+    buckets: number;
+}
+
 /** One comparison's read of the earlier history. */
 interface CompareRead {
     /** The comparison's key. */
     key: string;
-    /** What it was read for (see compareKeyOf). */
-    readKey: string;
     seq: number;
     shift: number;
-    cover: { start: number; end: number; aggregated: boolean; width: number };
+    cover: CompareCover;
+    /** A read again of some pens: the others' earlier data stays as it came. */
+    only: boolean;
     buffer: Record<string, PenData>;
+    /** Pens refused (not a passing failure): not read again. */
     errors: string[];
+    /** Pens that did not come through this time (see TRANSIENT). */
+    transient: Set<string>;
+}
+
+/**
+ * A comparison's place on the chart: its read on its way kept apart from what the last read that
+ * answered covers, so a read that fails covers nothing it did not bring.
+ */
+interface CompareSlot {
+    reading: CompareRead | null;
+    cover: CompareCover | null;
+    /** Pens of that cover that did not come through: read again alone after the backoff. */
+    owed: string[];
+    retry: ReturnType<typeof setTimeout> | null;
+    /** Reads in a row with pens that did not come through, for the backoff. */
+    failures: number;
 }
 
 export class HistoryLoader {
@@ -148,8 +181,8 @@ export class HistoryLoader {
     private drawn = new Set<string>();
     /** The newest comparison request number given out. */
     private compareSeq = -1;
-    /** The comparison read per slot (the comparison's place on the chart). */
-    private compareReads: Record<number, CompareRead> = {};
+    /** Each comparison's read and cover, by its place on the chart. */
+    private compareSlots: Record<number, CompareSlot> = {};
     /** Live values that arrived before a pen's history, applied when it comes (see drawn). */
     private liveBuffer: Record<string, PenData[]> = {};
     private liveGen = 0;
@@ -214,7 +247,7 @@ export class HistoryLoader {
         this.nextCompareSeq();
         this.inFlight = null;
         this.queryKey = '';
-        this.compareReads = {};
+        this.dropCompareSlots(0);
         this.liveBuffer = {};
         this.received = new Set();
         this.drawn = new Set();
@@ -232,6 +265,7 @@ export class HistoryLoader {
     dispose(): void {
         clearTimeout(this.queryTimer);
         this.clearRetry();
+        this.dropCompareSlots(0);
         if (this.skippedTimer) clearTimeout(this.skippedTimer);
         this.skippedTimer = null;
         if (this.liveRetry) clearTimeout(this.liveRetry);
@@ -308,12 +342,21 @@ export class HistoryLoader {
             // (And when a zoom into an aggregated comparison wants finer data, as the chart's
             // own history does.) Each comparison by the same rules.
             comparisons.forEach((cmp, slot) => {
-                const r = this.compareReads[slot];
-                const cover = r?.cover ?? null;
-                if (!r || this.compareKeyOf(key, cmp) !== r.readKey || !cover || chart.start < cover.start - 1
-                    || end > cover.end + slack || compareTooCoarse(cover, chart.start, end, width)) this.queryCompareOne(cmp, slot);
+                const readKey = this.compareKeyOf(key, cmp);
+                const fits = (c: CompareCover | null | undefined) => !!c && c.readKey === readKey && chart.start >= c.start - 1
+                    && end <= c.end + slack && !compareTooCoarse(c, chart.start, end, width);
+                const s = this.compareSlots[slot];
+                // A read on its way for the range: nothing more. Another range: read anew.
+                if (s?.reading) {
+                    if (!fits(s.reading.cover)) this.queryCompareOne(cmp, slot);
+                } else if (s && fits(s.cover)) {
+                    // Pens that did not come through are read again alone, once their wait is over.
+                    if (s.owed.length && !s.retry) this.queryCompareOne(cmp, slot, s.owed);
+                } else {
+                    this.queryCompareOne(cmp, slot);
+                }
             });
-            this.dropCompareReads(comparisons.length);
+            this.dropCompareSlots(comparisons.length);
             this.host.covered(end);
             return;
         }
@@ -410,7 +453,7 @@ export class HistoryLoader {
             // read again after the backoff of a failed read, live or not; the others are.
             const again = pens.filter((p) => this.transient.has(p.id) || !this.received.has(p.id));
             if (again.length) {
-                const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3));
+                const wait = backoff(this.failures);
                 this.failure = { span: end - start, at: Date.now(), wait };
                 this.failures++;
                 const read = { gen, key, start, end, span: chart.end - chart.start, live: chart.live, liveBreaks, width, rawLimit: plan.rawLimit, buckets: plan.buckets };
@@ -439,7 +482,7 @@ export class HistoryLoader {
             this.host.afterRead();
         } catch (e) {
             if (this.host.mounted() && seq === this.querySeq) {
-                this.failure = { span: end - start, at: Date.now(), wait: Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3)) };
+                this.failure = { span: end - start, at: Date.now(), wait: backoff(this.failures) };
                 this.failures++;
                 this.host.failed(`Could not load the data: ${errorText(e)}`);
             }
@@ -460,78 +503,132 @@ export class HistoryLoader {
     private queryCompare(): void {
         const list = this.host.view().comparisons;
         list.forEach((cmp, slot) => this.queryCompareOne(cmp, slot));
-        this.dropCompareReads(list.length);
+        this.dropCompareSlots(list.length);
     }
 
-    /** Forgets reads of comparison slots no longer used: their replies on the way are dropped. */
-    private dropCompareReads(used: number) {
-        for (const slot of Object.keys(this.compareReads).map(Number)) {
-            if (slot >= used) delete this.compareReads[slot];
+    /** Forgets comparison slots no longer used: their replies on the way are dropped, their reads again owed too. */
+    private dropCompareSlots(used: number) {
+        for (const [slot, s] of Object.entries(this.compareSlots)) {
+            if (Number(slot) < used) continue;
+            if (s.retry) clearTimeout(s.retry);
+            delete this.compareSlots[Number(slot)];
         }
         if (!used && Object.keys(this.host.state().compare).length) this.host.update(() => ({ compare: {} }));
     }
 
-    /** Tag pens' history one comparison earlier. Its own read, so a live chart can extend it. */
-    private async queryCompareOne(cmp: Comparison, slot: number): Promise<void> {
-        const { chart, pens, width, maxRange } = this.host.view();
+    /**
+     * Tag pens' history one comparison earlier. Its own read, so a live chart can extend it. `only`:
+     * a read again of these pens alone over what the slot covers (see CompareSlot.owed).
+     */
+    private async queryCompareOne(cmp: Comparison, slot: number, only?: string[]): Promise<void> {
+        const { chart, pens: all, width, maxRange } = this.host.view();
         const gen = this.host.generation();
-        const now = Date.now();
+        const s = (this.compareSlots[slot] ||= { reading: null, cover: null, owed: [], retry: null, failures: 0 });
+        // (This read is the read again owed, if one was.)
+        if (s.retry) clearTimeout(s.retry);
+        s.retry = null;
         const shift = cmp.shift;
-        // (A range that ends later than now, such as Today: the earlier period is read to its own
-        // end, which has happened already, so the rest of yesterday's shift is there to compare.)
-        const end = chart.live ? now : Math.min(chart.end, now + shift - 1000);
-        // A live chart reads a little ahead, so the comparison need not be read every tick;
-        // never past the longest range the configuration allows, and never past now in
-        // the earlier period (history that does not exist yet would count as read).
-        const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
-            maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
-        const [a, b] = [chart.start - shift, end + ahead - shift];
-        const read: CompareRead = { key: cmp.key, readKey: this.compareKeyOf(this.queryKey, cmp), seq: -1, shift,
-            cover: { start: chart.start, end: end + ahead, aggregated: false, width }, buffer: {}, errors: [] };
-        this.compareReads[slot] = read;
+        const again = only && s.cover ? s.cover : null;
+        const pens = again ? all.filter((p) => only!.includes(p.id)) : all;
+        let cover: CompareCover;
+        if (again) {
+            cover = again;
+        } else {
+            const now = Date.now();
+            // (A range that ends later than now, such as Today: the earlier period is read to its own
+            // end, which has happened already, so the rest of yesterday's shift is there to compare.)
+            const end = chart.live ? now : Math.min(chart.end, now + shift - 1000);
+            // A live chart reads a little ahead, so the comparison need not be read every tick;
+            // never past the longest range the configuration allows, and never past now in
+            // the earlier period (history that does not exist yet would count as read).
+            const ahead = chart.live ? Math.max(0, Math.min((chart.end - chart.start) / 10,
+                maxRange - (end - chart.start) - 60_000, shift - (end - now) - 1000)) : 0;
+            // (Each comparison reads the pens at the resolution one read of them would have.)
+            const plan = planFor(width, all.length);
+            cover = { readKey: this.compareKeyOf(this.queryKey, cmp), start: chart.start, end: end + ahead, aggregated: false, width,
+                rawLimit: plan.rawLimit, buckets: plan.buckets };
+        }
+        const read: CompareRead = { key: cmp.key, seq: -1, shift, cover, only: !!again, buffer: {}, errors: [], transient: new Set() };
         if (!pens.length) {
-            if (this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
+            s.reading = null;
+            s.cover = cover;
+            s.owed = [];
+            if (!again && this.host.state().compare[cmp.key]) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
             return;
         }
-        // (Each comparison reads the pens at the resolution one read of them would have.)
-        const plan = planFor(width, pens.length);
+        s.reading = read;
         const seq = this.nextCompareSeq();
         read.seq = seq;
-        const mine = () => this.host.mounted() && this.compareReads[slot] === read && gen === this.host.generation();
+        const mine = () => this.host.mounted() && this.compareSlots[slot] === s && s.reading === read && gen === this.host.generation();
         try {
             await this.host.request('history', {
-                stream: `compare${slot}`, loadId: this.loadId, seq, start: a, end: b, rawLimit: plan.rawLimit, buckets: plan.buckets,
-                pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
+                stream: `compare${slot}`, loadId: this.loadId, seq, start: cover.start - shift, end: cover.end - shift,
+                rawLimit: cover.rawLimit, buckets: cover.buckets, pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!mine()) return;
-            // Aggregated (or cut short): a zoom in reads it again at the finer resolution.
-            const cover = read.cover;
-            cover.aggregated = Object.values(read.buffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
+            s.reading = null;
             // Drawn and read only as far as it was read: no last value held past it.
             // (The rows stay as read, for readings and calculations; the line is cut there.)
-            for (const [k, d] of Object.entries(read.buffer)) {
-                read.buffer[k] = { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
+            const buffer: Record<string, PenData> = {};
+            for (const [k, d] of Object.entries(read.buffer)) buffer[k] = { ...d, heldUntil: Math.min(d.heldUntil ?? Infinity, cover.end) };
+            // Aggregated (or cut short): a zoom in reads it again at the finer resolution.
+            const aggregated = Object.values(buffer).some((d) => d.mode === 'agg' || d.reduced || d.overrun);
+            // Pens that did not come through this time (busy, no answer in time, nothing sent) are
+            // not covered: read again after the backoff; a pen refused is said once.
+            const owed = pens.filter((p) => read.transient.has(p.id) || (!(p.id in buffer) && !read.errors.includes(p.id)));
+            const refused = pens.filter((p) => read.errors.includes(p.id) && !owed.includes(p));
+            this.answered(s, slot, gen, { ...cover, aggregated: cover.aggregated || aggregated }, owed.map((p) => p.id));
+            this.host.update((st) => {
+                const was = st.compare[cmp.key];
+                const kept = again && was && was.shift === shift ? { ...was.pens, ...buffer } : buffer;
+                return { compare: { ...st.compare, [cmp.key]: { shift, pens: kept } } };
+            });
+            const names = (list: typeof pens) => list.map((p) => this.host.penName(p.id)).join(', ');
+            if (refused.length) {
+                this.host.toast(`No comparison (${cmp.label.toLowerCase()}) for ${names(refused)}: its earlier data could not be read.`);
             }
-            const buffer = read.buffer;
-            const missing = pens.filter((p) => read.errors.includes(p.id) || !(p.id in buffer));
-            this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: buffer } } }));
-            if (missing.length) {
-                this.host.toast(`No comparison (${cmp.label.toLowerCase()}) for ${missing.map((p) => this.host.penName(p.id)).join(', ')}: `
-                    + 'its earlier data could not be read.');
+            if (owed.length && s.failures === 1) {
+                this.host.toast(`No comparison (${cmp.label.toLowerCase()}) for ${names(owed)} yet: its earlier data could not be read `
+                    + 'this time. Trying again.');
             }
             // A zoom while it was read, now that it turned out aggregated, wants finer data.
             const v2 = this.host.view();
-            const again = v2.comparisons[slot];
-            if (again && compareTooCoarse(cover, v2.chart.start, v2.chart.live ? Date.now() : Math.min(v2.chart.end, Date.now()), v2.width)) {
-                this.queryCompareOne(again, slot);
+            const next = v2.comparisons[slot];
+            if (next && compareTooCoarse(s.cover, v2.chart.start, v2.chart.live ? Date.now() : Math.min(v2.chart.end, Date.now()), v2.width)) {
+                this.queryCompareOne(next, slot);
             }
         } catch (e) {
             // The chart itself still shows; the comparison says why it is missing.
-            if (mine()) {
-                this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
-                this.host.toast(`The comparison (${cmp.label.toLowerCase()}) could not be loaded: ${errorText(e)}`);
+            if (!mine()) return;
+            s.reading = null;
+            // (A passing failure is read again after the backoff; a refusal is not.)
+            const passing = TRANSIENT.includes(codeOf(e));
+            this.answered(s, slot, gen, cover, passing ? pens.map((p) => p.id) : []);
+            if (!again) this.host.update((st) => ({ compare: { ...st.compare, [cmp.key]: { shift, pens: {} } } }));
+            if (!passing || s.failures === 1) {
+                this.host.toast(`The comparison (${cmp.label.toLowerCase()}) could not be loaded: ${errorText(e)}${passing ? ' Trying again.' : ''}`);
             }
         }
+    }
+
+    /**
+     * A comparison's read answered: what it covers, and its pens that did not come through, read
+     * again after the backoff of a failed history read (10 s, then up to a minute).
+     */
+    private answered(s: CompareSlot, slot: number, gen: number, cover: CompareCover, owed: string[]): void {
+        s.cover = cover;
+        s.owed = owed;
+        if (!owed.length) {
+            s.failures = 0;
+            return;
+        }
+        const wait = backoff(s.failures);
+        s.failures++;
+        s.retry = setTimeout(() => {
+            s.retry = null;
+            // (Through schedule: the comparison read again alone while its cover still fits the chart, else anew.)
+            if (this.host.mounted() && this.compareSlots[slot] === s && gen === this.host.generation()) this.schedule(false);
+        }, wait);
     }
 
     /** History requests are numbered per load of the component (see LoadCount), as bar reads are. */
@@ -557,10 +654,11 @@ export class HistoryLoader {
      */
     onSeries(seq: number, key: string, raw: unknown, loadId?: string): void {
         if (!this.host.mounted() || (loadId !== undefined && loadId !== this.loadId)) return;
-        const cmp = Object.values(this.compareReads).find((x) => x.seq === seq);
+        const cmp = Object.values(this.compareSlots).find((x) => x.reading?.seq === seq)?.reading;
         if (cmp) {
             const r = readSeries(raw);
             if (r.data) cmp.buffer[key] = shiftForward(r.data, cmp.shift);
+            else if (r.error && TRANSIENT.includes(r.error.code ?? '')) cmp.transient.add(key);
             else if (r.error && r.error.code !== 'stale') cmp.errors.push(key);
             return;
         }

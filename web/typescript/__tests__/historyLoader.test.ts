@@ -604,6 +604,119 @@ describe('comparisons', () => {
         expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
         expect(h.state.compare.day.shift).toBe(day.shift);
     });
+
+    /** A chart with two pens and the previous day, its history answered, and the comparison's first read. */
+    async function compared(live: boolean) {
+        const h = harness({ comparisons: [day], pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
+        h.state.chart = { ...h.state.chart, live };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const hist = h.ops('history')[0];
+        h.loader.onSeries(hist.payload.seq, 'p1', raw([T0 - MIN], [1]));
+        h.loader.onSeries(hist.payload.seq, 'p2', raw([T0 - MIN], [2]));
+        hist.resolve({});
+        await settle();
+        const cmp = h.ops('history')[1];
+        expect(cmp.payload.stream).toBe('compare0');
+        return { h, cmp, compares: () => h.ops('history').filter((x) => x.payload.stream === 'compare0') };
+    }
+
+    test('a comparison pen that answered busy is not covered: read again alone after the backoff, live or not, said once', async () => {
+        for (const live of [true, false]) {
+            const { h, cmp, compares } = await compared(live);
+            h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+            h.loader.onSeries(cmp.payload.seq, 'p2', { error: 'busy', message: 'The gateway is busy. Try again in a moment.' });
+            cmp.resolve({});
+            await settle();
+            expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
+            expect(h.state.compare.day.pens.p2).toBeUndefined();
+            expect(h.said.toasts).toEqual([expect.stringContaining('No comparison (previous day) for p2 yet')]);
+            // Schedules within the wait read nothing.
+            for (let i = 0; i < 9; i++) {
+                jest.advanceTimersByTime(1000);
+                h.loader.schedule(false);
+            }
+            expect(compares()).toHaveLength(1);
+            jest.advanceTimersByTime(1001);
+            expect(compares()).toHaveLength(2);
+            // Only the pen that did not come through, over the same range with the same plan.
+            const second = compares()[1];
+            expect(second.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+            for (const k of ['start', 'end', 'rawLimit', 'buckets']) expect(second.payload[k]).toBe(cmp.payload[k]);
+            // Still busy: said no more, the next wait twice as long; p1's comparison stays.
+            h.loader.onSeries(second.payload.seq, 'p2', { error: 'timeout', message: 'The historian did not answer in time.' });
+            second.resolve({});
+            await settle();
+            expect(h.said.toasts).toHaveLength(1);
+            expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
+            jest.advanceTimersByTime(19_000);
+            h.loader.schedule(false);
+            expect(compares()).toHaveLength(2);
+            jest.advanceTimersByTime(1001);
+            expect(compares()).toHaveLength(3);
+            const third = compares()[2];
+            expect(third.payload.pens.map((p: { key: string }) => p.key)).toEqual(['p2']);
+            h.loader.onSeries(third.payload.seq, 'p2', raw([T0 - day.shift - 2 * MIN], [5]));
+            third.resolve({});
+            await settle();
+            expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
+            expect(h.state.compare.day.pens.p2.t).toEqual([T0 - 2 * MIN]);
+            // Once every pen came through, nothing more is read for the same range.
+            jest.advanceTimersByTime(120_000);
+            if (!live) h.loader.schedule(false);
+            expect(compares()).toHaveLength(3);
+            h.loader.dispose();
+        }
+    });
+
+    test('a comparison read that failed for a passing reason is read again after the backoff; a refusal is not', async () => {
+        const { h, cmp, compares } = await compared(false);
+        cmp.reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        await settle();
+        expect(h.said.toasts).toEqual(['The comparison (previous day) could not be loaded: The gateway is busy. Trying again.']);
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(1);
+        jest.advanceTimersByTime(10_001);
+        expect(compares()).toHaveLength(2);
+        expect(compares()[1].payload.pens).toHaveLength(2);
+        compares()[1].reject(Object.assign(new Error('Not allowed.'), { code: 'forbidden' }));
+        await settle();
+        jest.advanceTimersByTime(120_000);
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(2);
+        expect(h.said.toasts).toHaveLength(2);
+        h.loader.dispose();
+    });
+
+    test('a comparison read on its way covers its range; a pan away reads anew, the pen owed then too', async () => {
+        const { h, cmp, compares } = await compared(false);
+        // On its way: the same range reads nothing more.
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(1);
+        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+        h.loader.onSeries(cmp.payload.seq, 'p2', { error: 'busy', message: 'busy' });
+        cmp.resolve({});
+        await settle();
+        // A pan before the wait is over: the history and the comparison of the new range, all pens.
+        h.state.chart = { start: T0 - 30 * MIN, end: T0 - 20 * MIN, live: false };
+        h.loader.schedule(false);
+        jest.advanceTimersByTime(200);
+        const hist = h.ops('history').filter((x) => x.payload.stream === undefined).at(-1)!;
+        hist.resolve({});
+        await settle();
+        expect(compares()).toHaveLength(2);
+        expect(compares()[1].payload.pens).toHaveLength(2);
+        expect(compares()[1].payload.start).toBe(T0 - 30 * MIN - day.shift);
+        // Its answer came through for both: the read again owed for the old range is not made.
+        h.loader.onSeries(compares()[1].payload.seq, 'p1', raw([T0 - day.shift - 25 * MIN], [4]));
+        h.loader.onSeries(compares()[1].payload.seq, 'p2', raw([T0 - day.shift - 25 * MIN], [5]));
+        compares()[1].resolve({});
+        await settle();
+        jest.advanceTimersByTime(120_000);
+        h.loader.schedule(false);
+        expect(compares()).toHaveLength(2);
+        h.loader.dispose();
+    });
 });
 
 describe('live values that may have been lost', () => {
