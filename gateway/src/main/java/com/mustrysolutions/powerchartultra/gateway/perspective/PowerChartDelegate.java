@@ -46,6 +46,7 @@ import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.ExportPager;
 import com.mustrysolutions.powerchartultra.gateway.history.HistorianType;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
@@ -490,8 +491,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private OverlayRequests.Access access(Selection sel) {
         return authorization.reads(sel, new Authorization.Tags() {
             @Override
-            public Set<String> unreadable(List<TagRef> tags, TagAccess.Clearance c, long deadline) throws Exception {
-                return tagAccess.unreadable(tags, c, deadline);
+            public CompletableFuture<Set<String>> unreadable(List<TagRef> tags, TagAccess.Clearance c) {
+                return tagAccess.unreadableAsync(tags, c);
             }
 
             @Override
@@ -686,7 +687,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         configuration(sel);
         String token = str(req, "token", "");
         int pen = integer(req, "pen", -1);
-        HistoryRequests.Access a = access(sel);
+        ReadAuthorization.Access a = access(sel);
         return history.queued(a, deadline, (cancelled, until) -> exports.page(token, pen, a,
             dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), until), until));
     }

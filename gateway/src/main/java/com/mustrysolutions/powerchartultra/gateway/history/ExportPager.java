@@ -11,8 +11,8 @@ import java.util.function.Function;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
@@ -58,7 +58,7 @@ public final class ExportPager {
         final long end;
         final List<TagRef> tags;
         /** Each pen's tag with the historian it was allowed on when the export started: every page reads from it. */
-        final List<HistoryRequests.Allowed> pinned;
+        final List<ReadAuthorization.Allowed> pinned;
         final long budget;
         final long createdAt;
         /** Points sent so far, of all tags and per tag. */
@@ -75,11 +75,11 @@ public final class ExportPager {
         /** Per pen, the time the last page spanned: the next starts from it. */
         final long[] span;
 
-        Export(long start, long end, List<HistoryRequests.Allowed> pinned, long budget, long now) {
+        Export(long start, long end, List<ReadAuthorization.Allowed> pinned, long budget, long now) {
             this.start = start;
             this.end = end;
             this.pinned = List.copyOf(pinned);
-            this.tags = this.pinned.stream().map(HistoryRequests.Allowed::tag).toList();
+            this.tags = this.pinned.stream().map(ReadAuthorization.Allowed::tag).toList();
             this.budget = budget;
             this.createdAt = now;
             this.usedPen = new long[tags.size()];
@@ -117,17 +117,17 @@ public final class ExportPager {
         if (paths.isEmpty()) {
             throw new Errors.Invalid("Nothing to export.");
         }
-        HistoryRequests.checkPens(first, paths.size());
-        HistoryRequests.checkRange(first, start, end);
-        List<HistoryRequests.Allowed> allowed = HistoryRequests.allowedTags(access, first, paths, deadline);
+        ReadAuthorization.checkPens(first, paths.size());
+        ReadAuthorization.checkRange(first, start, end);
+        List<ReadAuthorization.Allowed> allowed = ReadAuthorization.allowedTags(access, first, paths, deadline);
         if (clock.getAsLong() >= deadline) {
             throw new HistoryService.TimedOut();
         }
         Rules rules = access.rules();
-        HistoryRequests.checkPens(rules, paths.size());
-        HistoryRequests.checkRange(rules, start, end);
-        for (HistoryRequests.Allowed a : allowed) {
-            HistoryRequests.stillAllowed(rules, a);
+        ReadAuthorization.checkPens(rules, paths.size());
+        ReadAuthorization.checkRange(rules, start, end);
+        for (ReadAuthorization.Allowed a : allowed) {
+            ReadAuthorization.stillAllowed(rules, a);
         }
         long now = clock.getAsLong();
         exports.values().removeIf(x -> now - x.createdAt > TTL_MS);
@@ -315,17 +315,19 @@ public final class ExportPager {
 
     /**
      * The tag's historian read from the tag, still the one the export was allowed on when it
-     * started (else {@link HistoryRequests.Moved}: a page of another historian never joins the
+     * started (else {@link ReadAuthorization.Moved}: a page of another historian never joins the
      * file), then the rules in force now (resolved after that read, so nothing waits between them
      * and the page's send) against the range, pens, tag and that historian.
      */
     private static Rules check(Access access, Export x, int pen, long deadline) throws Exception {
-        HistoryRequests.Allowed pinned = x.pinned.get(pen);
-        HistoryRequests.pinned(pinned, HistoryRequests.allowedTag(access, access.rules(), pinned.tag().full(), deadline));
+        ReadAuthorization.Allowed first = x.pinned.get(pen);
+        // (Its read permissions read again too, now: the pass the last check compares the levels with.)
+        ReadAuthorization.Allowed now = ReadAuthorization.pinned(first,
+            ReadAuthorization.allowedTag(access, access.rules(), first.tag().full(), deadline));
         Rules rules = access.rules();
-        HistoryRequests.checkRange(rules, x.start, x.end);
-        HistoryRequests.checkPens(rules, x.tags.size());
-        HistoryRequests.stillAllowed(rules, pinned);
+        ReadAuthorization.checkRange(rules, x.start, x.end);
+        ReadAuthorization.checkPens(rules, x.tags.size());
+        ReadAuthorization.stillAllowed(rules, now);
         return rules;
     }
 

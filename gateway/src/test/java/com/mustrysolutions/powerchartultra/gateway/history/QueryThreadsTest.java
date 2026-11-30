@@ -16,8 +16,8 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
@@ -82,8 +82,8 @@ class QueryThreadsTest {
         Rules rules = new Rules(new PathRules(List.of(), List.of()), 7 * 86_400_000L, 7, 20, 1_000_000);
         Access access = new Access() {
             @Override
-            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
-                return java.util.Set.of();
+            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
             }
 
             @Override

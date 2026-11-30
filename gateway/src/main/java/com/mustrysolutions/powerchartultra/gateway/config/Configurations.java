@@ -25,7 +25,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartService;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 
@@ -47,7 +47,7 @@ public final class Configurations {
      * did not validate ({@code problem} says why), so a chart may do nothing under it.
      */
     public record Active(String name, ChartConfiguration config, ChartService charts, String problem,
-            PathRules pathRules, ChartPermissions permissions, HistoryRequests.Rules readRules, boolean invalid) {
+            PathRules pathRules, ChartPermissions permissions, ReadAuthorization.Rules readRules, boolean invalid) {
 
         public Active(String name, ChartConfiguration config, ChartService charts, String problem) {
             this(name, config, charts, problem, made(config::pathRules), config.permissions(), made(config::readRules),
@@ -81,7 +81,7 @@ public final class Configurations {
         }
 
         @Override
-        public HistoryRequests.Rules readRules() {
+        public ReadAuthorization.Rules readRules() {
             return readRules != null ? readRules : config.readRules();
         }
 

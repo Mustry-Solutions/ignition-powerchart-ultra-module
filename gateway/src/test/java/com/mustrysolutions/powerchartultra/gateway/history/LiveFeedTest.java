@@ -10,6 +10,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -383,6 +384,91 @@ class LiveFeedTest {
         reads.get(0).complete(List.of(new BasicQualifiedValue(1.0, QualityCode.Good, new Date())));
         scheduler.submit(() -> { }).get(1, TimeUnit.SECONDS);
         assertEquals(1, sent.size());
+        feed.stop();
+    }
+
+    private static final Clearance OPERATOR = Clearance.of(com.inductiveautomation.ignition.common.auth.security.level
+        .SecurityLevelConfig.fromPaths(new String[] {"Authenticated", "Roles", "Operator"}));
+
+    /** A permission read the test answers: the context it was made under, and its answer. */
+    private record PendingRead(SecurityContext context, CompletableFuture<List<QualifiedValue>> answer) {
+        /** Answered as a tag readable by the Operator role only would be. */
+        void answerOperatorOnly(int tags) {
+            boolean ok = context.getSecurityLevels().equals(OPERATOR.levels());
+            List<QualifiedValue> out = new ArrayList<>();
+            for (int i = 0; i < tags; i++) {
+                out.add(ok ? new BasicQualifiedValue(1.0, QualityCode.Good, new Date())
+                    : new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied, new Date()));
+            }
+            answer.complete(out);
+        }
+    }
+
+    @Test
+    void aRoleLostWhileABatchsCheckIsPendingIsReadUnderAgainAndItsValueNeverGoesOut() throws Exception {
+        List<JsonObject> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Map<String, TagChangeListener> listeners = new java.util.concurrent.ConcurrentHashMap<>();
+        List<PendingRead> reads = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<Clearance> levels = new java.util.concurrent.atomic.AtomicReference<>(
+            OPERATOR);
+        LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
+            PendingRead r = new PendingRead(context, new CompletableFuture<>());
+            reads.add(r);
+            return r.answer();
+        }), scheduler, sent::add, t -> true, () -> 10, levels::get);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1));
+        value(listeners, "[default]Plant/Dose", 4.2, 1000);
+        scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
+        assertEquals(1, reads.size());
+        // The operator loses the role while the check is pending; the tag itself is unchanged.
+        levels.set(Clearance.NONE);
+        reads.get(0).answerOperatorOnly(1);
+        // (Its answer held for the Operator role: read again under the session's levels now.)
+        assertEquals(2, reads.size());
+        assertEquals(Set.of(), reads.get(1).context().getSecurityLevels());
+        reads.get(1).answerOperatorOnly(1);
+        for (int i = 0; i < 50 && sent.isEmpty(); i++) {
+            Thread.sleep(20);
+        }
+        assertEquals(1, sent.size());
+        assertEquals(List.of(), times(sent.get(0), "p1"));
+        assertEquals("p1", sent.get(0).getAsJsonArray("refused").get(0).getAsString());
+        feed.stop();
+    }
+
+    @Test
+    void levelsThatChangeAfterABatchsCheckAnsweredButBeforeItIsSentDropTheBatch() throws Exception {
+        List<JsonObject> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Map<String, TagChangeListener> listeners = new java.util.concurrent.ConcurrentHashMap<>();
+        List<PendingRead> reads = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<Clearance> levels = new java.util.concurrent.atomic.AtomicReference<>(
+            OPERATOR);
+        LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
+            PendingRead r = new PendingRead(context, new CompletableFuture<>());
+            reads.add(r);
+            return r.answer();
+        }), scheduler, sent::add, t -> true, () -> 10, levels::get);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Plant", "Dose"))), 60_000, 1));
+        value(listeners, "[default]Plant/Dose", 4.2, 1000);
+        scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
+        // (The scheduler busy: the answered check waits there to be sent.)
+        java.util.concurrent.CountDownLatch busy = new java.util.concurrent.CountDownLatch(1);
+        scheduler.submit(() -> {
+            busy.await(5, TimeUnit.SECONDS);
+            return null;
+        });
+        reads.get(0).answerOperatorOnly(1);
+        levels.set(Clearance.NONE);
+        busy.countDown();
+        for (int i = 0; i < 50 && sent.isEmpty(); i++) {
+            Thread.sleep(20);
+        }
+        assertEquals(1, sent.size());
+        // Nothing of it goes out; its pen is reported failed (subscribed again under the levels then)
+        // and a number is skipped (the range read again).
+        assertEquals(List.of(), times(sent.get(0), "p1"));
+        assertEquals("p1", sent.get(0).getAsJsonArray("failed").get(0).getAsString());
+        assertEquals(2, sent.get(0).get("n").getAsLong());
         feed.stop();
     }
 }

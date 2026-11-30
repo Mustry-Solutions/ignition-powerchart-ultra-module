@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -15,6 +16,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.HistorianType;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
@@ -44,8 +46,8 @@ final class Authorization {
 
     /** What the chart's tags say, for the checks of history reads; each read waits until {@code deadline} at most. */
     interface Tags {
-        /** Of these tags, those {@code clearance} may not read (see {@link TagAccess#unreadable}). */
-        Set<String> unreadable(List<TagRef> tags, Clearance clearance, long deadline) throws Exception;
+        /** Of these tags, those {@code clearance} may not read, without waiting (see {@link TagAccess#unreadableAsync}). */
+        CompletableFuture<Set<String>> unreadable(List<TagRef> tags, Clearance clearance);
 
         String historian(TagRef tag, long deadline) throws Exception;
 
@@ -135,13 +137,13 @@ final class Authorization {
     OverlayRequests.Access reads(Selection sel, Tags tags) {
         return new OverlayRequests.Access() {
             @Override
-            public HistoryRequests.Rules rules() {
+            public ReadAuthorization.Rules rules() {
                 return reading(sel).active().readRules().under(clearance());
             }
 
             @Override
-            public Set<String> unreadable(List<TagRef> list, Clearance c, long deadline) throws Exception {
-                return tags.unreadable(list, c, deadline);
+            public CompletableFuture<Set<String>> unreadable(List<TagRef> list, Clearance c) {
+                return tags.unreadable(list, c);
             }
 
             @Override

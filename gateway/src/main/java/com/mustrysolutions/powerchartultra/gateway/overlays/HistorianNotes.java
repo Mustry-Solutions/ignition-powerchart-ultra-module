@@ -20,7 +20,7 @@ import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Allowed;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
