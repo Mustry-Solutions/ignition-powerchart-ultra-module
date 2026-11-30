@@ -506,7 +506,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private OverlayRequests.Access access(ChartRequest request) {
         return authorization.reads(request, new Authorization.Tags() {
             @Override
-            public CompletableFuture<Set<String>> unreadable(List<TagRef> tags, TagAccess.Clearance c) {
+            public CompletableFuture<Map<String, String>> unreadable(List<TagRef> tags, TagAccess.Clearance c) {
                 return tagAccess.unreadableAsync(tags, c);
             }
 

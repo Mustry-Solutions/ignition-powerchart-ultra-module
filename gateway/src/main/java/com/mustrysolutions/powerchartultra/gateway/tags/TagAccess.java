@@ -2,10 +2,10 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +24,16 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * Whether a session may read tags, by the tags' own read permissions in Ignition: the platform's
  * own check, asked through a tag read under the session's security levels. A tag the levels may
  * not read answers {@code Bad_AccessDenied}, its value and every property alike (8.3.6).
+ *
+ * <p>A read is granted only when the tag's provider verifiably answered under those levels. The
+ * read asks the tag's name ({@link #PROBE}), which the provider answers from the tag's
+ * configuration, never its value: a value can be bad for reasons of its own (a device down gives
+ * {@code Bad_NotConnected} on a local tag whose provider answered fine). So, of the name read
+ * (8.3.6, measured): Good grants; {@code Bad_AccessDenied} refuses; {@code Bad_NotFound} (no
+ * such tag, or no such provider) is no refusal, since the tag has no permissions to refuse by
+ * and its stored history may outlive it; anything else (a remote provider down answers
+ * {@code Bad_NotConnected} for every path, a missing answer, another quality) means the provider
+ * could not establish the permission, and refuses with why ({@link #undecided}).
  *
  * <p>The module's other tag reads (a tag's settings, its historian) and every historian read are
  * made as the gateway, so this is the one place a tag's read permissions decide: history, bars,
@@ -50,6 +60,13 @@ public final class TagAccess {
     /** Longest wait for one permission read. */
     static final long WAIT_MS = 30_000;
 
+    /**
+     * The property a permission read asks of each tag: its name, which every tag (and folder) has
+     * and its provider answers from the tag's configuration, so its quality says only what the
+     * provider made of the read's security levels.
+     */
+    static final String PROBE = "name";
+
     private final TagManager tags;
 
     public TagAccess(TagManager tags) {
@@ -57,12 +74,13 @@ public final class TagAccess {
     }
 
     /**
-     * Of these tags, the ones {@code clearance} may not read, by lower-case full path: read from
-     * the tags now (one read), waited for until {@code deadline} at most (a
-     * {@link java.util.concurrent.TimeoutException} past it). A tag that does not exist is not
-     * refused: it has no permissions to refuse by, and its stored history may outlive it.
+     * Of these tags, the ones {@code clearance} may not read, by lower-case full path ({@link #key}),
+     * each with what the browser is told why: read from the tags now (one read), waited for until
+     * {@code deadline} at most (a {@link java.util.concurrent.TimeoutException} past it). A tag
+     * that does not exist is not refused: it has no permissions to refuse by, and its stored
+     * history may outlive it. A tag whose provider could not establish the permission is.
      */
-    public Set<String> unreadable(List<TagRef> refs, Clearance clearance, long deadline) throws Exception {
+    public Map<String, String> unreadable(List<TagRef> refs, Clearance clearance, long deadline) throws Exception {
         long left = deadline == Long.MAX_VALUE ? WAIT_MS : deadline - System.currentTimeMillis();
         return unreadableAsync(refs, clearance).get(Math.max(1, Math.min(WAIT_MS, left)), TimeUnit.MILLISECONDS);
     }
@@ -71,21 +89,22 @@ public final class TagAccess {
      * As {@link #unreadable}, without waiting: the same one read, answered when the tags answer.
      * Nothing here bounds the wait; the caller does ({@link CompletableFuture#orTimeout}).
      */
-    public CompletableFuture<Set<String>> unreadableAsync(List<TagRef> refs, Clearance clearance) {
+    public CompletableFuture<Map<String, String>> unreadableAsync(List<TagRef> refs, Clearance clearance) {
         if (refs.isEmpty()) {
-            return CompletableFuture.completedFuture(new HashSet<>());
+            return CompletableFuture.completedFuture(new HashMap<>());
         }
         List<TagPath> paths = new ArrayList<>();
         try {
             for (TagRef r : refs) {
-                paths.add(TagPathParser.parse(r.full()));
+                paths.add(TagPathParser.parse(r.full() + "." + PROBE));
             }
             return tags.readAsync(paths, clearance.context()).thenApply(values -> {
-                Set<String> out = new HashSet<>();
+                Map<String, String> out = new HashMap<>();
                 for (int i = 0; i < refs.size(); i++) {
                     // (An answer missing for a tag counts as refused: never read past what was checked.)
-                    if (values == null || i >= values.size() || denied(values.get(i))) {
-                        out.add(key(refs.get(i)));
+                    String why = refusalOf(refs.get(i), values == null || i >= values.size() ? null : values.get(i));
+                    if (why != null) {
+                        out.put(key(refs.get(i)), why);
                     }
                 }
                 return out;
@@ -95,7 +114,29 @@ public final class TagAccess {
         }
     }
 
-    /** Whether a value is the platform's refusal of a read: {@code Bad_AccessDenied}, of the tag or of its provider. */
+    /**
+     * What the session is told of a tag whose name read ({@link #PROBE}) answered {@code qv} under
+     * its levels; null when it may read the tag: the provider answered (Good), or the tag is not
+     * there ({@code Bad_NotFound}).
+     */
+    static String refusalOf(TagRef tag, QualifiedValue qv) {
+        QualityCode q = qv == null ? null : qv.getQuality();
+        if (q == null) {
+            return undecided(tag.full(), "no answer");
+        }
+        if (q.isGood() || q.is(QualityCode.Bad_NotFound)) {
+            return null;
+        }
+        if (q.is(QualityCode.Bad_AccessDenied) || q.is(QualityCode.Bad_Unauthorized)) {
+            return refusal(tag.full());
+        }
+        return undecided(tag.full(), q.getName());
+    }
+
+    /**
+     * Whether a value is the platform's refusal of a read: {@code Bad_AccessDenied}, of the tag or of
+     * its provider. (Of a subscribed value: there a bad value is a value, and a refusal is this.)
+     */
     public static boolean denied(QualifiedValue qv) {
         return qv == null || qv.getQuality() == null || qv.getQuality().is(QualityCode.Bad_AccessDenied);
     }
@@ -103,6 +144,16 @@ public final class TagAccess {
     /** What the browser is told of a tag it may not read: the path it sent, never anything read from the tag. */
     public static String refusal(String path) {
         return "Your security levels do not allow reading this tag: " + path;
+    }
+
+    /**
+     * What the browser is told of a tag whose provider could not establish whether the session's
+     * levels may read it (a remote provider down, say): the path it sent and the quality's name
+     * only, never the provider's own text, which can name another gateway.
+     */
+    public static String undecided(String path, String quality) {
+        return "The tag provider could not say whether your security levels allow reading this tag (" + quality
+            + "), so it is not read. Try again once the provider is available: " + path;
     }
 
     /**

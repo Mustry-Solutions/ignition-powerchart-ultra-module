@@ -130,14 +130,14 @@ public final class TagBrowser {
             }
         }
         // (What the session's security levels may not read is left out: one read for the folder's children.)
-        java.util.Set<String> refused = access.unreadable(refs, clearance, until);
+        java.util.Map<String, String> refused = access.unreadable(refs, clearance, until);
         for (NodeDescription d : found) {
             TagObjectType type = d.getObjectType();
             if (type == TagObjectType.Property || type == TagObjectType.UdtType) {
                 continue;
             }
             TagRef ref = child(folder, d.getName());
-            if (ref == null || refused.contains(TagAccess.key(ref))) {
+            if (ref == null || refused.containsKey(TagAccess.key(ref))) {
                 continue;
             }
             boolean isFolder = type == TagObjectType.Folder || type == TagObjectType.UdtInstance

@@ -99,10 +99,11 @@ class OverlayRequestsTest {
 
     private final OverlayRequests.Access access = new OverlayRequests.Access() {
         @Override
-        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+        public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
             java.util.Set<String> out = new java.util.HashSet<>();
             tags.stream().map(t -> t.full().toLowerCase(java.util.Locale.ROOT)).filter(denied::contains).forEach(out::add);
-            return java.util.concurrent.CompletableFuture.completedFuture(out);
+            return java.util.concurrent.CompletableFuture.completedFuture(
+                com.mustrysolutions.powerchartultra.gateway.tags.Refusals.of(out));
         }
 
         @Override

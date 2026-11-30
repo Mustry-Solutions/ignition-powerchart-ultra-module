@@ -317,6 +317,13 @@ check was read under levels the session no longer holds is dropped, and the char
 and reads its range); browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
 history stays readable within the roots.
 
+A read is allowed only when the tag's provider answered. The gateway asks the provider for the
+tag's name under the session's levels (not its value, which is bad whenever a device is down), so
+a tag on a remote tag provider whose gateway is not connected is refused while the provider is
+unavailable, with why: "The tag provider could not say whether your security levels allow reading
+this tag (Bad_NotConnected)". Its history is not shown even though the historian could still read
+it.
+
 ### Tables
 
 `<prefix>chart` holds one row per saved chart: id, owner (identity provider and user

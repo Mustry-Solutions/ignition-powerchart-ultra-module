@@ -1,6 +1,7 @@
 package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -79,8 +80,8 @@ public final class TagRequests {
         for (TagBrowser.Node n : nodes) {
             PathRules.parse(n.path()).ifPresent(refs::add);
         }
-        Set<String> refused = access.unreadable(refs, clearance, deadline);
-        return nodes.stream().filter(n -> PathRules.parse(n.path()).map(r -> !refused.contains(TagAccess.key(r)))
+        Map<String, String> refused = access.unreadable(refs, clearance, deadline);
+        return nodes.stream().filter(n -> PathRules.parse(n.path()).map(r -> !refused.containsKey(TagAccess.key(r)))
             .orElse(false)).toList();
     }
 
@@ -193,8 +194,8 @@ public final class TagRequests {
             }
         }
         // (A tag the session's security levels may not read is refused before anything of it is read.)
-        Set<String> refused = new HashSet<>(access.unreadable(ok, clearance, deadline));
-        List<TagRef> readable = ok.stream().filter(t -> !refused.contains(key(t))).toList();
+        Map<String, String> refused = new HashMap<>(access.unreadable(ok, clearance, deadline));
+        List<TagRef> readable = ok.stream().filter(t -> !refused.containsKey(key(t))).toList();
         Map<String, TagInfo> info = infos.readAll(readable, deadline);
         // (Limits only of tags that exist and may be shown here, each once.)
         Set<String> wanted = new HashSet<>();
@@ -233,7 +234,7 @@ public final class TagRequests {
         }
         Map<String, TagInfoReader.History> after = infos.histories(existing, deadline);
         // (Read permissions again once everything was read, then the same security levels right before the answer.)
-        refused.addAll(access.unreadable(readable, clearance, deadline));
+        refused.putAll(access.unreadable(readable, clearance, deadline));
         PathRules now = rulesNow.now();
         sameClearance(rulesNow, clearance);
         // (Past the deadline the browser has its answer, a timeout: nothing more goes out.)
@@ -243,8 +244,8 @@ public final class TagRequests {
             TagInfo i = info.get(k);
             TagInfoReader.History h = after.get(k);
             JsonObject item;
-            if (refused.contains(k)) {
-                item = Errors.error("forbidden", TagAccess.refusal(t.full()));
+            if (refused.containsKey(k)) {
+                item = Errors.error("forbidden", refused.get(k));
             } else if (!now.allowsTag(t)) {
                 item = Errors.error("forbidden", "This tag is outside the tags this chart may use.");
             } else if (i == null || !i.exists()) {

@@ -27,6 +27,7 @@ import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.Refusals;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** A live request's permission read holds no thread, and what it decides is asked again once it answers. */
@@ -43,7 +44,7 @@ class LiveRequestsTest {
         () -> ChartUser.of("default", "alice", List.of("Operator")), levels::get, a -> { });
 
     /** The permission reads asked, in order: each answered by the test. */
-    private record Read(List<TagRef> tags, Clearance clearance, CompletableFuture<Set<String>> answer) {}
+    private record Read(List<TagRef> tags, Clearance clearance, CompletableFuture<Map<String, String>> answer) {}
 
     private final List<Read> reads = new ArrayList<>();
     private final List<Map<String, TagRef>> subscribed = new ArrayList<>();
@@ -88,7 +89,7 @@ class LiveRequestsTest {
         assertFalse(f.isDone());
         assertEquals(1, reads.size());
         assertEquals(OPERATOR, reads.get(0).clearance());
-        reads.get(0).answer().complete(Set.of("[default]line2/dose"));
+        reads.get(0).answer().complete(Refusals.of(Set.of("[default]line2/dose")));
         JsonObject out = f.get(1, TimeUnit.SECONDS);
         assertEquals(List.of("dose"), refused(out));
         assertEquals(Set.of("flow"), subscribed.get(0).keySet());
@@ -99,7 +100,7 @@ class LiveRequestsTest {
         ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         active.set(config(List.of("[default]Line1"), 20));
-        reads.get(0).answer().complete(Set.of());
+        reads.get(0).answer().complete(Map.of());
         assertEquals(List.of("dose"), refused(f.get(1, TimeUnit.SECONDS)));
         assertEquals(Set.of("flow"), subscribed.get(0).keySet());
     }
@@ -114,7 +115,7 @@ class LiveRequestsTest {
             throw new AssertionError(e);
         }
         active.set(config(List.of(), 1));
-        reads.get(0).answer().complete(Set.of());
+        reads.get(0).answer().complete(Map.of());
         ExecutionException e = assertThrows(ExecutionException.class, () -> f.get(1, TimeUnit.SECONDS));
         assertTrue(e.getCause().getMessage().contains("at most 1 pens"));
         assertTrue(subscribed.isEmpty());
@@ -125,7 +126,7 @@ class LiveRequestsTest {
         ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         selection.select("other");
-        reads.get(0).answer().complete(Set.of());
+        reads.get(0).answer().complete(Map.of());
         ExecutionException e = assertThrows(ExecutionException.class, () -> f.get(1, TimeUnit.SECONDS));
         assertInstanceOf(ConfigSelection.Changed.class, e.getCause());
         assertTrue(subscribed.isEmpty());
@@ -137,11 +138,11 @@ class LiveRequestsTest {
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         // (The user signed out meanwhile: what Operator may read says nothing of the levels now.)
         levels.set(Clearance.NONE);
-        reads.get(0).answer().complete(Set.of());
+        reads.get(0).answer().complete(Map.of());
         assertFalse(f.isDone());
         assertEquals(2, reads.size());
         assertEquals(Clearance.NONE, reads.get(1).clearance());
-        reads.get(1).answer().complete(Set.of("[default]line1/flow", "[default]line2/dose"));
+        reads.get(1).answer().complete(Refusals.of(Set.of("[default]line1/flow", "[default]line2/dose")));
         assertEquals(List.of("flow", "dose"), refused(f.get(1, TimeUnit.SECONDS)));
         assertTrue(subscribed.get(0).isEmpty());
     }

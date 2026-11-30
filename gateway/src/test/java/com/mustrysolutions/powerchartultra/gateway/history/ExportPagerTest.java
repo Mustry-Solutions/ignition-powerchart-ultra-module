@@ -37,8 +37,8 @@ class ExportPagerTest {
 
     private final Access access = new Access() {
         @Override
-        public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
-            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
+        public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+            return java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of());
         }
 
         @Override
@@ -340,8 +340,8 @@ class ExportPagerTest {
         rules.set(core);
         Access batched = new Access() {
             @Override
-            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
-                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
+            public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of());
             }
 
             @Override
@@ -379,8 +379,8 @@ class ExportPagerTest {
         // (The allowed historians change while the tags are read: no export starts.)
         Access changing = new Access() {
             @Override
-            public java.util.concurrent.CompletableFuture<java.util.Set<String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
-                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Set.of());
+            public java.util.concurrent.CompletableFuture<java.util.Map<String, String>> unreadable(java.util.List<TagRef> tags, Clearance clearance) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.Map.of());
             }
 
             @Override
