@@ -21,7 +21,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryPa
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * A history read is never stopped from its writer (the platform logs that as "Error executing

@@ -11,7 +11,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /** What a chart state the browser sends must be before it is stored. */
 class ChartStateRulesTest {

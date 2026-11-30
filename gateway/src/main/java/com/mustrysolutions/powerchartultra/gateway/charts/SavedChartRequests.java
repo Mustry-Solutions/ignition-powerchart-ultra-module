@@ -19,7 +19,7 @@ import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.Json;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
  * The saved-chart requests of one chart ({@code charts.list}, {@code charts.open},

@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /** A historian that stops answering cannot take every query thread, and says so. */
 class QueryThreadsTest {

@@ -19,8 +19,8 @@ import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The tag browser behind the side panel: folders and tags under the configuration's

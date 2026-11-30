@@ -21,7 +21,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.TablePrefix;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
  * A named PowerChart Ultra configuration, a gateway config resource stored at

@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.alarms;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -9,8 +9,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay.Row;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.overlays.AlarmOverlay.Row;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 class AlarmOverlayTest {
 

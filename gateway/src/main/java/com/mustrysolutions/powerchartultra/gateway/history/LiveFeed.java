@@ -20,7 +20,7 @@ import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Live values for one chart: subscribes to the pens' realtime tags through the session's

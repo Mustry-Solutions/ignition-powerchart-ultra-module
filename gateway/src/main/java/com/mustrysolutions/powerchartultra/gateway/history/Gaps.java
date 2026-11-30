@@ -1,6 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
-import java.util.Locale;
+import com.mustrysolutions.powerchartultra.gateway.tags.StoreRate;
 
 /**
  * Where a pen has no data: a time longer than its tag stores at most without a value stored.
@@ -20,7 +20,7 @@ import java.util.Locale;
  *       a deadband (the default, 0.01) an unchanged value is not stored, so the rate is no bound.</li>
  * </ul>
  *
- * <p>The bound is never less than the minimum time between samples ({@code historyTimeDeadband}).
+ * <p>The bound comes from {@link StoreRate}. It is never less than the minimum time between samples ({@code historyTimeDeadband}).
  * A gap is more than twice the bound (at least the bound and 10 seconds): a value is held that
  * long at most, then the line breaks until the next stored value. A tag with neither setting (on
  * change, or a deadband) has no gaps from this rule: its flat stretches are values holding.
@@ -31,47 +31,6 @@ public final class Gaps {
 
     /** Time after the range's last stored value that store and forward may still be catching up. */
     static final long TRAILING_GRACE_MS = 60_000;
-
-    /** How often the tag stores at most, in ms, from its history settings; 0 when they give no bound. */
-    public static long bound(Object sampleMode, Object rate, Object rateUnits, Object deadband, Object maxAge,
-            Object maxAgeUnits, Object timeDeadband, Object timeDeadbandUnits) {
-        long b = 0;
-        if (sampleMode != null && "periodic".equalsIgnoreCase(sampleMode.toString().trim())
-                && deadband instanceof Number d && d.doubleValue() == 0) {
-            b = millis(rate, rateUnits);
-        }
-        long m = millis(maxAge, maxAgeUnits);
-        if (m > 0) {
-            b = b > 0 ? Math.min(b, m) : m;
-        }
-        if (b <= 0) {
-            return 0;
-        }
-        return Math.max(b, millis(timeDeadband, timeDeadbandUnits));
-    }
-
-    /** The longest time between two stored values that is still no gap, for a bound; 0 for none. */
-    public static long gapAfter(long bound) {
-        return bound <= 0 ? 0 : Math.max(2 * bound, bound + 10_000);
-    }
-
-    /** An amount of Ignition time units (MS, SEC, MIN, HOUR, DAY, WEEK) in ms; 0 when not one. */
-    static long millis(Object amount, Object units) {
-        if (!(amount instanceof Number n) || !(n.doubleValue() > 0) || units == null) {
-            return 0;
-        }
-        long unit = switch (units.toString().trim().toUpperCase(Locale.ROOT)) {
-            case "MS", "MILLISECONDS", "MILLISECOND" -> 1L;
-            case "SEC", "SECONDS", "SECOND", "S" -> 1_000L;
-            case "MIN", "MINUTES", "MINUTE" -> 60_000L;
-            case "HOUR", "HOURS", "HR", "H" -> 3_600_000L;
-            case "DAY", "DAYS", "D" -> 86_400_000L;
-            case "WEEK", "WEEKS" -> 7 * 86_400_000L;
-            default -> 0L;
-        };
-        double ms = n.doubleValue() * unit;
-        return ms >= Long.MAX_VALUE / 4 ? Long.MAX_VALUE / 4 : Math.round(ms);
-    }
 
     /**
      * The series with a gap point (no value, quality {@link Series#GAP}) wherever two points are

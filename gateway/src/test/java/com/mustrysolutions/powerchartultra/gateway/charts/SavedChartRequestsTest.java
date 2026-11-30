@@ -17,7 +17,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /** Saved-chart requests and their answers as the browser reads them. */
 class SavedChartRequestsTest {

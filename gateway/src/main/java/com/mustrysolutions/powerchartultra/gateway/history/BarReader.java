@@ -13,7 +13,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.ReturnFormat;
 import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFlags;
 import com.inductiveautomation.ignition.common.util.Flags;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Reads one bar pen: one bar per period (see {@link Periods}), made in {@link PeriodBars} from

@@ -20,7 +20,7 @@ import com.inductiveautomation.ignition.common.util.Flags;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Reads one pen's history through the platform's tag history manager, so any historian

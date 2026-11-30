@@ -16,8 +16,7 @@ import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.paths.parser.TagPathParser;
 
-import com.mustrysolutions.powerchartultra.gateway.history.Gaps;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Reads the properties of tags the chart needs through the session's tag manager, so tag
@@ -42,7 +41,7 @@ public final class TagInfoReader {
 
     private static final String[] PROPS = {"engUnit", "formatString", "dataType", "historyEnabled",
         "historyProvider", "tooltip", "documentation", "name", "engLow", "engHigh"};
-    /** The history settings that say how often a tag stores at most (see {@link Gaps}). */
+    /** The history settings that say how often a tag stores at most (see {@link StoreRate}). */
     private static final String[] STORE_PROPS = {"sampleMode", "historySampleRate", "historySampleRateUnits",
         "historicalDeadband", "historyMaxAge", "historyMaxAgeUnits", "historyTimeDeadband", "historyTimeDeadbandUnits"};
     private static final String[] LIMIT_PROPS = {"engLow", "engHigh", "alarms"};
@@ -84,7 +83,7 @@ public final class TagInfoReader {
 
     /**
      * The longest time between two of the tag's stored values that is no gap, from its history
-     * settings ({@link Gaps#gapAfter}); 0 when they give no bound or cannot be read. Kept a minute.
+     * settings ({@link StoreRate#gapAfter}); 0 when they give no bound or cannot be read. Kept a minute.
      */
     public long gapAfter(TagRef tag) {
         String k = key(tag);
@@ -102,7 +101,7 @@ public final class TagInfoReader {
             }
             List<QualifiedValue> v = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
             if (v.size() == STORE_PROPS.length) {
-                gap = Gaps.gapAfter(Gaps.bound(val(v.get(0)), val(v.get(1)), val(v.get(2)), val(v.get(3)),
+                gap = StoreRate.gapAfter(StoreRate.bound(val(v.get(0)), val(v.get(1)), val(v.get(2)), val(v.get(3)),
                     val(v.get(4)), val(v.get(5)), val(v.get(6)), val(v.get(7))));
             }
         } catch (Exception e) {

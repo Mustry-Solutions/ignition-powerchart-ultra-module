@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.annotations;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -20,7 +20,7 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Notes on the chart are the 8.3 historian's annotations on the pens' tags: the same records
