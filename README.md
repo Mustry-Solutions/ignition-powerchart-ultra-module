@@ -983,7 +983,11 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
   `t_stamp` or `date`; the value key is `v`, `value`, `val` or `y` (any case);
   `q` or `quality` is optional; `min` and `max` are optional and draw a band;
 - a list of `[time, value]` or `[time, value, quality]` pairs;
-- a dataset (a query binding's default return format).
+- a dataset (a query binding's default return format). Perspective hands it to
+  the component as a list of objects, one per row keyed by its column names, so
+  the names above apply. Columns of other names (`sampled_at`, `ntu`) are taken
+  in their order: the first is the time and the next the value. A script's
+  dictionaries keep no order, so give their keys the names above.
 
 Times are epoch milliseconds (epoch seconds with `"timeUnit": "s"`), ISO 8601 text
 or dates. The unit of a number is never guessed. Rows are
@@ -991,8 +995,8 @@ sorted by time; rows without a readable time are skipped and counted in the
 side panel. Quality is an Ignition quality code, read as Ignition reads it: a
 full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as
 `qualityCode.getCode()` gives them) or a subcode (0 to 255 good, 256 to 511
-uncertain, 512 and up bad), a name (`Good...`, `Uncertain...`, anything else
-bad), or `true`/`false`. Bad rows are gaps with a red band. Ignition 7 data
+uncertain, 512 and up bad), also as text (`"192"`), a name (`Good...`,
+`Uncertain...`, anything else bad), or `true`/`false` (also as text). Bad rows are gaps with a red band. Ignition 7 data
 integrity numbers (where only 192 was good) read differently: map them to
 `true`/`false` or a name in the query.
 

@@ -43,7 +43,7 @@ test('bound pen from the database with its unit', async ({ page }) => {
     await expect(page.getByTestId('pcu-pen').filter({ hasText: 'Lab pH' })).toContainText(/\d+ points?/);
 });
 
-test('bound pen from a dataset', async ({ page }) => {
+test('bound pen from a dataset with columns of other names (sampled_at, ntu): time first, value next', async ({ page }) => {
     await openChart(page);
     await openTab(page, 'tags');
     await page.locator('[data-testid=pcu-bound][data-id=lab-turbidity]').click();
