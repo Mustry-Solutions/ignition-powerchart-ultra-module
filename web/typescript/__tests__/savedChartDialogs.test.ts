@@ -25,7 +25,7 @@ function harness() {
         user: { authenticated: true, canStar: true, canShare: true, userName: 'bob', source: 'default' },
         chart: defaultState(T0, 3_600_000), saved: null, dialog: null, dialogBusy: false, dialogError: null, notice: null,
         history: emptyHistory(), shareRoles: null,
-        charts: [], chartsError: null, favourites: [], favouritesProblem: null, starStatus: {}
+        charts: [], chartsError: null, favourites: [], favouritesProblem: null, chartsTruncated: false, starStatus: {}
     };
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[] };
