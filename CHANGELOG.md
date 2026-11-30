@@ -14,6 +14,16 @@ All notable changes to PowerChart Ultra. The format follows
   bars or alarms are asked for it (before, a read with its start after its end failed), and it
   is read once it has started. Each comparison is read on its own earlier range beside the
   chart's own read, whether or not that read succeeds, so yesterday's 14:00 to 16:00 shows.
+- A chart whose start did not come through (the gateway busy or not answering in time, the
+  connection dropped, the chart not started on the gateway yet) says so and tries again after
+  10 s, then up to a minute; before, it stayed failed until the page was reloaded. A refusal is
+  said as before.
+- A dataset bound as a pen's data with columns of other names (`sampled_at`, `ntu`) shows its
+  rows: Perspective hands a dataset prop to a component as one object per row keyed by its
+  column names, and keys of other names are now taken in their order, the first the time and the
+  next the value. Before, every row was skipped.
+- A bound pen's quality given as text reads as Ignition reads it: `"192"` as the code 192,
+  `"true"` and `"false"` as good and bad (before, as bad).
 
 ### Gateway: review round 23
 
