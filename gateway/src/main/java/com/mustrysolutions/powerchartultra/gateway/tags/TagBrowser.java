@@ -3,11 +3,14 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.Supplier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.browsing.BrowseFilter;
 import com.inductiveautomation.ignition.common.browsing.Results;
@@ -130,7 +133,7 @@ public final class TagBrowser {
             }
         }
         // (What the session's security levels may not read is left out: one read for the folder's children.)
-        java.util.Map<String, String> refused = access.unreadable(refs, clearance, until);
+        Map<String, String> refused = access.unreadable(refs, clearance, until);
         for (NodeDescription d : found) {
             TagObjectType type = d.getObjectType();
             if (type == TagObjectType.Property || type == TagObjectType.UdtType) {
@@ -207,7 +210,7 @@ public final class TagBrowser {
     private Map<String, TagInfo> withHistories(Map<String, TagInfo> info, List<TagRef> refs, long until)
             throws Exception {
         Map<String, TagInfoReader.History> now = infos.histories(refs, until);
-        Map<String, TagInfo> out = new java.util.LinkedHashMap<>();
+        Map<String, TagInfo> out = new LinkedHashMap<>();
         info.forEach((k, i) -> {
             TagInfoReader.History h = now.get(k);
             out.put(k, h == null ? i : i.withHistory(h));
@@ -240,7 +243,7 @@ public final class TagBrowser {
      * {@code timedOut} true). Once {@code replaced} says so (a newer search of the chart came) it
      * stops at once ({@link Replaced}).
      */
-    public Found find(String query, java.util.function.BooleanSupplier replaced, long deadline) throws Exception {
+    public Found find(String query, BooleanSupplier replaced, long deadline) throws Exception {
         String[] words = query == null ? new String[0] : query.toLowerCase(Locale.ROOT).trim().split("\\s+");
         if (words.length == 0 || words[0].isEmpty()) {
             return new Found(List.of(), true, false);
@@ -271,7 +274,7 @@ public final class TagBrowser {
                 if (l.truncated()) {
                     complete = false;
                 }
-            } catch (java.util.concurrent.TimeoutException e) {
+            } catch (TimeoutException e) {
                 timedOut = System.currentTimeMillis() >= deadline;
                 complete = false;
                 if (timedOut) {

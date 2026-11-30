@@ -5,6 +5,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.UUID;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
 
@@ -205,6 +206,6 @@ public final class TableClaims {
     }
 
     private static String newClaimId() {
-        return java.util.UUID.randomUUID().toString();
+        return UUID.randomUUID().toString();
     }
 }

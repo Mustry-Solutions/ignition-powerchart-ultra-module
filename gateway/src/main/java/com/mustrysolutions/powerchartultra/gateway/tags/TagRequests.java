@@ -3,6 +3,7 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -181,7 +182,7 @@ public final class TagRequests {
         JsonObject items = new JsonObject();
         List<TagRef> ok = new ArrayList<>();
         // (Each tag with the paths it was asked by.)
-        Map<String, List<String>> asked = new java.util.LinkedHashMap<>();
+        Map<String, List<String>> asked = new LinkedHashMap<>();
         for (String p : paths) {
             Optional<TagRef> t = rules.allowedTag(p);
             if (t.isEmpty()) {

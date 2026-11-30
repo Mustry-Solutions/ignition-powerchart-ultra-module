@@ -1,5 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -81,8 +82,8 @@ public final class Buckets {
         this.onlyTime = new long[n];
         this.lastT = new long[n];
         this.lastQ = new int[n];
-        java.util.Arrays.fill(lo, Double.POSITIVE_INFINITY);
-        java.util.Arrays.fill(hi, Double.NEGATIVE_INFINITY);
+        Arrays.fill(lo, Double.POSITIVE_INFINITY);
+        Arrays.fill(hi, Double.NEGATIVE_INFINITY);
     }
 
     private int bucketOf(long t) {

@@ -12,6 +12,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.licensing.LicenseState;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -164,7 +165,7 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     }
 
     /** Sorted names for a picker; none when the service is not available. */
-    private static List<String> names(java.util.function.Supplier<List<String>> source) {
+    private static List<String> names(Supplier<List<String>> source) {
         try {
             return source.get().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
         } catch (RuntimeException e) {

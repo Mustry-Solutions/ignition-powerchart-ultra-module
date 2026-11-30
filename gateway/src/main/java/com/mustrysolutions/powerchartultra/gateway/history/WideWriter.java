@@ -4,6 +4,7 @@ import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService
 import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService.time;
 import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService.value;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
@@ -22,7 +23,7 @@ final class WideWriter extends HistoryService.Writer {
     private final HistorianType type;
     private final long width;
     /** Slices whose quality the aggregates cannot tell, in order. */
-    final List<Unsure> unsure = new java.util.ArrayList<>();
+    final List<Unsure> unsure = new ArrayList<>();
 
     /**
      * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:

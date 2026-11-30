@@ -9,6 +9,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -81,9 +83,9 @@ public final class LiveFeed {
     private final ScheduledExecutorService scheduler;
     private final Consumer<JsonObject> send;
     private final Predicate<TagRef> guard;
-    private final java.util.function.IntSupplier maxPens;
+    private final IntSupplier maxPens;
     private final Supplier<Clearance> clearance;
-    private final java.util.function.LongSupplier clock;
+    private final LongSupplier clock;
     /** Taken while a message is numbered and sent, so messages leave in the order of their numbers. */
     private final Object sendLock = new Object();
     /** The number of the last message sent, and when it went. */
@@ -127,13 +129,13 @@ public final class LiveFeed {
 
     /** @param clearance the session's security levels now, which every value is checked under */
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
-            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, Supplier<Clearance> clearance) {
+            Predicate<TagRef> guard, IntSupplier maxPens, Supplier<Clearance> clearance) {
         this(tags, scheduler, send, guard, maxPens, clearance, System::currentTimeMillis);
     }
 
     LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
-            Predicate<TagRef> guard, java.util.function.IntSupplier maxPens, Supplier<Clearance> clearance,
-            java.util.function.LongSupplier clock) {
+            Predicate<TagRef> guard, IntSupplier maxPens, Supplier<Clearance> clearance,
+            LongSupplier clock) {
         this.clock = clock;
         this.tags = tags;
         this.access = new TagAccess(tags);

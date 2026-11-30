@@ -230,7 +230,7 @@ public final class ConfigurationForm {
 
     /** A regular expression for the whole numbers from {@code min} to {@code max} (no leading zeros). */
     static String rangePattern(long min, long max) {
-        java.util.List<String> parts = new java.util.ArrayList<>();
+        List<String> parts = new ArrayList<>();
         for (int len = Long.toString(min).length(); len <= Long.toString(max).length(); len++) {
             long lo = Math.max(min, len == 1 ? 0 : (long) Math.pow(10, len - 1));
             long hi = Math.min(max, (long) Math.pow(10, len) - 1);
@@ -253,7 +253,7 @@ public final class ConfigurationForm {
             return lo.charAt(0) + group(sameLength(lo.substring(1), hi.substring(1)));
         }
         int n = lo.length() - 1;
-        java.util.List<String> out = new java.util.ArrayList<>();
+        List<String> out = new ArrayList<>();
         out.add(lo.charAt(0) + group(sameLength(lo.substring(1), "9".repeat(n))));
         char a = (char) (lo.charAt(0) + 1);
         char b = (char) (hi.charAt(0) - 1);

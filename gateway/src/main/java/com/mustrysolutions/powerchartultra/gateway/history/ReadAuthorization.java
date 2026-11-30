@@ -1,6 +1,8 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -99,7 +101,7 @@ public final class ReadAuthorization {
          * for all of them where the tags allow, given up at {@code deadline}.
          */
         default Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception {
-            Map<String, String> out = new java.util.HashMap<>();
+            Map<String, String> out = new HashMap<>();
             for (TagRef t : tags) {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
@@ -335,7 +337,7 @@ public final class ReadAuthorization {
         // Read from the tag now, not a cache: the history read resolves the tag's historian
         // afresh, so the check must see what it uses.
         Map<String, String> historians = one
-            ? java.util.Collections.singletonMap(key(tags.get(0)), access.historian(tags.get(0), deadline))
+            ? Collections.singletonMap(key(tags.get(0)), access.historian(tags.get(0), deadline))
             : access.historians(tags, deadline);
         for (TagRef t : tags) {
             String h = historians.get(key(t));

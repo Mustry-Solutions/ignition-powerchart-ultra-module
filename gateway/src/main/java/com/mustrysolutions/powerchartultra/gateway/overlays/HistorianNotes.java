@@ -3,9 +3,13 @@ package com.mustrysolutions.powerchartultra.gateway.overlays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.PriorityQueue;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
@@ -78,7 +82,7 @@ public final class HistorianNotes {
     }
 
     /** One read of the historian, in its place on the query threads. */
-    private <T> T placed(TagRef tag, java.util.function.Supplier<T> call) {
+    private <T> T placed(TagRef tag, Supplier<T> call) {
         return inPlace(threads.enter(tag, deadline), call);
     }
 
@@ -96,7 +100,7 @@ public final class HistorianNotes {
      * tag was allowed on (no tag read, so nothing waits after it), then {@code guard} and the
      * deadline, then the write. A write whose grant went or whose request has answered never starts.
      */
-    private List<QualifiedValue> written(Allowed target, Guard guard, java.util.function.Supplier<List<QualifiedValue>> call)
+    private List<QualifiedValue> written(Allowed target, Guard guard, Supplier<List<QualifiedValue>> call)
             throws Exception {
         AutoCloseable place = threads.enter(target.tag(), target.historian(), deadline);
         try {
@@ -111,7 +115,7 @@ public final class HistorianNotes {
         return inPlace(place, call);
     }
 
-    private static <T> T inPlace(AutoCloseable place, java.util.function.Supplier<T> call) {
+    private static <T> T inPlace(AutoCloseable place, Supplier<T> call) {
         try {
             return call.get();
         } finally {
@@ -243,7 +247,7 @@ public final class HistorianNotes {
         boolean truncated;
         final JsonArray failed = new JsonArray();
         /** The tags reported failed: not read again. */
-        final java.util.Set<TagRef> failing = new java.util.HashSet<>();
+        final Set<TagRef> failing = new HashSet<>();
 
         /**
          * The newest notes of the tags, at most {@code cap} over all of them, that touch one of
@@ -264,7 +268,7 @@ public final class HistorianNotes {
                 PriorityQueue<Found> own = new PriorityQueue<>(OLDEST_FIRST);
                 boolean cut = false;
                 // (The keys of the notes in own: a note in two windows is kept once.)
-                java.util.Set<String> seen = new java.util.HashSet<>();
+                Set<String> seen = new HashSet<>();
                 ranges:
                 for (long[] range : ranges) {
                     long start = range[0];
@@ -420,7 +424,7 @@ public final class HistorianNotes {
      * and only the removal is made.
      */
     public Saved save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard,
-            Guard removal, java.util.function.Consumer<String> stored) throws Exception {
+            Guard removal, Consumer<String> stored) throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
         if (clean.isEmpty()) {

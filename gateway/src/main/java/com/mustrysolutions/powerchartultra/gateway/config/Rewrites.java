@@ -2,8 +2,10 @@ package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import com.inductiveautomation.ignition.common.resourcecollection.ChangeOperation;
 import com.inductiveautomation.ignition.common.resourcecollection.LastModification;
@@ -70,7 +72,7 @@ final class Rewrites {
             return Optional.empty();
         }
         return Optional.of(r.toBuilder().putAttribute(com.inductiveautomation.ignition.common.util.ResourceUtil.UUID_KEY,
-            java.util.UUID.randomUUID().toString()).build());
+            UUID.randomUUID().toString()).build());
     }
 
     /**
@@ -173,7 +175,7 @@ final class Rewrites {
      * with the older settings). If an edit comes in between, the latest is read again and only the
      * change is applied to it. False when there was nothing (left) to change.
      */
-    static boolean rewrite(Writer writer, String name, java.util.function.Function<Resource, String> actor,
+    static boolean rewrite(Writer writer, String name, Function<Resource, String> actor,
             Change change) throws Exception {
         for (int attempt = 0; attempt < REWRITE_TRIES; attempt++) {
             Optional<Resource> latest = writer.latest(name);

@@ -1,7 +1,9 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -502,7 +504,7 @@ public final class HistoryService {
      * some were not good). A slice not read within the budget stays as it was: drawn, uncertain.
      */
     Series settle(TagRef tag, Series agg, List<WideWriter.Unsure> unsure, long limit) throws Exception {
-        java.util.Map<Integer, SettleWriter.Tally> told = new java.util.HashMap<>();
+        Map<Integer, SettleWriter.Tally> told = new HashMap<>();
         long budget = limit;
         int reads = 0;
         for (int i = 0; i < unsure.size() && budget > 0 && reads < SETTLE_READS;) {
@@ -533,7 +535,7 @@ public final class HistoryService {
             return agg;
         }
         Series out = new Series(agg.mode(), agg.texts());
-        java.util.Map<Integer, WideWriter.Unsure> byIndex = new java.util.HashMap<>();
+        Map<Integer, WideWriter.Unsure> byIndex = new HashMap<>();
         unsure.forEach(u -> byIndex.put(u.index(), u));
         for (int i = 0; i < agg.size(); i++) {
             SettleWriter.Tally t = told.get(i);
