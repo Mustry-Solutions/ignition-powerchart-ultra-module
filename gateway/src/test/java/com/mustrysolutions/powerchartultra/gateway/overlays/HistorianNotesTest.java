@@ -27,7 +27,7 @@ class HistorianNotesTest {
     static final TagRef LEVEL = new TagRef("default", List.of("Line1", "Level"));
 
     /** Keeps what was stored and answers queries from it, per path. */
-    static final class FakeStore implements HistorianNotes.Store {
+    static class FakeStore implements HistorianNotes.Store {
         final List<Annotation> stored = new ArrayList<>();
         RuntimeException failOn;
 
@@ -134,5 +134,16 @@ class HistorianNotesTest {
             .contains("not answering"), out.toString());
         assertThrows(com.mustrysolutions.powerchartultra.gateway.history.HistoryService.Busy.class,
             () -> notes.save(FLOW, "", 2_000, null, "Another"));
+    }
+
+    @Test
+    void aNoteIsHeldOnlyByItsOwnTagAtItsOwnTime() {
+        FakeStore store = new FakeStore();
+        HistorianNotes notes = new HistorianNotes(store);
+        String id = notes.save(FLOW, null, 5_000, null, "Filter changed");
+        assertTrue(notes.holds(FLOW, id, 5_000));
+        assertFalse(notes.holds(LEVEL, id, 5_000), "another tag");
+        assertFalse(notes.holds(FLOW, id, 6_000), "another time");
+        assertFalse(notes.holds(FLOW, java.util.UUID.randomUUID().toString(), 5_000), "another note");
     }
 }

@@ -189,6 +189,26 @@ public final class HistorianNotes {
         return storageId.toString();
     }
 
+    /**
+     * Whether the note of this id is on this tag starting at {@code time}, as the tag's historian has
+     * it now: read through the historian's annotations of that tag, at that time only.
+     */
+    public boolean holds(TagRef tag, String id, long time) {
+        UUID want = parseId(id);
+        List<Annotation> found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(time - 1),
+            new Date(time + 1)));
+        if (found == null) {
+            return false;
+        }
+        for (Annotation a : found) {
+            if (a != null && !a.isDeleted() && a.hasStorageId() && want.equals(a.getStorageId())
+                    && a.getRangeStart() != null && a.getRangeStart().getTime() == time) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Removes a note from a tag. */
     public void delete(TagRef tag, String id, long time) {
         Annotation a = Annotation.newBuilder()

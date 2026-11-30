@@ -378,8 +378,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
             case "notes.save" -> {
                 configuration(sel);
-                yield overlays.saveNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
-                    lng(req, "endTime", 0), str(req, "text", ""));
+                yield overlays.saveNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "noteTime", 0),
+                    lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""));
             }
             case "notes.delete" -> {
                 configuration(sel);

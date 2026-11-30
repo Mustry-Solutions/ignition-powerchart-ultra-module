@@ -967,8 +967,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.setState({ dialogBusy: true, dialogError: null });
         try {
             const path = d.edit?.path ?? pen.path;
-            const r = await this.request<{ id: string }>('notes.save', { path, id: d.edit?.id ?? '', time: v.time,
-                endTime: v.endTime ?? 0, text: v.text });
+            // (A change names the note's stored time: the gateway finds it there on its tag first.)
+            const r = await this.request<{ id: string }>('notes.save', { path, id: d.edit?.id ?? '', noteTime: d.edit?.time ?? 0,
+                time: v.time, endTime: v.endTime ?? 0, text: v.text });
             if (!this.mounted) return;
             const note: HistorianNote = { id: r.id, path, type: v.endTime ? 'range' : 'note', time: v.time,
                 endTime: v.endTime ?? undefined, text: v.text };
