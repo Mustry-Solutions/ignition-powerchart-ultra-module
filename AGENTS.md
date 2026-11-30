@@ -326,8 +326,10 @@ Perspective session.
   - `state.ts`: state, with the cut of a chart to the pen limit (`withinPenLimit`), pen ids only
     of the form `newPenId` makes (`PEN_ID`: another gets a new id, its calculations following
     it, so no `__proto__` keys a record), chart note
-    ids of their own form, used once (`newNoteId`), and a tag path as the gateway's `PathRules`
-    reads it, held so from where a chart state is built (`tagPath`).
+    ids of their own form, used once (`newNoteId`), a tag path as the gateway's `PathRules`
+    reads it, held so from where a chart state is built (`tagPath`), and the one rule of a
+    comparison's offset for the editor, a binding and a link (`compareShiftOk`: a second to a
+    century).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
     `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
     an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`).
@@ -343,14 +345,17 @@ Perspective session.
   - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges (a time no
     Date holds or a day the calendar has not is no time; a fixed Time Range value is the instants
     it was written with, `fixedBound`; a day, week, month or year starts when its first day starts,
-    `format.startOfDay`, and a To rounded up moves the date on first, `startOf` with `next`).
+    `format.startOfDay`, and a To rounded up moves the date on first, `startOf` with `next`; an
+    absolute edge kept with a relative one is kept as typed only in the form a link keeps,
+    `KEPT_ABSOLUTE`, else as the instant it read as).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends.
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
-    start nor end, else a range or why it is none, `coverProblem`, which covers nothing) and a
-    binding's annotations (`parseAnnotations`).
+    start nor end, else a range or why it is none, `coverProblem`, which covers nothing; rows an
+    export takes only when that range is exactly the one asked, `boundAnswers`) and a binding's
+    annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
@@ -432,7 +437,9 @@ Perspective session.
     are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
     the same again; a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
-    skipped are said once when that read does not hold them, `skipped`).
+    skipped are said once unless that read is raw and whole with values reaching across them,
+    `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
+    loaded and are read again after the same backoff, live or not, `TRANSIENT`).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
@@ -443,7 +450,8 @@ Perspective session.
   - `LoadCount.ts`: the one count both loaders number their reads in (the load's `loadId` and
     `seq`).
   - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
-    rule, `notesRange`; a note stored or removed, shown only on the chart and configuration it
+    rule, `notesRange`, and the visible range within it the gateway keeps notes for first,
+    `notesFocus`; a note stored or removed, shown only on the chart and configuration it
     was asked for, a moved note replacing its old one in the same update unless the gateway says
     the move is `incomplete`; the notes as the chart draws them, only those on its tag pens now,
     and its pending edits kept only for its tags, `historianNotes`; the notes it shows, the one
@@ -495,7 +503,8 @@ Perspective session.
     started with the range `ChartOutput.capture` gave, and a small host, `ExportHost`): a range
     starting after now asks nothing (`NothingStored`); props.output held at that range for bound
     pens and their wait against it (`waitForBound`, a binding whose range is none refused with
-    why), released also on failure; its input (`exportRequest`: only the
+    why), released also on failure; every column named once as it starts; stopped at once,
+    `ExportCancelled`, when the chart switches configuration (`onSwitch`); its input (`exportRequest`: only the
     calculations the file needs, at most 20,000,000 calculated values); its reads (`readTags`,
     with its read, file and text budgets, the text counted as pages arrive, bound rows first and
     calculated results after, all before the table is built) and its file (`runExport`).
