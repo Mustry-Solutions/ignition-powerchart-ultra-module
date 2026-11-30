@@ -608,7 +608,10 @@ which may count bad values: the pen's legend tooltip and the bar's x-trace then 
 may include bad-quality values". On the TimescaleDB historian those of 5 minutes or more come from
 rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it starts in,
 so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly bars are
-read in half hours, a day's bars in 45 minutes. A period with values in a slice the historian
+read in half hours, a day's bars in 45 minutes. On any other historian the slices start on a
+whole multiple of their own length since 1970 (UTC), as the Core historian takes an analog tag's
+Sum, Minimum and Maximum in such windows whatever the read's start: a day's bars in Brussels are
+read in hours (a day there starts at 23:00 or 22:00 UTC), in Kolkata in half hours. A period with values in a slice the historian
 gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality)
 then has no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
 have no bar". At most

@@ -20,7 +20,9 @@ All notable changes to PowerChart Ultra. The format follows
   opens on its last day, and a live range keeps the shorter span as the clock moves on). A notice
   says what was cut; the saved chart itself is kept as saved, and Revert no longer overwrites it.
 - An unsaved chart without pens keeps its range, chart notes and settings in the address and in
-  a copied link (one rule for both); a page left as the view opened it keeps a clean address.
+  a copied link (one rule for both); a page left as the view opened it keeps a clean address, also
+  when the view's own range is fixed (its empty chart is the one of the time the page opened, not
+  worked out again at each write).
 - The charts of a sync group show the same range whatever their own zones: an expression such as
   Today so far, shared by a chart bound to a Time Range in Brussels, moves on in Brussels on a
   chart in UTC too, and its range button there says Today so far.
@@ -52,6 +54,14 @@ All notable changes to PowerChart Ultra. The format follows
   hold bad values, a period lacking one left out; on the TimescaleDB historian they are read in
   slices its UTC rollups fit (a chart in Asia/Kolkata reads hourly bars in half hours, a day's bars
   in 45 minutes), never an hour cut in two.
+- Bars above the budget on the Core historian hold their own period's values again. For an
+  analog tag the Core historian takes its Sum, Minimum and Maximum per slice in windows on whole
+  multiples of the slice's length since 1970 (UTC), whatever the read's start, while its Count
+  follows the read's slices: a day of bars in Brussels (from 23:00 UTC) was summed over the hour to
+  the next UTC midnight and then over UTC days, so the first day showed one hour of values against a
+  day's count and the day still open a whole day against its hours so far. On every historian but
+  the TimescaleDB historian the aggregates are now read in slices on that grid that fit every
+  period (a day in Brussels in hours, in Kolkata in half hours).
 - The TimescaleDB historian's share of good is read as the percentage it is (0 to 100), also for
   lines: a slice with one good sample in a hundred (1.0) was taken as wholly good.
 - The tag reads made within a history, bars, export page or notes read (the tag's historian, data
