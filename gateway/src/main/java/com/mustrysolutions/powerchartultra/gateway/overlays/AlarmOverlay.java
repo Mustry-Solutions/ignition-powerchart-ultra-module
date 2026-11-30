@@ -3,6 +3,7 @@ package com.mustrysolutions.powerchartultra.gateway.overlays;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -63,6 +64,7 @@ public final class AlarmOverlay {
             throw new Errors.Invalid("Alarms are shown for ranges up to 31 days: zoom in to see them.");
         }
         // Only the pens' own alarms are read, not every event of the range.
+        Map<String, TagRef> pens = pens(tags);
         PathCondition<QualifiedPath> sources = new PathCondition<>();
         for (TagRef t : tags) {
             sources.addPath(QualifiedPath.parseSafe("prov:" + t.provider() + ":/tag:" + t.path() + ":/alm:*"));
@@ -74,13 +76,13 @@ public final class AlarmOverlay {
             AlarmFilter f = new AlarmFilter();
             f.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(from), new Date(to)));
             f.and(AlarmFilter.SOURCE, sources);
-            return journalRead(alarms.queryJournal(journal, f), tags, from, null);
+            return journalRead(alarms.queryJournal(journal, f), pens, from, null);
         };
         AlarmPeriods.Status status = sourceOf -> {
             AlarmFilter f = new AlarmFilter();
             f.and(AlarmFilter.SOURCE, sources);
             List<Row> found = new ArrayList<>();
-            boolean cut = rows(alarms.queryStatus(f), tags, found, null, sourceOf);
+            boolean cut = rows(alarms.queryStatus(f), pens, found, null, sourceOf);
             return new JournalRead(0, found, sourceOf, cut);
         };
         AlarmPeriods.Clears clears = new AlarmPeriods.Clears() {
@@ -98,7 +100,7 @@ public final class AlarmOverlay {
                     one.addPath(src);
                     f.and(AlarmFilter.SOURCE, one);
                 }
-                return journalRead(alarms.queryJournal(journal, f), tags, from, Set.of(id));
+                return journalRead(alarms.queryJournal(journal, f), pens, from, Set.of(id));
             }
 
             @Override
@@ -118,7 +120,7 @@ public final class AlarmOverlay {
                 AlarmFilter f = new AlarmFilter();
                 f.and(AlarmFilter.EVENTTIME, new DateTimeCondition(new Date(from), new Date(to)));
                 f.and(AlarmFilter.SOURCE, later);
-                return journalRead(alarms.queryJournal(journal, f), tags, from, open);
+                return journalRead(alarms.queryJournal(journal, f), pens, from, open);
             }
         };
         AlarmPeriods.Deadline due = () -> {
@@ -150,11 +152,12 @@ public final class AlarmOverlay {
         return out;
     }
 
-    /** A journal read from {@code from}: the pens' rows (only of the events in {@code only}, when given). */
-    private static JournalRead journalRead(Iterable<AlarmEvent> result, List<TagRef> tags, long from, Set<String> only) {
+    /** A journal read from {@code from}: the rows of the pens ({@link #pens}) (only of the events in {@code only}, when given). */
+    private static JournalRead journalRead(Iterable<AlarmEvent> result, Map<String, TagRef> pens, long from,
+            Set<String> only) {
         List<Row> found = new ArrayList<>();
         Map<String, QualifiedPath> sourceOf = new LinkedHashMap<>();
-        boolean cut = rows(result, tags, found, only, sourceOf);
+        boolean cut = rows(result, pens, found, only, sourceOf);
         return new JournalRead(from, found, sourceOf, cut);
     }
 
@@ -162,11 +165,11 @@ public final class AlarmOverlay {
      * The rows of the pens' alarms (only the events in {@code only}, when given), noting each
      * event's source; true when {@link AlarmPeriods#MAX_ROWS} was reached.
      */
-    private static boolean rows(Iterable<AlarmEvent> result, List<TagRef> tags, List<Row> out, Set<String> only,
+    private static boolean rows(Iterable<AlarmEvent> result, Map<String, TagRef> pens, List<Row> out, Set<String> only,
             Map<String, QualifiedPath> sourceOf) {
         int scanned = 0;
         for (AlarmEvent e : result) {
-            TagRef tag = match(e.getSource(), tags);
+            TagRef tag = match(e.getSource(), pens);
             if (tag == null) {
                 continue;
             }
@@ -191,8 +194,20 @@ public final class AlarmOverlay {
         return d == null ? 0 : d.getTimestamp();
     }
 
-    /** The pen tag an alarm source belongs to: the alarm's tag must be the pen's tag exactly. */
-    static TagRef match(QualifiedPath source, List<TagRef> tags) {
+    /** The pens' tags by their whole path in lower case, made once per query: the first pen of a path kept. */
+    static Map<String, TagRef> pens(List<TagRef> tags) {
+        Map<String, TagRef> out = new HashMap<>();
+        for (TagRef t : tags) {
+            out.putIfAbsent(t.full().toLowerCase(Locale.ROOT), t);
+        }
+        return out;
+    }
+
+    /**
+     * The pen tag an alarm source belongs to: the alarm's tag must be the pen's tag exactly (but for
+     * case), looked up in the pens' map ({@link #pens}).
+     */
+    static TagRef match(QualifiedPath source, Map<String, TagRef> pens) {
         if (source == null) {
             return null;
         }
@@ -201,13 +216,6 @@ public final class AlarmOverlay {
         if (prov == null || tag == null) {
             return null;
         }
-        String full = ("[" + prov + "]" + tag).toLowerCase(Locale.ROOT);
-        for (TagRef t : tags) {
-            String pen = t.full().toLowerCase(Locale.ROOT);
-            if (full.equals(pen)) {
-                return t;
-            }
-        }
-        return null;
+        return pens.get(("[" + prov + "]" + tag).toLowerCase(Locale.ROOT));
     }
 }
