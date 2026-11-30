@@ -28,7 +28,7 @@ import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
-import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { HistorianNote, historianNotes, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenData, PenResult, windowOf } from '../chart/series';
@@ -43,6 +43,7 @@ import {
 import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
+import { noteFlags } from '../chart/flags';
 import { gapText, ReadingContext, readoutReading, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow } from './Legend';
 import { headShows, LegendHead } from './LegendHead';
@@ -908,18 +909,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return pen ? this.shortLabel(pen) : path;
     }
 
-    /** The pen a historian note belongs to. */
-    private notePen(n: HistorianNote): PenState | undefined {
-        return this.state.chart.pens.find((p) => p.kind === 'tag' && p.path && p.path.toLowerCase() === n.path.toLowerCase());
-    }
-
-    /** Historian notes as the chart draws them: in their pen's colour. */
+    /** Historian notes as the chart draws them (none while notes are hidden). */
     private historianNotes(): Note[] {
-        if (!this.state.showNotes) return [];
-        return this.state.hnotes.map((n) => {
-            const pen = this.notePen(n);
-            return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen?.color, penId: pen?.id };
-        });
+        return this.state.showNotes ? historianNotes(this.state.hnotes, this.state.chart.pens) : [];
     }
 
     /** Tag pens a note can be put on: their tags' historians keep it. */
@@ -942,15 +934,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         this.setState({ dialogBusy: true, dialogError: null });
         try {
-            const path = d.edit?.path ?? pen.path;
-            // (A change names the note's stored time: the gateway finds it there on its tag first.)
-            const r = await this.request<{ id: string }>('notes.save', { path, id: d.edit?.id ?? '', noteTime: d.edit?.time ?? 0,
-                time: v.time, endTime: v.endTime ?? 0, text: v.text });
+            await this.overlays.saveNote(d.edit, pen.path, v);
             if (!this.mounted) return;
-            const note: HistorianNote = { id: r.id, path, type: v.endTime ? 'range' : 'note', time: v.time,
-                endTime: v.endTime ?? undefined, text: v.text };
             this.setState({ dialog: null, dialogBusy: false });
-            this.overlays.noteSaved(note);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -959,10 +945,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private deleteNote = async (n: HistorianNote) => {
         this.setState({ dialogBusy: true, dialogError: null });
         try {
-            await this.request('notes.delete', { path: n.path, id: n.id, time: n.time });
+            await this.overlays.deleteNote(n);
             if (!this.mounted) return;
             this.setState({ dialog: null, dialogBusy: false });
-            this.overlays.noteDeleted(n);
         } catch (e) {
             if (this.mounted) this.setState({ dialogBusy: false, dialogError: errorText(e) });
         }
@@ -1943,29 +1928,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             beyond: beyond ? `${formatValue(v as number, pen.bars?.value === 'count' ? '' : format, unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
     }
 
-    /** Flags for the notes on screen, at the top of the plot of each note's pen. */
+    /** Flags for the notes on screen, at the top of the plot of each note's pen (chart/flags.ts). */
     private noteFlags(g: Geometry | null, layout: AxisLayout | null): NoteFlag[] {
         if (!g || !layout) return [];
         const c = this.state.chart;
-        const notes = [...c.notes, ...this.boundNotes(), ...this.historianNotes()];
-        const out: NoteFlag[] = [];
-        for (const n of notes) {
-            const end = n.t2 ?? n.t;
-            if (end < c.start || n.t > c.end) continue;
-            let rect = g.plots[0] ?? g.lanes[0];
-            if (n.penId) {
-                const lane = layout.lanes.indexOf(n.penId);
-                const axis = layout.axes.find((a) => a.penIds.includes(n.penId!));
-                rect = lane >= 0 ? g.lanes[lane] : axis ? g.plots[axis.plot] : rect;
-            }
-            if (!rect) continue;
-            const when = n.t2 ? `${formatLong(n.t, this.tz)} to ${formatLong(n.t2, this.tz)}` : formatLong(n.t, this.tz);
-            const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
-            const editable = n.id.startsWith('h:') && this.canNote();
-            out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
-                text: `${n.text}\n${when}${pen ? `\nOn ${this.shortLabel(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${this.noteSource(n.id)}`}`, open: editable });
-        }
-        return out;
+        return noteFlags({ notes: [...c.notes, ...this.boundNotes(), ...this.historianNotes()], chart: c, geometry: g, layout, tz: this.tz,
+            label: (pen) => this.shortLabel(pen), editable: (id) => id.startsWith('h:') && this.canNote(), source: (id) => this.noteSource(id) });
     }
 
     /** Where a note that cannot be changed here comes from, and so where to change it. */
@@ -2245,7 +2213,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
         const noteRows: NoteRow[] = [
             ...(s.showNotes ? s.hnotes : []).map((n) => {
-                const pen = this.notePen(n);
+                const pen = notePen(n, this.state.chart.pens);
                 return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, pen: pen ? this.shortLabel(pen) : n.path,
                     color: pen?.color, historian: true };
             }),
@@ -2583,7 +2551,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 ok="Discard changes" busy={false} error={null} onOk={this.onRevert} onClose={close} />;
         }
         const notePens = this.canNote() ? this.notePens() : [];
-        const editPen = d.edit ? this.notePen(d.edit) : undefined;
+        const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;
         return <NoteDialog t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
             hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}

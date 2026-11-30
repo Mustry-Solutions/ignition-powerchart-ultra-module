@@ -1,4 +1,8 @@
 /** Note flags along the top of a plot, grouped where they would sit on one another. Pure. */
+import { AxisLayout } from './axes';
+import { formatLong } from './format';
+import { Geometry, xOf } from './layout';
+import { Note, PenState } from './state';
 
 export interface NoteFlag {
     id: string;
@@ -39,4 +43,43 @@ export const FLAG_GAP = 26;
 /** Where a group's flag is drawn: the middle of its notes. */
 export function flagX(c: NoteFlag[]): number {
     return (c[0].x + c[c.length - 1].x) / 2;
+}
+
+/** What the flags of the notes on screen are made from. */
+export interface NoteFlagInput {
+    /** Every note: the chart's own, the view's (bound) and the historians'. */
+    notes: Note[];
+    chart: { start: number; end: number; pens: PenState[] };
+    geometry: Geometry;
+    layout: AxisLayout;
+    tz: string;
+    /** A pen's shortest label. */
+    label(pen: PenState): string;
+    /** The note can be changed here (a historian note, by a user who may). */
+    editable(id: string): boolean;
+    /** Where a note that cannot be changed here comes from, and so where to change it. */
+    source(id: string): string;
+}
+
+/** Flags for the notes in the range, at the top of the plot (or lane) of each note's pen; across the chart: the first plot. */
+export function noteFlags(input: NoteFlagInput): NoteFlag[] {
+    const { chart: c, geometry: g, layout, tz } = input;
+    const out: NoteFlag[] = [];
+    for (const n of input.notes) {
+        const end = n.t2 ?? n.t;
+        if (end < c.start || n.t > c.end) continue;
+        let rect = g.plots[0] ?? g.lanes[0];
+        if (n.penId) {
+            const lane = layout.lanes.indexOf(n.penId);
+            const axis = layout.axes.find((a) => a.penIds.includes(n.penId!));
+            rect = lane >= 0 ? g.lanes[lane] : axis ? g.plots[axis.plot] : rect;
+        }
+        if (!rect) continue;
+        const when = n.t2 ? `${formatLong(n.t, tz)} to ${formatLong(n.t2, tz)}` : formatLong(n.t, tz);
+        const pen = n.penId ? c.pens.find((x) => x.id === n.penId) : undefined;
+        const editable = input.editable(n.id);
+        out.push({ id: n.id, x: xOf(g, Math.max(n.t, c.start), c.start, c.end), y: rect.top + 1, color: n.color ?? '#52514e',
+            text: `${n.text}\n${when}${pen ? `\nOn ${input.label(pen)}` : ''}${editable ? '\nClick to change or delete' : `\n${input.source(n.id)}`}`, open: editable });
+    }
+    return out;
 }
