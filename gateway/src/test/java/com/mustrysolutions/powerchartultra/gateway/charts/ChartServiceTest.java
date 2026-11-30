@@ -534,4 +534,42 @@ class ChartServiceTest {
         Charts.delete(s, ALICE, a.id());
         assertEquals(2, s.countLive());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void usesThatStartTogetherSetUpTheTablesOnceAndTestConnectionStillDoes(TestDb db) throws Exception {
+        AtomicInteger chartTable = new AtomicInteger();
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        ChartStore.SchemaInstaller slow = (c, table, columns, upper) -> {
+            if (table.equals(StoreSchema.chartTable("pcu_"))) {
+                chartTable.incrementAndGet();
+                inside.countDown();
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            db.ensure(c, table, columns, upper);
+        };
+        ChartStore store = Charts.store("pcu_", db, slow);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            List<java.util.concurrent.Future<Integer>> uses = new java.util.ArrayList<>();
+            uses.add(pool.submit(store::countLive));
+            // (The others start while the first sets the tables up, and wait for its lock.)
+            assertTrue(inside.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            for (int i = 0; i < 3; i++) {
+                uses.add(pool.submit(store::countLive));
+            }
+            Thread.sleep(200);
+            release.countDown();
+            for (var u : uses) {
+                assertEquals(0, u.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, chartTable.get(), "set up once");
+        // Test Connection checks the tables every time.
+        store.ensureSchema();
+        assertEquals(2, chartTable.get());
+    }
 }

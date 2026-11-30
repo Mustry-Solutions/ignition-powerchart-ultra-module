@@ -133,6 +133,17 @@ public final class ChartStore {
         }
     }
 
+    /**
+     * Creates or extends the tables unless another use did while this one waited for the lock: uses
+     * that start together set them up once. ({@link #ensureSchema} itself always does, for Test
+     * Connection.)
+     */
+    private synchronized void ensureReady() throws Exception {
+        if (!schemaReady) {
+            ensureSchema();
+        }
+    }
+
     private void ensureFavourites(Connection c, boolean upper) {
         try {
             installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
@@ -191,7 +202,7 @@ public final class ChartStore {
 
     private Connection open() throws Exception {
         if (!schemaReady) {
-            ensureSchema();
+            ensureReady();
         }
         Connection c = connections.open();
         if (owner != null) {
