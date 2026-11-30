@@ -44,12 +44,23 @@ export function newNotePen(notePens: { id: string }[], pens: PenState[], asked?:
     return (notePens.find((x) => pens.find((q) => q.id === x.id)?.visible) ?? notePens[0])?.id ?? null;
 }
 
-/** Historian notes as the chart draws them: on their tag's pen, in its colour. */
+/**
+ * Historian notes as the chart draws them: on their tag's pen, in its colour. A note on no tag pen of
+ * the chart now (one read for the chart before) is not drawn: it would land on the first plot.
+ */
 export function historianNotes(notes: HistorianNote[], pens: PenState[]): Note[] {
-    return notes.map((n) => {
+    const out: Note[] = [];
+    for (const n of notes) {
         const pen = notePen(n, pens);
-        return { id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen?.color, penId: pen?.id };
-    });
+        if (pen) out.push({ id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen.color, penId: pen.id });
+    }
+    return out;
+}
+
+/** The historian notes on the chart's tag pens now (see historianNotes). */
+export function onPens(notes: HistorianNote[], pens: PenState[]): HistorianNote[] {
+    const all = notes.every((n) => notePen(n, pens));
+    return all ? notes : notes.filter((n) => notePen(n, pens));
 }
 
 /**
@@ -67,7 +78,8 @@ export interface ShownNotes {
 /** The notes shown: all of them, or none while notes are hidden (the notes themselves are kept). */
 export function shownNotes(show: boolean, notes: Omit<ShownNotes, 'drawn'>, pens: PenState[]): ShownNotes {
     if (!show) return { historian: [], own: [], bound: [], drawn: [] };
-    return { ...notes, drawn: [...notes.own, ...notes.bound, ...historianNotes(notes.historian, pens)] };
+    const historian = onPens(notes.historian, pens);
+    return { ...notes, historian, drawn: [...notes.own, ...notes.bound, ...historianNotes(historian, pens)] };
 }
 
 /** What the chart shows now, as the overlay loader reads it. */
@@ -133,6 +145,12 @@ export function notesRange(chart: { start: number; end: number; live: boolean },
     return { start: Math.max(Math.min(chart.start, EARLIEST), chart.start - before), end: end + after };
 }
 
+/** Whether a tag path is one of these (tag paths compare without case, as the gateway's do). */
+function onPaths(path: string, paths: string[]): boolean {
+    const p = path.toLowerCase();
+    return paths.some((x) => x.toLowerCase() === p);
+}
+
 export class OverlayLoader {
     constructor(private host: OverlayHost) {}
 
@@ -152,9 +170,10 @@ export class OverlayLoader {
     private notesTicker: ReturnType<typeof setInterval> | undefined;
     /**
      * Notes saved or deleted here, shown so at once: a historian may store an annotation a
-     * little later (store and forward), so a read right after can still miss it.
+     * little later (store and forward), so a read right after can still miss it. Kept by the tag
+     * they are on, and only while the chart has a tag pen of it.
      */
-    private noteEdits = new Map<string, { note: HistorianNote | null; until: number }>();
+    private noteEdits = new Map<string, { note: HistorianNote | null; path: string; until: number }>();
     /** Counts the resets (a switch of configuration): a note write's answer from before one is not shown. */
     private resets = 0;
 
@@ -219,10 +238,15 @@ export class OverlayLoader {
         this.syncTimers();
     }
 
-    /** A note was saved here: shown at once, and read again. */
-    noteSaved(note: HistorianNote): void {
-        this.noteEdits.set(note.id, { note, until: Date.now() + NOTE_EDIT_MS });
-        this.host.update((s) => ({ hnotes: this.withNoteEdits(s.hnotes) }));
+    /**
+     * A note was saved here: shown at once, and read again. `replaced`: the note it was moved from
+     * (stored under another id), gone in the same change, so the two are never on screen together.
+     */
+    noteSaved(note: HistorianNote, replaced?: HistorianNote): void {
+        const until = Date.now() + NOTE_EDIT_MS;
+        this.noteEdits.set(note.id, { note, path: note.path, until });
+        if (replaced && replaced.id !== note.id) this.noteEdits.set(replaced.id, { note: null, path: replaced.path, until });
+        this.host.update((s) => ({ hnotes: this.withNoteEdits(s.hnotes, false) }));
         this.notesAgain();
     }
 
@@ -239,18 +263,24 @@ export class OverlayLoader {
     /**
      * Stores a note on a tag's historian: a new one, or a change of `edit` (on its own tag, found
      * there at its stored time), then shows it at once (noteSaved) while the chart and its
-     * configuration are still the ones it was asked for. Fails as the gateway says.
+     * configuration are still the ones it was asked for. A change stored under a new id (a move)
+     * replaces the note it was made from at once; unless the gateway says the move is not complete
+     * (the note at its old time could not be removed): then both are shown, as both are stored, and
+     * that text is returned. Fails as the gateway says.
      */
-    async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<void> {
+    async saveNote(edit: HistorianNote | undefined, path: string, v: NoteText): Promise<string | null> {
         const mine = this.writeFor();
         const p = edit?.path ?? path;
         // (A change names the note's stored time: the gateway finds it there on its tag first.)
-        const r = await this.host.request<{ id: string; type?: string }>('notes.save', { path: p, id: edit?.id ?? '',
+        const r = await this.host.request<{ id: string; type?: string; incomplete?: string }>('notes.save', { path: p, id: edit?.id ?? '',
             noteTime: edit?.time ?? 0, time: v.time, endTime: v.endTime ?? 0, text: v.text });
-        if (!mine()) return;
+        const incomplete = typeof r.incomplete === 'string' && r.incomplete ? r.incomplete : null;
+        if (!mine()) return incomplete;
         // (The type the gateway stored: a type of a script's own stays that on a change.)
         const type = r.type || (v.endTime ? 'range' : 'note');
-        this.noteSaved({ id: r.id, path: p, type, time: v.time, endTime: v.endTime ?? undefined, text: v.text });
+        this.noteSaved({ id: r.id, path: p, type, time: v.time, endTime: v.endTime ?? undefined, text: v.text },
+            incomplete ? undefined : edit);
+        return incomplete;
     }
 
     /**
@@ -265,7 +295,7 @@ export class OverlayLoader {
 
     /** A note was deleted here: gone at once, and read again. */
     noteDeleted(note: HistorianNote): void {
-        this.noteEdits.set(note.id, { note: null, until: Date.now() + NOTE_EDIT_MS });
+        this.noteEdits.set(note.id, { note: null, path: note.path, until: Date.now() + NOTE_EDIT_MS });
         this.host.update((s) => ({ hnotes: s.hnotes.filter((x) => x.id !== note.id) }));
         this.notesAgain();
     }
@@ -382,23 +412,30 @@ export class OverlayLoader {
         const v = this.host.view();
         const seq = ++this.notesSeq;
         const paths = v.notePaths;
+        // (Another chart's notes, and edits on tags no pen has now, go at once, not when the read answers.)
+        for (const [id, e] of [...this.noteEdits]) {
+            if (!onPaths(e.path, paths)) this.noteEdits.delete(id);
+        }
+        if (this.host.state().hnotes.some((n) => !onPaths(n.path, paths))) {
+            this.host.update((s) => ({ hnotes: s.hnotes.filter((n) => onPaths(n.path, paths)) }));
+        }
         if (!v.notesOn || !paths.length) {
             this.notesTried = null;
             const s = this.host.state();
             if (s.hnotes.length || s.notesError || s.notesTruncated) this.host.update(() => ({ hnotes: [], notesError: null, notesTruncated: false }));
             return;
         }
-        const now = Date.now();
-        const { start, end } = notesRange(v.chart, now, v.maxRange);
+        const at = Date.now();
+        const { start, end } = notesRange(v.chart, at, v.maxRange);
         this.notesTried = { key: paths.join('|'), start, end };
-        this.notesReadAt = now;
+        this.notesReadAt = at;
         try {
             const r = await this.host.request<{ items: HistorianNote[]; failed?: Array<{ path: string; message: string }>; truncated?: boolean }>(
                 'notes', { paths, start, end });
             if (!this.host.mounted() || seq !== this.notesSeq) return;
             const failed = r.failed ?? [];
             this.host.update(() => ({
-                hnotes: this.withNoteEdits(r.items),
+                hnotes: this.withNoteEdits(r.items, true),
                 notesError: failed.length ? `Notes could not be read for ${failed.map((f) => this.host.pathName(f.path)).join(', ')}: ${failed[0].message}` : null,
                 notesTruncated: r.truncated === true
             }));
@@ -409,14 +446,21 @@ export class OverlayLoader {
         }
     }
 
-    /** The historian's notes with this session's recent saves and deletes laid over them. */
-    private withNoteEdits(items: HistorianNote[]): HistorianNote[] {
+    /**
+     * Notes with this session's recent saves and deletes laid over them: only those on the tags the
+     * chart reads notes for now (an edit on another chart's tag goes). `read`: the notes are the
+     * historian's answer, which retires an edit it already holds (not the notes on screen, which
+     * hold the edits laid over them before).
+     */
+    private withNoteEdits(items: HistorianNote[], read: boolean): HistorianNote[] {
         const now = Date.now();
+        const paths = this.host.view().notePaths;
         let out = items;
         for (const [id, e] of [...this.noteEdits]) {
-            const read = items.find((n) => n.id === id);
-            // The historian caught up (or the edit is old): its answer counts.
-            if (e.until < now || (e.note ? read && read.text === e.note.text && read.time === e.note.time : !read)) {
+            const found = items.find((n) => n.id === id);
+            // The historian caught up (or the edit is old, or on no tag of this chart): its answer counts.
+            const caughtUp = read && (e.note ? found && found.text === e.note.text && found.time === e.note.time : !found);
+            if (e.until < now || !onPaths(e.path, paths) || caughtUp) {
                 this.noteEdits.delete(id);
                 continue;
             }

@@ -995,11 +995,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         await this.noteWrite(d, () => this.overlays.deleteNote(n));
     };
 
-    /** A note's save or delete, done or failed: only the dialog that asked closes or says why (not one opened since). */
-    private async noteWrite(asked: Dialog, write: () => Promise<void>) {
+    /**
+     * A note's save or delete, done or failed: only the dialog that asked closes or says why (not one
+     * opened since). A write that is done but not complete (a move whose note at its old time is still
+     * there) says why on the chart.
+     */
+    private async noteWrite(asked: Dialog, write: () => Promise<string | null | void>) {
         const still = () => this.mounted && this.state.dialog === asked;
         try {
-            await write();
+            const incomplete = await write();
+            if (incomplete && this.mounted) this.setState({ notice: { kind: 'error', text: incomplete } });
             if (still()) this.setState({ dialog: null, dialogBusy: false });
         } catch (e) {
             if (still()) this.setState({ dialogBusy: false, dialogError: errorText(e) });
