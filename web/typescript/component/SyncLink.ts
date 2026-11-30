@@ -12,7 +12,7 @@ import {
     tracesKey
 } from '../chart/sync';
 import { RangeHistory } from '../chart/timeModel';
-import { boundRange, RangeExpr } from '../chart/timeRange';
+import { BoundRange, boundRange, boundZone, RangeExpr } from '../chart/timeRange';
 
 /** The part of the chart's state the link reads and writes. */
 export interface SyncState {
@@ -25,7 +25,7 @@ export interface SyncState {
 }
 
 export interface SyncHost {
-    props(): { syncGroup: string; range: { from?: string; to?: string; start?: number; end?: number } };
+    props(): { syncGroup: string; range: BoundRange };
     /** The page the chart is on: groups and Time Range components are per page. */
     pageScope(): object;
     mounted(): boolean;
@@ -205,7 +205,8 @@ export class SyncLink {
         if (!this.rangeSource) return;
         this.reflectedKey = key;
         const w = this.rangeSource.reflect(t);
-        const next = JSON.stringify([w.from, w.to, undefined, undefined]);
+        // (Its zone does not change by this: the value comes back with the zone it has now.)
+        const next = this.keyOf({ from: w.from, to: w.to, timeZone: r.timeZone });
         // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
         // it is left alone until the one written now comes back.)
         if (next !== this.followed) this.staleRanges.push(this.followed);
@@ -230,14 +231,31 @@ export class SyncLink {
         return w.from === (from ?? '') && w.to === (to ?? '') ? was : null;
     }
 
+    /** A bound range in a word: From, To and their zone, or start and end. */
+    private keyOf(r: BoundRange): string {
+        const text = !!(r.from || r.to);
+        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone] : [undefined, undefined, r.start, r.end]);
+    }
+
+    /**
+     * The zone the chart's From and To expressions are worked out in as the clock moves: a bound
+     * Time Range's (the one it writes with its value), so the chart and the picker, and whatever
+     * else is bound to it, mean the same hours; else the chart's own.
+     */
+    exprZone(): string {
+        const r = this.host.props().range;
+        return r && (r.from || r.to) ? boundZone(r, this.host.tz()) : this.host.tz();
+    }
+
     /**
      * A bound range (a Time Range component's value): each change moves the chart there. From and
-     * To are kept as expressions, so a range such as now-8h to now follows the clock.
+     * To are kept as expressions, so a range such as now-8h to now follows the clock (in the Time
+     * Range's zone, see exprZone).
      */
     follow(): void {
         if (!this.host.ready()) return;
         const r = this.host.props().range;
-        const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
+        const key = this.keyOf(r);
         if (key === this.followed) {
             this.staleRanges = [];
             return;

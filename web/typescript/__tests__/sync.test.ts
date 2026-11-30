@@ -119,6 +119,18 @@ describe('a chart with a shorter maximum range than its group', () => {
         expect(boundRange({ from: 'nonsense', to: 'now' }, 'UTC', NOW)).toBeNull();
     });
 
+    it('a bound Time Range\'s From and To are worked out in its zone, a fixed one at the instants it wrote', () => {
+        const at = Date.UTC(2026, 10, 30, 12);
+        // A Brussels picker on Today so far; the chart is in UTC.
+        expect(boundRange({ from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' }, 'UTC', at))
+            .toEqual({ start: Date.UTC(2026, 10, 29, 23), end: at, live: true, expr: { from: 'now/d', to: 'now' } });
+        // An unknown zone: the chart's.
+        expect(boundRange({ from: 'now/d', to: 'now', timeZone: 'Mars/Olympus' }, 'UTC', at)!.start).toBe(Date.UTC(2026, 10, 30));
+        // Yesterday as the picker resolved it when it wrote it (start and end beside From and To).
+        const y = { from: 'now-1d/d', to: 'now-1d/d', timeZone: 'Europe/Brussels', start: Date.UTC(2026, 10, 28, 23), end: Date.UTC(2026, 10, 29, 23) };
+        expect(boundRange(y, 'UTC', at)).toEqual({ start: y.start, end: y.end, live: false, expr: { from: 'now-1d/d', to: 'now-1d/d' } });
+    });
+
     it('a live expression keeps to the limit on every tick', () => {
         const eight = { start: NOW - 8 * HOUR, end: NOW, live: true, expr: { from: 'now-8h', to: 'now' } };
         const mine = followTime(defaultState(NOW, HOUR), eight, NOW, 3 * 60_000);
