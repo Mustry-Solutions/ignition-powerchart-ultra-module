@@ -132,6 +132,24 @@ describe('a chart with a shorter maximum range than its group', () => {
         expect(boundRange(y, 'UTC', at)).toEqual({ start: y.start, end: y.end, live: false, expr: { from: 'now-1d/d', to: 'now-1d/d' } });
     });
 
+    it('a fixed Time Range in the hour that comes twice (Brussels, 25 October 2026) is the instants it wrote', () => {
+        const at = Date.UTC(2026, 9, 26, 12);
+        // From the first 02:50 (summer time) to the second 02:10 (winter time): 20 minutes, said
+        // without an offset as 02:50 to 02:10.
+        const first0250 = Date.UTC(2026, 9, 25, 0, 50);
+        const second0210 = Date.UTC(2026, 9, 25, 1, 10);
+        const r = { from: '2026-10-25 02:50:00', to: '2026-10-25 02:10:00', timeZone: 'Europe/Brussels', start: first0250, end: second0210 };
+        expect(boundRange(r, 'UTC', at)).toEqual({ start: first0250, end: second0210, live: false });
+        // The first 02:10 to the second 02:10, one hour and the same labels: its own instants too.
+        const hour = { ...r, from: '2026-10-25 02:10:00', start: Date.UTC(2026, 9, 25, 0, 10) };
+        expect(boundRange(hour, 'UTC', at)).toEqual({ start: hour.start, end: second0210, live: false });
+        // Without its instants, the text alone: 02:50 to 02:10 is no range.
+        expect(boundRange({ from: r.from, to: r.to, timeZone: r.timeZone }, 'UTC', at)).toBeNull();
+        // A live one is worked out from its expression, not the instants it was written with.
+        expect(boundRange({ from: 'now-1h', to: 'now', start: first0250, end: second0210 }, 'UTC', at))
+            .toEqual({ start: at - HOUR, end: at, live: true, expr: { from: 'now-1h', to: 'now' } });
+    });
+
     it('a live expression keeps to the limit on every tick', () => {
         const eight = { start: NOW - 8 * HOUR, end: NOW, live: true, expr: { from: 'now-8h', to: 'now' } };
         const mine = followTime(defaultState(NOW, HOUR), eight, NOW, 3 * 60_000);

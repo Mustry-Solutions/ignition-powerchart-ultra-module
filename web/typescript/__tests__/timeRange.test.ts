@@ -185,3 +185,26 @@ describe('ranges kept as expressions', () => {
         expect(resolveRange('2026-11-20 08:00', '2026-11-20 16:00', TZ, NOW)).not.toHaveProperty('expr');
     });
 });
+
+describe('a time no Date holds, or a day the calendar has not', () => {
+    it('is not a time, and nothing throws', () => {
+        for (const x of ['now-300000y', 'now+300000y', 'now-9999999999h', 'now-9999999999h-1d', 'now-9999999999h/d', 'now-99999999999999999999M',
+            'now+9999999999d', 'now-300000y/w']) {
+            expect(() => parseTime(x, TZ, NOW)).not.toThrow();
+            expect(parseTime(x, TZ, NOW)).toBeNull();
+            expect(parseTime(x, TZ, NOW, true)).toBeNull();
+        }
+        const r = resolveRange('now-300000y', 'now', TZ, NOW);
+        expect(r).toMatchObject({ ok: false, field: 'from', error: '"now-300000y" is not a time.' });
+        // (Far, but a time: still read.)
+        expect(parseTime('now-200y', TZ, NOW)).not.toBeNull();
+    });
+
+    it('refuses 30 February and 31 April, with or without a time, and a two-digit year', () => {
+        for (const x of ['2026-02-30 10:00', '2026-02-30', '2026-04-31 00:00:00', '2026-02-29', '2025-02-29 24:00', '2026-02-30T10:00Z', '0050-01-01 00:00']) {
+            expect(parseTime(x, TZ, NOW)).toBeNull();
+        }
+        expect(at('2028-02-29 10:00')).toBe('2028-02-29 10:00:00');
+        expect(at('2026-01-31')).toBe('2026-01-31 00:00:00');
+    });
+});

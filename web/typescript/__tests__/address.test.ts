@@ -115,6 +115,26 @@ describe('reading the address', () => {
         expect(tile.address.requestedChartId()).toBe('old');
         tile.address.release();
     });
+
+    test('a chartId binding that comes after the chart started: the path on the chart\'s route names the chart already', () => {
+        const h = harness({ chartId: '' });
+        h.loc.pathname = `${BASE}/trends/abc`;
+        h.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), null), 'pcu');
+        // The link's chart and its state, as the chart starts with the binding still empty.
+        expect(h.address.requestedChartId()).toBe('abc');
+        const entry = h.address.linkedEntry(T0);
+        expect(entry?.ok && entry.entry.state?.pens).toHaveLength(1);
+        // The binding comes: the same chart, nothing to open again.
+        h.props.chartId = 'abc';
+        expect(h.address.requestedChartId()).toBe('abc');
+        // The new-chart page and any other page of the project name none.
+        h.props.chartId = '';
+        h.loc.pathname = `${BASE}/trends`;
+        expect(h.address.requestedChartId()).toBe('');
+        h.loc.pathname = `${BASE}/overview`;
+        expect(h.address.requestedChartId()).toBe('');
+        h.address.release();
+    });
 });
 
 describe('writing the address', () => {
@@ -412,7 +432,8 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         const { primary, secondary, release } = page();
         const entry = decodeEntry(encodeEntry(null, 'secondary')!, T0);
         const entryId = entry.ok ? entry.entry.chartId : null;
-        expect(primary.address.requestedChartId(entryId)).toBe('');
+        // (The path names the first chart's saved chart, also before its chartId binding came.)
+        expect(primary.address.requestedChartId(entryId)).toBe('primary');
         primary.props.chartId = 'primary';
         expect(primary.address.requestedChartId(entryId)).toBe('primary');
         expect(secondary.address.requestedChartId(entryId)).toBe('secondary');

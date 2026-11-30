@@ -1,5 +1,5 @@
 import { encodeStateForTest } from './state';
-import { SESSION, chartAction, expect, openChart, plots, preset, sessionAs, test, toggleTag } from './helpers';
+import { SESSION, chartAction, expect, openChart, plots, preset, sessionAs, signIn, test, toggleTag, unique } from './helpers';
 
 test('an unsaved chart travels as a link', async ({ page, browser }) => {
     await openChart(page);
@@ -77,4 +77,48 @@ test('a link whose tag path has stray spaces gets the tag\'s unit, and the addre
     const m = /[#&]pcu=1\.([^&]*)/.exec(new URL(page.url()).hash);
     const state = m ? JSON.parse(Buffer.from(m[1], 'base64url').toString()) : null;
     expect(state?.pens?.map((p: { path: string }) => p.path)).toEqual(['[default]PowerChartDemo/Line1/Flow']);
+});
+
+test('a saved chart\'s link with changes keeps them when the page\'s chartId binding comes after the chart started', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page, '/late');
+    await signIn(page, 'alice');
+    await openChart(page, '/late');
+    await page.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(unique('E2E late chartId'));
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/late\/[A-Za-z0-9]{16}/);
+    const id = page.url().split('#')[0].split('/').pop()!;
+    // Changed since it was saved: another range and a second pen, in the address.
+    await preset(page, '1d');
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    await page.waitForTimeout(800);
+    const link = page.url();
+    expect(new URL(link).hash).toMatch(/^#pcu=1\./);
+
+    const other = await context.newPage();
+    await other.goto(link);
+    const root = other.getByTestId('pcu-root');
+    await expect(root).toBeVisible({ timeout: 60_000 });
+    // (The binding waits a few seconds: the chart starts with chartId still empty.)
+    await expect(root).toHaveAttribute('data-chart-id', '');
+    await expect(root).toHaveAttribute('data-chart-id', id, { timeout: 20_000 });
+    await other.waitForTimeout(1500);
+    await expect(other.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
+    await expect(other.getByTestId('pcu-legend')).toContainText('Tank/Level');
+    await expect(other.getByTestId('pcu-legend')).toContainText('Line1/Flow');
+    expect(new URL(other.url()).pathname).toBe(`${SESSION}/late/${id}`);
+    expect(new URL(other.url()).hash).toMatch(/^#pcu=1\./);
+    // It is the saved chart with changes: Revert brings back the saved one.
+    await expect(other.getByTestId('pcu-changed')).toBeVisible();
+    await chartAction(other, 'pcu-revert');
+    await other.getByTestId('pcu-dialog-ok').click();
+    await expect(other.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
+    await expect(other.getByTestId('pcu-legend')).not.toContainText('Tank/Level');
+
+    await chartAction(other, 'pcu-delete');
+    await other.getByTestId('pcu-dialog-ok').click();
+    await context.close();
 });

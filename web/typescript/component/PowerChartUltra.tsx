@@ -396,14 +396,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.announceAutoStack();
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) {
-            this.address.routeId = this.address.requestedChartId() || null;
-            // (While starting, start() opens the chart asked for once it is ready, see there.)
-        }
-        if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
-            const id = this.address.requestedChartId();
-            if (id) this.openChart(id, false);
-            // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
-            else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
+            const was = this.address.routeId;
+            const id = this.address.requestedChartId() || null;
+            this.address.routeId = id;
+            // (While starting, start() opens the chart asked for once it is ready, see there. A
+            // chartId that asks for the saved chart the address names already, a binding that came
+            // late, opens nothing again: a link's state on that chart stays on screen.)
+            if (this.state.phase === 'ready' && id !== was) {
+                if (id) this.openChart(id, false);
+                // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
+                else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
+            }
         }
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its

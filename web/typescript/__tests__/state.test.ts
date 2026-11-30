@@ -173,3 +173,12 @@ describe('tag paths as the gateway reads them', () => {
         expect(s.pens.map((p) => p.path)).toEqual(['[default]Plant/Flow']);
     });
 });
+
+describe('a kept range expression', () => {
+    it('is kept when it means a time, dropped when it does not', () => {
+        expect(normalizeState({ expr: { from: 'now-8h', to: 'now' } }, NOW).expr).toEqual({ from: 'now-8h', to: 'now' });
+        expect(normalizeState({ expr: { from: 'now-300000y', to: 'now' } }, NOW).expr).toBeUndefined();
+        expect(normalizeState({ expr: { from: 'now-1d', to: 'now+9999999999h' } }, NOW).expr).toBeUndefined();
+        expect(normalizeState({ expr: { from: '2026-02-30', to: 'now' } }, NOW).expr).toBeUndefined();
+    });
+});

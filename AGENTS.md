@@ -288,14 +288,22 @@ Perspective session.
     (`adaptChart`: its pen limit and maximum range, its range worked out now, for Open, Revert,
     the view's chart and links, the snapshot left as it is), and a range as the zoom history
     keeps it and a sync group shares it, with its expression and that expression's zone
-    (`KeptRange`), brought back by Back and Reset as it is now (`restore`).
-  - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges.
+    (`KeptRange`), brought back by Back and Reset as it is now (`restore`); every range within
+    the times any chart shows, whatever its configuration (`inTime`: from 1970 to the year 9999,
+    at most 100 years, `MAX_SPAN`).
+  - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges (a time no
+    Date holds or a day the calendar has not is no time; a fixed Time Range value is the instants
+    it was written with, `fixedBound`).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends.
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
-  - `format.ts`: formats.
+  - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`).
+  - `names.ts`: pen labels, one rule for every place a pen is named, fitted to a width.
+  - `limits.ts`: pen limits (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart, and how
+    they are drawn.
+  - `compare.ts`: period comparison, the shift of an earlier period on the zone's calendar.
   - `timeAxis.ts`: the time axis.
   - `axes.ts`: axes and plot layouts.
   - `traceLayout.ts`: trace layout.
@@ -345,7 +353,9 @@ Perspective session.
     address goes on screen through the component's one path for it (`showLinked`: within the
     limits now, reads reset, the notice), at the start, for a pasted link and for browser Back
     and Forward alike (an address write the browser refuses leaves the address as it is, and
-    the chart change goes on, `setAddress`).
+    the chart change goes on, `setAddress`); for the chart that owns the path, the saved chart
+    its route names counts first, also while its `chartId` binding has not come yet
+    (`requestedChartId`).
   - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
     hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
@@ -354,7 +364,8 @@ Perspective session.
   - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
     live values, with the request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
-    one applied; a live chart whose read failed waits 10 s and up to a minute before it reads
+    one applied; it alone decides, as a batch comes and never in an update, whether live values
+    are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
     the same again; a pen the live subscription refused says so).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
@@ -375,6 +386,20 @@ Perspective session.
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.
+  - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render.
+  - `props.ts`: the component's props, read from the property tree.
+  - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
+    the browser's deadline).
+  - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the time picker and the Plots,
+    View, Export and chart menus.
+  - `TimePicker.tsx`: the time picker (From and To, calendar, quick ranges, arrows, zoom out,
+    Live), shared by the chart and the Time Range component.
+  - `SidePanel.tsx`: the side panel's Tags (tree and search), Pens and Charts tabs.
+  - `ChartCanvas.tsx`: the ECharts canvas and its pointer work (box zoom, pan, wheel, axis
+    drag, traces, hover).
+  - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
+  - `PenEditor.tsx`: a pen's settings in the editor sheet.
+  - `LimitsEditor.tsx`: a pen's limits section in it.
   - `errors.ts`: a failed request's text and code.
   - `measure.ts`: text widths from a canvas for the label fitting in `chart/names.ts`.
   - `pageCover.ts`: how far an element of the page floating over the component's bottom edge

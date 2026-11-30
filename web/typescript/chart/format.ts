@@ -16,6 +16,9 @@ interface NumberPattern {
 
 const patternCache = new Map<string, NumberPattern | null>();
 
+/** The most decimals a number format shows. */
+export const MAX_DECIMALS = 20;
+
 export function parsePattern(pattern: string): NumberPattern | null {
     if (patternCache.has(pattern)) {
         return patternCache.get(pattern)!;
@@ -32,8 +35,10 @@ export function parsePattern(pattern: string): NumberPattern | null {
             suffix: m[5].replace(/'/g, ''),
             grouping: int.includes(','),
             minInt: Math.max(int.replace(/[^0]/g, '').length, m[3] !== undefined ? 0 : 1),
-            minFrac: frac.replace(/[^0]/g, '').length,
-            maxFrac: frac.length,
+            // (At most 20 decimals, as toFixed and toExponential allow 100 and a longer pattern
+            // says nothing more of a double.)
+            minFrac: Math.min(MAX_DECIMALS, frac.replace(/[^0]/g, '').length),
+            maxFrac: Math.min(MAX_DECIMALS, frac.length),
             percent: m[5].includes('%'),
             scientific: !!m[4]
         };
@@ -198,8 +203,22 @@ export function browserTimeZone(): string {
 
 const offsetCache = new Map<string, number>();
 
-/** Offset of the zone from UTC at t, in ms (UTC+1 is 3600000). Cached per quarter hour. */
+/** The latest instant a Date holds (and minus it the earliest). */
+export const DATE_LIMIT = 8.64e15;
+
+/** Whether t is an instant a Date holds. */
+export function validInstant(t: number): boolean {
+    return Number.isFinite(t) && Math.abs(t) <= DATE_LIMIT;
+}
+
+/**
+ * Offset of the zone from UTC at t, in ms (UTC+1 is 3600000). Cached per quarter hour. 0 for a t
+ * no Date holds, so a calculation with it gives a time that is not valid instead of throwing.
+ */
 export function offsetAt(t: number, tz: string): number {
+    if (!validInstant(t)) {
+        return 0;
+    }
     const key = `${tz}|${Math.floor(t / 900_000)}`;
     const hit = offsetCache.get(key);
     if (hit !== undefined) {
@@ -356,6 +375,12 @@ export function fromInputValue(text: string, tz: string): number | null {
     }
     const w = { year: +m[1], month: +m[2], day: +m[3], hour: +m[4], minute: +m[5], second: m[6] ? +m[6] : 0, ms: 0 };
     const asUtc = Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second);
+    // (A day the month does not have, 30 February, is no time; nor a year 0 to 99, which Date
+    // reads as 1900 to 1999.)
+    const day = new Date(asUtc);
+    if (day.getUTCFullYear() !== w.year || day.getUTCMonth() + 1 !== w.month || day.getUTCDate() !== w.day) {
+        return null;
+    }
     if (/Z$/i.test(text.trim())) {
         return asUtc;
     }

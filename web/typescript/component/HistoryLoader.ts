@@ -125,11 +125,19 @@ export class HistoryLoader {
     /** Counts the times live was switched off, so a read from before a pause is not taken as live. */
     private liveBreaks = 0;
     private received = new Set<string>();
+    /**
+     * Pens whose history with data was handed to the chart (an update queued) and not taken away
+     * since: a live batch for one of these, or for a pen of `received`, is drawn by its update, as
+     * the history's update comes before it; any other is held in liveBuffer at once, for its
+     * history (see onLive). The loader alone decides this, never an update, so two updates applied
+     * together cannot leave a batch between them.
+     */
+    private drawn = new Set<string>();
     /** The newest comparison request number given out. */
     private compareSeq = -1;
     /** The comparison read per slot (the comparison's place on the chart). */
     private compareReads: Record<number, CompareRead> = {};
-    /** Live values that arrived before a pen's history, applied when it comes. */
+    /** Live values that arrived before a pen's history, applied when it comes (see drawn). */
     private liveBuffer: Record<string, PenData[]> = {};
     private liveGen = 0;
     /** The pens and the interval last subscribed (see syncLive). */
@@ -180,6 +188,8 @@ export class HistoryLoader {
         this.queryKey = '';
         this.compareReads = {};
         this.liveBuffer = {};
+        this.received = new Set();
+        this.drawn = new Set();
         this.liveSubs = {};
         this.failure = null;
         this.failures = 0;
@@ -284,6 +294,7 @@ export class HistoryLoader {
         const keep = new Set(pens.filter((p) => this.dataPath[p.id] === p.path).map((p) => p.id));
         for (const id of Object.keys(this.liveSince)) if (!keep.has(id)) delete this.liveSince[id];
         for (const id of Object.keys(this.liveArchive)) if (!keep.has(id)) delete this.liveArchive[id];
+        for (const id of [...this.drawn]) if (!keep.has(id)) this.drawn.delete(id);
         const data: Record<string, PenResult> = {};
         Object.entries(this.host.state().data).forEach(([k, v]) => { if (keep.has(k)) data[k] = v; });
         this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path]));
@@ -457,6 +468,7 @@ export class HistoryLoader {
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
         this.received.add(key);
+        if (r.data) this.drawn.add(key);
         // A reduced discrete lane is re-read when zoomed in, like aggregated data.
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
         const buffered = this.liveBuffer[key];
@@ -594,11 +606,19 @@ export class HistoryLoader {
             const refused = !shown[key]?.data && !!shown[key]?.error && this.received.has(key);
             if (!refused && this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
         }
+        // Values of pens whose history is not here yet are kept for when it comes, now: the
+        // history's update takes them (the last few hundred batches: a pen whose history never
+        // comes does not grow forever).
+        for (const key of Object.keys(incoming)) {
+            if (this.received.has(key) || this.drawn.has(key)) continue;
+            const held = (this.liveBuffer[key] ||= []);
+            held.push(incoming[key]);
+            if (held.length > 500) held.splice(0, held.length - 500);
+            delete incoming[key];
+        }
         // (What the update finds, acted on once it applied: the update itself changes nothing here.)
-        let hold: string[] = [];
         let working = false;
         this.host.update((s) => {
-            hold = [];
             working = false;
             const data = { ...s.data };
             // (The newest time a pen dropped points from at its retention bound, see appendLive.)
@@ -606,14 +626,10 @@ export class HistoryLoader {
             for (const [key, d] of Object.entries(incoming)) {
                 const cur = data[key]?.data;
                 if (!cur) {
-                    if (data[key]?.error && this.received.has(key)) {
-                        // History was refused (its historian is not allowed here, say) but
-                        // the tag's live values are: draw those, the error stays shown.
-                        data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
-                        continue;
-                    }
-                    // History not here yet: the values are kept for when it comes.
-                    hold.push(key);
+                    // History was refused (its historian is not allowed here, say) but the tag's
+                    // live values are: draw those, the error stays shown. (A pen without either
+                    // was held above.)
+                    if (data[key]?.error) data[key] = { ...data[key], data: appendLive(emptyData(), d, keepFrom) };
                     continue;
                 }
                 // A history error (refused, say) stays shown while live values draw; a failed
@@ -640,13 +656,6 @@ export class HistoryLoader {
             if (loaded && dropped > (loaded.droppedBefore ?? loaded.start)) loaded = { ...loaded, droppedBefore: dropped };
             return { data, loaded };
         }, () => {
-            // Values of pens whose history is not here yet, for when it comes (the last few hundred
-            // batches: a pen whose history never comes does not grow forever).
-            for (const key of hold) {
-                const held = (this.liveBuffer[key] ||= []);
-                held.push(incoming[key]);
-                if (held.length > 500) held.splice(0, held.length - 500);
-            }
             if (working) this.liveRetries = 0;
         });
     }
