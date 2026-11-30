@@ -59,6 +59,10 @@
     "/switch": {
       "title": "Switching configuration",
       "viewPath": "Switch"
+    },
+    "/switch/:chartId": {
+      "title": "Switching configuration",
+      "viewPath": "Switch"
     }
   },
   "sharedDocks": {}

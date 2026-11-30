@@ -258,6 +258,9 @@ The component's `configuration` prop names the configuration it uses. The gatewa
 ignores writes to it from the browser, but it trusts bindings: bind it only to
 values the browser cannot set (not to a URL or page parameter, nor to a session
 property a client script writes), or a user could pick a looser configuration.
+When it changes, the chart reads everything again under the new configuration; a
+saved chart on screen goes (the chart stays as an unsaved one) unless the view asks for
+it through `chartId` or the page's path, and then opens again under the new one.
 
 ### Tables
 

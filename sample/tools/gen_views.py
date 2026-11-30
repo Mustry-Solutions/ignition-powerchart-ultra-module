@@ -329,7 +329,8 @@ def view(title, chart_component, params=None):
 
 def switch_page():
     """A chart whose configuration two buttons switch (from the gateway, as a binding would): what it
-    read under one configuration is read again under the other."""
+    read under one configuration is read again under the other. /switch/:chartId asks for a saved
+    chart through its chartId (chartUrl is empty, so a chart opened from the list is not asked for)."""
     def pick(name, config):
         return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
                 "props": {"text": config.capitalize(), "style": {"fontSize": "13px"}},
@@ -345,9 +346,10 @@ def switch_page():
                "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
                                     {"path": "[default]PowerChartDemo/Line2/Flow"},
                                     {"path": "[default]PowerChartDemo/Line2/Pressure"}],
-                           "span": "8h", "live": True, "stacked": False}}, chart_id=False)
+                           "span": "8h", "live": True, "stacked": False}})
     c["propConfig"]["props.configuration"] = {"binding": {"type": "property", "config": {"path": "view.custom.configuration"}}}
-    return {"custom": {"configuration": "default"}, "params": {}, "propConfig": {},
+    return {"custom": {"configuration": "default"}, "params": {"chartId": ""},
+            "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}},
             "props": {"defaultSize": {"width": 1280, "height": 760}},
             "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
                      "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
@@ -434,6 +436,7 @@ pages = {"pages": {
     "/pinned": {"title": "Pinned", "viewPath": "Pinned"},
     "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
     "/switch": {"title": "Switching configuration", "viewPath": "Switch"},
+    "/switch/:chartId": {"title": "Switching configuration", "viewPath": "Switch"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),

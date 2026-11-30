@@ -116,6 +116,11 @@ export interface SidePanelProps {
     /** Per chart, a star change on its way or refused. */
     starStatus?: Record<string, StarStatus>;
     currentChartId: string | null;
+    /**
+     * Changes when the chart switches to another configuration (other providers, roots and tags):
+     * the tag tree and search start again, and answers asked before are not shown.
+     */
+    generation?: number;
     browse(path: string | null): Promise<TagListing>;
     search(query: string): Promise<{ items: TagNode[]; complete: boolean }>;
     onTab(tab: Tab): void;
@@ -204,8 +209,22 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         this.readWidth();
     }
 
-    componentDidUpdate(): void {
+    componentDidUpdate(prev: SidePanelProps): void {
         this.readWidth();
+        if (prev.generation !== this.props.generation) this.restart();
+    }
+
+    /** The tag tree and search as on a first open: roots read again, nothing open, no query. */
+    private restart() {
+        this.searchSeq++;
+        window.clearTimeout(this.searchTimer);
+        this.setState({ folders: {}, roots: null, rootsError: null, query: '', results: null, searching: false, searchError: null });
+        this.loadRoots();
+    }
+
+    /** Whether an answer asked at `generation` may still be shown. */
+    private current(generation: number | undefined): boolean {
+        return this.mounted && generation === this.props.generation;
     }
 
     componentWillUnmount(): void {
@@ -215,12 +234,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
     }
 
     private loadRoots() {
+        const gen = this.props.generation;
         this.props.browse(null).then(({ items: roots }) => {
-            if (!this.mounted) return;
+            if (!this.current(gen)) return;
             this.setState({ roots, rootsError: null });
             // A single root opens by itself.
             if (roots.length === 1 && roots[0].folder) this.toggleFolder(roots[0].path);
-        }).catch((e: Error) => this.mounted && this.setState({ rootsError: e.message }));
+        }).catch((e: Error) => this.current(gen) && this.setState({ rootsError: e.message }));
     }
 
     private toggleFolder(path: string) {
@@ -234,12 +254,13 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             return;
         }
         this.setState({ folders: { ...this.state.folders, [path]: { open: true, loading: true } } });
+        const gen = this.props.generation;
         this.props.browse(path).then(({ items: children, truncated, shown }) => {
-            if (!this.mounted) return;
+            if (!this.current(gen)) return;
             const cut = truncated ? shown ?? children.length : undefined;
             this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, children, cut } } }));
         }).catch((e: Error) => {
-            if (!this.mounted) return;
+            if (!this.current(gen)) return;
             this.setState((s) => ({ folders: { ...s.folders, [path]: { open: true, loading: false, error: e.message } } }));
         });
     }
@@ -255,11 +276,12 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
         }
         this.searchTimer = window.setTimeout(() => {
             const seq = ++this.searchSeq;
+            const gen = this.props.generation;
             this.setState({ searching: true });
             this.props.search(query.trim()).then((results) => {
-                if (this.mounted && seq === this.searchSeq) this.setState({ results, searching: false, searchError: null });
+                if (this.current(gen) && seq === this.searchSeq) this.setState({ results, searching: false, searchError: null });
             }).catch((e: Error) => {
-                if (this.mounted && seq === this.searchSeq) this.setState({ searching: false, searchError: e.message });
+                if (this.current(gen) && seq === this.searchSeq) this.setState({ searching: false, searchError: e.message });
             });
         }, 300);
     }

@@ -32,6 +32,7 @@ function harness(over: { source?: string; store?: ReturnType<typeof storage> } =
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], lost: [] as string[] };
     let gen = 0;
+    let config = 'default';
     const store = over.store ?? storage();
     const host: SavedHost = {
         request: <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
@@ -41,14 +42,16 @@ function harness(over: { source?: string; store?: ReturnType<typeof storage> } =
         update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
         generation: () => gen,
         mounted: () => true,
-        configName: () => 'default',
+        configName: () => config,
         chartState: (_raw, now): ChartState => defaultState(now, 3_600_000),
         toast: (t) => said.toasts.push(t),
         lost: (id, status) => { said.lost.push(`${id}:${status}`); state.saved = null; },
         storage: () => store
     };
     const charts = new SavedCharts(host);
-    return { state, sent, said, charts, store, ops: (op: string) => sent.filter((s) => s.op === op), nextChart: () => { gen++; } };
+    return { state, sent, said, charts, store, ops: (op: string) => sent.filter((s) => s.op === op), nextChart: () => { gen++; },
+        /** The chart switched to another configuration (a new chart generation too, as the chart counts one). */
+        switchTo: (name: string) => { config = name; gen++; charts.reset(); } };
 }
 
 const settle = async () => {
@@ -229,5 +232,78 @@ describe('the roles to share with', () => {
         const failed = h.charts.shareRoles(null);
         h.ops('charts.shareRoles')[3].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
         expect((await failed).problem).toMatch(/could not be listed: The gateway is busy/);
+    });
+});
+
+describe('a switch of configuration', () => {
+    test('the list, favourites and star marks go; a list asked before the switch never replaces the new one', async () => {
+        const h = harness();
+        h.state.favourites = [];
+        h.state.starStatus = { a: { failed: 'No.' } };
+        void h.charts.load();
+        h.switchTo('other');
+        expect(h.state).toMatchObject({ charts: null, favourites: null, chartsError: null, favouritesProblem: null, starStatus: {} });
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [summary('new')], favourites: [] });
+        await settle();
+        h.ops('charts.list')[0].resolve({ items: [summary('old')], favourites: [] });
+        await settle();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['new']);
+        // (Nor does an old one's failure.)
+        void h.charts.load();
+        h.switchTo('third');
+        h.ops('charts.list')[2].reject(new Error('The chart database is down.'));
+        await settle();
+        expect(h.state.chartsError).toBeNull();
+    });
+
+    test('a star click asked before the switch is not shown after it, and is not sent again after a reload', async () => {
+        const h = harness();
+        h.charts.star('a', true);
+        expect(JSON.parse(h.store.getItem(STAR_WISHES_KEY)!)).toHaveLength(1);
+        h.switchTo('other');
+        h.state.charts = [summary('a', false, 0)];
+        h.ops('charts.star')[0].resolve({ starred: true, stars: 7 });
+        await settle();
+        expect(h.state.charts[0]).toMatchObject({ starred: false, stars: 0 });
+        expect(h.state.starStatus).toEqual({});
+        expect(h.said.toasts).toEqual([]);
+        // Answered: the wish made under the old configuration is gone, and no list is read for it.
+        expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
+        expect(h.ops('charts.list')).toHaveLength(0);
+        // A list under the new configuration is not held back by the old star.
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a', true, 1)], favourites: [] });
+        await settle();
+        expect(h.state.charts![0]).toMatchObject({ starred: true, stars: 1 });
+    });
+
+    test('a list read while an old star is still on its way is shown under the new configuration', async () => {
+        const h = harness();
+        h.charts.star('a', true);
+        h.switchTo('other');
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('b')], favourites: [] });
+        await settle();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['b']);
+    });
+
+    test('a star click made after the switch is the new configuration\'s, whatever the old one\'s answer', async () => {
+        const h = harness();
+        h.charts.star('a', true);
+        h.switchTo('other');
+        h.state.charts = [summary('a', false, 0)];
+        h.charts.star('a', true);
+        expect(h.ops('charts.star')).toHaveLength(2);
+        h.ops('charts.star')[0].resolve({ starred: true, stars: 7 });
+        await settle();
+        // (The new click's wish stays until its own answer.)
+        const kept = JSON.parse(h.store.getItem(STAR_WISHES_KEY)!);
+        expect(kept.map((w: { config: string }) => w.config)).toEqual(['other']);
+        expect(h.state.starStatus.a).toEqual({ pending: true });
+        h.ops('charts.star')[1].resolve({ starred: true, stars: 1 });
+        await settle();
+        expect(h.state.charts![0]).toMatchObject({ starred: true, stars: 1 });
+        expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
     });
 });
