@@ -300,6 +300,9 @@ text without case.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
+- The Charts list reads every chart the user may see at once. Tested with 5,000
+  saved charts in one configuration: a user who sees 4,000 of them gets the list in
+  0.4 to 2 s (an answer of about 1.7 MB) on the dev stack.
 
 ### Favourites
 
@@ -590,10 +593,14 @@ value, as the historians' aggregates count bad samples too, and so is one whose 
 bar's value is missing or marked bad (a minimum of 0 at bad quality). The Core historian weighs its
 share of good by time, which cannot tell a bad sample held a moment, so its bars are read value
 by value, up to 2,000,000 stored values per pen (counted first; the Core historian reads about
-600,000 a second on the dev stack, so 2,000,000 take about 3 s). Above that, and on a historian
-that cannot count its values, the bars are the historian's own Sum, Count, Minimum and Maximum per
-period, which count bad values too: the pen's legend tooltip and the bar's x-trace then say "These
-bars may include bad-quality values". At most
+600,000 a second on the dev stack, so 2,000,000 take about 3 s). That budget covers every value
+a pen reads one by one, the slices with a bad sample on the TimescaleDB historian too (counted by
+their count over their share of good). Above that, and on a historian that cannot count its
+values, the bars are the historian's own Sum, Count, Minimum and Maximum per period, which count
+bad values too: the pen's legend tooltip and the bar's x-trace then say "These bars may include
+bad-quality values". A period with values in a slice the historian gives no usable aggregate for
+then has no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
+have no bar". At most
 5,000 bars per pen. The periods at both ends are read whole, so a read reaches up to one period
 beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
 a month on a seven-day configuration is refused, with why). On a live chart, and on a range that ends later than now, the bars are read again every
