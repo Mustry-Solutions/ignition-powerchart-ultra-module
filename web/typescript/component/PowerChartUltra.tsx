@@ -25,7 +25,7 @@ import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
-import { HistorianNote, historianNotes, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { HistorianNote, historianNotes, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
@@ -2510,7 +2510,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return <NoteDialog t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
             hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}
-            pens={notePens} penId={editPen?.id ?? d.penId ?? notePens.find((x) => this.state.chart.pens.find((q) => q.id === x.id)?.visible)?.id ?? null}
+            pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)}
             editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={this.saveNote}
             onDelete={d.edit ? () => this.deleteNote(d.edit!) : undefined} />;
     }

@@ -461,7 +461,10 @@ interface NoteState {
 export class NoteDialog extends React.Component<NoteProps, NoteState> {
     constructor(props: NoteProps) {
         super(props);
-        this.state = { text: props.text, penId: props.penId, start: formatInput(props.t, props.tz),
+        // (The select shows the pen the note goes on: one that is not listed would show the first
+        // while the note went elsewhere.)
+        const penId = props.pens.some((x) => x.id === props.penId) ? props.penId : props.pens[0]?.id ?? null;
+        this.state = { text: props.text, penId, start: formatInput(props.t, props.tz),
             end: props.endTime ? formatInput(props.endTime, props.tz) : '', color: '#52514e', confirmDelete: false };
     }
 

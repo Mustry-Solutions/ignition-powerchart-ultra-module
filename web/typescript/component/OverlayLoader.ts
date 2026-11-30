@@ -33,6 +33,16 @@ export function notePen(n: Pick<HistorianNote, 'path'>, pens: PenState[]): PenSt
     return pens.find((p) => p.kind === 'tag' && p.path && p.path.toLowerCase() === n.path.toLowerCase());
 }
 
+/**
+ * The tag pen a new note is put on unless the user picks another: the one asked for (the plot it
+ * was placed on), else the first visible tag pen, else the first tag pen (all hidden: a note
+ * still goes in the historian of one of them, as the dialog shows). Null: no tag pen at all.
+ */
+export function newNotePen(notePens: { id: string }[], pens: PenState[], asked?: string): string | null {
+    if (asked && notePens.some((x) => x.id === asked)) return asked;
+    return (notePens.find((x) => pens.find((q) => q.id === x.id)?.visible) ?? notePens[0])?.id ?? null;
+}
+
 /** Historian notes as the chart draws them: on their tag's pen, in its colour. */
 export function historianNotes(notes: HistorianNote[], pens: PenState[]): Note[] {
     return notes.map((n) => {
