@@ -100,6 +100,20 @@ final class Authorization {
         this.noticed = noticed;
     }
 
+    /** What the chart may offer a user under a configuration, for the {@code init} answer. */
+    record Rights(boolean canSave, boolean canShare, boolean canStar, boolean isAdmin, boolean canNote) {}
+
+    /**
+     * What {@code user} may do under the configuration {@code a} as it is now: saving, sharing and
+     * stars only with a chart store, notes only under settings that validated (every note request
+     * is refused under others, see {@link #now}).
+     */
+    static Rights rights(Configurations.Active a, ChartUser user) {
+        var p = a.permissions();
+        return new Rights(a.charts() != null && p.canSave(user), a.charts() != null && p.canShare(user),
+            a.charts() != null && user.authenticated(), p.isAdmin(user), !a.invalid() && p.canNote(user));
+    }
+
     /** The session's security levels now (none when they cannot be told). */
     Clearance clearance() {
         Clearance c = clearance.get();

@@ -182,4 +182,17 @@ class AuthorizationTest {
             "Database connection 'db': Connection refused: dbhost.internal:5432"));
         assertFalse(active.get().chartProblem().contains("dbhost"), active.get().chartProblem());
     }
+
+    @Test
+    void aConfigurationWhoseSettingsDidNotValidateOffersNoNotes() {
+        ChartConfiguration c = new ChartConfiguration("", "pcu_", "Administrator", List.of(), List.of(), List.of(),
+            List.of(), 20, 7, "", null, List.of());
+        ChartUser alice = ChartUser.of("default", "alice", List.of("Operator"));
+        assertTrue(Authorization.rights(new Configurations.Active("default", c, null, null), alice).canNote());
+        Authorization.Rights invalid = Authorization.rights(Configurations.Active.invalid("default", c,
+            "A browse root is no tag path: x"), alice);
+        assertFalse(invalid.canNote());
+        assertFalse(invalid.canSave());
+        assertFalse(invalid.canStar());
+    }
 }
