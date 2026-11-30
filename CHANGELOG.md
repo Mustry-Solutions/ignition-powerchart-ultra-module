@@ -13,6 +13,23 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Gateway: reads checked under the levels they go out under, alarms, count bars
+
+- Every read of protected data (history, bars, export pages, notes, alarms, live values) follows
+  one rule: a tag's read permissions are read under the session's security levels and paired with
+  them, and right before anything goes out they are read again under the levels then, after which
+  the configuration and the session are checked. A live batch whose check was read under levels
+  the session no longer holds (a role lost while it was pending) is dropped; a bars answer reads its
+  pens' tags again once all pens are in, so a permission tightened on one pen while another was
+  slow keeps that pen's bars unsent.
+- A long range's slice with any good sample is drawn (uncertain when some are bad); only a share
+  of good of exactly 0 is a gap. One good reading among thousands no longer became a gap.
+- Alarms chattering after a past range no longer push the range's own alarms out of the overlay:
+  the journal is read newest first only through the range's end, and the later clears of the
+  alarms kept are read after it, earliest first.
+- Count bars count stored text values too (good and uncertain); sum, average, median, minimum and
+  maximum of a text tag are refused with why instead of showing no bars.
+
 ### Gateway: tag read permissions
 
 - A tag's own read permissions in Ignition now apply to a chart: a session whose security levels

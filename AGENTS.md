@@ -176,67 +176,97 @@ Perspective session.
   when dropped on a view (`ComponentDefaults`: the schema's defaults with the built-in quick
   ranges of `common/src/main/resources/powerchartultra.quickranges.json` written out, the same
   file the browser's quick ranges are tested against).
-- `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
-  at once; the resource type with its route delegate, status delegate and
-  validating actions; text lists; the description move on upgrade, written onto the
-  latest revision only; chart table ownership from every configuration record, disabled ones
-  too (`Inventory`: one snapshot of every record, with the update over it, from which the running
-  configurations, the names shared but for case and the owners are decided; an owner that cannot be
-  read or whose name is shared but for case keeps its table), a table passed on only once its owner verifiably left it, `Configurations.keepsTable`)
-  and DBTableSchema setup; `charts/` the saved-chart store (with favourites, and the owner row
-  with an id new for every claim, `ChartStore.claimOf`) and service; `ChartPermissions` the pure part (who may save, share, edit,
-  note, unit tested); `ChartStateRules` what a stored chart state may hold;
-  `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
-  stars); `ShareRoles` the roles to share with; `history/` history reads through
-  `TagHistoryManager` (`HistoryService`, with its
-  quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: the stored values on every historian within one counted
-  budget per pen, kept by the rows read too, no historian's count or share of good trusted, above
-  it the aggregates marked `qualityMixed`, a period lacking an aggregate or with a zero count beside
-  a number left out as `incomplete`), what is known of a historian's aggregates by its type
-  (`HistorianType`, the one home of it: the scale of its share of good, whether its Count counts
-  every sample, so that a zero count is an empty slice and Sum over Count a mean (the Core
-  historian's), else a zero count beside a number is values the Count left out, which a line tells
-  by their stored values within a budget (`HistoryService.settle`) and an average takes from the
-  historian's own average of a period read as one slice, and the slices its aggregates fit: its
-  rollups, or slices on their own grid since 1970, so it plans every aggregate read's slices, a
-  line's on that grid with whole edge slices (`lineSlices`) and bars' (`periodSlices`); the test historian `AggregatingHistorian`
-  answers as the TimescaleDB and the Core historian do, for line and bar tests alike), the bucket
-  fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
-  a history or bars request from arrival to answer with its deadline and checks, and any
-  other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
-  wait, and of the work threads for saved charts, browse, search and tag info
-  (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
-  for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`, with what only
-  an export reads: a page's end by counts, its raw rows and the next window) and
-  the live feed (`LiveFeed`, each batch's tags read again under the session's levels before it goes
-  out, one check at a time, waited for by no thread); `Errors` what the browser is told of a failure (the module's own refusals as
-  `Errors.Told`, `Errors.Invalid` for a request that is not valid; any other failure's
-  own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
-  browse, search with its deadline and tag info with the limits merge (`TagRequests`; a
-  tag's historian there read from the tag now, `TagInfoReader.histories`, never the cache; the
-  final permission pass of what browse and search collected, `stillReadable`),
-  over `TagBrowser` (which collects), `TagInfoReader` (capped caches, read as the gateway), `TagLimits` and how
-  often a tag stores at most (`StoreRate`), and whether the session may read a tag by its own read
-  permissions (`TagAccess`); `overlays/` notes reads and writes and alarms reads
-  (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`; a journal read cut at 50,000
-  rows read again over its later part, `newest`) and notes as historian
-  annotations (`HistorianNotes`, `TagHistoryManager.queryAnnotations`/`storeAnnotations`);
-  the packages depend one way (`tags` on nothing of ours, `charts` on `tags`, `history`
-  on `tags`, `overlays` on `history` and `charts`);
-  `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
-  context (the user from the session, the configuration selection from the props in
-  `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
-  the classes above; `perspective/LiveRequests` a `live` request from arrival to subscription (its
-  permission read waited for by no thread, then the selection, configuration and levels asked
-  again); `perspective/PlatformResources` the platform's historian and identity provider
-  resources as the chart reads them (a historian's type kept while its resource is unchanged);
-  `perspective/Authorization` what a request may do now (see the
-  protocol below), with the checks of each object in the classes above
-  (`HistoryRequests.Access`, `OverlayRequests.Access`, `SavedChartRequests.Authority`,
-  `TagRequests.Rules`, `ChartService`, `PathRules`);
-  `web/ConfigurationForm`, `web/ConfigRoutes` (the form and Test Connection) and
-  `resources/mounted/configurations-page.js` the gateway page (Services >
-  PowerChart Ultra, `/app/services/powerchart-ultra`).
+- `gateway`, one line per class; the packages depend one way (`tags` on nothing of ours, `charts`
+  on `tags`, `history` on `tags`, `overlays` on `history` and `charts`):
+  - `Errors`: what the browser is told of a failure (the module's own refusals as `Errors.Told`,
+    `Errors.Invalid` for a request that is not valid; any other failure's own text, a platform's
+    `IllegalArgumentException` too, in the gateway log under a reference).
+  - `config/`:
+    - `Configurations`: named configurations (NamedResourceHandler, changes apply at once) and
+      DBTableSchema setup; chart table ownership from every configuration record, disabled ones
+      too, a table passed on only once its owner verifiably left it (`keepsTable`).
+    - `Inventory`: one snapshot of every record, with the update over it, from which the running
+      configurations, the names shared but for case and the owners are decided (an owner that
+      cannot be read or whose name is shared but for case keeps its table).
+    - The resource type with its route delegate, status delegate and validating actions; text
+      lists; the description move on upgrade, written onto the latest revision only.
+  - `charts/`:
+    - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
+      every claim (`claimOf`).
+    - `ChartService`: the service, the one boundary to the chart table (see the protocol).
+    - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
+    - `ChartStateRules`: what a stored chart state may hold.
+    - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars).
+    - `ShareRoles`: the roles to share with.
+  - `history/`:
+    - `HistoryService`: history reads through `TagHistoryManager`, with its quiet writers; a
+      line's slices its aggregates leave unsure told by their stored values within a budget
+      (`settle`).
+    - `TallRows`: the tall-row decoding the quiet writers share.
+    - `BarReader`: bar reads over it: the stored values on every historian within one counted
+      budget per pen, kept by the rows read too, no historian's count or share of good trusted;
+      above it the aggregates marked `qualityMixed`, a period lacking an aggregate or with a zero
+      count beside a number left out as `incomplete`.
+    - `HistorianType`: the one home of what is known of a historian's aggregates by its type: the
+      scale of its share of good; whether its Count counts every sample, so that a zero count is
+      an empty slice and Sum over Count a mean (the Core historian's), else a zero count beside a
+      number is values the Count left out, which a line tells by their stored values and an
+      average takes from the historian's own average of a period read as one slice; and the
+      slices its aggregates fit (its rollups, or slices on their own grid since 1970), so it plans
+      every aggregate read's slices, a line's on that grid with whole edge slices (`lineSlices`)
+      and bars' (`periodSlices`).
+    - `AggregatingHistorian` (tests): answers as the TimescaleDB and the Core historian do, for
+      line and bar tests alike.
+    - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods and
+      values (a count counts text too; the other values take numbers).
+    - `ReadAuthorization`: what a chart may read, one rule for history, bars, export pages, notes,
+      alarms and live: the read rules and the checks before a read (`allowedTag`, `allowedTags`),
+      a tag permission result paired with the levels it was read under (`Pass`, `Allowed`), the
+      tags read again right before anything goes out in one bounded pass under the session's
+      levels then (`recheck`, waited for by no thread; on a read's own thread `afterRead`), then
+      the configuration and session checked against it, reading nothing (`stillAllowed`).
+    - `HistoryRequests`: a history or bars request from arrival to answer with its deadline and
+      checks (a bars answer's pens read again in one pass once all are in), and any other read on
+      the queue (`queued`).
+    - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
+      work threads for saved charts, browse, search and tag info.
+    - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
+      reads held past their deadline.
+    - `ExportPager`: export paging, with what only an export reads: a page's end by counts, its
+      raw rows and the next window.
+    - `LiveFeed`: the live feed, each batch's tags read again under the session's levels before it
+      goes out (dropped when the session's levels changed since), one check at a time, waited for
+      by no thread.
+  - `tags/`:
+    - `PathRules`: path rules.
+    - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
+      historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
+      permission pass of what browse and search collected, `stillReadable`).
+    - `TagBrowser`: what browse and search collect.
+    - `TagInfoReader`: tag info, capped caches, read as the gateway.
+    - `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
+    - `TagAccess`: whether the session may read a tag by its own read permissions.
+  - `overlays/`:
+    - `OverlayRequests`: notes reads and writes and alarms reads.
+    - `AlarmOverlay`: the alarm journal overlay: the window through the range's end, a read cut
+      at 50,000 rows read again over its later part (`newest`), then the later clears of the
+      events kept read earliest first (`clearsAfter`).
+    - `HistorianNotes`: notes as historian annotations
+      (`TagHistoryManager.queryAnnotations`/`storeAnnotations`).
+  - `perspective/`:
+    - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
+      from the session, the configuration selection from the props in `ConfigSelection`, the
+      chart's readers, the `init` answer) and routes each request to the classes above.
+    - `LiveRequests`: a `live` request from arrival to subscription (its permission pass waited for
+      by no thread, then the selection, configuration and levels asked again).
+    - `PlatformResources`: the platform's historian and identity provider resources as the chart
+      reads them (a historian's type kept while its resource is unchanged).
+    - `Authorization`: what a request may do now (see the protocol below), with the checks of each
+      object in the classes above (`ReadAuthorization.Access`, `OverlayRequests.Access`,
+      `SavedChartRequests.Authority`, `TagRequests.Rules`, `ChartService`, `PathRules`).
+  - `web/`: `ConfigurationForm`, `ConfigRoutes` (the form and Test Connection) and
+    `resources/mounted/configurations-page.js`: the gateway page (Services > PowerChart Ultra,
+    `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
   the pen limit (`withinPenLimit`) and chart note ids of their own form, used once (`newNoteId`), a tag path as the gateway's
@@ -345,7 +375,11 @@ Protocol:
   are subscribed: a skipped number or a silence makes the chart read its range again; a
   `live` request carries the same `loadId` and a `gen` counted within it, and each batch
   says its `loadId` and `gen`; the gateway notes a live request's `loadId` as it arrives and
-  refuses one of an older load, its cleanup included).
+  refuses one of an older load, its cleanup included). A `live` request is answered
+  `{gen, applied, subscribed, refused}`: `applied` false when a newer generation or load was
+  applied already, `subscribed` how many pens are, `refused` the keys of the pens not subscribed
+  (outside the roots, or not readable under the session's levels); a pen refused there never
+  appears in a batch, so this answer is the only place that says so.
 - **Authorization.** Every request is checked on the gateway: the user comes from the
   session, the configuration from the component's props (read on the session queue), every
   tag path against the configuration's roots and historians. A request carries the
@@ -365,32 +399,37 @@ Protocol:
   user may read or change now (`SavedChartRequests`), each tag inside the roots and the
   historian its data came from, the security levels its read permissions were checked under,
   the range actually read with a bar's whole edge periods
-  (`HistoryRequests.stillAllowed`, `publishable`, `OverlayRequests`, `ExportPager`), the
+  (`ReadAuthorization.stillAllowed`, `HistoryRequests.publishable`, `OverlayRequests`, `ExportPager`), the
   folders and tags shown (`TagRequests`). A request whose chart table or user changed
   meanwhile is refused as `stale`; once the component switches configuration, nothing read
   under the old one is sent and export tokens are dropped.
 - **Tag read permissions.** A tag's own read permissions apply through `tags/TagAccess`, the one
   check: a tag read under the session's security levels (`Bad_AccessDenied` is a refusal). History,
-  bars, export pages, notes (read and written) and alarms ask it through `HistoryRequests.allowedTag`
-  and `allowedTags` before and after each read; browse, search and tag info before reading and
+  bars, export pages, notes (read and written) and alarms ask it through `ReadAuthorization.allowedTag`
+  and `allowedTags` before and after each read. One rule (`history/ReadAuthorization`): a permission
+  result holds for the levels it was read under (a read whose levels changed while it was pending is
+  made again under the new ones), the final check refuses levels other than those, and an answer
+  that waited (a bars answer for all its pens, a live batch) has its tags read again in one bounded
+  pass under the levels then (`recheck`, 5 s at most) before it goes out. Browse, search and tag
+  info before reading and
   after (browse and search: what they collected, in one read after all their other reads, by the
   request's deadline), with the same levels again right before the answer; a live subscription
   before it is made, each value as it comes (the listener's `getSecurityContext`, a refused value
   stops the pen) and each batch's tags again right before it goes out (a pen refused then stops
-  unsent; a check unanswered in 5 s drops the batch, reports its pens `failed` and skips a
-  message number). The
+  unsent; a check unanswered in 5 s, or read under levels the session no longer holds at the send,
+  drops the batch, reports its pens `failed` and skips a message number). The
   module's other tag reads (`TagInfoReader`) are made as the gateway, since a read without a
   context is refused for such a tag.
 - **Historians.** A read of history, bars, an export page or notes reads its tag's
   historian before the read and again after it; its data goes out only when both name the
-  same historian and the final check still allows that one (else `HistoryRequests.Moved`,
+  same historian and the final check still allows that one (else `ReadAuthorization.Moved`,
   the chart reads it again). The platform's read itself is built from the tag path through its
   tag provider (`HistoryService.qualified`, `prov:default:/tag:Plant/Flow`) and finds the tag's
   historian on its own: the guarantee is these names compared around the read, not a read aimed
   at a historian. A note write takes its place on the query threads
   by the historian its tag was allowed on, then the final check and the deadline, then the
   write, with nothing read in between. All of this only while the configuration names allowed
-  historians: with none named, `HistoryRequests.allowedTag` and `allowedTags` read no historian
+  historians: with none named, `ReadAuthorization.allowedTag` and `allowedTags` read no historian
   for the check (`Allowed.historian` null), nothing is compared around the read, and the final
   check refuses such a read once historians are named meanwhile. Tag info, browse and search
   likewise judge a tag's history settings only against named historians; then settings that

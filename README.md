@@ -95,7 +95,8 @@ activation, no fee per gateway.
   of the values stored in it.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
-  one is uncertain); uncertain values are marked in the x-trace.
+  one is uncertain, however few of its samples are good); uncertain values are
+  marked in the x-trace.
   (A historian whose Count aggregate leaves samples out, as the TimescaleDB
   historian's leaves out bad ones and Good codes below 192, gives such a slice a
   count of 0 beside its numbers: the gateway reads its stored values to tell,
@@ -285,9 +286,13 @@ roles, the security zones) gets no history, bars, export, notes, alarms, live va
 of the tag, and the tag browser and search do not list it. Its pen says "Your security levels do
 not allow reading this tag", nothing more. The historians do not check read permissions, so the
 gateway does: it reads the tag under the session's security levels before each read and again
-before the answer goes out, and an answer read while the session's levels changed (a sign-in or
-sign-out) is refused. Live values are checked as each one comes and again right before each batch
-goes out; browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
+right before the answer goes out, under the levels the session holds then, and an answer goes out
+only while the session still holds the levels that last read was made under (a sign-in or
+sign-out in between refuses it). Bars wait for all their pens, so their tags are read again once
+all are in: a pen whose permissions were tightened while another was slow sends nothing. Live
+values are checked as each one comes and again right before each batch goes out (a batch whose
+check was read under levels the session no longer holds is dropped, and the chart subscribes again
+and reads its range); browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
 history stays readable within the roots.
 
 ### Tables
@@ -612,7 +617,9 @@ A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setti
   the values stored in its period. A period picked starts with the average. For a pen whose unit
   is a rate (per second, minute, hour, day, ...: `m³/h`, `kg/min`, `units per hour`) the average
   comes first ("the average (for a rate)"), the sum is called "the sum of stored values", and the
-  settings say why (see below).
+  settings say why (see below). A count counts every good and uncertain value, text and booleans
+  too; the other values take numbers (a boolean as 1 or 0), so a text tag's bars are counts, and
+  any other value for it is refused with why.
 
 Periods follow the chart's time zone, by one fixed rule, so a pan or zoom never changes what a
 finished bar holds. Minutes and hours start again at every midnight: every 15 minutes falls on
