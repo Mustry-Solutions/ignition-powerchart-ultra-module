@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.annotations;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,7 +18,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annot
 
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 class HistorianNotesTest {
 

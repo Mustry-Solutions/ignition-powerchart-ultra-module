@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.history;
+package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import java.util.ArrayList;
 import java.util.List;

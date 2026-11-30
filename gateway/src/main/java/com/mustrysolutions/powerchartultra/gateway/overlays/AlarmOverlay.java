@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.alarms;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import java.util.ArrayList;
 import java.util.Date;
@@ -19,7 +19,7 @@ import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.gateway.alarming.AlarmManager;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Alarm periods of the pens' tags from the configuration's alarm journal: when each alarm

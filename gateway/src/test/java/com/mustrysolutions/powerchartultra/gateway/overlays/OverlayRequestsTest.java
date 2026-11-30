@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.history;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,10 +22,13 @@ import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annot
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import com.mustrysolutions.powerchartultra.gateway.annotations.HistorianNotes;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /** Notes and alarms are read on the session's queue, answered at the latest at their deadline. */
 class OverlayRequestsTest {

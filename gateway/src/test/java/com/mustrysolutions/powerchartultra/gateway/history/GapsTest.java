@@ -6,42 +6,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.junit.jupiter.api.Test;
 
-/** Where a pen has no data: the bound from the tag's history settings, and the gap points it gives. */
+import com.mustrysolutions.powerchartultra.gateway.tags.StoreRate;
+
+/** Where a pen has no data: the gap points a bound gives. */
 class GapsTest {
 
     private static final long MIN = 60_000;
     private static final long DAY = 86_400_000;
-
-    @Test
-    void aPeriodicTagWithoutDeadbandStoresEverySample() {
-        // (As Ignition 8.3 does: Periodic with a deadband of 0 stores an unchanged value every sample.)
-        assertEquals(MIN, Gaps.bound("Periodic", 1, "MIN", 0.0, 0, "HOUR", 1, "SEC"));
-        assertEquals(2 * MIN, Gaps.gapAfter(MIN));
-    }
-
-    @Test
-    void aDeadbandOrOnChangeGivesNoBound() {
-        // (The default deadband, 0.01: an unchanged value is stored once, then held.)
-        assertEquals(0, Gaps.bound("Periodic", 1, "MIN", 0.01, 0, "HOUR", 1, "SEC"));
-        assertEquals(0, Gaps.bound("OnChange", 0, "SEC", 0.0, 0, "HOUR", 1, "SEC"));
-        assertEquals(0, Gaps.bound(null, null, null, null, null, null, null, null));
-        assertEquals(0, Gaps.gapAfter(0));
-    }
-
-    @Test
-    void maxTimeBetweenSamplesIsABound() {
-        assertEquals(5_000, Gaps.bound("OnChange", 0, "SEC", 0.01, 5, "SEC", 1, "SEC"));
-        // (Both: the shorter.)
-        assertEquals(30_000, Gaps.bound("Periodic", 30, "SEC", 0, 1, "HOUR", 1, "SEC"));
-        assertEquals(30_000, Gaps.bound("Periodic", 1, "HOUR", 0, 30, "SEC", 1, "SEC"));
-        // (Never less than the minimum time between samples.)
-        assertEquals(10_000, Gaps.bound("OnChange", 0, "SEC", 0.01, 5, "SEC", 10, "SEC"));
-    }
-
-    @Test
-    void aShortBoundKeepsTenSecondsOfMargin() {
-        assertEquals(12_000, Gaps.gapAfter(2_000));
-    }
 
     private static Series raw(long... times) {
         Series s = new Series(Series.Mode.RAW);
@@ -53,7 +24,7 @@ class GapsTest {
 
     @Test
     void aHoleLongerThanTheBoundIsAGap() {
-        long g = Gaps.gapAfter(MIN);
+        long g = StoreRate.gapAfter(MIN);
         Series s = raw(0, MIN, 2 * MIN, 2 * MIN + 2 * DAY, 3 * MIN + 2 * DAY);
         Series out = Gaps.mark(s, g, 0, 3 * MIN + 2 * DAY, 3 * MIN + 2 * DAY);
         assertEquals(6, out.size());
@@ -66,7 +37,7 @@ class GapsTest {
 
     @Test
     void regularSpacingAndFlatDataWithoutABoundHaveNoGap() {
-        long g = Gaps.gapAfter(MIN);
+        long g = StoreRate.gapAfter(MIN);
         // (A sample a little late is no gap.)
         Series s = raw(0, MIN, 2 * MIN + 5_000, 3 * MIN);
         assertEquals(4, Gaps.mark(s, g, 0, 3 * MIN, 3 * MIN).size());
@@ -86,7 +57,7 @@ class GapsTest {
 
     @Test
     void emptySlicesAreAGapOnlyWhenSurelyLongerThanTheBound() {
-        long g = Gaps.gapAfter(MIN);
+        long g = StoreRate.gapAfter(MIN);
         long w = 40 * MIN;
         Series s = new Series(Series.Mode.AGGREGATED);
         // (Slices at their start: one empty slice of 40 minutes is a gap of at least 40 minutes.)
@@ -103,7 +74,7 @@ class GapsTest {
 
     @Test
     void nothingStoredBeforeTheEndEndsTheLine() {
-        long g = Gaps.gapAfter(MIN);
+        long g = StoreRate.gapAfter(MIN);
         Series s = raw(0, MIN);
         // (A day after the last value: the line stops a gap's length after it.)
         Series out = Gaps.mark(s, g, 0, DAY, MIN);
@@ -116,7 +87,7 @@ class GapsTest {
 
     @Test
     void aRangeInsideAGapHasOnlyTheValueBeforeItAndTheGap() {
-        long g = Gaps.gapAfter(MIN);
+        long g = StoreRate.gapAfter(MIN);
         // (The value before the range, then nothing up to the end.)
         Series out = Gaps.mark(raw(0), g, 0, DAY, 0L);
         assertEquals(2, out.size());

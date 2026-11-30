@@ -9,7 +9,7 @@ import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 
 /**
  * What a chart state must be before it is stored: the browser sends it, so nothing in it is

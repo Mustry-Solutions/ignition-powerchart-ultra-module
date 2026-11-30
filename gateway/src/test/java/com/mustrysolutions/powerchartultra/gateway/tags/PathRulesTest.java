@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.history;
+package com.mustrysolutions.powerchartultra.gateway.tags;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

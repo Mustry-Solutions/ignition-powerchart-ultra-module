@@ -19,7 +19,8 @@ import com.inductiveautomation.ignition.common.util.LoggerEx;
 
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The history and bars requests of one chart, from the moment they arrive until every pen is
@@ -108,7 +109,8 @@ public final class HistoryRequests {
         this(historians, reads, timer, stopped, sink, REQUEST_TIMEOUT_MS);
     }
 
-    HistoryRequests(Historians historians, ReadQueue reads, ScheduledExecutorService timer, BooleanSupplier stopped,
+    /** As above, with a deadline of its own (tests). */
+    public HistoryRequests(Historians historians, ReadQueue reads, ScheduledExecutorService timer, BooleanSupplier stopped,
             Sink sink, long timeoutMs) {
         this.timeoutMs = timeoutMs;
         this.historians = historians;
@@ -531,8 +533,7 @@ public final class HistoryRequests {
         if (e instanceof HistoryService.Busy) {
             return error("busy", e.getMessage());
         }
-        if (e instanceof Errors.Told || e instanceof IllegalArgumentException
-                || e instanceof com.mustrysolutions.powerchartultra.gateway.charts.ChartException) {
+        if (e instanceof Errors.Told || e instanceof IllegalArgumentException) {
             return error("error", Errors.messageOf(e));
         }
         return error("error", Errors.logged(log, "The historian read failed", e));

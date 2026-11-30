@@ -22,7 +22,8 @@ import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * A history request from arrival to answer: no caller waits for a historian, a session's reads

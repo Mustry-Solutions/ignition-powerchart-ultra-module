@@ -1,4 +1,4 @@
-package com.mustrysolutions.powerchartultra.gateway.history;
+package com.mustrysolutions.powerchartultra.gateway.overlays;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -7,15 +7,14 @@ import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
-import com.mustrysolutions.powerchartultra.gateway.alarms.AlarmOverlay;
-import com.mustrysolutions.powerchartultra.gateway.annotations.HistorianNotes;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
+import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The overlays of one chart: its pens' notes ({@link HistorianNotes}) and alarms

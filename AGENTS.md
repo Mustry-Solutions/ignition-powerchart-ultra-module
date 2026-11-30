@@ -181,22 +181,24 @@ Perspective session.
   favourites) and service; `ChartPermissions` the pure part (who may save, share, edit,
   note, unit tested); `ChartStateRules` what a stored chart state may hold;
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
-  stars); `ShareRoles` the roles to share with; `history/` path rules
-  (`PathRules`), history reads through `TagHistoryManager` (`HistoryService`, with its
+  stars); `ShareRoles` the roles to share with; `history/` history reads through
+  `TagHistoryManager` (`HistoryService`, with its
   quiet writers), bar reads over it (`BarReader`), the bucket
-  fallback (`Buckets`), gaps (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
+  fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
-  other read on the queue (`HistoryRequests`, `queued`), notes reads and writes and alarms
-  reads (`OverlayRequests`), each session's share of the query threads with its bounded
+  other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
   wait, and of the work threads for saved charts, browse, search and tag info
   (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
   for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`) and
   the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (a failure's
-  own text in the gateway log under a reference); `tags/`
+  own text in the gateway log under a reference); `tags/` path rules (`PathRules`),
   browse, search with its deadline and tag info with the limits merge (`TagRequests`),
-  over `TagBrowser`, `TagInfoReader` (capped caches) and `TagLimits`;
-  `alarms/` journal overlay; `annotations/HistorianNotes` notes as historian
-  annotations (`TagHistoryManager.queryAnnotations`/`storeAnnotations`);
+  over `TagBrowser`, `TagInfoReader` (capped caches), `TagLimits` and how often a tag
+  stores at most (`StoreRate`); `overlays/` notes reads and writes and alarms reads
+  (`OverlayRequests`), the alarm journal overlay (`AlarmOverlay`) and notes as historian
+  annotations (`HistorianNotes`, `TagHistoryManager.queryAnnotations`/`storeAnnotations`);
+  the packages depend one way (`tags` on nothing of ours, `charts` on `tags`, `history`
+  on `tags`, `overlays` on `history` and `charts`);
   `perspective/PowerChartDelegate` the component's gateway end: it holds the session's
   context (the user from the session, the configuration selection from the props in
   `ConfigSelection`, the chart's readers, the `init` answer) and routes each request to
