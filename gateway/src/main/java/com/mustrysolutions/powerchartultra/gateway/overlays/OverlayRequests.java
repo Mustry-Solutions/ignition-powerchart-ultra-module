@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annotation;
 
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
@@ -122,16 +123,20 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            Allowed tag = noteTag(access, notes, path, change ? id : null, noteTime);
+            NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime);
+            Allowed tag = found.tag();
+            // (A change keeps a type of a script's own: its text corrected, it is still that.)
+            String type = HistorianNotes.typeKept(found.type(), endTime > 0);
             String saved;
             try {
-                saved = notes.save(tag, change ? id : null, time, endTime > 0 ? endTime : null, text,
+                saved = notes.save(tag, change ? id : null, type, time, endTime > 0 ? endTime : null, text,
                     () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
             JsonObject out = new JsonObject();
             out.addProperty("id", saved);
+            out.addProperty("type", type);
             return out;
         });
     }
@@ -145,7 +150,7 @@ public final class OverlayRequests {
         }
         return requests.queued(access, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
-            Allowed tag = noteTag(access, notes, path, id, time);
+            Allowed tag = noteTag(access, notes, path, id, time).tag();
             try {
                 notes.delete(tag, id, time, () -> mayWrite(access, tag));
             } catch (Errors.Invalid e) {
@@ -166,16 +171,22 @@ public final class OverlayRequests {
      * The note's tag and the historian it is allowed on: its historian read from the tag; for a
      * change or a removal ({@code id}), the note of that id read from that tag at {@code noteTime}
      * ({@link #existing}) and the tag's historian read again (still the same one). What may be
-     * written is decided later, right before the write ({@link #mayWrite}).
+     * written is decided later, right before the write ({@link #mayWrite}). With the type the note
+     * found has (null for a new one).
      */
-    private static Allowed noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
+    private static NoteTag noteTag(Access access, HistorianNotes notes, String path, String id, long noteTime)
             throws Exception {
         Allowed a = HistoryRequests.allowedTag(access, access.rules(), path);
+        String type = null;
         if (id != null) {
-            existing(notes, a.tag(), id, noteTime);
+            type = existing(notes, a.tag(), id, noteTime).getType();
             a = HistoryRequests.pinned(a, HistoryRequests.allowedTag(access, access.rules(), path));
         }
-        return a;
+        return new NoteTag(a, type);
+    }
+
+    /** A note's tag as {@link #noteTag} allowed it, and the type of the note found there (null: none). */
+    private record NoteTag(Allowed tag, String type) {
     }
 
     /**
@@ -194,11 +205,13 @@ public final class OverlayRequests {
      * note by its id, and a change by id can move it to another tag), so an id the browser sends is
      * only ever written on the tag it was found on.
      */
-    private static void existing(HistorianNotes notes, TagRef tag, String id, long time) throws ChartException {
-        if (!notes.holds(tag, id, time)) {
+    private static Annotation existing(HistorianNotes notes, TagRef tag, String id, long time) throws ChartException {
+        Annotation a = notes.found(tag, id, time);
+        if (a == null) {
             throw new ChartException(Code.NOT_FOUND, "This note is not on this tag (it was removed, or is not "
                 + "stored yet): nothing was changed. Read the notes again, or try again in a moment.");
         }
+        return a;
     }
 
     /** As many paths as tag info takes at most (each costs a tag read). */

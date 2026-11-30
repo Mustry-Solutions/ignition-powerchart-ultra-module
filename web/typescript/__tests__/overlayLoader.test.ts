@@ -140,6 +140,15 @@ describe('notes', () => {
         expect(h.state.hnotes).toEqual([]);
     });
 
+    test('a change keeps the type the gateway stored it with (a type of a script\'s own)', async () => {
+        const h = harness();
+        const was = { ...note('b1', T0 - MIN), type: 'batch' };
+        const changed = h.loader.saveNote(was, '[default]Tank/Level', { text: 'Batch 42', time: T0 - MIN, endTime: null });
+        h.ops('notes.save')[0].resolve({ id: 'b1', type: 'batch' });
+        await changed;
+        expect(h.state.hnotes.find((n) => n.id === 'b1')).toMatchObject({ type: 'batch', text: 'Batch 42' });
+    });
+
     test('a refused note write fails as the gateway says and shows nothing', async () => {
         const h = harness();
         const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'x', time: T0, endTime: null });
