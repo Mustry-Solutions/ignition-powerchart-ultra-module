@@ -27,6 +27,8 @@ All notable changes to PowerChart Ultra. The format follows
 - Alarms chattering after a past range no longer push the range's own alarms out of the overlay:
   the journal is read newest first only through the range's end, and the later clears of the
   alarms kept are read after it, earliest first.
+- A long range that ends during a held fault starts its gap at the fault also when the
+  historian's whole edge slice after it is empty (it started at that slice before).
 - Count bars count stored text values too (good and uncertain); sum, average, median, minimum and
   maximum of a text tag are refused with why instead of showing no bars.
 

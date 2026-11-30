@@ -227,11 +227,17 @@ public final class HistoryService {
 
     /**
      * A range that ends while a bad value is held: its last slice is only partly bad, so
-     * nothing later would start the gap. The last stored value before the end decides.
+     * nothing later would start the gap. The last stored value before the end decides. When a
+     * slice after it already starts the gap (an empty slice whose held value was bad, as a whole
+     * edge slice beyond the fault can be), the gap starts at that bad value, not at the slice.
      */
     static void endOnBad(long start, Series agg, Point last) {
         int k = agg.size() - 1;
         if (agg.quality(k) == Series.BAD) {
+            if (last != null && last.q() == Series.BAD && agg.value(k) == null && k > 0
+                    && agg.quality(k - 1) != Series.BAD && last.t() > agg.time(k - 1) && last.t() < agg.time(k)) {
+                agg.replaceLast(last.t(), null, Series.BAD);
+            }
             return;
         }
         if (last != null && last.q() == Series.BAD && last.t() >= start) {
