@@ -114,10 +114,12 @@ public final class BarReader {
      * answer says so ({@code qualityMixed}). No historian is trusted with its own count or share of
      * good to leave any slice unread. A period with stored values in a slice the historian gives
      * no usable aggregate for is left out, never a part of it summed: the answer says so
-     * ({@code incomplete}). On a historian whose sums come from rollups (see {@link HistorianType})
-     * those slices are only as long as its rollups fit ({@link HistorianType#alignedSlice}: on a
-     * chart in Asia/Kolkata a day's bars are read in 45 minutes, not in days that cut its hours in
-     * two). A median has no such aggregate: it is refused above {@link PeriodBars#MEDIAN_LIMIT}.
+     * ({@code incomplete}). Those slices are only as long as the historian's aggregates fit
+     * ({@link HistorianType#alignedSlice}): on the TimescaleDB historian, its rollups (on a chart in
+     * Asia/Kolkata a day's bars are read in 45 minutes, not in days that cut its hours in two); on
+     * any other, slices on multiples of their length since 1970 (the Core historian's windows for an
+     * analog tag: a day in Brussels is read in hours, not in UTC days that cut it at 01:00). A
+     * median has no such aggregate: it is refused above {@link PeriodBars#MEDIAN_LIMIT}.
      */
     public JsonObject bars(TagRef tag, long[] edges, PeriodBars.Value value) throws Exception {
         long from = edges[0];
@@ -203,7 +205,7 @@ public final class BarReader {
         long from = edges[0];
         long to = edges[edges.length - 1];
         long common = sliceOf(edges);
-        // (No slice that takes a rollup reaching over its edge.)
+        // (No slice the historian aggregates over its edge: a rollup, or a window on its own grid.)
         long slice = common <= 0 ? 0 : type.alignedSlice(from, common);
         long slices = slice <= 0 ? 0 : (to - from) / slice;
         if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
