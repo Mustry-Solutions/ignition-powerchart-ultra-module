@@ -5,6 +5,23 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: review round 22
+
+- Copy link of a second chart on a page (one that does not own the page's path) always names its
+  saved chart in its entry, also the one its own `chartId` binding asks for, and so does its
+  address entry once it holds a state: the recipient opens that chart with the state, whatever
+  their own binding asks for (before, they got the sender's state on their own chart).
+- A comparison pen whose earlier data said `busy` or `timeout`, or came not at all, no longer
+  counts as read: it is read again alone over the same range after 10 s, then up to a minute,
+  and said once; a comparison read that failed for such a reason is read again the same way. A
+  comparison's read on its way is kept apart from what came through.
+- An hour, minute or second (`now/h`) starts in the wall time the instant is in, also where that
+  wall time happens twice: in Brussels at 02:30 summer time on 25 October, `now/h` was 02:00
+  winter time, after now.
+- Internal: the live subscription, its message numbers and heartbeat, and subscribing again are
+  a class of their own, `LiveSubscription`; `HistoryLoader` keeps the merge of history and live
+  values.
+
 ### Gateway: review round 21
 
 - A historian's Count is read one way for the count before a raw read, a line's slices and bars

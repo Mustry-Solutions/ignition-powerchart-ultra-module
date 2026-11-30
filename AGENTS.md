@@ -363,6 +363,8 @@ Perspective session.
     Date holds or a day the calendar has not is no time; a fixed Time Range value is the instants
     it was written with, `fixedBound`; a day, week, month or year starts when its first day starts,
     `format.startOfDay`, and a To rounded up moves the date on first, `startOf` with `next`; an
+    hour, minute or second starts its wall time's own remainder before the instant, where that
+    wall time happens twice too; an
     absolute edge kept with a relative one is kept as typed only in the form a link keeps,
     `KEPT_ABSOLUTE`, else as the instant it read as).
   - `aggregation.ts`: aggregation sizing.
@@ -434,7 +436,9 @@ Perspective session.
   - `Address.ts`: a plain class for the chart's place in the address bar (its claims on the
     path and its URL key, the state in the fragment, navigation, the link to copy, browser
     Back and a pasted link; a copied link holds only this chart's entry, and a chart that does
-    not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`;
+    not own the path keeps the page's path and its saved chart in that entry, `encodeEntry`,
+    always in its link (also the chart its own `chartId` asks for: the recipient's may ask for
+    another) and in its address with a state (`idInEntry`);
     for such a chart, an entry it applied or wrote that browser Back takes away brings back its
     own `chartId` or the view's chart), with a host handed in; a state it reads from the
     address goes on screen through the component's one path for it (`showLinked`: within the
@@ -450,7 +454,7 @@ Perspective session.
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
-    live values, with the request function and the chart's view and state handed in (its races
+    live values merged with them, with the request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
     are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
@@ -460,7 +464,14 @@ Perspective session.
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
     loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
     while the read still applies, the same pens, range, width and plan, else the whole range,
-    `retry`).
+    `retry`; a comparison's read on its way kept apart from what the last one that answered
+    covers, its pens that did not come through owed and read again alone over that cover after
+    the same backoff, `CompareSlot`).
+  - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
+    the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
+    messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
+    is read again, `heard`), and subscribing again after a silence or a failure (10 s, then up to
+    a minute; a refusal is said and not retried).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own

@@ -411,7 +411,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   access. A link holds only that chart's state, not another chart's on the page.
   A second chart on a saved chart's page (one that does not own the page's path)
   keeps that page in its link and its own saved chart in its own entry
-  (`#side=...`); the recipient's chart opens it, with its access checked.
+  (`#side=...`), also when its `chartId` binding asks for that chart; the
+  recipient's chart opens it, with its access checked, whatever their own
+  binding asks for.
 
 ### Favourites
 
@@ -650,7 +652,9 @@ a century or more before it, is refused, as a link would not keep it.
 
 A typed time is kept as its distance from the chart's start, so a live chart
 keeps comparing with the same stretch as it moves, and zoom and pan move the
-comparison along. Saved charts and links keep the comparisons.
+comparison along. Saved charts and links keep the comparisons. A pen whose earlier
+data did not come through this time (the gateway busy, the historian not answering
+in time) is said once and read again on its own after 10 s, then up to a minute.
 
 A pen shown as bars per period is compared with the bars of the earlier period, read
 with the same period and value (a sum per hour a day earlier) and drawn as outlines in
