@@ -4,30 +4,30 @@ import {
 } from '@inductiveautomation/perspective-client';
 import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
-import { Axis, AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
+import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { boundCovers, BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { calculate, CalcError, evaluationOrder, parse, penDependencies, penReads, references } from '../chart/calc';
 import {
-    COMPARE_DASHES, comparedAt, compareChip, compareColor, CompareCurve, compareEmphasis, compareTraceTag, Comparison, comparisonsOf, compareValueText, emphasisedCompare, foldComparisons, parseCompareTimes, shiftForward, shiftTo
+    COMPARE_DASHES, compareChip, compareColor, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
+    foldComparisons, parseCompareTimes, shiftForward, shiftTo
 } from '../chart/compare';
-import { browserTimeZone, formatBoxTime, formatInput, formatLong, formatShort, formatValue, shortDateParts, validTimeZone } from '../chart/format';
+import { browserTimeZone, formatInput, formatLong, formatShort, formatValue, validTimeZone } from '../chart/format';
 import { distinctStates, parseStateColors, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
-import { arrange, Geometry, TILE_MIN_PLOT, xOf, yOf } from '../chart/layout';
-import { barCut, barCutWords, barIndexAt, barPeriodWords, barQualifier, barTraceWord, barUnit, barValueChoice, capTraceY, periodWords } from '../chart/bars';
+import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
+import { barQualifier, barUnit, barValueChoice, periodWords } from '../chart/bars';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import {
-    breachWords, inheritsLevels, LIMIT_INK, LIMIT_NAMES, limitBreach, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, coversPast,
-    ResolvedLimits, resolveLimits
+    inheritsLevels, LimitLevel, limitsApply, limitsOf, LimitSource, markCurrent, coversPast, ResolvedLimits, resolveLimits
 } from '../chart/limits';
 import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState } from './SavedCharts';
-import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
+import { hasDataIn, PenData, PenResult, sliceBracketed, sliceData, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
     PenState, PenStyle, sameChart
@@ -36,14 +36,14 @@ import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
-import { boundRange, followClock, RangeExpr, rangeLabel, resolveRange, spanWords } from '../chart/timeRange';
-import { boxLines, layoutLabels, TRACE_BOX_H, TRACE_BOX_H2 } from '../chart/traceLayout';
+import { boundRange, followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
 import {
     Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
 } from '../chart/sync';
 import { PATH_KEY, pathOwners, routesCharts, UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
-import { ChartCanvas, NoteFlag, TraceView } from './ChartCanvas';
+import { ChartCanvas, NoteFlag } from './ChartCanvas';
+import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { ExportTooLarge, runExport } from './exporter';
@@ -89,37 +89,11 @@ interface Me extends UserInfo {
     roles: string[];
 }
 
-/** A pen's reading at a time, as the trace boxes and the phone readout say it. */
-interface Reading {
-    s: Sample | null;
-    text: string;
-    muted: boolean;
-    held: boolean;
-    /** Before the value: what it is (a bar: "sum of 08:00 to 09:00"). */
-    word?: string;
-    /**
-     * What a phone's readout says on a line under the value, as touch has no tooltip: a bar's
-     * aggregation, period and whether the period reaches beyond the view.
-     */
-    detail?: string;
-    note: string;
-    color: string;
-    y?: number;
-    /** Beyond a limit: its mark (▲ above, ▼ below), level name, colour and the words for a tooltip. */
-    limit?: { mark: string; name: string; color: string; words: string };
-}
-
 /**
  * Below this width (px) the side panel starts closed: it would be a drawer over the chart, or leave
  * the chart too little room beside it.
  */
 const PANEL_DOCKS = 900;
-
-/** What is known about a reading, in one bracket: " (uncertain, interpolated)". */
-const marks = (list: Array<string | false | null | undefined>): string => {
-    const m = list.filter((x): x is string => !!x);
-    return m.length ? ` (${m.join(', ')})` : '';
-};
 
 /** An editor: a sheet beside the chart (the whole component on a phone), not a dialog over it. */
 type Editor =
@@ -1579,56 +1553,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         });
     }
 
-    /**
-     * What a pen with no sample in the range shows: the earlier value it holds (a step line, or
-     * nothing after it), the line between the samples on either side, or a bad earlier value.
-     */
-    private gapText(pen: PenState, d: PenData, i: number): string {
-        const at = (k: number) => formatShort(d.t[k], this.tz, 'date').slice(0, -3);
-        // (A step lane's value by its state's name, as the lane, the legend and the trace say it.)
-        const discrete = this.penDiscrete(pen);
-        const val = (k: number) => formatValue(d.v[k] as Value, this.penFormat(pen), discrete ? undefined : this.penUnit(pen), this.penStates(pen));
-        const gap = (k: number) => !!d.q && d.q[k] === GAP;
-        const bad = (k: number) => !gap(k) && (d.v[k] === null || (d.q ? d.q[k] === BAD : false));
-        if (gap(i - 1)) return i >= 2 ? `nothing stored since ${at(i - 2)}` : 'nothing stored';
-        if (bad(i - 1)) return `the last earlier value (${at(i - 1)}) is bad quality`;
-        const linear = (pen.line ?? 'linear') === 'linear' && !this.penDiscrete(pen);
-        if (linear && i < d.t.length && !bad(i) && !gap(i)) return `the line runs from ${val(i - 1)} at ${at(i - 1)} to ${val(i)} at ${at(i)}`;
-        return `holds ${val(i - 1)} from ${at(i - 1)}`;
-    }
-
-    /** "Bad quality since <time>": from the first bad point of the run the reading is in. */
-    private badText(d: PenData | undefined, s: Sample, at: number, word: string): string {
-        if (!d) return word;
-        const bad = (k: number) => d.v[k] === null || (d.q ? d.q[k] === BAD : false);
-        let [i] = windowOf(d.t, s.t, s.t + 1);
-        if (i >= d.t.length || !bad(i)) return word;
-        while (i > 0 && bad(i - 1)) i--;
-        return d.t[i] < at ? `${word} since ${this.sampleWhen(d.t[i], at)}` : word;
-    }
-
-    /** A reading in a gap: "nothing stored since <the last value before it>". */
-    private storedGapText(d: PenData | undefined, s: Sample, at: number): string {
-        if (!d) return 'nothing stored';
-        const i = indexAtOrBefore(d.t, s.t);
-        // (The last stored value before the gap point, which is held for a while after it.)
-        let k = i - 1;
-        while (k >= 0 && d.q && d.q[k] === GAP) k--;
-        return k >= 0 ? `nothing stored since ${this.sampleWhen(d.t[k], at)}` : 'nothing stored';
-    }
-
-    /** A reading from aggregated history (between two averages too), not from the live values after it. */
-    private fromAverages(d: PenData | undefined, s: Sample): boolean {
-        return !!d && d.mode === 'agg' && (s.between ? s.between[1] : s.t) <= this.loader.lastReadEnd;
-    }
-
-    /** A sample's time beside a reading at `at`: the time, with the date when it is another day. */
-    private sampleWhen(sample: number, at: number): string {
-        const day = (x: number) => formatShort(x, this.tz, 'date').slice(0, -9);
-        // (Another day in the short form every box says a time in: "Thu 26 Nov 21:46:36".)
-        return day(sample) === day(at) ? formatShort(sample, this.tz, 'none') : formatBoxTime(sample, this.tz, this.state.chart.start, true);
-    }
-
     /** The ids of the pens a calculated pen reads. */
     private calcInputs(pen: PenState): string[] {
         if (!pen.expr) return [];
@@ -2677,79 +2601,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /**
-     * A comparison's sample at a time: of a bar pen, the earlier period's bar that holds it (its value
-     * at the bar's start); else its value there.
-     */
-    private compareSample(p: RenderPen, cv: CompareCurve, t: number): Sample | null {
-        if (!cv.data.ends) return sampleAt(cv.data, t, p.line === 'linear' && !p.discrete);
-        const k = barIndexAt(cv.data, t);
-        return k < 0 ? null : { t: cv.data.t[k], v: cv.data.v[k], q: cv.data.q?.[k] ?? 0, interpolated: false };
-    }
-
-    /**
-     * A comparison in a box's tooltip: as the legend says it, and the time of the value shown ("1 week
-     * earlier, 20 Nov 18:15"); of bars, the earlier bar's period ("1 week earlier, 20 Nov 08:00 to 09:00").
-     */
-    private compareTitle(cv: CompareCurve, t: number): string {
-        const k = cv.data.ends && cv.shift !== undefined ? barIndexAt(cv.data, t) : -1;
-        if (k >= 0) {
-            const shift = cv.shift!;
-            return `${cv.label}, ${barPeriodWords(cv.data.t[k] - shift, cv.data.ends![k] - shift, Infinity, this.tz, this.state.chart.start - shift)}`;
-        }
-        const at = comparedAt(cv, t, this.tz, this.state.chart.start);
-        return at ? `${cv.label}, ${at}` : cv.label;
-    }
-
-    /** A comparison's x-trace box id (the first keeps the one it always had). */
-    private compareBoxId(penId: string, c: CompareCurve): string {
-        return c.index === 0 ? `${penId}:cmp` : `${penId}:cmp${c.index}`;
-    }
-
-    /** A comparison's value at a time (see compareValueText), or null where it has none. */
-    private compareValue(p: RenderPen, cv: CompareCurve, c: Sample | null): string | null {
-        return compareValueText(c, { format: p.format, unit: p.unit, states: p.states, discrete: p.discrete },
-            cv.data.mode === 'agg' ? spanWords(Math.round(typicalStep(cv.data) / 1000) * 1000) : undefined);
-    }
-
-    /** A pen's reading at a time, as the trace boxes and the phone readout say it. */
-    private reading(p: RenderPen, t: number): Reading {
-        const r = this.readingOf(p, t);
-        // Beyond a limit: a small mark after the value ("▲ Hi"), in the box's tooltip with the limit.
-        const v = r.s?.v;
-        const over = typeof v === 'number' && p.limits && !p.discrete ? limitBreach(v, p.limits.levels) : null;
-        if (!over) return r;
-        const high = over.level === 'hi' || over.level === 'hihi';
-        // (A tag's setpoint now, on a range in the past: "▲ current Hi", "above current Hi 82.0 %".)
-        const words = breachWords(over, formatValue(over.value, p.format, p.unit));
-        return { ...r, limit: { mark: high ? '▲' : '▼', name: `${over.current ? 'current ' : ''}${LIMIT_NAMES[over.level]}`,
-            color: LIMIT_INK[over.level], words } };
-    }
-
-    private readingOf(p: RenderPen, t: number): Reading {
-        const chart = this.state.chart;
-        // Bars per period: the bar under the time, said with what it is ("sum") and its period.
-        const bar = p.data?.ends ? this.barAt(p, t) : null;
-        if (bar) return bar;
-        const { s, held: held0, estimated: est0, stored, future, heldSince } = this.readAt(p, t);
-        const pending = this.pendingRead() && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound';
-        // (A point read from aggregated data is a bucket's average, and says so.)
-        const average = !pending && !!s && s.v !== null && this.fromAverages(p.data, s);
-        const held = held0 && !pending;
-        const estimated = est0 && !pending;
-        const valueText = pending ? 'loading…' : future ? 'no reading yet' : s === null ? 'no data'
-            : s.q === GAP ? this.storedGapText(p.data, s, t)
-            : s.v === null ? this.badText(p.data, s, t, 'bad quality')
-            : formatValue(s.v, p.format, p.discrete ? undefined : p.unit, p.states);
-        // (A sparse pen read from a stored point near the trace: that point's own time.)
-        const quality = marks([s && s.q === 1 && 'uncertain', held && s && `held from ${this.sampleWhen(s.t, t)}`, estimated && 'interpolated',
-            average && p.data && `avg of ${spanWords(Math.round(typicalStep(p.data) / 1000) * 1000)}`,
-            stored !== null && !pending && `stored ${formatShort(stored, this.tz, 'none').slice(0, 5)}`,
-            heldSince !== undefined && !pending && `held from ${this.sampleWhen(heldSince, t)}`]);
-        const color = p.discrete && s && s.v !== null ? stateColor(s.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color;
-        return { s, text: valueText + quality, muted: s === null || s.v === null || held, held, note: pending ? '' : this.sampleNote(p, t), color };
-    }
-
-    /**
      * A pen's bars in its Pens tab row: how many, whether the last one is still filling, and its
      * value when it reaches beyond the plot (its cap on the chart says it too).
      */
@@ -2768,192 +2619,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const unit = this.shownUnit(pen);
         return { count: shown.length, running,
             beyond: beyond ? `${formatValue(v as number, pen.bars?.value === 'count' ? '' : format, unit || undefined)}, ${v as number > axis!.max ? 'above' : 'below'} the plot` : undefined };
-    }
-
-    /** The bar of a pen shown as one bar per period that holds a time, or null. */
-    private barAt(p: RenderPen, t: number): Reading | null {
-        const d = p.data!;
-        const ends = d.ends!;
-        const k = barIndexAt(d, t);
-        // (The gateway says "average", "minimum" ...; the box says it short: avg, min, max.)
-        const spec = this.state.chart.pens.find((x) => x.id === p.id)?.bars;
-        const what = spec?.value ?? ({ average: 'avg', mean: 'avg', minimum: 'min', maximum: 'max' } as Record<string, string>)[d.barValue ?? 'avg'] ?? d.barValue ?? 'avg';
-        if (k < 0) return { s: null, text: 'no data', muted: true, held: false, note: 'No bar at this time', color: p.color };
-        const v = d.v[k];
-        const now = Date.now();
-        const chart = this.state.chart;
-        // The period that holds now is still filling: "so far".
-        const cut = barCut(d.t[k], ends[k], chart.start, chart.end, now, chart.live);
-        const partial = cut.running;
-        // The same words for every bar's period ("27 Nov 05:00 to 06:00", "27 Nov 23:00 to now").
-        const period = barPeriodWords(d.t[k], ends[k], now, this.tz, chart.start);
-        // The box says what the bar is and its period ("sum of 27 Nov 08:00 to 09:00"); whether
-        // its period reaches beyond the view is said in its tooltip (the bar fades out to that edge).
-        const penUnit = this.penUnit(chart.pens.find((x) => x.id === p.id) ?? ({} as PenState));
-        const lead = spec ? barTraceWord(spec.value, penUnit) : `${what} of`;
-        const word = `${lead} ${period}`;
-        const names: Record<string, string> = { sum: 'Sum', avg: 'Average', median: 'Median', min: 'Minimum', max: 'Maximum', count: 'Count' };
-        const beyond = barCutWords(cut);
-        const detail = `${word}${beyond ? `, ${beyond}` : ''}`;
-        const note = `${names[what] ?? what} of ${period}${partial ? ', so far: the period has not ended yet' : ''}`
-            + `${beyond ? `\nThe period ${beyond}: its value includes values outside it.` : ''}`;
-        const value = typeof v === 'number' ? formatValue(v, what === 'count' ? '' : p.format, p.unit || undefined) : v === null ? 'bad quality' : String(v);
-        const text = value + marks([partial && 'so far']);
-        return { s: { t: d.t[k], v, q: 192, interpolated: false }, text, muted: v === null || partial, held: false, word, detail, note,
-            color: p.color };
-    }
-
-    private traceView(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
-        const chart = this.state.chart;
-        const x = xOf(g, t, chart.start, chart.end);
-        const boxes: TraceView['boxes'] = [];
-        type Item = { id: string; y: number; height: number; name: string; short: string; value: string; color: string; muted?: boolean;
-            tag?: string; word?: string; title: string; home?: [number, number]; limit?: Reading['limit']; lines?: 1 | 2 };
-        const byPlot = new Map<number, Item[]>();
-        const add = (plot: number, item: Item) => {
-            if (!byPlot.has(plot)) byPlot.set(plot, []);
-            // Its own plot or lane: a value shown without the pen name must stay beside it.
-            const r = plot >= 1000 ? g.lanes[plot - 1000] : g.plots[plot];
-            if (r) item.home = [r.top, r.top + r.height];
-            byPlot.get(plot)!.push(item);
-        };
-        const phone = this.isPhone();
-        for (const p of pens) {
-            // (A pen whose current data has not come still shows its comparison.)
-            const curves = p.compare ?? [];
-            if (!p.visible || (!p.data && !curves.length)) continue;
-            const label = this.labelOf(p.id);
-            // The same label as the legend, fitted to a box; the shortest one when boxes crowd.
-            const name = fitLabel(label, 170, this.measureTrace).text;
-            const short = shortestLabel(label);
-            const r0 = this.reading(p, t);
-            const title = `${label.full}: ${r0.word ? `${r0.word} ` : ''}${r0.text}${r0.limit ? `, ${r0.limit.words}` : ''}${r0.note ? `\n${r0.note}` : ''}`;
-            if (p.discrete) {
-                // (On a phone a lane's box would cover the lane it reads: its state is in the readout.)
-                if (phone) continue;
-                const lane = layout.lanes.indexOf(p.id);
-                const r = g.lanes[lane];
-                // (Its swatch is the state's own colour in the lane.)
-                if (r) add(1000 + lane, { id: p.id, y: r.top + r.height / 2, height: 20, name, short, value: r0.text, title,
-                    color: r0.color, muted: r0.s === null || r0.s.v === null });
-                // Each earlier period's state in a box of its own: its strip is too thin for a label
-                // (or, with many comparisons on a low lane, not drawn at all).
-                if (r) curves.forEach((cv) => {
-                    const c = sampleAt(cv.data, t, false);
-                    const was = compareValueText(c, { format: p.format, states: p.states, discrete: true })!;
-                    const tag = compareTraceTag(cv, t, this.tz, chart.start);
-                    add(1000 + lane, { id: this.compareBoxId(p.id, cv), y: r.top + r.height / 2 + 1 + cv.index, height: 20,
-                        // (In the state's colour, as its lane and the current box are.)
-                        name: `${tag} · ${name}`, short, value: was, title: `${this.compareTitle(cv, t)} · ${label.full}: ${was}`,
-                        color: c && c.v !== null ? stateColor(c.v, p.color, p.states, STATE_PALETTE, p.stateColors) : p.color, muted: true, tag });
-                });
-                continue;
-            }
-            const axis: Axis | undefined = layout.axes.find((a) => a.penIds.includes(p.id));
-            if (!axis) continue;
-            const r = g.plots[axis.plot];
-            const s = r0.s;
-            const y = s && typeof s.v === 'number' ? yOf(r, s.v, axis.min, axis.max) : r.top + r.height / 2;
-            if (p.data) {
-                const lines = boxLines({ value: r0.text, name, word: r0.word, extra: r0.limit ? r0.limit.name.length + 2 : 0 });
-                const height = lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H;
-                // (A bar beyond the plot: the box past its cap's label, which says the value too, never over it.)
-                const capped = p.style === 'bar' && s && typeof s.v === 'number' && (s.v > axis.max || s.v < axis.min);
-                const want = capped ? capTraceY(r.top, r.height, s!.v as number > axis.max, height) : y;
-                add(axis.plot, { id: p.id, y: Math.max(r.top, Math.min(r.top + r.height, want)), height,
-                    lines, name, short, value: r0.text, word: r0.word, title, color: p.color, muted: r0.muted, limit: r0.limit });
-            }
-            for (const cv of curves) {
-                const c = this.compareSample(p, cv, t);
-                // (A bad earlier reading says so, as the current one does; an average says so too.)
-                const value = this.compareValue(p, cv, c);
-                if (c && value !== null) {
-                    const cy = typeof c.v === 'number' ? yOf(r, c.v, axis.min, axis.max) : r.top + r.height / 2;
-                    const tag = compareTraceTag(cv, t, this.tz, chart.start);
-                    const lines = boxLines({ value, name: `${tag} · ${name}` });
-                    add(axis.plot, { id: this.compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
-                        height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H, lines,
-                        name: `${tag} · ${name}`, short, value, title: `${this.compareTitle(cv, t)} · ${label.full}: ${value}`,
-                        color: compareColor(p.color, cv.index), muted: true, tag });
-                }
-            }
-        }
-        // All the trace's boxes laid out together over the plots and lanes (on a stacked chart a
-        // plot can be lower than its boxes), so none of them overlap.
-        const items = [...byPlot.values()].flat();
-        const rects = [...g.plots, ...g.lanes];
-        if (items.length && rects.length) {
-            const minY = Math.min(...rects.map((r) => r.top)) - 2;
-            const maxY = Math.max(...rects.map((r) => r.top + r.height)) + 2;
-            layoutLabels(items.map((i) => ({ id: i.id, y: i.y, height: i.height })), minY, maxY).forEach((l) => {
-                const it = items.find((i) => i.id === l.id)!;
-                boxes.push({ id: l.id, top: l.top, y: l.y, name: it.name, short: it.short, value: it.value, word: it.word, title: it.title,
-                    color: it.color, muted: it.muted, tag: it.tag, home: it.home, lines: it.lines,
-                    ...(it.limit ? { limit: { mark: it.limit.mark, name: it.limit.name, color: it.limit.color } } : {}) });
-            });
-        }
-        const span = chart.end - chart.start;
-        // (The short form, used when badges crowd, keeps the date when the range spans days.)
-        return { t, x, header: formatLong(t, this.tz, span < 120_000), short: formatShort(t, this.tz, shortDateParts(chart.start, chart.end, this.tz),
-            span < 120_000), pinned, boxes };
-    }
-
-    /**
-     * A pen's value at a time, the one reading the trace and the legend both show. Between stored
-     * points far apart on screen (lab samples hours apart) a value read off the line is an
-     * estimate: within 6 px of a stored point it is that point, further away it is "interpolated".
-     * A pen with no sample in the whole range shows the earlier value it holds ("held").
-     */
-    private readAt(p: RenderPen, t: number, snap = true): { s: Sample | null; held: boolean; estimated: boolean; stored: number | null; future?: boolean; heldSince?: number } {
-        if (!p.data) return { s: null, held: false, estimated: false, stored: null };
-        const chart = this.state.chart;
-        // Later than now, or than the read of a range that is not live: nothing has been read
-        // there yet, and the last value is no reading of that time. (Bound pens may hold planned
-        // values: they read on.)
-        const readUntil = chart.live ? Date.now() : Math.min(Date.now(), this.state.loaded?.asOf ?? Date.now());
-        if (t > readUntil + 1000 && chart.pens.find((x) => x.id === p.id)?.kind !== 'bound') {
-            return { s: null, held: false, estimated: false, stored: null, future: true };
-        }
-        let s = sampleAt(p.data, t, p.line === 'linear' && !p.discrete);
-        let estimated = false;
-        // The stored point a sparse pen's value was read from, when the trace snapped to it.
-        let stored: number | null = null;
-        if (s?.interpolated && s.between) {
-            const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
-            const [a, b] = s.between;
-            // (Only a gap well beyond the pen's usual spacing: a tag logged every minute and seen
-            // zoomed in is not an estimate worth a mark. A bound pen (lab samples, SQL rows) is a
-            // set of separate readings: any long stretch is an estimate.)
-            const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
-            // (A tag's history mixes rates (a deadband, a backfill once a minute next to live values
-            // every second): only a gap of a quarter of an hour or more is worth a mark there.)
-            const sparse = b - a > 12 * perPx && (bound || (b - a > 3 * typicalStep(p.data) && b - a >= 15 * 60_000));
-            // (Only an earlier point: a sample taken after the time pointed at is no reading of it.)
-            const near = a;
-            // Near a stored point the trace reads that point, if it lies in the range on screen
-            // (a sample after the range's end is not a reading of this range).
-            if (snap && Math.abs(t - near) <= 6 * perPx && near >= chart.start && near <= chart.end) {
-                s = sampleAt(p.data, near, false);
-                if (sparse) stored = near;
-            } else {
-                estimated = sparse;
-            }
-        }
-        const w = windowOf(p.data.t, chart.start, chart.end);
-        // (A step lane keeps its state by nature: "held" is said of line pens only.)
-        const held = !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < chart.start && w[0] === w[1];
-        // A line pen past its last stored point by more than its usual spacing: the value is held
-        // from that point, which is said with its time. (A step lane holds by nature.)
-        let heldSince: number | undefined;
-        if (!held && !p.discrete && s !== null && s.v !== null && !s.interpolated && s.t < t) {
-            const perPx = (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w);
-            const bound = chart.pens.find((x) => x.id === p.id)?.kind === 'bound';
-            // (A bound pen past its last row carries that row forward from the first instant: a lab
-            // value two hours old is no reading of now.)
-            const last = p.data.t[p.data.t.length - 1] === s.t;
-            if (bound ? last && t - s.t > perPx : t - s.t > Math.max(3 * typicalStep(p.data), 4 * perPx, 15 * 60_000)) heldSince = s.t;
-        }
-        return { s, held, estimated, stored, heldSince };
     }
 
     /** Flags for the notes on screen, at the top of the plot of each note's pen. */
@@ -3069,33 +2734,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         this.setChart(setRange(this.state.chart, a - pad, b + pad, this.now(), this.maxRange));
-    }
-
-    /**
-     * Where a reading comes from, for a trace box's tooltip: a stored value at its time, a value read
-     * off the line between two, a bucket's average, a live value.
-     */
-    private sampleNote(p: RenderPen, t: number): string {
-        if (!p.data) return '';
-        const r = this.readAt(p, t);
-        if (r.future) return 'No reading yet at this time';
-        if (!r.s) return '';
-        // What a point on the line is, point by point: a live value (after the last history read,
-        // whatever came before), a bucket's average (aggregated data) or a stored value.
-        const agg = p.data.mode === 'agg';
-        // (An aggregated point is the average of a span, said with the span's length.)
-        const bucket = agg ? spanWords(Math.round(typicalStep(p.data) / 1000) * 1000) : '';
-        const what = (x: number, many: boolean) => x > this.loader.lastReadEnd && this.state.chart.live
-            ? (agg ? (many ? 'averages of live values' : 'the average of the live values up to') : many ? 'live values' : 'a live value')
-            : agg ? (many ? `averages of ${bucket} spans` : `the average of the ${bucket} up to`) : (many ? 'stored values' : 'a stored value');
-        if (r.s.interpolated && r.s.between && what(r.s.between[0], true) !== what(r.s.between[1], true)) {
-            return `Read off the line between ${what(r.s.between[0], false)} at ${formatLong(r.s.between[0], this.tz)} and ${what(r.s.between[1], false)} at ${formatLong(r.s.between[1], this.tz)}`;
-        }
-        if (r.s.interpolated && r.s.between) {
-            return `Read off the line between ${what(r.s.between[1], true)} at ${formatLong(r.s.between[0], this.tz)} and ${formatLong(r.s.between[1], this.tz)}`;
-        }
-        const v = what(r.s.t, false);
-        return `${v[0].toUpperCase()}${v.slice(1)}${v.endsWith('up to') ? '' : ' at'} ${formatLong(r.s.t, this.tz)}`;
     }
 
     /**
@@ -3270,13 +2908,43 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return h >= 560 ? 3 : h >= 340 ? 2 : 1;
     }
 
+    /** What the trace and the readout need to know beyond the pens to say their readings (chart/readings.ts). */
+    private readingContext(): ReadingContext {
+        const chart = this.state.chart;
+        const pens = new Map(chart.pens.map((p) => [p.id, p]));
+        return {
+            tz: this.tz,
+            chart: { start: chart.start, end: chart.end, live: chart.live },
+            now: Date.now(),
+            readAsOf: this.state.loaded?.asOf,
+            lastReadEnd: this.loader.lastReadEnd,
+            perPx: (chart.end - chart.start) / Math.max(1, this.optionCache.geometry?.plotWidth ?? this.state.size.w),
+            pending: this.pendingRead(),
+            pen: (id) => {
+                const p = pens.get(id);
+                return p && { bound: p.kind === 'bound', bars: p.bars, unit: this.penUnit(p) };
+            }
+        };
+    }
+
+    /** The x-trace at a time, its boxes named as the legend names the pens. */
+    private traceAt(t: number, pinned: boolean, pens: RenderPen[], layout: AxisLayout, g: Geometry): TraceView {
+        return traceView(t, pinned, pens, layout, g, this.readingContext(), {
+            label: (id) => {
+                const label = this.labelOf(id);
+                return { name: fitLabel(label, 170, this.measureTrace).text, short: shortestLabel(label), full: label.full };
+            },
+            phone: this.isPhone()
+        });
+    }
+
+    /** The legend's height as last drawn: a phone's readout takes the same, so the plot does not jump. */
+    private legendH = 0;
+
     /**
      * On a phone, a pinned trace's values in the legend's place: the pens in legend order, each
      * with its label and its reading at the trace's time.
      */
-    /** The legend's height as last drawn: a phone's readout takes the same, so the plot does not jump. */
-    private legendH = 0;
-
     private renderReadout(pens: RenderPen[]) {
         const chart = this.state.chart;
         const traces = chart.traces.filter((t) => t >= chart.start && t <= chart.end).sort((a, b) => a - b);
@@ -3284,33 +2952,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const picked = this.state.readoutPin;
         const index = picked !== undefined && traces.includes(picked) ? traces.indexOf(picked) : traces.length - 1;
         const t = traces[index];
-        const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible).map((lp) => {
-            const pen = pens.find((x) => x.id === lp.id)!;
-            const r = pen.data ? this.reading(pen, t) : null;
-            // (The value only, in the narrow column; how it was read, such as "avg of 1 minute",
-            // goes in the row's tooltip.)
-            const how = r ? /\s*\(([^()]*)\)$/.exec(r.text) : null;
-            const value = r ? (how ? r.text.slice(0, how.index) : r.text) : 'no data';
-            const title = [how?.[1], r?.limit?.words, r?.note].filter(Boolean).join('. ') || undefined;
-            // (The whole value in its column; a bar's aggregation, period and edge on a line under it.)
-            // Each earlier period's value on a row under the pen, as the desktop's box says it: the
-            // value, and the time it is from ("Fri 27 Nov 13:27").
-            const compare = (pen.compare ?? []).flatMap((cv) => {
-                const c = this.compareSample(pen, cv, t);
-                const was = this.compareValue(pen, cv, c);
-                if (was === null) return [];
-                const tag = compareTraceTag(cv, t, this.tz, chart.start);
-                const how = /\s*\(([^()]*)\)$/.exec(was);
-                return [{ id: this.compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
-                    noReading: !c || c.v === null, title: `${this.compareTitle(cv, t)} · ${lp.label.full}: ${was}`,
-                    color: compareColor(pen.color, cv.index),
-                    ...(pen.discrete && c && c.v !== null ? { state: stateColor(c.v, pen.color, pen.states, STATE_PALETTE, pen.stateColors) } : {}) }];
-            });
-            return { pen: lp, value, detail: r?.detail, noReading: !r || r.s === null || r.s.v === null,
-                state: pen.discrete && r && r.s && r.s.v !== null ? r.color : undefined, title,
-                ...(compare.length ? { compare } : {}),
-                ...(r?.limit ? { limit: { mark: r.limit.mark, name: r.limit.name, color: r.limit.color } } : {}) };
-        });
+        const ctx = this.readingContext();
+        const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible)
+            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, t, ctx, lp.label.full) }));
         const go = (k: number) => this.setState({ readoutPin: traces[(k + traces.length) % traces.length] });
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
@@ -3347,13 +2991,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             actions.saveCopy = false;
             actions.saveHint = s.config?.problem ?? 'Saving is off: this configuration has no database connection.';
         }
-        const traces = g && layout ? chart.traces.map((t) => this.traceView(t, true, pens, layout, g)) : [];
+        const traces = g && layout ? chart.traces.map((t) => this.traceAt(t, true, pens, layout, g)) : [];
         // (No hover readout right on a pinned trace: it would only repeat its boxes.)
         // The pointer on this chart, or on another chart of its sync group at a time this one shows.
         const hoverT = s.hoverT ?? (s.groupHoverT !== null && s.groupHoverT >= chart.start && s.groupHoverT <= chart.end ? s.groupHoverT : null);
         const onPinned = g !== null && hoverT !== null && chart.traces.some((t) =>
             Math.abs(xOf(g, t, chart.start, chart.end) - xOf(g, hoverT, chart.start, chart.end)) < 4);
-        const hover = g && layout && hoverT !== null && !onPinned ? this.traceView(hoverT, false, pens, layout, g) : null;
+        const hover = g && layout && hoverT !== null && !onPinned ? this.traceAt(hoverT, false, pens, layout, g) : null;
         const visible = pens.filter((x) => x.visible);
         const comparisons = this.comparisons();
         // A value held from before the range counts: the line runs across the chart.
@@ -3382,7 +3026,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // A calculated pen is as aggregated as its inputs; a pen with no sample in the range
             // holds its last earlier value, and says from when.
             const fromAgg = pen.kind === 'calc' && this.calcInputs(pen).some((id) => data[id]?.data?.mode === 'agg');
-            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? this.gapText(pen, d, w[0]) : undefined;
+            const heldFrom = d && w[1] === w[0] && w[0] > 0 ? gapText(d, w[0], { discrete: this.penDiscrete(pen), line: pen.line,
+                format: this.penFormat(pen), unit: this.penUnit(pen), states: this.penStates(pen) }, this.tz) : undefined;
             // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
             const discrete = this.penDiscrete(pen);
             const labels = this.penStates(pen);

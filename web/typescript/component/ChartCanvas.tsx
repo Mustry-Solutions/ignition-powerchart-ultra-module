@@ -10,6 +10,7 @@ import { Geometry, hit, timeAt } from '../chart/layout';
 export type { NoteFlag };
 import { placeBadges, placeTraces, READOUT_ROW, TracePlacement } from '../chart/traceLayout';
 import { rangeMoved } from '../chart/timeModel';
+import { TraceView } from '../chart/readings';
 
 echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, GraphicComponent, MarkLineComponent, MarkAreaComponent, AxisPointerComponent,
     VisualMapPiecewiseComponent,
@@ -18,38 +19,6 @@ echarts.use([LineChart, BarChart, ScatterChart, CustomChart, GridComponent, Grap
 /** A value beyond a limit: ▲ (above) or ▼ (below), the level ("Hi") and its colour. */
 /** How far inside the plot's edge a "pinned trace" chip sits, px. */
 const EDGE_INSET = 10;
-
-export interface TraceLimit {
-    mark: string;
-    name: string;
-    color: string;
-}
-
-/** A vertical trace with one value box per pen. */
-export interface TraceView {
-    t: number;
-    x: number;
-    header: string;
-    /** The time in fewer characters, for badges that crowd. */
-    short?: string;
-    pinned: boolean;
-    boxes: Array<{ id: string; top: number; y: number;
-        /** The pen's label fitted to a box, and its shortest form for a box short of room. */
-        name: string; short: string; value: string;
-        /** Bars per period: what the bar is and its period ("sum of 27 Nov 08:00 to 09:00"), on a second line. */
-        word?: string;
-        /** 2: on two lines (the value first, then the period or the name), rather than cut short. */
-        lines?: 1 | 2;
-        /** The box's tooltip: the whole path, the value, where it comes from. */
-        title: string;
-        color: string; muted?: boolean;
-        /** A short mark shown in place of the name when room is short (the comparison's period). */
-        tag?: string;
-        /** Top and bottom of the box's own plot or lane. */
-        home?: [number, number];
-        /** Beyond a limit: ▲ or ▼, the level's name and colour, after the value. */
-        limit?: TraceLimit }>;
-}
 
 export interface CanvasHandlers {
     onSize(width: number, height: number): void;
