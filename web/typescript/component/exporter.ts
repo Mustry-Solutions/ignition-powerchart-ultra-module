@@ -71,7 +71,8 @@ export interface BoundWaitHost {
 export async function waitForBound(pens: PenState[], used: ReadonlySet<string>, start: number, end: number, host: BoundWaitHost): Promise<boolean> {
     const mine = pens.filter((p) => p.kind === 'bound' && used.has(p.id));
     const behind = () => mine.map((p) => ({ p, def: host.bound().find((b) => b.id === p.ref) }))
-        .filter((x) => x.def && !boundCovers(x.def, start, end));
+        // (Exactly: a binding that read a moment less than the range exported is still behind.)
+        .filter((x) => x.def && !boundCovers(x.def, start, end, 0));
     for (let waited = 0; behind().length && waited < BOUND_WAIT_MS; waited += BOUND_POLL_MS) {
         if (waited === 0) host.waiting();
         await host.sleep(BOUND_POLL_MS);

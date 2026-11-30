@@ -945,9 +945,11 @@ when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch
 milliseconds or dates): the range its rows cover. The chart then knows when a
-binding has not caught up: an export waits a few seconds for it and otherwise
-says so instead of writing old rows, and a comparison only uses rows of the
-earlier period. A pen without them is taken as complete.
+binding has not caught up: an export waits a few seconds until they cover its
+whole range, to the millisecond (so pass `output.dataStart` and `output.end` on as
+read), and otherwise says so instead of writing old rows; the chart on screen
+allows a second either side; and a comparison only uses rows of the earlier
+period. A pen without them is taken as complete.
 
 Include the last row before `dataStart` as well (and, for a line, the first
 after `end`): the chart starts a step or a line at the left edge from it.

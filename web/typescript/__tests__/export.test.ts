@@ -3,7 +3,7 @@ import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, exportChart, ExportHost, e
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
-import { parseBoundPens } from '../chart/boundPens';
+import { boundCovers, parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
 import { penDependencies } from '../chart/calc';
 import { CalcOptions, CalcTooLarge, evaluateCalcs } from '../chart/penData';
@@ -321,6 +321,16 @@ describe('an export waits for its bound pens', () => {
         const idle = host(Infinity);
         expect(await waitForBound([lab], new Set(), START, T0, idle)).toBe(true);
         expect(idle.waited()).toBe(0);
+    });
+
+    test('the export needs the range covered exactly: a binding that ended 900 ms early is behind, though the chart draws it', async () => {
+        const early = { ...host(Infinity), bound: () => def({ start: START, end: T0 - 900 }) };
+        await expect(waitForBound([lab], new Set(['p1']), START, T0, early)).rejects.toThrow(/lab: the binding has not delivered rows/);
+        expect(boundCovers(early.bound()[0], START, T0)).toBe(true);
+        const late = { ...host(Infinity), bound: () => def({ start: START + 1, end: T0 }) };
+        await expect(waitForBound([lab], new Set(['p1']), START, T0, late)).rejects.toThrow(/the binding has not delivered rows/);
+        const exact = { ...host(Infinity), bound: () => def({ start: START, end: T0 }) };
+        expect(await waitForBound([lab], new Set(['p1']), START, T0, exact)).toBe(true);
     });
 
     test('a bound pen not in props.boundPens says so; a chart that went away stops waiting', async () => {
