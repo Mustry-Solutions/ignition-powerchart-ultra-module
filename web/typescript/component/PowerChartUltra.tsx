@@ -20,6 +20,7 @@ import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { Address, linkRefused } from './Address';
+import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { evaluateCalcs, PenDataCache } from '../chart/penData';
@@ -37,11 +38,8 @@ import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
-import { boundRange, followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
-import {
-    Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
-} from '../chart/sync';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
@@ -373,7 +371,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     componentWillUnmount(): void {
         this.mounted = false;
         window.removeEventListener('focus', this.onWindowFocus);
-        this.leaveGroup();
+        this.sync.leave();
         this.address.release();
         window.removeEventListener('hashchange', this.address.onHashChange);
         window.removeEventListener('popstate', this.address.onPopState);
@@ -419,11 +417,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState || prev.props.chartUrl !== p.chartUrl
             || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.address.claim();
-        this.followRange();
+        this.sync.follow();
         if (this.state.phase !== 'ready') return;
-        if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.joinGroup();
-        else this.shareWithGroup();
-        if (prevState.phase === 'ready') this.reflectRange(prevState.chart);
+        if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.sync.join();
+        else this.sync.share();
+        if (prevState.phase === 'ready') this.sync.reflect(prevState.chart);
         const chart = this.state.chart;
         if (JSON.stringify(prev.props.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
         const keys = new Set(this.comparisons().map((c) => c.key));
@@ -1074,7 +1072,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // Moved or zoomed by hand: no longer "Today so far", just the range on screen.
         if (next.expr && rangeChanged && !opts.keepExpr) next = { ...next, expr: undefined };
         // (The range it stands for in its sync group: the group's whole range while it shows a cut of it.)
-        const was = this.fullOf(cur);
+        const was = this.sync.fullOf(cur);
         this.setState((s) => ({
             chart: next,
             history: opts.history !== false && rangeChanged ? pushHistory(s.history, was) : s.history
@@ -1300,110 +1298,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return page ?? NO_PAGE;
     }
 
-    private group: { scope: object; name: string } | null = null;
-    /**
-     * The range this chart shows cut to its own maximum range, with the range it stands for
-     * (the group's, or a bound range's): shared and kept in the zoom history whole.
-     */
-    private clip: Clip | null = null;
-
-    private fullOf(c: ChartState): SharedTime {
-        return fullTime(c, this.clip);
-    }
-    /** The time, zoom history and traces last shared with the group or taken from it. */
-    private sharedKey = '';
-    private sharedHistory: RangeHistory | null = null;
-    private sharedTraces = '';
-    private syncMember: SyncMember = {
-        time: (t, history) => this.onGroupTime(t, history),
-        traces: (traces) => this.onGroupTraces(traces),
-        hover: (t) => {
-            if (this.mounted && t !== this.state.groupHoverT) this.setState({ groupHoverT: t });
-        }
-    };
-
-    /**
-     * Joins the chart's sync group (once it is ready, and when the prop changes). A chart that
-     * follows a range prop (a Time Range component) moves the group to its range; any other
-     * takes on the group's time. Either takes the traces pinned in the group, when the group
-     * has charts already.
-     */
-    private joinGroup() {
-        this.leaveGroup();
-        const name = this.props.props.syncGroup;
-        if (!name) return;
-        const scope = this.pageScope();
-        this.group = { scope, name };
-        const g = syncGroups.join(scope, name, this.syncMember);
-        const plan = joinPlan(g, Object.keys(this.props.props.range ?? {}).length > 0);
-        if (plan.traces === 'take') {
-            // (Marked as shared at once: what this chart had pinned is not told to the group meanwhile.)
-            this.sharedTraces = tracesKey(g.traces ?? []);
-            this.onGroupTraces(g.traces ?? []);
-        } else {
-            this.sharedTraces = '\u0000';
-        }
-        if (plan.time === 'take') {
-            this.onGroupTime(g.time!, g.history);
-        } else {
-            this.sharedKey = '';
-        }
-        // (What it takes is set by state updates still to come: only what it brings is shared now.)
-        this.shareWithGroup({ time: plan.time === 'bring', traces: plan.traces === 'bring' });
-    }
-
-    private leaveGroup() {
-        const g = this.group;
-        if (!g) return;
-        if (this.state.hoverT !== null) syncGroups.shareHover(g.scope, g.name, this.syncMember, null);
-        syncGroups.leave(g.scope, g.name, this.syncMember);
-        this.group = null;
-        if (this.mounted && this.state.groupHoverT !== null) this.setState({ groupHoverT: null });
-    }
-
-    /**
-     * Tells the group when this chart's time, zoom history or traces changed (by the user, a
-     * link, a saved chart, a range prop), not when the clock moved a live range on.
-     */
-    private shareWithGroup(what = { time: true, traces: true }) {
-        const g = this.group;
-        if (!g || this.state.phase !== 'ready') return;
-        const { chart, history } = this.state;
-        const t = this.fullOf(chart);
-        const key = timeKey(t);
-        if (what.time && (key !== this.sharedKey || history !== this.sharedHistory)) {
-            this.sharedKey = key;
-            this.sharedHistory = history;
-            syncGroups.shareTime(g.scope, g.name, this.syncMember, t, history);
-        }
-        const traces = tracesKey(chart.traces);
-        if (what.traces && traces !== this.sharedTraces) {
-            this.sharedTraces = traces;
-            syncGroups.shareTraces(g.scope, g.name, this.syncMember, chart.traces);
-        }
-    }
-
-    /** Another chart of the group changed the time: this one shows it too, with its zoom history. */
-    private onGroupTime(t: SharedTime, history: RangeHistory | null) {
-        if (!this.mounted || this.state.phase !== 'ready') return;
-        this.setState((s) => {
-            const chart = followTime(s.chart, t, this.now(), this.maxRange);
-            const h = history ?? s.history;
-            this.clip = clipOf(chart, t);
-            // (Taken from the group, so not shared back to it.)
-            this.sharedKey = timeKey(this.fullOf(chart));
-            this.sharedHistory = h;
-            return chart === s.chart && h === s.history ? null : { chart, history: h };
-        });
-    }
-
-    private onGroupTraces(traces: number[]) {
-        if (!this.mounted || this.state.phase !== 'ready') return;
-        this.setState((s) => {
-            this.sharedTraces = tracesKey(traces);
-            return tracesKey(s.chart.traces) === this.sharedTraces ? null : { chart: { ...s.chart, traces: [...traces] } };
-        });
-    }
+    /** The chart's sync group and the Time Range it follows (SyncLink.ts). */
+    private sync = new SyncLink({
+        props: () => this.props.props,
+        pageScope: () => this.pageScope(),
+        mounted: () => this.mounted,
+        ready: () => this.state.phase === 'ready',
+        state: () => this.state,
+        update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SyncState> | null),
+        now: () => this.now(),
+        maxRange: () => this.maxRange,
+        tz: () => this.tz,
+        pick: (start, end, live, expr) => this.onRange(start, end, live, expr)
+    });
 
     /**
      * What is brought forward: a pen or comparison pointed at in the legend, else a comparison
@@ -1429,93 +1336,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (t !== this.state.hoverT) this.setState({ hoverT: t });
         // (The pointer on the plot points at no pen in the legend any more; a comparison tapped stays.)
         if (t !== null && this.state.pointPen !== null) this.setState({ pointPen: null });
-        const g = this.group;
-        if (g) syncGroups.shareHover(g.scope, g.name, this.syncMember, t);
+        this.sync.hover(t);
     };
 
     // ----- time model handlers -----
 
     private now = () => Date.now();
 
-    /** The range prop last followed, so each change of it moves the chart once. */
-    private followed = '';
-    /** The time the range prop last moved this chart to, and the time last written back to its Time Range. */
-    private rangeKey = '';
-    private reflectedKey = '';
-    /**
-     * The range prop as it was before each time this chart wrote its time back, until the last one
-     * written comes back: a late copy of any of them is ignored (they arrive in order).
-     */
-    private staleRanges: string[] = [];
-    private rangeSource: RangeSource | null = null;
-
-    /**
-     * A chart bound to a Time Range component writes its time back to it when that time changes
-     * otherwise (a zoom, pan, Back, a range picked, the group's time): the Time Range then says
-     * what the charts show, and so do its start and end. Its From and To come back as the range
-     * prop, which is then no change.
-     */
-    private reflectRange(prevChart: ChartState) {
-        const r = this.props.props.range;
-        if (!r || !(r.from || r.to)) return;
-        const t = this.fullOf(this.state.chart);
-        const key = timeKey(t);
-        if (key === this.reflectedKey) return;
-        // (The Time Range's own time, or no change at all, such as the clock moving a live range on.)
-        if (key === this.rangeKey || key === timeKey(this.fullOf(prevChart))) return;
-        const scope = this.pageScope();
-        if (!this.rangeSource || !rangeSources.has(scope, this.rangeSource)) this.rangeSource = rangeSources.find(scope, r.from, r.to);
-        if (!this.rangeSource) return;
-        this.reflectedKey = key;
-        const w = this.rangeSource.reflect(t);
-        const next = JSON.stringify([w.from, w.to, undefined, undefined]);
-        // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
-        // it is left alone until the one written now comes back.)
-        if (next !== this.followed) this.staleRanges.push(this.followed);
-        this.followed = next;
-        this.rangeKey = key;
-    }
-
-    /** The range shown is cut to the configuration's maximum range (the group's or the Time Range's is longer). */
-    private limited(): boolean {
-        return clipShown(this.state.chart, this.clip);
-    }
-
-    /**
-     * A bound range (a Time Range component's value): each change moves the chart there. From and
-     * To are kept as expressions, so a range such as now-8h to now follows the clock.
-     */
-    private followRange() {
-        if (this.state.phase !== 'ready') return;
-        const r = this.props.props.range;
-        const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
-        if (key === this.followed) {
-            this.staleRanges = [];
-            return;
-        }
-        if (this.staleRanges.includes(key)) return;
-        this.staleRanges = [];
-        this.followed = key;
-        // (The Time Range this value came from: the one on the page that wrote this From and To.)
-        if (r.from || r.to) this.rangeSource = rangeSources.find(this.pageScope(), r.from, r.to) ?? this.rangeSource;
-        // The whole range, also one longer than this chart's maximum: the chart shows its newest
-        // part and shares the whole with its group (see onRange).
-        const b = boundRange(r, this.tz, this.now());
-        if (b) this.onBoundRange(b.start, b.end, b.live, b.expr);
-    }
-
     private onRange = (start: number, end: number, live: boolean, expr?: RangeExpr): ChartState => {
         const next = { ...pickRange(this.state.chart, start, end, live, this.now(), this.maxRange), expr };
         this.setChart(next, { keepExpr: true });
-        this.clip = clipOf(next, { start, end, live, expr });
+        this.sync.clipTo(next, { start, end, live, expr });
         return next;
-    };
-
-    /** The bound range moved the chart: that is the Time Range's own time, not one to write back. */
-    private onBoundRange = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
-        const next = this.onRange(start, end, live, expr);
-        this.rangeKey = timeKey(this.fullOf(next));
-        this.reflectedKey = this.rangeKey;
     };
 
     /** A range kept as expressions, evaluated now (when a chart or link opens). */
@@ -1538,7 +1370,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!p) return;
         // (Within this chart's maximum range; the group gets the range whole.)
         const chart = restore(this.state.chart, p.range, this.now(), this.maxRange);
-        this.clip = clipOf(chart, p.range);
+        this.sync.clipTo(chart, p.range);
         this.setState({ chart, history: p.history });
     };
 
@@ -1546,7 +1378,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const home = this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
         const next = home ? restore(chart, home, this.now(), this.maxRange) : goToNow(chart, this.now());
-        this.clip = home ? clipOf(next, home) : null;
+        this.sync.clipTo(next, home);
         this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
     };
 
@@ -1566,7 +1398,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const before = this.panStart;
             this.panStart = null;
             if (before && (before.start !== this.state.chart.start || before.live !== this.state.chart.live)) {
-                const was = this.fullOf(before);
+                const was = this.sync.fullOf(before);
                 this.setState((s) => ({ history: pushHistory(s.history, was) }));
             }
         }
@@ -2608,7 +2440,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const editor = clean ? null : this.renderEditor(box, penRows, layout?.plots ?? 1, comparisons);
         const editingPen = s.dialog?.kind === 'pen' && editor ? s.dialog.id : null;
         // (Shown cut to the configuration's maximum range: the label says the range shown, and why.)
-        const limited = this.limited();
+        const limited = this.sync.limited(chart);
         const takeover = !!editor && box.placement === 'takeover';
         const toast = s.toast && (
             <div className={`pcu-toast${s.toastAction ? ' pcu-toast--action' : ''}${takeover ? ' pcu-toast--bottom' : ''}`} role="status"

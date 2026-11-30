@@ -1,0 +1,242 @@
+/**
+ * A chart's link to the other charts of its page: its sync group (the time, zoom history, x-traces
+ * and the pointer's time, see chart/sync.ts) and a Time Range component it follows through its
+ * range prop, whose value it writes back when its time changes otherwise. It keeps what it last
+ * shared and took, so a change is told once and never echoed back, and the range a chart shows
+ * cut to its own maximum range (the clip) beside the range it stands for. The chart gives it its
+ * props and state (a host); no React, so it is tested on its own.
+ */
+import { ChartState } from '../chart/state';
+import {
+    Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey,
+    tracesKey
+} from '../chart/sync';
+import { RangeHistory } from '../chart/timeModel';
+import { boundRange, RangeExpr } from '../chart/timeRange';
+
+/** The part of the chart's state the link reads and writes. */
+export interface SyncState {
+    chart: ChartState;
+    history: RangeHistory;
+    /** The time the pointer is at on this chart. */
+    hoverT: number | null;
+    /** The time another chart of the group is pointed at. */
+    groupHoverT: number | null;
+}
+
+export interface SyncHost {
+    props(): { syncGroup: string; range: { from?: string; to?: string; start?: number; end?: number } };
+    /** The page the chart is on: groups and Time Range components are per page. */
+    pageScope(): object;
+    mounted(): boolean;
+    /** The chart has started. */
+    ready(): boolean;
+    state(): SyncState;
+    /** Changes the chart's state from its latest value; null: no change. */
+    update(fn: (s: SyncState) => Partial<SyncState> | null): void;
+    now(): number;
+    /** The configuration's longest range (Infinity: no limit). */
+    maxRange(): number;
+    tz(): string;
+    /** Moves the chart to a range (its time picker's pick, here a bound range's), and returns the chart. */
+    pick(start: number, end: number, live: boolean, expr?: RangeExpr): ChartState;
+}
+
+export class SyncLink {
+    constructor(private host: SyncHost) {}
+
+    private group: { scope: object; name: string } | null = null;
+    /**
+     * The range this chart shows cut to its own maximum range, with the range it stands for
+     * (the group's, or a bound range's): shared and kept in the zoom history whole.
+     */
+    private clip: Clip | null = null;
+    /** The time, zoom history and traces last shared with the group or taken from it. */
+    private sharedKey = '';
+    private sharedHistory: RangeHistory | null = null;
+    private sharedTraces = '';
+    private member: SyncMember = {
+        time: (t, history) => this.onGroupTime(t, history),
+        traces: (traces) => this.onGroupTraces(traces),
+        hover: (t) => {
+            if (this.host.mounted() && t !== this.host.state().groupHoverT) this.host.update(() => ({ groupHoverT: t }));
+        }
+    };
+
+    /** The range prop last followed, so each change of it moves the chart once. */
+    private followed = '';
+    /** The time the range prop last moved this chart to, and the time last written back to its Time Range. */
+    private rangeKey = '';
+    private reflectedKey = '';
+    /**
+     * The range prop as it was before each time this chart wrote its time back, until the last one
+     * written comes back: a late copy of any of them is ignored (they arrive in order).
+     */
+    private staleRanges: string[] = [];
+    private rangeSource: RangeSource | null = null;
+
+    // ----- the range shown and the range it stands for -----
+
+    /** The range a chart stands for in its group: the group's whole range while it shows a cut of it. */
+    fullOf(c: ChartState): SharedTime {
+        return fullTime(c, this.clip);
+    }
+
+    /** The chart now shows `chart`, standing for `full` (cut to its maximum range, or null: all of it). */
+    clipTo(chart: ChartState, full: SharedTime | null): void {
+        this.clip = full ? clipOf(chart, full) : null;
+    }
+
+    /** The range shown is cut to the configuration's maximum range (the group's or the Time Range's is longer). */
+    limited(chart: ChartState): boolean {
+        return clipShown(chart, this.clip);
+    }
+
+    // ----- the sync group -----
+
+    /**
+     * Joins the chart's sync group (once it is ready, and when the prop changes). A chart that
+     * follows a range prop (a Time Range component) moves the group to its range; any other
+     * takes on the group's time. Either takes the traces pinned in the group, when the group
+     * has charts already.
+     */
+    join(): void {
+        this.leave();
+        const p = this.host.props();
+        const name = p.syncGroup;
+        if (!name) return;
+        const scope = this.host.pageScope();
+        this.group = { scope, name };
+        const g = syncGroups.join(scope, name, this.member);
+        const plan = joinPlan(g, Object.keys(p.range ?? {}).length > 0);
+        if (plan.traces === 'take') {
+            // (Marked as shared at once: what this chart had pinned is not told to the group meanwhile.)
+            this.sharedTraces = tracesKey(g.traces ?? []);
+            this.onGroupTraces(g.traces ?? []);
+        } else {
+            this.sharedTraces = '\u0000';
+        }
+        if (plan.time === 'take') {
+            this.onGroupTime(g.time!, g.history);
+        } else {
+            this.sharedKey = '';
+        }
+        // (What it takes is set by state updates still to come: only what it brings is shared now.)
+        this.share({ time: plan.time === 'bring', traces: plan.traces === 'bring' });
+    }
+
+    leave(): void {
+        const g = this.group;
+        if (!g) return;
+        if (this.host.state().hoverT !== null) syncGroups.shareHover(g.scope, g.name, this.member, null);
+        syncGroups.leave(g.scope, g.name, this.member);
+        this.group = null;
+        if (this.host.mounted() && this.host.state().groupHoverT !== null) this.host.update(() => ({ groupHoverT: null }));
+    }
+
+    /**
+     * Tells the group when this chart's time, zoom history or traces changed (by the user, a
+     * link, a saved chart, a range prop), not when the clock moved a live range on.
+     */
+    share(what = { time: true, traces: true }): void {
+        const g = this.group;
+        if (!g || !this.host.ready()) return;
+        const { chart, history } = this.host.state();
+        const t = this.fullOf(chart);
+        const key = timeKey(t);
+        if (what.time && (key !== this.sharedKey || history !== this.sharedHistory)) {
+            this.sharedKey = key;
+            this.sharedHistory = history;
+            syncGroups.shareTime(g.scope, g.name, this.member, t, history);
+        }
+        const traces = tracesKey(chart.traces);
+        if (what.traces && traces !== this.sharedTraces) {
+            this.sharedTraces = traces;
+            syncGroups.shareTraces(g.scope, g.name, this.member, chart.traces);
+        }
+    }
+
+    /** The pointer is at a time on this chart (null: it left): the group's other charts show it too. */
+    hover(t: number | null): void {
+        const g = this.group;
+        if (g) syncGroups.shareHover(g.scope, g.name, this.member, t);
+    }
+
+    /** Another chart of the group changed the time: this one shows it too, with its zoom history. */
+    private onGroupTime(t: SharedTime, history: RangeHistory | null) {
+        if (!this.host.mounted() || !this.host.ready()) return;
+        this.host.update((s) => {
+            const chart = followTime(s.chart, t, this.host.now(), this.host.maxRange());
+            const h = history ?? s.history;
+            this.clip = clipOf(chart, t);
+            // (Taken from the group, so not shared back to it.)
+            this.sharedKey = timeKey(this.fullOf(chart));
+            this.sharedHistory = h;
+            return chart === s.chart && h === s.history ? null : { chart, history: h };
+        });
+    }
+
+    private onGroupTraces(traces: number[]) {
+        if (!this.host.mounted() || !this.host.ready()) return;
+        this.host.update((s) => {
+            this.sharedTraces = tracesKey(traces);
+            return tracesKey(s.chart.traces) === this.sharedTraces ? null : { chart: { ...s.chart, traces: [...traces] } };
+        });
+    }
+
+    // ----- a Time Range component -----
+
+    /**
+     * A chart bound to a Time Range component writes its time back to it when that time changes
+     * otherwise (a zoom, pan, Back, a range picked, the group's time): the Time Range then says
+     * what the charts show, and so do its start and end. Its From and To come back as the range
+     * prop, which is then no change.
+     */
+    reflect(prevChart: ChartState): void {
+        const r = this.host.props().range;
+        if (!r || !(r.from || r.to)) return;
+        const t = this.fullOf(this.host.state().chart);
+        const key = timeKey(t);
+        if (key === this.reflectedKey) return;
+        // (The Time Range's own time, or no change at all, such as the clock moving a live range on.)
+        if (key === this.rangeKey || key === timeKey(this.fullOf(prevChart))) return;
+        const scope = this.host.pageScope();
+        if (!this.rangeSource || !rangeSources.has(scope, this.rangeSource)) this.rangeSource = rangeSources.find(scope, r.from, r.to);
+        if (!this.rangeSource) return;
+        this.reflectedKey = key;
+        const w = this.rangeSource.reflect(t);
+        const next = JSON.stringify([w.from, w.to, undefined, undefined]);
+        // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
+        // it is left alone until the one written now comes back.)
+        if (next !== this.followed) this.staleRanges.push(this.followed);
+        this.followed = next;
+        this.rangeKey = key;
+    }
+
+    /**
+     * A bound range (a Time Range component's value): each change moves the chart there. From and
+     * To are kept as expressions, so a range such as now-8h to now follows the clock.
+     */
+    follow(): void {
+        if (!this.host.ready()) return;
+        const r = this.host.props().range;
+        const key = JSON.stringify([r.from, r.to, r.from || r.to ? undefined : r.start, r.from || r.to ? undefined : r.end]);
+        if (key === this.followed) {
+            this.staleRanges = [];
+            return;
+        }
+        if (this.staleRanges.includes(key)) return;
+        this.staleRanges = [];
+        this.followed = key;
+        // (The Time Range this value came from: the one on the page that wrote this From and To.)
+        if (r.from || r.to) this.rangeSource = rangeSources.find(this.host.pageScope(), r.from, r.to) ?? this.rangeSource;
+        // The whole range, also one longer than this chart's maximum: the chart shows its newest
+        // part and shares the whole with its group.
+        const b = boundRange(r, this.host.tz(), this.host.now());
+        if (!b) return;
+        // That is the Time Range's own time, not one to write back.
+        const next = this.host.pick(b.start, b.end, b.live, b.expr);
+        this.rangeKey = timeKey(this.fullOf(next));
+        this.reflectedKey = this.rangeKey;
+    }
+}
