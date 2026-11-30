@@ -26,10 +26,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
 
 /**
  * The one authorization step of a chart's requests: what a request may do at this moment. A
- * request carries the selection it arrived under; {@link #now} resolves, every time it is asked,
+ * request carries its {@link ChartRequest}: the selection it arrived under and the identity of the
+ * session's user when its event was handled. {@link #now} resolves, every time it is asked,
  * whether the component still selects it (its generation), the configuration of that name as it
  * is now (its rules, permissions and chart table; one whose settings did not validate is refused
- * with why), the session's user now and the security levels
+ * with why), the session's user now (still the request's identity, else it is refused as stale)
+ * and the security levels
  * the session holds now, which decide by each tag's own read permissions which tags it may read
  * ({@link TagAccess}). Nothing of it is
  * kept: every reply that carries protected data and every write asks again right before it goes
@@ -41,7 +43,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  */
 final class Authorization {
 
-    /** What a request may do now: the selection it arrived under (still the component's), the configuration in force, the user. */
+    /** What a request may do now: the selection it arrived under (still the component's), the configuration in force, the user (still the request's identity). */
     record Grant(Selection selection, Configurations.Active active, ChartUser user) {}
 
     /** What the chart's tags say, for the checks of history reads; each read waits until {@code deadline} at most. */
@@ -114,11 +116,13 @@ final class Authorization {
     }
 
     /**
-     * What a request under {@code sel} may do now: {@link ConfigSelection.Changed} once the
-     * component selects another configuration, and a refusal saying why when the configuration
-     * is not there (not text, not found, disabled).
+     * What {@code req} may do now: {@link ConfigSelection.Changed} once the component selects
+     * another configuration, a refusal saying why when the configuration is not there (not text,
+     * not found, disabled), and a stale refusal once the session's user is no longer the one the
+     * request was sent by ({@link #sameUser}).
      */
-    Grant now(Selection sel) throws ChartException {
+    Grant now(ChartRequest req) throws ChartException {
+        Selection sel = req.selection();
         selection.check(sel);
         String name = sel.name();
         if (ConfigSelection.notText(name)) {
@@ -130,27 +134,39 @@ final class Authorization {
             // (Its settings did not validate: nothing it would allow is known, so nothing is.)
             throw new ChartException(Code.NOT_CONFIGURED, act.problem());
         }
+        ChartUser u = sameUser(req);
         noticed.accept(act);
-        return new Grant(sel, act, user.get());
+        return new Grant(sel, act, u);
+    }
+
+    /**
+     * The session's user now, when that is still the request's identity (the same identity
+     * provider and username, signed in or not as then); else the request is refused as stale.
+     */
+    ChartUser sameUser(ChartRequest req) throws ChartException {
+        ChartUser u = user.get();
+        u.requireSame(req.identity());
+        return u;
     }
 
     /** As {@link #now}, for checks that take no refusal of their own: one goes as a {@link SecurityException}. */
-    private Grant reading(Selection sel) {
+    private Grant reading(ChartRequest req) {
         try {
-            return now(sel);
+            return now(req);
         } catch (ConfigSelection.Changed e) {
             throw new SecurityException("The chart's configuration changed while this was read.");
         } catch (ChartException e) {
-            throw new SecurityException("This chart's configuration no longer exists.");
+            throw new SecurityException(e.code() == Code.STALE ? e.getMessage()
+                : "This chart's configuration no longer exists.");
         }
     }
 
-    /** What reads of history, bars, exports, notes and alarms under {@code sel} may do, asked afresh each time. */
-    OverlayRequests.Access reads(Selection sel, Tags tags) {
+    /** What reads of history, bars, exports, notes and alarms of {@code req} may do, asked afresh each time. */
+    OverlayRequests.Access reads(ChartRequest req, Tags tags) {
         return new OverlayRequests.Access() {
             @Override
             public ReadAuthorization.Rules rules() {
-                return reading(sel).active().readRules().under(clearance());
+                return reading(req).active().readRules().under(clearance());
             }
 
             @Override
@@ -159,14 +175,15 @@ final class Authorization {
             }
 
             @Override
-            public OverlayRequests.Writer writer() {
-                Grant g = reading(sel);
+            public OverlayRequests.Writer writer() throws ChartException {
+                // (A refusal as it is: a sign-in meanwhile is stale, not forbidden.)
+                Grant g = now(req);
                 return new OverlayRequests.Writer(g.active().permissions(), g.user());
             }
 
             @Override
             public String alarmJournal() {
-                return reading(sel).active().config().alarmJournal();
+                return reading(req).active().config().alarmJournal();
             }
 
             @Override
@@ -201,10 +218,10 @@ final class Authorization {
         };
     }
 
-    /** What saved-chart requests under {@code sel} may do, asked afresh each time. */
-    SavedChartRequests.Authority charts(Selection sel) {
+    /** What saved-chart requests of {@code req} may do, asked afresh each time. */
+    SavedChartRequests.Authority charts(ChartRequest req) {
         return () -> {
-            Grant g = now(sel);
+            Grant g = now(req);
             Configurations.Active a = g.active();
             if (a.charts() == null) {
                 throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.chartProblem()
@@ -215,12 +232,12 @@ final class Authorization {
         };
     }
 
-    /** The tag rules for browse, search and tag info under {@code sel}, and the session's security levels, asked afresh each time. */
-    TagRequests.Rules tags(Selection sel) {
+    /** The tag rules for browse, search and tag info of {@code req}, and the session's security levels, asked afresh each time. */
+    TagRequests.Rules tags(ChartRequest req) {
         return new TagRequests.Rules() {
             @Override
             public com.mustrysolutions.powerchartultra.gateway.tags.PathRules now() throws Exception {
-                return Authorization.this.now(sel).active().pathRules();
+                return Authorization.this.now(req).active().pathRules();
             }
 
             @Override

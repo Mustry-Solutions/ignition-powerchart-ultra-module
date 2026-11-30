@@ -20,7 +20,6 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
-import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
@@ -75,15 +74,15 @@ class AuthorizationTest {
         }
     };
 
-    private Selection start() {
+    private ChartRequest start() {
         selection.select("default");
         active.set(config("Administrator", List.of(), List.of(), "Journal", "db"));
-        return selection.current();
+        return new ChartRequest(selection.current(), user.get(), Long.MAX_VALUE);
     }
 
     @Test
     void aReadsRulesAreThoseInForceAtEachCall() {
-        Selection sel = start();
+        ChartRequest sel = start();
         OverlayRequests.Access a = auth.reads(sel, tags);
         assertTrue(a.rules().paths().allowedTag("[default]Line2/Flow").isPresent());
         // (A browse root and an allowed historian set while the read waited.)
@@ -96,19 +95,49 @@ class AuthorizationTest {
     }
 
     @Test
-    void aWritersPermissionsAndUserAreThoseInForceAtEachCall() {
-        Selection sel = start();
+    void aWritersPermissionsAndUserAreThoseInForceAtEachCall() throws Exception {
+        ChartRequest sel = start();
         OverlayRequests.Access a = auth.reads(sel, tags);
         assertTrue(a.writer().permissions().isAdmin(a.writer().user()));
         active.set(config("Supervisor", List.of(), List.of(), "Journal", "db"));
         assertFalse(a.writer().permissions().isAdmin(a.writer().user()));
+        // (Her roles changed meanwhile: still carol, so what she may do now decides.)
+        user.set(ChartUser.of("default", "carol", List.of("Supervisor")));
+        assertEquals(java.util.Set.of("Supervisor"), a.writer().user().roles());
+    }
+
+    @Test
+    void aRequestIsRefusedAsStaleOnceTheSessionsUserIsNoLongerWhoSentIt() throws Exception {
+        ChartRequest sel = start();
+        OverlayRequests.Access a = auth.reads(sel, tags);
+        var charts = auth.charts(sel);
+        assertEquals("carol", charts.now().user().userName());
+        // (Carol signs out and bob signs in on the same station while the request waits.)
+        user.set(ChartUser.of("default", "bob", List.of("Administrator")));
+        for (org.junit.jupiter.api.function.Executable e : List.<org.junit.jupiter.api.function.Executable>of(
+                () -> auth.now(sel), charts::now, a::writer, () -> auth.tags(sel).now(), () -> auth.sameUser(sel))) {
+            ChartException x = assertThrows(ChartException.class, e);
+            assertEquals(ChartException.Code.STALE, x.code());
+        }
+        // (A read of the request's is refused too, saying why.)
+        assertTrue(assertThrows(SecurityException.class, a::rules).getMessage().contains("signed in or out"));
+        // (Signed out, or the same name of another identity provider: not who sent it either.)
         user.set(ChartUser.ANONYMOUS);
-        assertFalse(a.writer().user().authenticated());
+        assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, charts::now).code());
+        user.set(ChartUser.of("other-idp", "carol", List.of("Administrator")));
+        assertEquals(ChartException.Code.STALE, assertThrows(ChartException.class, charts::now).code());
+        // (Carol back: her request goes on.)
+        user.set(CAROL);
+        assertEquals("carol", charts.now().user().userName());
+        // (A request bob sends now is his.)
+        user.set(ChartUser.of("default", "bob", List.of("Administrator")));
+        assertEquals("bob", auth.charts(new ChartRequest(sel.selection(), user.get(), Long.MAX_VALUE)).now().user()
+            .userName());
     }
 
     @Test
     void savedChartsAreGrantedWhatTheConfigurationAllowsAtEachCall() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         var charts = auth.charts(sel);
         var before = charts.now();
         assertTrue(before.charts().permissions().isAdmin(before.user()));
@@ -126,7 +155,7 @@ class AuthorizationTest {
 
     @Test
     void theTagRulesAreThoseInForceAtEachCall() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         var rules = auth.tags(sel);
         assertFalse(rules.now().restrictsRoots());
         active.set(config("Administrator", List.of("[default]Line1"), List.of(), "Journal", "db"));
@@ -135,7 +164,7 @@ class AuthorizationTest {
 
     @Test
     void nothingIsGrantedOnceTheComponentSelectsAnotherConfigurationOrItIsGone() {
-        Selection sel = start();
+        ChartRequest sel = start();
         OverlayRequests.Access a = auth.reads(sel, tags);
         active.set(null);
         assertThrows(SecurityException.class, a::rules);
@@ -143,14 +172,14 @@ class AuthorizationTest {
         active.set(config("Administrator", List.of(), List.of(), "Journal", "db"));
         selection.select("other");
         assertThrows(SecurityException.class, a::rules);
-        assertThrows(SecurityException.class, a::writer);
+        assertThrows(ConfigSelection.Changed.class, a::writer);
         assertThrows(ConfigSelection.Changed.class, () -> auth.charts(sel).now());
         assertThrows(ConfigSelection.Changed.class, () -> auth.tags(sel).now());
     }
 
     @Test
     void aConfigurationWhoseSettingsDidNotValidateIsRefusedWithWhyOnEveryUse() {
-        Selection sel = start();
+        ChartRequest sel = start();
         // (A browse root edited by hand into something that is no tag path.)
         ChartConfiguration c = new ChartConfiguration("db", "pcu_", "Administrator", List.of(), List.of(), List.of(),
             List.of("no tag path"), 20, 7, "Journal", null, List.of());
@@ -168,7 +197,7 @@ class AuthorizationTest {
 
     @Test
     void aChartUserIsToldOnlyThatTheGatewayPageSaysWhyOfAnotherConfigurationOrChartTable() {
-        Selection sel = start();
+        ChartRequest sel = start();
         ChartConfiguration c = config("Administrator", List.of(), List.of(), "Journal", "db").config();
         // (A chart table another configuration keeps, as the store says it.)
         active.set(new Configurations.Active("default", c, null, "This chart table (pcu_charts) belongs to "

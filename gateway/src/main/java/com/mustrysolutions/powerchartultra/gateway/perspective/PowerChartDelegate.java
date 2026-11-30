@@ -81,10 +81,12 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  *
  * <p>Nothing in a request is trusted: the user comes from the session, the configuration from
  * the component's own props on the gateway, and every tag path, range and chart action is
- * checked before it reaches a tag, a historian or the chart table. Nothing allowed is kept across
- * a wait either: every answer that carries protected data and every write asks
- * {@link Authorization} again right before it goes out or writes (the component's selection, the
- * configuration as it is then, the session's user then), and checks its own object against that.
+ * checked before it reaches a tag, a historian or the chart table. A request keeps only its
+ * {@link ChartRequest} across a wait (its selection, the session's user when its event was handled,
+ * its deadline), never what it was allowed: every answer that carries protected data and every
+ * write asks {@link Authorization} again right before it goes out or writes (the component's
+ * selection, the configuration as it is then, the session's user then, still the request's
+ * identity), and checks its own object against that.
  * A read that is still under way when the component switches to another configuration sends
  * nothing.
  */
@@ -267,6 +269,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         long search = "search".equals(op) && tagRequests != null ? tagRequests.searchArrived() : 0;
         // (One deadline from arrival: a request not started by then never starts.)
         long deadline = System.currentTimeMillis() + HistoryRequests.REQUEST_TIMEOUT_MS;
+        // (Who sent it, as the session has it now: every grant of the request must still be this user.)
+        ChartUser identity = user();
         // The selection is read on the session's queue at startup; a request that arrives
         // before that waits for it on the same queue.
         session().queue().runOrSubmit(selection::current).whenComplete((sel, error) -> {
@@ -274,12 +278,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 replyError(id, "notConfigured", "The chart has not started yet. Try again in a moment.");
                 return;
             }
+            ChartRequest r = new ChartRequest(sel, identity, deadline);
             if (blocking(op)) {
-                work(id, op, req, sel, search, deadline);
+                work(id, op, req, r, search);
                 return;
             }
             try {
-                services.requests().submit(() -> run(id, op, req, sel, search, deadline));
+                services.requests().submit(() -> run(id, op, req, r, search));
             } catch (RejectedExecutionException e) {
                 replyError(id, "busy", "The gateway is busy. Try again in a moment.");
             }
@@ -298,12 +303,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             || "export.start".equals(op);
     }
 
-    private void work(String id, String op, JsonObject req, Selection sel, long search, long deadline) {
+    private void work(String id, String op, JsonObject req, ChartRequest r, long search) {
+        long deadline = r.deadline();
         ReadQueue q = work;
         TagRequests t = tagRequests;
         // (Not started by the request's deadline, or a newer search came: it never starts.)
         java.util.function.BooleanSupplier replaced = () -> search > 0 && t != null && t.searchReplaced(search);
-        q.submit(() -> run(id, op, req, sel, search, deadline),
+        q.submit(() -> run(id, op, req, r, search),
             () -> replyError(id, "busy", "The gateway is busy. Try again in a moment."),
             () -> stopped || replaced.getAsBoolean() || System.currentTimeMillis() >= deadline,
             () -> {
@@ -316,16 +322,19 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /**
-     * One request, under the selection it arrived with: checked when it starts and again when
-     * its answer goes out, so nothing read or decided under a configuration the component has
+     * One request, under the selection it arrived with and for the user who sent it: checked when
+     * it starts (also that the session's user is still its identity, else it is stale) and again
+     * when its answer goes out, so nothing read or decided under a configuration the component has
      * switched away from reaches the browser. (What the answer may hold was checked by the request
      * itself right before, through {@link Authorization}.)
      */
-    private void run(String id, String op, JsonObject req, Selection sel, long search, long deadline) {
+    private void run(String id, String op, JsonObject req, ChartRequest r, long search) {
+        Selection sel = r.selection();
         try {
             selection.check(sel);
+            authorization.sameUser(r);
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
-            CompletableFuture<JsonObject> later = dispatchLater(op, req, sel, deadline);
+            CompletableFuture<JsonObject> later = dispatchLater(op, req, r);
             if (later != null) {
                 later.whenComplete((data, error) -> {
                     if (error != null) {
@@ -336,7 +345,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 });
                 return;
             }
-            publish(id, sel, dispatch(op, req, sel, search, deadline));
+            publish(id, sel, dispatch(op, req, r, search));
         } catch (Exception e) {
             replyFailure(id, op, e);
         }
@@ -351,24 +360,25 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
     }
 
-    private JsonObject dispatch(String op, JsonObject req, Selection sel, long search, long deadline) throws Exception {
+    private JsonObject dispatch(String op, JsonObject req, ChartRequest r, long search) throws Exception {
+        long deadline = r.deadline();
         if ("charts.shareRoles".equals(op)) {
-            return shareRolesAnswer(sel);
+            return shareRolesAnswer(r);
         }
         if (SavedChartRequests.handles(op)) {
-            JsonObject out = new SavedChartRequests(authorization.charts(sel), deadline).handle(op, req);
+            JsonObject out = new SavedChartRequests(authorization.charts(r), deadline).handle(op, req);
             if ("charts.list".equals(op)) {
-                services.configurations().markHealthy(sel.name());
+                services.configurations().markHealthy(r.selection().name());
             }
             return out;
         }
         return switch (op) {
-            case "init" -> init(sel);
-            case "browse" -> tagRequests.browse(authorization.tags(sel), str(req, "path"), deadline);
-            case "search" -> tagRequests.search(authorization.tags(sel), str(req, "query", ""), search, deadline);
-            case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
+            case "init" -> init(r.selection());
+            case "browse" -> tagRequests.browse(authorization.tags(r), str(req, "path"), deadline);
+            case "search" -> tagRequests.search(authorization.tags(r), str(req, "query", ""), search, deadline);
+            case "tagInfo" -> tagRequests.tagInfo(authorization.tags(r), configuration(r).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false), deadline);
-            case "export.start" -> exportStart(req, sel, deadline);
+            case "export.start" -> exportStart(req, r);
             default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
@@ -377,31 +387,32 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * The requests answered once read (note writes too), started here; null for every other request.
      * Each is answered by {@code deadline}, stamped when it arrived.
      */
-    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, Selection sel, long deadline)
+    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, ChartRequest r)
             throws Exception {
+        long deadline = r.deadline();
         return switch (op) {
-            case "history" -> history(req, sel, deadline);
-            case "live" -> live(req, sel, deadline);
-            case "bars" -> bars(req, sel, deadline);
-            case "export.page" -> exportPage(req, sel, deadline);
+            case "history" -> history(req, r);
+            case "live" -> live(req, r);
+            case "bars" -> bars(req, r);
+            case "export.page" -> exportPage(req, r);
             case "notes" -> {
-                configuration(sel);
-                yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+                configuration(r);
+                yield overlays.notes(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
                     deadline);
             }
             case "notes.save" -> {
-                configuration(sel);
-                yield overlays.saveNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "noteTime", 0),
+                configuration(r);
+                yield overlays.saveNote(access(r), str(req, "path", ""), str(req, "id", ""), lng(req, "noteTime", 0),
                     lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""), deadline);
             }
             case "notes.delete" -> {
-                configuration(sel);
-                yield overlays.deleteNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
+                configuration(r);
+                yield overlays.deleteNote(access(r), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
                     deadline);
             }
             case "alarms" -> {
-                configuration(sel);
-                yield overlays.alarms(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+                configuration(r);
+                yield overlays.alarms(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
                     deadline);
             }
             default -> null;
@@ -483,8 +494,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /** The configuration of the request's selection as it is now (see {@link Authorization#now}). */
-    private Configurations.Active configuration(Selection sel) throws ChartException {
-        return authorization.now(sel).active();
+    private Configurations.Active configuration(ChartRequest r) throws ChartException {
+        return authorization.now(r).active();
     }
 
     /**
@@ -492,8 +503,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * out (see {@link Authorization#reads}): the configuration of the request's selection as it is
      * at that moment, and none once the component has switched to another configuration.
      */
-    private OverlayRequests.Access access(Selection sel) {
-        return authorization.reads(sel, new Authorization.Tags() {
+    private OverlayRequests.Access access(ChartRequest request) {
+        return authorization.reads(request, new Authorization.Tags() {
             @Override
             public CompletableFuture<Set<String>> unreadable(List<TagRef> tags, TagAccess.Clearance c) {
                 return tagAccess.unreadableAsync(tags, c);
@@ -613,11 +624,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * user source on the work queue (it can be slow), then checked against who the user is and what
      * the configuration allows now. Answered as {@code {roles, problem?}}.
      */
-    private JsonObject shareRolesAnswer(Selection sel) throws Exception {
-        Authorization.Grant g = authorization.now(sel);
+    private JsonObject shareRolesAnswer(ChartRequest r) throws Exception {
+        Authorization.Grant g = authorization.now(r);
         mayShare(g);
         ShareRoles.Result roles = shareRoles(g.user());
-        Authorization.Grant n = authorization.now(sel);
+        Authorization.Grant n = authorization.now(r);
         n.user().requireSame(g.user());
         mayShare(n);
         JsonObject out = new JsonObject();
@@ -645,26 +656,26 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- history, bars, export -----
 
-    private CompletableFuture<JsonObject> history(JsonObject req, Selection sel, long deadline) throws Exception {
-        configuration(sel);
+    private CompletableFuture<JsonObject> history(JsonObject req, ChartRequest r) throws Exception {
+        configuration(r);
         List<HistoryRequests.Pen> pens = new ArrayList<>();
         for (JsonObject pen : objects(req, "pens")) {
             pens.add(new HistoryRequests.Pen(str(pen, "key", ""), str(pen, "path", ""), bool(pen, "discrete", false)));
         }
-        return history.history(access(sel), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
+        return history.history(access(r), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
             lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens,
-            deadline);
+            r.deadline());
     }
 
-    private CompletableFuture<JsonObject> bars(JsonObject req, Selection sel, long deadline) throws Exception {
-        configuration(sel);
+    private CompletableFuture<JsonObject> bars(JsonObject req, ChartRequest r) throws Exception {
+        configuration(r);
         List<HistoryRequests.BarPen> pens = new ArrayList<>();
         for (JsonObject pen : objects(req, "pens")) {
             pens.add(new HistoryRequests.BarPen(str(pen, "key", ""), str(pen, "path", ""), integer(pen, "every", 1),
                 str(pen, "unit", "hour"), str(pen, "value", "sum")));
         }
-        return history.bars(access(sel), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
-            lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens, deadline);
+        return history.bars(access(r), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
+            lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens, r.deadline());
     }
 
     private void sendSeries(String loadId, long seq, String key, JsonObject series) {
@@ -677,12 +688,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /** The start of an export, on the work queue: its pens' historians read together, all of it by the request's deadline. */
-    private JsonObject exportStart(JsonObject req, Selection sel, long deadline) throws Exception {
-        configuration(sel);
-        JsonObject out = exports.start(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
-            deadline);
+    private JsonObject exportStart(JsonObject req, ChartRequest r) throws Exception {
+        configuration(r);
+        JsonObject out = exports.start(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+            r.deadline());
         // (Started while the component switched configuration: its token is dropped with the rest.)
-        if (!selection.isCurrent(sel)) {
+        if (!selection.isCurrent(r.selection())) {
             exports.clear();
             throw new SecurityException("The chart's configuration changed while the export started.");
         }
@@ -690,12 +701,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /** The next page of one pen of an export, read on the session's read queue, answered at the latest at its deadline. */
-    private CompletableFuture<JsonObject> exportPage(JsonObject req, Selection sel, long deadline) throws Exception {
-        configuration(sel);
+    private CompletableFuture<JsonObject> exportPage(JsonObject req, ChartRequest r) throws Exception {
+        configuration(r);
         String token = str(req, "token", "");
         int pen = integer(req, "pen", -1);
-        ReadAuthorization.Access a = access(sel);
-        return history.queued(a, deadline, (cancelled, until) -> exports.page(token, pen, a,
+        ReadAuthorization.Access a = access(r);
+        return history.queued(a, r.deadline(), (cancelled, until) -> exports.page(token, pen, a,
             dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), until), until));
     }
 
@@ -740,15 +751,15 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     // ----- live -----
 
     /** A live subscription (see {@link LiveRequests}): its permission read holds no request thread. */
-    private CompletableFuture<JsonObject> live(JsonObject req, Selection sel, long deadline) throws Exception {
+    private CompletableFuture<JsonObject> live(JsonObject req, ChartRequest r) throws Exception {
         Map<String, String> pens = new LinkedHashMap<>();
         for (JsonObject pen : objects(req, "pens")) {
             pens.put(str(pen, "key", ""), str(pen, "path", ""));
         }
         LiveFeed feed = live;
         return new LiveRequests(authorization, (tags, levels) -> tagAccess.unreadableAsync(tags, levels),
-            services.requests(), feed::set).subscribe(sel, pens, lng(req, "gen", 0), lng(req, "interval", 500),
-            liveLoad(req), deadline);
+            services.requests(), feed::set).subscribe(r, pens, lng(req, "gen", 0), lng(req, "interval", 500),
+            liveLoad(req), r.deadline());
     }
 
     /** The load a live request belongs to; null when the browser sends none. */

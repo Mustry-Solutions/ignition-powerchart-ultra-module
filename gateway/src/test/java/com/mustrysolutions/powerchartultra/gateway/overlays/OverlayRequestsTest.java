@@ -91,6 +91,8 @@ class OverlayRequestsTest {
     private final AtomicReference<ChartPermissions> permissions = new AtomicReference<>(ANYONE_NOTES);
     private final AtomicReference<String> journal = new AtomicReference<>("Journal");
     private final AtomicReference<String> historian = new AtomicReference<>("Core");
+    /** The session's user now; the requests here were sent by Alice. */
+    private final AtomicReference<ChartUser> signedIn = new AtomicReference<>(ALICE);
 
     /** Tags the session may not read, by lower-case path. */
     private final java.util.Set<String> denied = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -113,8 +115,11 @@ class OverlayRequestsTest {
         }
 
         @Override
-        public OverlayRequests.Writer writer() {
-            return new OverlayRequests.Writer(permissions.get(), ALICE);
+        public OverlayRequests.Writer writer() throws ChartException {
+            // (As the gateway's authorization does: the request was sent by Alice, so only she writes.)
+            ChartUser now = signedIn.get();
+            now.requireSame(ALICE);
+            return new OverlayRequests.Writer(permissions.get(), now);
         }
 
         @Override
@@ -321,6 +326,17 @@ class OverlayRequestsTest {
     }
 
     @Test
+    void aNoteWriteThatWaitedWhileAnotherUserSignedInIsRefusedAsStaleAndWritesNothing() throws Exception {
+        var write = writeBehindARead();
+        // (Alice signs out and Bob signs in on the same station while her note waits.)
+        signedIn.set(ChartUser.of("default", "bob", List.of("Operator")));
+        hold.countDown();
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ChartException c && c.code() == ChartException.Code.STALE, e.toString());
+        assertEquals(0, stored.get());
+    }
+
+    @Test
     void aBrowseRootRemovedWhileTheWriteWaitedWritesNothing() throws Exception {
         var write = writeBehindARead();
         rules.set(rules(List.of("[default]Line2"), List.of()));
@@ -468,6 +484,20 @@ class OverlayRequestsTest {
         assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
         assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
         assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(moved)));
+    }
+
+    @Test
+    void anotherUserSignedInOnceAMoveStoresItsNewNoteKeepsTheOldOneAndTheAnswerSaysSo() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        // (A removal of a note Alice moved, refused once Bob signed in: the move is not complete.)
+        store.onStore = () -> signedIn.set(ChartUser.of("default", "bob", List.of("Operator")));
+        JsonObject out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved")
+            .get(5, TimeUnit.SECONDS);
+        assertTrue(out.get("incomplete").getAsString().contains("signed in or out"), out.toString());
+        assertEquals(2, store.stored.size(), "the new note stored, the old one kept");
+        assertTrue(store.stored.stream().anyMatch(a -> a.getStorageId().toString().equals(id)));
     }
 
     @Test
