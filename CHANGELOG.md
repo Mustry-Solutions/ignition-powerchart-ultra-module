@@ -37,6 +37,10 @@ All notable changes to PowerChart Ultra. The format follows
   in 45 minutes), never an hour cut in two.
 - The TimescaleDB historian's share of good is read as the percentage it is (0 to 100), also for
   lines: a slice with one good sample in a hundred (1.0) was taken as wholly good.
+- The tag reads made within a history, bars, export page or notes read (the tag's historian, data
+  type and store rate) wait until the request's deadline at most, not 30 s each: a slow tag provider
+  no longer keeps a query thread after its request has answered. One not done by then is answered
+  as timed out.
 - An export page is charged against the limit in force after it was read (a limit lowered meanwhile
   counts), and says that limit: the browser checks the file's own size by it.
 - A search that cuts a folder at its limit says it is not complete; when it found nothing, the side

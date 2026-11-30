@@ -135,8 +135,8 @@ class TagInfoReaderTest {
     void theHistorianCheckReadsOneProperty() throws Exception {
         tag("[default]Tank/Level", "%");
         TagInfoReader r = new TagInfoReader(tags(null));
-        assertEquals("Core", r.historyProvider(LEVEL));
-        assertEquals("Core", r.historyProvider(LEVEL));
+        assertEquals("Core", r.historyProvider(LEVEL, Long.MAX_VALUE));
+        assertEquals("Core", r.historyProvider(LEVEL, Long.MAX_VALUE));
         assertEquals(2, reads.size(), "from the tag every time");
         reads.forEach(paths -> assertEquals(List.of("[default]tank/level.historyprovider"), paths));
     }
@@ -161,6 +161,24 @@ class TagInfoReaderTest {
         // (History on, and its historian at bad quality: not known either.)
         assertFalse(TagInfoReader.history(new BasicQualifiedValue(true), new BasicQualifiedValue("Core", QualityCode.Bad_Stale))
             .known());
+    }
+
+    @Test
+    void theTagReadsOfAHistoryReadEndAtItsDeadline() throws Exception {
+        // (A tag provider that never answers: each read gives up at the deadline, not after 30 s.)
+        TagInfoReader r = new TagInfoReader(tags(paths -> new CompletableFuture<>()));
+        long t = System.currentTimeMillis();
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> r.historyProvider(LEVEL, System.currentTimeMillis() + 150));
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> r.read(LEVEL, System.currentTimeMillis() + 150));
+        assertEquals(0, r.gapAfter(LEVEL, System.currentTimeMillis() + 150));
+        // (Past the deadline already: given up at once.)
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> r.historyProvider(LEVEL, System.currentTimeMillis() - 1));
+        assertTrue(System.currentTimeMillis() - t < 5_000, "took " + (System.currentTimeMillis() - t) + " ms");
+        assertEquals(TagInfoReader.READ_WAIT_MS, TagInfoReader.waitFor(Long.MAX_VALUE));
+        assertEquals(1, TagInfoReader.waitFor(System.currentTimeMillis() - 10));
     }
 
     @Test

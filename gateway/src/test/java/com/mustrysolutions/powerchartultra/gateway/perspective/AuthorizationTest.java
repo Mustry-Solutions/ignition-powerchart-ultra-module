@@ -47,7 +47,7 @@ class AuthorizationTest {
 
     private final Authorization.Tags tags = new Authorization.Tags() {
         @Override
-        public String historian(TagRef tag) {
+        public String historian(TagRef tag, long deadline) {
             return "Core";
         }
 
@@ -57,12 +57,12 @@ class AuthorizationTest {
         }
 
         @Override
-        public boolean discrete(TagRef tag) {
+        public boolean discrete(TagRef tag, long deadline) {
             return false;
         }
 
         @Override
-        public long gapAfter(TagRef tag) {
+        public long gapAfter(TagRef tag, long deadline) {
             return 0;
         }
     };

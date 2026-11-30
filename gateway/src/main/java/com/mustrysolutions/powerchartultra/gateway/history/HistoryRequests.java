@@ -74,8 +74,11 @@ public final class HistoryRequests {
          */
         Rules rules();
 
-        /** The tag's historian, read from the tag now (the read resolves it afresh, too). */
-        String historian(TagRef tag) throws Exception;
+        /**
+         * The tag's historian, read from the tag now (the read resolves it afresh, too), waited for
+         * at most until {@code deadline}: past it a {@link java.util.concurrent.TimeoutException}.
+         */
+        String historian(TagRef tag, long deadline) throws Exception;
 
         /**
          * The historians of these tags, read from the tags now, by lower-case full path; one read
@@ -87,13 +90,13 @@ public final class HistoryRequests {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
                 }
-                out.put(key(t), historian(t));
+                out.put(key(t), historian(t, deadline));
             }
             return out;
         }
 
-        /** Whether the tag's own data type is discrete (never averaged). */
-        boolean discrete(TagRef tag);
+        /** Whether the tag's own data type is discrete (never averaged); false when not read by {@code deadline}. */
+        boolean discrete(TagRef tag, long deadline);
 
         /**
          * What is known of this historian's aggregates, by its type (see {@link HistorianType}):
@@ -103,8 +106,11 @@ public final class HistoryRequests {
             return HistorianType.UNKNOWN;
         }
 
-        /** The longest time between the tag's stored values that is no gap (see {@link Gaps}); 0: none. */
-        long gapAfter(TagRef tag);
+        /**
+         * The longest time between the tag's stored values that is no gap (see {@link Gaps}); 0: none,
+         * or not read by {@code deadline}.
+         */
+        long gapAfter(TagRef tag, long deadline);
     }
 
     /** Where the pens' answers go: a history pen as its own event, as soon as it is read. */
@@ -230,15 +236,18 @@ public final class HistoryRequests {
      */
     public record Allowed(TagRef tag, String historian) {}
 
-    /** A pen path the rules allow, with the historian found, or a {@link SecurityException} saying why not. */
-    public static Allowed allowedTag(Access access, Rules rules, String path) throws Exception {
+    /**
+     * A pen path the rules allow, with the historian found (read by {@code deadline}), or a
+     * {@link SecurityException} saying why not.
+     */
+    public static Allowed allowedTag(Access access, Rules rules, String path, long deadline) throws Exception {
         TagRef tag = inside(rules, path);
         if (rules.paths().historians().isEmpty()) {
             return new Allowed(tag, null);
         }
         // Read from the tag now, not a cache: the history read resolves the tag's historian
         // afresh, so the check must see what it uses.
-        String historian = access.historian(tag);
+        String historian = access.historian(tag, deadline);
         if (!rules.paths().allowsHistorian(historian)) {
             throw new SecurityException("This tag's historian is not allowed here: " + path);
         }
@@ -302,12 +311,13 @@ public final class HistoryRequests {
      * again. The read stays pinned to the historian it was allowed on ({@code before}): when the
      * tag's historian changed while it ran (the tag was moved to another one), its data may have
      * come from either, so it is refused ({@link Moved}) and not sent. Returns what the final check
-     * before the send holds: the tag and the historian it was read from.
+     * before the send holds: the tag and the historian it was read from. Its historian is read by
+     * {@code deadline}.
      */
-    public static Allowed afterRead(Access access, long start, long end, Allowed before) throws Exception {
+    public static Allowed afterRead(Access access, long start, long end, Allowed before, long deadline) throws Exception {
         Rules now = access.rules();
         checkRange(now, start, end);
-        return pinned(before, allowedTag(access, now, before.tag().full()));
+        return pinned(before, allowedTag(access, now, before.tag().full(), deadline));
     }
 
     /**
@@ -439,14 +449,16 @@ public final class HistoryRequests {
             // changed while the read waited), and again before the data goes out.
             Rules now = access.rules();
             checkRange(now, start, end);
-            Allowed before = allowedTag(access, now, pen.path());
+            // (Every tag read here, its historian, data type and store rate, waits until the deadline at most.)
+            Allowed before = allowedTag(access, now, pen.path(), deadline);
             TagRef tag = before.tag();
             HistoryService history = historians.reader(superseded, deadline);
             // (Its share of good per slice read on its historian's own scale.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag);
-            JsonObject series = history.query(tag, start, end, rawLimit, buckets, pen.discrete() || access.discrete(tag),
-                access.gapAfter(tag), historian == null ? HistorianType.UNKNOWN : access.historianType(historian)).toJson();
-            return new Result(series, afterRead(access, start, end, before), null);
+            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
+            JsonObject series = history.query(tag, start, end, rawLimit, buckets,
+                pen.discrete() || access.discrete(tag, deadline), access.gapAfter(tag, deadline),
+                historian == null ? HistorianType.UNKNOWN : access.historianType(historian)).toJson();
+            return new Result(series, afterRead(access, start, end, before, deadline), null);
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
@@ -531,15 +543,15 @@ public final class HistoryRequests {
             }
             Rules now = access.rules();
             checkRange(now, start, end);
-            Allowed before = allowedTag(access, now, pen.path());
+            Allowed before = allowedTag(access, now, pen.path(), deadline);
             TagRef tag = before.tag();
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
             // (Above the budget its aggregates, in slices its rollups fit.)
-            String historian = before.historian() != null ? before.historian() : access.historian(tag);
+            String historian = before.historian() != null ? before.historian() : access.historian(tag, deadline);
             HistorianType type = historian == null ? HistorianType.UNKNOWN : access.historianType(historian);
             JsonObject series = new BarReader(historians.reader(superseded, deadline), type).bars(tag, edges, value);
-            Allowed after = afterRead(access, start, end, before);
+            Allowed after = afterRead(access, start, end, before, deadline);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);
         } catch (Errors.Invalid e) {
@@ -663,6 +675,10 @@ public final class HistoryRequests {
         }
         if (e instanceof HistoryService.TimedOut) {
             return error("timeout", e.getMessage());
+        }
+        if (e instanceof java.util.concurrent.TimeoutException) {
+            // (A tag read that did not end by the request's deadline.)
+            return error("timeout", "The tag provider did not answer in time.");
         }
         if (e instanceof SecurityException) {
             return error("forbidden", e.getMessage());

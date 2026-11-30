@@ -590,6 +590,10 @@ public final class HistoryService {
         boolean finished;
         // (Its place on the query threads for as long as the historian has it, past the deadline too.)
         try (AutoCloseable place = threads.enter(tag, deadline)) {
+            // (Taking the place may read the tag's historian, until the deadline at most.)
+            if (pastDeadline()) {
+                throw new TimedOut();
+            }
             history.queryHistory(params, w);
             long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
             if (deadline != Long.MAX_VALUE) {

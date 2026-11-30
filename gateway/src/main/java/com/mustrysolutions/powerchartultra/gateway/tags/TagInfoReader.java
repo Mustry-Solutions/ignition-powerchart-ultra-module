@@ -85,9 +85,10 @@ public final class TagInfoReader {
 
     /**
      * The longest time between two of the tag's stored values that is no gap, from its history
-     * settings ({@link StoreRate#gapAfter}); 0 when they give no bound or cannot be read. Kept a minute.
+     * settings ({@link StoreRate#gapAfter}); 0 when they give no bound or cannot be read by
+     * {@code deadline}. Kept a minute.
      */
-    public long gapAfter(TagRef tag) {
+    public long gapAfter(TagRef tag, long deadline) {
         String k = key(tag);
         long now = System.currentTimeMillis();
         Entry<Long> c = fresh(gapCache, k, now);
@@ -101,7 +102,7 @@ public final class TagInfoReader {
             for (String p : STORE_PROPS) {
                 paths.add(TagPathParser.parse(tag.full() + "." + p));
             }
-            List<QualifiedValue> v = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
+            List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
             if (v.size() == STORE_PROPS.length) {
                 gap = StoreRate.gapAfter(StoreRate.bound(val(v.get(0)), val(v.get(1)), val(v.get(2)), val(v.get(3)),
                     val(v.get(4)), val(v.get(5)), val(v.get(6)), val(v.get(7))));
@@ -122,18 +123,38 @@ public final class TagInfoReader {
         return readAll(List.of(tag)).get(key(tag));
     }
 
+    /** As {@link #read}, waited for at most until {@code deadline}. */
+    public TagInfo read(TagRef tag, long deadline) throws Exception {
+        return readAll(List.of(tag), deadline).get(key(tag));
+    }
+
+    /** Longest wait for one tag read. */
+    static final long READ_WAIT_MS = 30_000;
+
+    /** How long a tag read may wait to end by {@code deadline}: at most {@link #READ_WAIT_MS}, at least 1 ms. */
+    static long waitFor(long deadline) {
+        long left = deadline == Long.MAX_VALUE ? READ_WAIT_MS : deadline - System.currentTimeMillis();
+        return Math.max(1, Math.min(READ_WAIT_MS, left));
+    }
+
     /**
      * The tag's history provider, read from the tag itself now (never the cache): for checks of
-     * the allowed historians before and after a history read. Empty when it cannot be read.
+     * the allowed historians before and after a history read. Empty when it cannot be read; a
+     * {@link java.util.concurrent.TimeoutException} when it is not read by {@code deadline}.
      */
-    public String historyProvider(TagRef tag) throws Exception {
+    public String historyProvider(TagRef tag, long deadline) throws Exception {
         List<QualifiedValue> v = tags.readAsync(List.of(TagPathParser.parse(tag.full() + ".historyProvider")))
-            .get(30, TimeUnit.SECONDS);
+            .get(waitFor(deadline), TimeUnit.MILLISECONDS);
         return v.isEmpty() ? "" : str(v.get(0));
     }
 
     /** Info per tag, keyed by the lower-case full path, without limits (see {@link #readLimits}). */
     public Map<String, TagInfo> readAll(List<TagRef> refs) throws Exception {
+        return readAll(refs, Long.MAX_VALUE);
+    }
+
+    /** As {@link #readAll(List)}, waited for at most until {@code deadline}. */
+    public Map<String, TagInfo> readAll(List<TagRef> refs, long deadline) throws Exception {
         Map<String, TagInfo> out = new LinkedHashMap<>();
         List<TagRef> missing = new ArrayList<>();
         long now = System.currentTimeMillis();
@@ -155,7 +176,7 @@ public final class TagInfoReader {
                 paths.add(TagPathParser.parse(r.full() + "." + p));
             }
         }
-        List<QualifiedValue> values = tags.readAsync(paths).get(30, TimeUnit.SECONDS);
+        List<QualifiedValue> values = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < missing.size(); i++) {
             TagRef r = missing.get(i);
             int b = i * PROPS.length;
@@ -267,8 +288,7 @@ public final class TagInfoReader {
         for (TagRef r : refs) {
             paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
         }
-        long wait = Math.max(1, Math.min(30_000, deadline - System.currentTimeMillis()));
-        List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
+        List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             out.put(key(refs.get(i)), i < v.size() ? str(v.get(i)) : "");
         }
@@ -359,8 +379,7 @@ public final class TagInfoReader {
             paths.add(TagPathParser.parse(r.full() + ".historyEnabled"));
             paths.add(TagPathParser.parse(r.full() + ".historyProvider"));
         }
-        long wait = Math.max(1, Math.min(30_000, deadline - System.currentTimeMillis()));
-        List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
+        List<QualifiedValue> v = tags.readAsync(paths).get(waitFor(deadline), TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             int b = 2 * i;
             out.put(key(refs.get(i)), history(b < v.size() ? v.get(b) : null, b + 1 < v.size() ? v.get(b + 1) : null));

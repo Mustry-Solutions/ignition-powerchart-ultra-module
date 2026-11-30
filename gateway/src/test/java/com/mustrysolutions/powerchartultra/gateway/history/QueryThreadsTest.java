@@ -86,17 +86,17 @@ class QueryThreadsTest {
             }
 
             @Override
-            public String historian(TagRef tag) {
+            public String historian(TagRef tag, long deadline) {
                 return "Stuck";
             }
 
             @Override
-            public boolean discrete(TagRef tag) {
+            public boolean discrete(TagRef tag, long deadline) {
                 return false;
             }
 
             @Override
-            public long gapAfter(TagRef tag) {
+            public long gapAfter(TagRef tag, long deadline) {
                 return 0;
             }
         };
@@ -109,5 +109,35 @@ class QueryThreadsTest {
         assertEquals("busy", sent.get("p").get("error").getAsString(), sent.toString());
         assertTrue(sent.get("p").get("message").getAsString().contains("not answering"));
         assertEquals(0, h.reads.get() + h.counts.get(), "the historian was not asked");
+    }
+
+    @Test
+    void aPlaceTakenOnlyAtTheDeadlineStartsNoRead() throws Exception {
+        // (Taking the place reads the tag's historian; a tag provider slow until the deadline.)
+        TestHistorian h = new TestHistorian().every(now.get() - 3_600_000, now.get(), 60_000);
+        QueryThreads real = new QueryThreads(n -> { });
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        HistoryService.Threads places = (tag, deadline) -> {
+            try {
+                Thread.sleep(Math.max(0, deadline - System.currentTimeMillis()) + 5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            QueryThreads.Ticket ticket = real.enter("Slow", deadline);
+            entered.countDown();
+            return ticket;
+        };
+        HistoryService history = new HistoryService(h.manager(), () -> false, System.currentTimeMillis() + 100, places);
+        org.junit.jupiter.api.Assertions.assertThrows(HistoryService.TimedOut.class,
+            () -> history.countPoints(new TagRef("default", List.of("Line1", "Flow")), now.get() - 3_600_000, now.get()));
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        assertEquals(0, h.reads.get() + h.counts.get(), "the historian was not asked");
+        assertEquals(0, real.running("Slow"), "its place given back");
+    }
+
+    @Test
+    void aTagReadNotEndedByTheDeadlineIsAnsweredAsTimedOut() {
+        JsonObject e = HistoryRequests.errorOf(new java.util.concurrent.TimeoutException());
+        assertEquals("timeout", e.get("error").getAsString(), e.toString());
     }
 }

@@ -342,7 +342,10 @@ Protocol:
   session's work queue (threads of their own, at most 3 per session), so init, history, bars
   and live never wait behind a slow chart database, user source or tag provider; an export
   start reads its pens' historians in one tag read, all of it by the request's deadline.
-- **Timeouts.** Every chart database statement gives up after 30 s. A tag search ends after
+- **Timeouts.** Every chart database statement gives up after 30 s. A tag read made within a
+  read on the query threads (a tag's historian, data type and store rate, and the historian its
+  place on the query threads is taken by) waits until that request's deadline at most, so none
+  keeps a query thread past it unseen by `QueryThreads`. A tag search ends after
   30 s with what it found, and a newer search of the chart stops the one before. Timeouts
   are staggered: one platform read 90 s, a history request 120 s, the browser 150 s
   (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
