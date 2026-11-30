@@ -102,8 +102,10 @@ public final class PathRules {
             return Optional.empty();
         }
         String provider = m.group(1).trim();
+        // (A ":" makes the bracket another kind of path: [gw:System] names the System provider of
+        // another gateway, so it would pass a check of the provider's name.)
         if (provider.isEmpty() || provider.startsWith("~") || provider.startsWith(".")
-                || provider.contains("/") || provider.contains("{")) {
+                || provider.contains("/") || provider.contains("{") || provider.contains(":")) {
             return Optional.empty();
         }
         List<String> parts = new ArrayList<>();

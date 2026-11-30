@@ -8,7 +8,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
-import com.inductiveautomation.ignition.common.QualifiedPathUtils;
 import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.sqltags.history.Aggregate;
@@ -133,8 +132,16 @@ public final class HistoryService {
         }
     }
 
+    /**
+     * The history path of a tag: through its tag provider ({@code prov:default:/tag:Plant/Flow}), so
+     * the platform reads the history of that provider's tag from the historian the tag names. Not
+     * {@code QualifiedPathUtils.toPathFromHistoricalString("[default]Plant/Flow")}: that puts the
+     * provider in a historian's place ({@code histprov:default:/tag:Plant/Flow}), and once a historian
+     * has the tag provider's name the platform reads that historian, another tag's history maybe
+     * (8.3.6, checked).
+     */
     public static QualifiedPath qualified(TagRef tag) {
-        return QualifiedPathUtils.toPathFromHistoricalString(tag.full());
+        return new QualifiedPath.Builder().setProvider(tag.provider()).setTag(tag.path()).build();
     }
 
     /**
