@@ -1,6 +1,6 @@
 import { Address, AddressHost, AddressProps } from '../component/Address';
 import { ChartState, defaultState, PenState } from '../chart/state';
-import { encodeState, stateOf, withStateInHash } from '../chart/urlState';
+import { decodeEntry, encodeEntry, encodeState, stateOf, withStateInHash } from '../chart/urlState';
 
 const T0 = Date.UTC(2026, 10, 30, 12);
 const BASE = '/data/perspective/client/demo';
@@ -39,8 +39,7 @@ function harness(over: Partial<AddressProps> = {}, page: object = {}) {
         openChart: (id, state) => asked.push(`open ${id}${state ? ' with state' : ''}`),
         // (As the chart does: a new chart with the address left as it is has no saved chart's route.)
         newChart: () => { asked.push('new'); address.routeId = null; },
-        backTo: () => asked.push('back to state'),
-        linked: () => asked.push('linked'),
+        linked: (_s, history) => asked.push(history ? 'linked from history' : 'linked'),
         notice: (text) => asked.push(`notice ${text}`),
         redraw: () => asked.push('redraw')
     };
@@ -238,11 +237,12 @@ describe('the address changed', () => {
         h.loc.pathname = `${BASE}/trends`;
         h.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'pcu');
         h.address.onPopState();
-        expect(h.asked).toEqual(['open c2', 'new', 'back to state']);
-        expect(h.address.fromLink).toBe(true);
+        // (As a link opens: the chart cuts it to the limits of the configuration now.)
+        expect(h.asked).toEqual(['open c2', 'linked from history']);
+        expect(h.address.routeId).toBeNull();
         // The same address again: nothing to do.
         h.address.onPopState();
-        expect(h.asked).toHaveLength(3);
+        expect(h.asked).toHaveLength(2);
         h.address.release();
     });
 
@@ -269,6 +269,97 @@ describe('the address changed', () => {
         h.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'pcu');
         h.address.onHashChange();
         expect(h.asked).toEqual([]);
+        h.address.release();
+    });
+});
+
+describe('two editable charts on one saved chart\'s page, each with its own key', () => {
+    /** The page /trends/primary: the first chart owns the path, the second keeps only its entry under "side". */
+    function page() {
+        const scope = {};
+        const primary = harness({}, scope);
+        const secondary = harness({ urlKey: 'side' }, scope);
+        for (const h of [primary, secondary]) h.loc.pathname = `${BASE}/trends/primary`;
+        const saved = withPen(defaultState(T0));
+        primary.shown.chart = saved;
+        primary.shown.saved = { id: 'primary', state: saved };
+        return { primary, secondary, release: () => [primary, secondary].forEach((h) => h.address.release()) };
+    }
+
+    test('the second chart\'s link keeps the page\'s path and carries its saved chart in its own entry', () => {
+        const { primary, secondary, release } = page();
+        expect(primary.address.ownsPath()).toBe(true);
+        expect(secondary.address.ownsPath()).toBe(false);
+        const theirs = withPen(defaultState(T0, 3_600_000));
+        secondary.shown.chart = theirs;
+        secondary.shown.saved = { id: 'secondary', state: theirs };
+        const link = new URL(secondary.address.link());
+        expect(link.pathname).toBe(`${BASE}/trends/primary`);
+        const entry = decodeEntry(stateOf(link.hash, 'side')!, T0);
+        expect(entry).toEqual({ ok: true, entry: { chartId: 'secondary', state: null } });
+        // Changed since it was saved: the state on top of its id.
+        secondary.shown.chart = { ...theirs, band: false };
+        const changed = decodeEntry(stateOf(new URL(secondary.address.link()).hash, 'side')!, T0);
+        expect(changed.ok && changed.entry.chartId).toBe('secondary');
+        expect(changed.ok && changed.entry.state?.band).toBe(false);
+        // The address keeps it the same way; the path stays the first chart's.
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        expect(secondary.loc.pathname).toBe(`${BASE}/trends/primary`);
+        expect(stateOf(secondary.loc.hash, 'side')).toBe(encodeEntry({ ...theirs, band: false }, 'secondary'));
+        // The first chart's link is its page, as before.
+        expect(primary.address.link()).toBe(`http://gw${BASE}/trends/primary`);
+        release();
+    });
+
+    test('the link opened: the first chart opens the path\'s chart, the second the one its entry names, both checked by the gateway', () => {
+        const { primary, secondary, release } = page();
+        const entry = decodeEntry(encodeEntry(null, 'secondary')!, T0);
+        const entryId = entry.ok ? entry.entry.chartId : null;
+        expect(primary.address.requestedChartId(entryId)).toBe('');
+        primary.props.chartId = 'primary';
+        expect(primary.address.requestedChartId(entryId)).toBe('primary');
+        expect(secondary.address.requestedChartId(entryId)).toBe('secondary');
+        // (Its own chartId otherwise.)
+        secondary.props.chartId = 'tile';
+        expect(secondary.address.requestedChartId(null)).toBe('tile');
+        // Pasted into the tab: the saved chart opens through the gateway, as saved or with the state on top.
+        secondary.loc.hash = withStateInHash('', encodeEntry(null, 'secondary'), 'side');
+        secondary.address.onHashChange();
+        secondary.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), 'other'), 'side');
+        secondary.address.onHashChange();
+        expect(secondary.asked).toEqual(['open secondary', 'open other with state']);
+        release();
+    });
+
+    test('a saved chart its own chartId asks for, or a chart out of the URL, keeps its link as before', () => {
+        const { secondary, release } = page();
+        const theirs = withPen(defaultState(T0));
+        secondary.props.chartId = 'secondary';
+        secondary.shown.chart = theirs;
+        secondary.shown.saved = { id: 'secondary', state: theirs };
+        expect(secondary.address.link()).toBe(`http://gw${BASE}/trends/primary`);
+        release();
+        // Behind another chart with its key: no entry, so the link is its saved chart's own page.
+        const scope = {};
+        const keeper = harness({}, scope);
+        const behind = harness({}, scope);
+        behind.shown.chart = theirs;
+        behind.shown.saved = { id: 'secondary', state: theirs };
+        expect(behind.address.link()).toBe(`http://gw${BASE}/trends/secondary`);
+        [keeper, behind].forEach((h) => h.address.release());
+    });
+});
+
+describe('the entry a chart starts with', () => {
+    test('a link\'s entry is read; the one the chart wrote itself (it starts again after a switch of configuration) is not', () => {
+        const h = harness();
+        h.loc.hash = withStateInHash('', encodeState(withPen(defaultState(T0))), 'pcu');
+        expect(h.address.linkedEntry(T0)?.ok).toBe(true);
+        h.shown.chart = withPen(defaultState(T0, 3_600_000));
+        h.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        expect(h.address.linkedEntry(T0)).toBeNull();
         h.address.release();
     });
 });
