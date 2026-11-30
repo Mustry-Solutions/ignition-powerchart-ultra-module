@@ -300,6 +300,10 @@ text without case.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
+- A copied link carries the chart as shown: its pens (tag paths), range and chart
+  notes travel in the link itself, so sharing a link shares that, also for a
+  private chart. The recipient's every read is still checked against their own
+  access. A link holds only that chart's state, not another chart's on the page.
 
 ### Favourites
 
