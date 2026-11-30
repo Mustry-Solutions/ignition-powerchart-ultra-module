@@ -80,4 +80,17 @@ class PathRulesTest {
     void badRootIsAConfigurationError() {
         assertThrows(IllegalArgumentException.class, () -> new PathRules(List.of("Plant"), List.of()));
     }
+
+    @Test
+    void withoutRootsTheGatewaysOwnTagsAreNeitherShownNorRead() {
+        PathRules open = new PathRules(List.of(), List.of());
+        assertTrue(open.allowedTag("[default]Line1/Flow").isPresent());
+        assertTrue(open.allowedTag("[System]Gateway/CPU/CPU_Usage").isEmpty());
+        assertTrue(open.allowedTag("[system]Gateway/CPU/CPU_Usage").isEmpty());
+        assertFalse(open.allowsBrowse(PathRules.parse("[System]Gateway").orElseThrow()));
+        assertFalse(open.allowsProvider("System"));
+        // (A root under it allows them.)
+        PathRules system = new PathRules(List.of("[System]Gateway"), List.of());
+        assertTrue(system.allowedTag("[System]Gateway/CPU/CPU_Usage").isPresent());
+    }
 }
