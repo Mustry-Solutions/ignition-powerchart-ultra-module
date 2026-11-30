@@ -2,6 +2,20 @@
 import { PropertyTree } from '@inductiveautomation/perspective-client';
 import { BoundRange, parseQuickRanges, QuickRange } from '../chart/timeRange';
 
+/**
+ * Whether the component is drawn in the Designer (design mode or preview). There it writes none
+ * of its props: when a view is saved, the Designer exports every prop each component holds in its
+ * browser (8.3.6, `exportPropertyTreeForSave`), so what a component wrote as it showed (the
+ * Time Range's range with a source new each time, the chart's output) would be saved into the view.
+ */
+export function inDesigner(store: unknown): boolean {
+    try {
+        return !!(store as { view: { page: { parent: { isDesigner: boolean } } } }).view.page.parent.isDesigner;
+    } catch {
+        return false;
+    }
+}
+
 export interface InitialPen {
     path?: string;
     name?: string;

@@ -11,6 +11,7 @@ import { followsProps, FromTo, newSourceId, PickerTime, pickerZone, RangeSource,
     timeKey } from '../chart/sync';
 import { inTime } from '../chart/timeModel';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { inDesigner } from './props';
 import { TimePicker } from './TimePicker';
 
 export const TIME_RANGE_TYPE = 'mustrysolutions.powerchartultra.timerange';
@@ -197,6 +198,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     }
 
     private write() {
+        // (Not in the Designer, which would save what it wrote into the view: see inDesigner.)
+        if (inDesigner(this.props.store)) return;
         const s = this.state;
         const { from, to } = this.fromTo();
         this.written = { from, to };
