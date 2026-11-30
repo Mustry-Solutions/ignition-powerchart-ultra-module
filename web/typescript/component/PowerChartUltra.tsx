@@ -399,7 +399,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
             const id = this.address.requestedChartId();
             if (id) this.openChart(id, false);
-            else if (this.state.saved) this.newChart(false);
+            // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
+            else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
         }
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its
@@ -1550,10 +1551,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return s.expr ? this.withExpr(s, now) : s.live ? goToNow(s, now) : s;
     }
 
+    /** The chart generation of a saved chart being opened (its answer on its way), else null. */
+    private opening: number | null = null;
+
     private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
         const now = Date.now();
-        ++this.chartGen;
+        const gen = ++this.chartGen;
+        this.opening = gen;
         const r = await this.savedCharts.open(id);
+        if (this.opening === gen) this.opening = null;
         if (!r) return;
         if (!('chart' in r)) {
             // Nothing of a chart the user may not read stays on screen, not even a state carried

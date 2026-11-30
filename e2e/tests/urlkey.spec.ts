@@ -151,3 +151,62 @@ test('a tile beside a saved chart\'s page opens the chart it is given, not the o
     }
     await context.close();
 });
+
+test('a tile whose chartId is cleared while its chart is on its way does not open it', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    // (Holds the gateway's answer that opens the chart titled `holdTitle` on its way to the browser.)
+    let holdTitle: string | null = null;
+    let held: string | null = null;
+    let toBrowser: ((m: string) => void) | null = null;
+    await page.routeWebSocket(/\/system\/pws\//, (ws) => {
+        const server = ws.connectToServer();
+        toBrowser = (m) => ws.send(m);
+        ws.onMessage((m) => server.send(m));
+        server.onMessage((m) => {
+            const text = String(m);
+            if (holdTitle && held === null && text.startsWith('event-fired:') && text.includes(holdTitle) && /"state":\s*\{/.test(text)) {
+                held = text;
+                return;
+            }
+            ws.send(m);
+        });
+    });
+    await openChart(page, '/pinned');
+    await signIn(page, 'alice');
+    await openChart(page, '/pinned');
+    const main = page.getByTestId('pcu-root').first();
+    // A saved chart of alice's with the tank level.
+    await chartAction(page, 'pcu-new');
+    await toggleTag(page, '[default]PowerChartDemo/Line1/Flow');
+    await toggleTag(page, '[default]PowerChartDemo/Tank/Level');
+    await main.getByTestId('pcu-save').click();
+    const title = unique('E2E pinned cleared');
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page).toHaveURL(/\/pinned\/[A-Za-z0-9]{16}/);
+    const id = page.url().split('#')[0].split('/').pop()!;
+
+    await openChart(page, '/pinned');
+    const tile = page.getByTestId('pcu-root').nth(1);
+    const field = page.locator('#tileId input, input[placeholder="Saved chart id for the tile"]').first();
+    holdTitle = title;
+    await field.fill(id);
+    await page.keyboard.press('Enter');
+    await expect(tile).toHaveAttribute('data-chart-id', id);
+    await expect.poll(() => held !== null).toBe(true);
+    // The binding clears before the gateway answers: the answer comes, the chart does not open.
+    await field.fill('');
+    await page.keyboard.press('Enter');
+    await expect(tile).toHaveAttribute('data-chart-id', '');
+    holdTitle = null;
+    toBrowser!(held!);
+    await page.waitForTimeout(2000);
+    await expect(tile).not.toContainText('Tank/Level');
+
+    await openChart(page, `/pinned/${id}`);
+    await chartAction(page, 'pcu-delete');
+    await page.getByTestId('pcu-dialog-ok').click();
+    await context.close();
+});
