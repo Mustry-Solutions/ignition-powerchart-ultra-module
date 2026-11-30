@@ -78,6 +78,22 @@ class TagRequestsTest {
         assertEquals("notFound", kept.getAsJsonObject("[default]Plant/Tag00001").get("error").getAsString());
     }
 
+    @Test
+    void everyTagInfoItemIsKeyedByThePathAsAskedSpacesAndAll() throws Exception {
+        List<String> asked = List.of("[default]Plant/Tag00001 ", "[default] Plant/Tag00001", "[default]Other/Tag00001 ");
+        JsonObject items = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Plant")), 20, asked,
+            List.of(), false).getAsJsonObject("items");
+        assertEquals(new java.util.TreeSet<>(asked), items.keySet());
+        assertEquals("notFound", items.getAsJsonObject("[default]Plant/Tag00001 ").get("error").getAsString());
+        assertEquals("notFound", items.getAsJsonObject("[default] Plant/Tag00001").get("error").getAsString());
+        assertEquals("forbidden", items.getAsJsonObject("[default]Other/Tag00001 ").get("error").getAsString());
+        // (Refused once read, as asked too.)
+        JsonObject later = requests.tagInfo(changing(roots("[default]Plant"), roots("[default]Other")), 20,
+            List.of(" [default]Plant/Tag00001"), List.of(), false).getAsJsonObject("items");
+        assertEquals(java.util.Set.of(" [default]Plant/Tag00001"), later.keySet());
+        assertEquals("forbidden", later.getAsJsonObject(" [default]Plant/Tag00001").get("error").getAsString());
+    }
+
     // ----- the tags' historians as the tags say now -----
 
     /** Property values by lower-case full path ({@code [default]Plant/Flow.historyProvider}); missing: Bad_NotFound. */

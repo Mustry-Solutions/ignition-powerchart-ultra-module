@@ -62,6 +62,9 @@ All notable changes to PowerChart Ultra. The format follows
   row read counts against that limit, and its memory is taken from the gateway's budget for medians
   as the rows come. A historian whose Count leaves values out (the TimescaleDB historian's,
   Good_Unspecified) no longer makes a one-hour median fail far below the limit.
+- Tag info answers every tag under its path as the chart asked it, a refused one too: a pen whose
+  path carries a stray space (`[default]Plant/Flow ` from a link or the view's chart) gets its
+  name, unit, format and limits instead of being asked for again and again.
 
 ### Gateway: saves at the revision read, honest aggregates, bounded bar answers
 

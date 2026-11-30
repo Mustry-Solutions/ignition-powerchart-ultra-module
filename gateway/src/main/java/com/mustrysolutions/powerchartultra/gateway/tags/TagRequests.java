@@ -120,6 +120,8 @@ public final class TagRequests {
      * name the same historian. With allowed historians named, a tag whose history settings cannot
      * be read (see {@link TagInfoReader.History#known}) is refused, with why: it may store on any
      * historian, so it never counts as storing none. The info sent carries the settings of that last read.
+     * Every item is keyed by its path as asked (spaces and all), so the chart finds it under the path
+     * it holds; two paths asked for one tag each get its info.
      */
     public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
             throws Exception {
@@ -129,12 +131,17 @@ public final class TagRequests {
         }
         JsonObject items = new JsonObject();
         List<TagRef> ok = new ArrayList<>();
+        // (Each tag with the paths it was asked by.)
+        Map<String, List<String>> asked = new java.util.LinkedHashMap<>();
         for (String p : paths) {
             Optional<TagRef> t = rules.allowedTag(p);
             if (t.isEmpty()) {
                 items.add(p, Errors.error("forbidden", "This tag is outside the tags this chart may use."));
             } else {
-                ok.add(t.get());
+                if (!asked.containsKey(key(t.get()))) {
+                    ok.add(t.get());
+                }
+                asked.computeIfAbsent(key(t.get()), k -> new ArrayList<>()).add(p);
             }
         }
         Map<String, TagInfo> info = infos.readAll(ok);
@@ -180,17 +187,21 @@ public final class TagRequests {
             String k = key(t);
             TagInfo i = info.get(k);
             TagInfoReader.History h = after.get(k);
+            JsonObject item;
             if (!now.allowsTag(t)) {
-                items.add(t.full(), Errors.error("forbidden", "This tag is outside the tags this chart may use."));
+                item = Errors.error("forbidden", "This tag is outside the tags this chart may use.");
             } else if (i == null || !i.exists()) {
-                items.add(t.full(), Errors.error("notFound", "This tag does not exist."));
+                item = Errors.error("notFound", "This tag does not exist.");
             } else if (h == null || !h.allowedBy(now)) {
-                items.add(t.full(), Errors.error("forbidden", (h == null ? TagInfoReader.History.UNKNOWN : h).refusal()));
+                item = Errors.error("forbidden", (h == null ? TagInfoReader.History.UNKNOWN : h).refusal());
             } else {
                 // (Without named historians which one holds its history does not matter.)
                 TagInfoReader.LimitInfo l = now.historians().isEmpty() || h.same(before.get(k)) ? limits.get(k) : null;
                 TagInfo shown = i.withHistory(h);
-                items.add(t.full(), (l == null ? shown : shown.withLimits(l)).toJson());
+                item = (l == null ? shown : shown.withLimits(l)).toJson();
+            }
+            for (String p : asked.get(k)) {
+                items.add(p, item);
             }
         }
         JsonObject out = new JsonObject();
