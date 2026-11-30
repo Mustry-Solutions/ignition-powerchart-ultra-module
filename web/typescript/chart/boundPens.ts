@@ -59,10 +59,16 @@ const T_KEYS = ['t', 'ts', 'time', 'timestamp', 't_stamp', 'tstamp', 'date', 'da
 const V_KEYS = ['v', 'value', 'val', 'y'];
 const Q_KEYS = ['q', 'quality'];
 
-export function parseTime(x: unknown): number | null {
+/** The unit of a bound pen's numeric row times (`timeUnit`): epoch milliseconds unless it says seconds. */
+export type TimeUnit = 'ms' | 's';
+
+/**
+ * A bound time: a number (or numeric text) in `unit` since the epoch, ISO 8601 text or a date.
+ * The unit is never guessed: 1 January 1972 in milliseconds is in 1972.
+ */
+export function parseTime(x: unknown, unit: TimeUnit = 'ms'): number | null {
     if (typeof x === 'number' && Number.isFinite(x)) {
-        // Seconds since epoch are taken as such when clearly not milliseconds.
-        return x < 1e11 ? Math.round(x * 1000) : Math.round(x);
+        return Math.round(unit === 's' ? x * 1000 : x);
     }
     if (x instanceof Date) {
         const n = x.getTime();
@@ -71,7 +77,7 @@ export function parseTime(x: unknown): number | null {
     if (typeof x === 'string' && x.trim()) {
         const s = x.trim();
         if (/^\d+(\.\d+)?$/.test(s)) {
-            return parseTime(parseFloat(s));
+            return parseTime(parseFloat(s), unit);
         }
         const n = Date.parse(s);
         return Number.isFinite(n) ? n : null;
@@ -80,7 +86,7 @@ export function parseTime(x: unknown): number | null {
         const o = x as Record<string, unknown>;
         // A qualified value as Perspective may send it: { value, quality, timestamp }.
         if ('value' in o) {
-            return parseTime(o.value);
+            return parseTime(o.value, unit);
         }
     }
     return null;
@@ -221,14 +227,16 @@ function toRows(data: unknown): Row[] {
 /**
  * Rows to pen data, sorted by time; rows without a readable time are skipped. With
  * keepText, numeric-looking strings stay strings (an explicitly discrete pen), or become the code it returns.
+ * Numeric times are in `unit` (the pen's `timeUnit`).
  */
-export function parseRows(data: unknown, keepText: boolean | ((text: string) => string | undefined) = false): { data: PenData; skipped: number } {
+export function parseRows(data: unknown, keepText: boolean | ((text: string) => string | undefined) = false, unit: TimeUnit = 'ms'):
+    { data: PenData; skipped: number } {
     const rows = toRows(data);
     const parsed: Array<{ t: number; v: Value; q: number; min: number | null; max: number | null }> = [];
     let skipped = 0;
     let band = false;
     for (const r of rows) {
-        const t = parseTime(r.t);
+        const t = parseTime(r.t, unit);
         if (t === null) {
             skipped++;
             continue;
@@ -323,7 +331,8 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // that text, and named by the padded key when shown.)
         const padded = new Set(Object.keys(states).filter((k) => k !== k.trim() && named(k)).map((k) => k.trim()));
         const keepCode = (x: string) => (named(x) ? x : named(x.trim()) || padded.has(x.trim()) ? x.trim() : undefined);
-        const rows = parseRows(o.data, o.discrete === true || keepCode);
+        // (Row times in seconds only when the pen says so; its start and end are milliseconds whatever it says.)
+        const rows = parseRows(o.data, o.discrete === true || keepCode, o.timeUnit === 's' ? 's' : 'ms');
         const gapAfter = parseDuration(o.gapAfter);
         const data = gapAfter ? markGaps(rows.data, gapAfter) : rows.data;
         const skipped = rows.skipped;
