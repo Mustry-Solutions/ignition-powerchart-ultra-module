@@ -60,9 +60,37 @@ public final class HistorianNotes {
     }
 
     private final Store store;
+    private final HistoryService.Threads threads;
+    private final long deadline;
 
     public HistorianNotes(Store store) {
+        this(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
+    }
+
+    /**
+     * Notes whose every read and write takes its place on the query threads by the tag's historian
+     * ({@code threads}, see {@code QueryThreads}), for a request answered at {@code deadline}: one
+     * the historian never ends is counted there as held, and a historian that holds too many has
+     * its notes refused at once.
+     */
+    public HistorianNotes(Store store, HistoryService.Threads threads, long deadline) {
         this.store = store;
+        this.threads = threads;
+        this.deadline = deadline;
+    }
+
+    /** One call to the historian, in its place on the query threads. */
+    private <T> T placed(TagRef tag, java.util.function.Supplier<T> call) {
+        AutoCloseable place = threads.enter(tag, deadline);
+        try {
+            return call.get();
+        } finally {
+            try {
+                place.close();
+            } catch (Exception ignored) {
+                // (Leaving a place does not fail.)
+            }
+        }
     }
 
     /**
@@ -76,7 +104,13 @@ public final class HistorianNotes {
         for (TagRef tag : tags) {
             List<Annotation> found;
             try {
-                found = store.query(HistoryService.qualified(tag), new Date(start), new Date(end));
+                found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(start), new Date(end)));
+            } catch (HistoryService.Busy e) {
+                JsonObject f = new JsonObject();
+                f.addProperty("path", tag.full());
+                f.addProperty("message", e.getMessage());
+                failed.add(f);
+                continue;
             } catch (RuntimeException e) {
                 JsonObject f = new JsonObject();
                 f.addProperty("path", tag.full());
@@ -150,7 +184,8 @@ public final class HistorianNotes {
         if (endTime != null) {
             b.end(new Date(endTime));
         }
-        check(store.store(List.of(b.build())));
+        Annotation note = b.build();
+        check(placed(tag, () -> store.store(List.of(note))));
         return storageId.toString();
     }
 
@@ -163,7 +198,7 @@ public final class HistorianNotes {
             .storageId(parseId(id))
             .delete()
             .build();
-        check(store.store(List.of(a)));
+        check(placed(tag, () -> store.store(List.of(a))));
     }
 
     private static UUID parseId(String id) {

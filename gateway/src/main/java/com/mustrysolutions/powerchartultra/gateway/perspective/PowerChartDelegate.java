@@ -52,6 +52,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagBrowser;
@@ -134,14 +135,19 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         history = new HistoryRequests((cancelled, deadline) -> reader(cancelled, deadline), reads, services.scheduler(),
             () -> stopped, this::sendSeries);
         overlays = new OverlayRequests(history, new OverlayRequests.Readers() {
+            // (Both take their place on the query threads, as history reads do: notes by the tag's
+            // historian, alarms by their journal.)
             @Override
             public HistorianNotes notes(long deadline) {
-                return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()));
+                return new HistorianNotes(HistorianNotes.of(session().getTagHistoryManager()), PowerChartDelegate.this::place,
+                    deadline);
             }
 
             @Override
             public JsonObject alarms(String journal, List<TagRef> tags, long start, long end, long deadline) {
-                return new AlarmOverlay(services.context().getAlarmManager()).query(journal, tags, start, end);
+                try (QueryThreads.Ticket t = services.queryThreads().enter(QueryThreads.journal(journal), deadline)) {
+                    return new AlarmOverlay(services.context().getAlarmManager()).query(journal, tags, start, end);
+                }
             }
         });
         session().queue().runOrSubmit(() -> {
@@ -671,7 +677,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      */
     private HistoryService reader(java.util.function.BooleanSupplier cancelled, long deadline) {
         return new HistoryService(session().getTagHistoryManager(), () -> stopped || cancelled.getAsBoolean(), deadline,
-            (tag, until) -> services.queryThreads().enter(historianOf(tag), until));
+            this::place);
+    }
+
+    /** A platform read's place on the query threads, by its tag's historian (see {@link QueryThreads}). */
+    private AutoCloseable place(TagRef tag, long until) {
+        return services.queryThreads().enter(historianOf(tag), until);
     }
 
     /** The tag's historian as last read from it (for sharing the query threads, not for any check). */

@@ -214,8 +214,15 @@ class OverlayRequestsTest {
     void aNoteWriteNotStartedByItsDeadlineNeverStarts() throws Exception {
         ReadQueue q = new ReadQueue(pool, 1);
         OverlayRequests o = overlays(q, 300);
-        // (A notes read holds the only place; the write waits behind it past its deadline.)
-        o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
+        // (Something without a deadline holds the only place; the write waits behind it past its
+        // deadline. A read past its own deadline would give its place back.)
+        q.submit(() -> {
+            try {
+                hold.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, () -> { });
         var write = o.deleteNote(access, "[default]Line1/Flow", java.util.UUID.randomUUID().toString(), NOW);
         var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());

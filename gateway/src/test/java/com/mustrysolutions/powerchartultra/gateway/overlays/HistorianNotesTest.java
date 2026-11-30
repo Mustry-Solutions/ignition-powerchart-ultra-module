@@ -110,4 +110,28 @@ class HistorianNotesTest {
         assertThrows(IllegalArgumentException.class, () -> notes.save(FLOW, "", 1000, null, "x".repeat(1001)));
         assertEquals(36, notes.save(FLOW, UUID.randomUUID().toString(), 1000, null, "ok").length());
     }
+
+    @Test
+    void notesTakeTheirPlaceOnTheQueryThreadsAndAHistorianHoldingTooManyIsRefusedWithWhy() {
+        FakeStore store = new FakeStore();
+        com.mustrysolutions.powerchartultra.gateway.history.QueryThreads threads =
+            new com.mustrysolutions.powerchartultra.gateway.history.QueryThreads(spare -> { });
+        List<String> entered = new ArrayList<>();
+        HistorianNotes notes = new HistorianNotes(store, (tag, deadline) -> {
+            entered.add(tag.full());
+            return threads.enter("Core", deadline);
+        }, System.currentTimeMillis() + 60_000);
+        notes.save(FLOW, "", 1_000, null, "Filter changed");
+        assertEquals(1, notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").size());
+        assertEquals(List.of(FLOW.full(), FLOW.full()), entered);
+        // (Two reads of Core hang past their deadline: its notes are refused at once, and say why.)
+        threads.enter("Core", System.currentTimeMillis() - 1);
+        threads.enter("Core", System.currentTimeMillis() - 1);
+        JsonObject out = notes.query(List.of(FLOW), 0, 10_000);
+        assertEquals(0, out.getAsJsonArray("items").size());
+        assertTrue(out.getAsJsonArray("failed").get(0).getAsJsonObject().get("message").getAsString()
+            .contains("not answering"), out.toString());
+        assertThrows(com.mustrysolutions.powerchartultra.gateway.history.HistoryService.Busy.class,
+            () -> notes.save(FLOW, "", 2_000, null, "Another"));
+    }
 }
