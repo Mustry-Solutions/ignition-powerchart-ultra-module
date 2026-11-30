@@ -1,0 +1,286 @@
+/**
+ * What the chart's Save button and its dialogs about saved charts do on screen: Save, Save a copy,
+ * Rename, Share, Revert to saved and Delete, and the saved chart on screen found gone. One rule for
+ * every such dialog: it keeps the chart it was opened on (the chart generation, the saved chart's
+ * id and revision, `Asked`), and once the chart on screen is another (opened, new, browser Back or
+ * Forward, a pasted link, another configuration) or was saved again, it closes (`changed`) and a
+ * submit of it is refused: nothing typed or confirmed for one chart is applied to another. The
+ * requests and the order of their answers are `SavedCharts`'; this class says what an answer does
+ * (the dialog, the address, a toast, the component's events). No React, so its races are tested
+ * on their own.
+ */
+import { Asked, lostChart, savedTarget, stillAsked } from '../chart/actions';
+import { ChartState } from '../chart/state';
+import { emptyHistory, RangeHistory } from '../chart/timeModel';
+import type { SaveMode, SaveValues } from './Dialogs';
+import { errorText } from './errors';
+import { SavedChart, SavedCharts, ShareRoles } from './SavedCharts';
+
+/** A dialog about the chart on screen as a saved chart, with the chart it was opened on. */
+export type SavedDialog =
+    // (`initial`: the dialog's fields as they were when it opened.)
+    | { kind: 'save'; mode: SaveMode; asked: Asked; initial: SaveValues }
+    | { kind: 'delete'; asked: Asked & { chart: NonNullable<Asked['chart']> } }
+    | { kind: 'revert'; asked: Asked & { chart: NonNullable<Asked['chart']> } };
+
+const KINDS = new Set(['save', 'delete', 'revert']);
+
+/** Whether a dialog is one of these (the chart has other dialogs and editors too). */
+export function isSavedDialog(d: { kind: string } | null): d is SavedDialog {
+    return !!d && KINDS.has(d.kind) && 'asked' in d;
+}
+
+/** The part of the chart's state these dialogs read and write. */
+export interface DialogState {
+    user: { canShare: boolean };
+    chart: ChartState;
+    saved: SavedChart | null;
+    dialog: { kind: string } | null;
+    dialogBusy: boolean;
+    dialogError: string | null;
+    notice: { kind: 'error' | 'info'; text: string } | null;
+    history: RangeHistory;
+    shareRoles: ShareRoles | null;
+}
+
+export interface DialogHost {
+    state(): DialogState;
+    /** Changes the chart's state from its latest value. */
+    update(patch: Partial<DialogState>): void;
+    /** Changes whenever another chart is put on screen (see `stillAsked`). */
+    generation(): number;
+    mounted(): boolean;
+    savedCharts: SavedCharts;
+    /** A saved chart's state cut to what the configuration allows now, with what was cut said. */
+    adapted(state: ChartState): { chart: ChartState; notice: DialogState['notice'] };
+    /** A first title for a new chart. */
+    suggestedTitle(): string;
+    /** The address names the saved chart `id` (null: none); `push` adds a history entry. */
+    navigate(id: string | null, push: boolean): void;
+    /** The chart's state in the address, written soon. */
+    scheduleUrl(): void;
+    toast(text: string): void;
+    /** A component event (onChartSaved, onChartDeleted). */
+    fire(event: string, payload: Record<string, unknown>): void;
+    /** Where the keyboard focus goes once the saved chart `id` has drawn (Share). */
+    focusIntent(id: string): void;
+    /** Whether the chart reads the saved charts' list (not in a clean display). */
+    listsCharts(): boolean;
+}
+
+export class SavedChartDialogs {
+    constructor(private host: DialogHost) {}
+
+    /** The chart on screen as a dialog opened now keeps it. */
+    private asked(): Asked {
+        return { gen: this.host.generation(), chart: savedTarget(this.host.state().saved) };
+    }
+
+    /** Whether the dialog `d` still asks about the chart on screen. */
+    stillAsked(d: SavedDialog): boolean {
+        return stillAsked(d.asked, this.host.generation(), this.host.state().saved);
+    }
+
+    /** The dialog on screen, if it is one of these and still about the chart on screen. */
+    private current(): SavedDialog | null {
+        const d = this.host.state().dialog;
+        return isSavedDialog(d) && this.stillAsked(d) ? d : null;
+    }
+
+    /**
+     * The chart's state changed: a dialog about a chart that is no longer the one on screen, or that
+     * was saved again since it opened, closes (whatever it was doing: its answer then goes to a
+     * toast). True when it closed one.
+     */
+    changed(): boolean {
+        const d = this.host.state().dialog;
+        if (!isSavedDialog(d) || this.stillAsked(d)) return false;
+        this.host.update({ dialog: null, dialogBusy: false, dialogError: null });
+        return true;
+    }
+
+    // ----- Save -----
+
+    /** The toolbar's Save: the saved chart on screen saved again when the user may, else the Save dialog. */
+    save(): void {
+        const saved = this.host.state().saved;
+        if (saved && saved.canEdit) void this.saveExisting();
+        else this.openSave('save');
+    }
+
+    /** Counts the times the roles to share with were asked: only the latest answer is shown. */
+    private rolesAsked = 0;
+
+    /**
+     * Opens the Save, Save a copy, Rename or Share dialog, its fields from the chart on screen now.
+     * One that shares asks the gateway for the roles to share with (the previous answer shows
+     * meanwhile), shown while that dialog is still open.
+     */
+    openSave(mode: SaveMode): void {
+        const s = this.host.state();
+        const saved = s.saved;
+        const initial: SaveValues = mode === 'copy'
+            ? { title: saved ? `Copy of ${saved.title}` : '', folder: saved?.mine ? saved.folder : '', visibility: 'private', roles: [] }
+            : saved && mode !== 'save'
+                ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
+                : { title: this.host.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
+        // (Rename and Share are about a saved chart: without one there is nothing to open.)
+        if (!saved && (mode === 'rename' || mode === 'share')) return;
+        const d: SavedDialog = { kind: 'save', mode, asked: this.asked(), initial };
+        this.host.update({ dialog: d, dialogBusy: false, dialogError: null });
+        if (mode === 'rename' || !s.user.canShare) return;
+        const ask = ++this.rolesAsked;
+        void this.host.savedCharts.shareRoles().then((shareRoles) => {
+            if (this.host.mounted() && ask === this.rolesAsked && this.host.state().dialog === d) this.host.update({ shareRoles });
+        });
+    }
+
+    /** Saves the chart on screen onto its saved chart (Save, no dialog). */
+    private async saveExisting(): Promise<void> {
+        const saved = this.host.state().saved!;
+        const state = this.host.state().chart;
+        // (A second click while the first save is on its way is not sent again.)
+        const r = await this.host.savedCharts.save(saved, state);
+        if (!this.host.mounted() || !r) return;
+        if (r.ok && !r.current) {
+            // Another chart is on screen now: the reply belongs to the one that was saved.
+            this.host.toast('Saved.');
+            void this.host.savedCharts.load();
+        } else if (r.ok) {
+            const next = r.value;
+            this.host.focusIntent(next.id);
+            this.host.update({ saved: { ...next, state }, notice: null });
+            this.host.toast('Saved.');
+            this.host.fire('onChartSaved', { chartId: next.id, title: next.title });
+            void this.host.savedCharts.load();
+        } else if (!r.current) {
+            this.host.toast(`A chart was not saved: ${errorText(r.error)}`);
+        } else if (!this.host.savedCharts.lostBy(r.error, saved.id)) {
+            this.host.update({ notice: { kind: 'error', text: `Not saved: ${errorText(r.error)}` } });
+        }
+    }
+
+    /**
+     * The Save, Save a copy, Rename or Share dialog submitted: a new chart from the chart on screen,
+     * or the title, folder or sharing of the saved chart the dialog opened on, at the revision it
+     * opened at. Refused unless the dialog is still about the chart on screen.
+     */
+    async submitSave(v: SaveValues): Promise<void> {
+        const d = this.current();
+        if (!d || d.kind !== 'save') return;
+        const s = this.host.state();
+        const saved = s.saved;
+        const fresh = d.mode === 'save' || d.mode === 'copy';
+        if (!fresh && !saved) return;
+        this.host.update({ dialogBusy: true, dialogError: null });
+        const state = s.chart;
+        const r = fresh
+            ? await this.host.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
+            : await this.host.savedCharts.update(saved!, d.mode === 'rename'
+                ? { title: v.title, folder: v.folder } : { visibility: v.visibility, roles: v.roles });
+        if (!this.host.mounted()) return;
+        // (Whether this dialog is still open: it closes when the chart on screen changed meanwhile.)
+        const open = this.host.state().dialog === d;
+        const done = d.mode === 'copy' ? 'Saved as a copy.' : d.mode === 'save' ? 'Saved.' : d.mode === 'rename' ? 'Renamed.'
+            : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.';
+        const close: Partial<DialogState> = open ? { dialog: null, dialogBusy: false } : {};
+        if (r.ok && !r.current) {
+            // Another chart is on screen now: the list shows what was done.
+            this.host.update(close);
+            this.host.toast(fresh ? `${done} "${r.value.title}" is in the Charts tab.` : done);
+            void this.host.savedCharts.load();
+            return;
+        }
+        if (r.ok) {
+            if (fresh) {
+                const next = { ...r.value, state };
+                this.host.focusIntent(next.id);
+                this.host.update({ ...close, saved: next, notice: null, history: emptyHistory(state) });
+                this.host.navigate(next.id, true);
+                this.host.fire('onChartSaved', { chartId: next.id, title: next.title });
+            } else {
+                // Rename and share do not save the chart on screen: keep the saved state as it was.
+                this.host.update({ ...close, saved: { ...r.value, state: saved!.state } });
+            }
+            this.host.toast(done);
+            void this.host.savedCharts.load();
+            return;
+        }
+        // (Renamed or shared after someone else deleted it: said as on a link to it.)
+        if (r.current && !fresh && this.host.savedCharts.lostBy(r.error, saved!.id)) return;
+        // The dialog shows the error only while it is still open about the chart on screen.
+        if (open) this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
+        else this.host.toast(`Not done: ${errorText(r.error)}`);
+    }
+
+    // ----- Delete and Revert -----
+
+    /** Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and revision). */
+    openDelete(): void {
+        const asked = this.asked();
+        if (!asked.chart) return;
+        const d: SavedDialog = { kind: 'delete', asked: { ...asked, chart: asked.chart } };
+        this.host.update({ dialog: d, dialogError: null });
+    }
+
+    /** Deletes the saved chart the confirmation was about, at the revision it showed. */
+    async submitDelete(): Promise<void> {
+        const d = this.current();
+        if (!d || d.kind !== 'delete') return;
+        const target = d.asked.chart;
+        this.host.update({ dialogBusy: true, dialogError: null });
+        const r = await this.host.savedCharts.remove(target);
+        if (!this.host.mounted()) return;
+        const open = this.host.state().dialog === d;
+        if (r.ok && !r.current) {
+            if (open) this.host.update({ dialog: null, dialogBusy: false });
+            void this.host.savedCharts.load();
+        } else if (r.ok) {
+            this.host.update({ saved: null, ...(open ? { dialog: null, dialogBusy: false } : {}) });
+            this.host.navigate(null, false);
+            this.host.scheduleUrl();
+            this.host.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
+            this.host.fire('onChartDeleted', { chartId: target.id });
+            void this.host.savedCharts.load();
+        } else if (open) {
+            // The dialog shows the error only while it is still open about the chart on screen.
+            this.host.update({ dialogBusy: false, dialogError: errorText(r.error) });
+        } else {
+            this.host.toast(`Not deleted: ${errorText(r.error)}`);
+        }
+    }
+
+    /** Opens the Revert to saved confirmation about the saved chart on screen. */
+    openRevert(): void {
+        const asked = this.asked();
+        if (!asked.chart) return;
+        const d: SavedDialog = { kind: 'revert', asked: { ...asked, chart: asked.chart } };
+        this.host.update({ dialog: d, dialogError: null });
+    }
+
+    /** Puts the saved chart's state back on screen, as Open has it: cut to what the configuration allows now. */
+    revert(): void {
+        const d = this.current();
+        const saved = this.host.state().saved;
+        if (!d || d.kind !== 'revert' || !saved) return;
+        const cut = this.host.adapted(saved.state);
+        this.host.update({ chart: cut.chart, history: emptyHistory(saved.state), dialog: null, notice: cut.notice ?? this.host.state().notice });
+    }
+
+    // ----- gone -----
+
+    /**
+     * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it
+     * would say it, and what is on screen stays, as an unsaved chart (its title, star and link go;
+     * a dialog about it closes, see `changed`).
+     */
+    lost(id: string, status: string, reload = true): void {
+        if (this.host.state().saved?.id !== id) return;
+        this.host.update({ saved: null, notice: { kind: 'error', text: lostChart(status) } });
+        this.host.navigate(null, false);
+        this.host.scheduleUrl();
+        // The Charts list as it is now (unless it was what said so): it still had this chart, and
+        // maybe more of the owner's, deleted with it.
+        if (reload && this.host.listsCharts()) void this.host.savedCharts.load();
+    }
+}

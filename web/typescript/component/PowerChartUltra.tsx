@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, startNotice, UserInfo } from '../chart/actions';
+import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseAnnotations, parseBoundPens } from '../chart/boundPens';
@@ -27,6 +27,7 @@ import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
 import { HistorianNote, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
+import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
@@ -44,7 +45,7 @@ import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/rea
 import { Legend, LegendMode, Readout } from './Legend';
 import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
-import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
+import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog } from './Dialogs';
 import { download, exportChart, ExportTooLarge } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
@@ -103,10 +104,8 @@ type Editor =
 
 type Dialog =
     | Editor
-    | { kind: 'save'; mode: SaveMode }
-    // (The saved chart as it was when the dialog opened: only that is deleted.)
-    | { kind: 'delete'; chart: DeleteTarget }
-    | { kind: 'revert' }
+    // (Save, Save a copy, Rename, Share, Revert and Delete, each with the chart it was opened on.)
+    | SavedDialog
     | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
 
 const EDITORS = new Set<Dialog['kind']>(['pen', 'settings', 'calc', 'compare']);
@@ -420,12 +419,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             void this.savedCharts.load();
             this.savedCharts.replay();
         }
-        // (A Delete confirmation asked about the saved chart as it was: once another chart is on
-        // screen or it was saved again, it closes, so a newer revision is never deleted unasked.)
-        const del = this.state.dialog;
-        if (del && del.kind === 'delete' && !deleteStillAsked(del.chart, this.state.saved)) {
-            this.setState({ dialog: null, dialogBusy: false, dialogError: null });
-        }
+        // (A dialog about the chart as a saved chart, once another chart is on screen or it was
+        // saved again, closes: what it asked about is no longer what is there.)
+        this.savedDialogs.changed();
         // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
         const pd = this.state.dialog;
         const qd = prevState.dialog;
@@ -507,11 +503,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.overlays.reset();
         this.savedCharts.reset();
         if (!this.address.requestedChartId()) this.address.routeId = null;
-        const d = this.state.dialog;
-        const about = this.aboutSaved(d);
         const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
-        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
-            dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy }, () => this.start());
+        // (A dialog about the chart as a saved chart closes with the new chart generation, see savedDialogs.)
+        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null },
+            () => this.start());
     }
 
     private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -1549,7 +1544,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     // ----- saved charts -----
 
     /** Saved charts and stars: their requests and the order of their answers, written into this state. */
-    private savedCharts = new SavedCharts({
+    private savedCharts: SavedCharts = new SavedCharts({
         request: (op, payload) => this.request(op, payload),
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SavedState> | null),
@@ -1558,7 +1553,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         configName: () => this.state.config?.name ?? this.props.props.configuration,
         chartState: (raw, now) => this.atNow(normalizeState(raw, now), now),
         toast: (text) => this.toast(text),
-        lost: (id, status, reload) => this.chartLost(id, status, reload),
+        lost: (id, status, reload) => this.savedDialogs.lost(id, status, reload),
         storage: () => {
             try {
                 return window.sessionStorage;
@@ -1570,26 +1565,22 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private onWindowFocus = () => this.savedCharts.focused();
 
-    /**
-     * The saved chart on screen was deleted (or unshared) by someone else: said as a link to it
-     * would say it, and what is on screen stays, as an unsaved chart (its title, star and link go).
-     */
-    private chartLost(id: string, status: string, reload = true) {
-        if (this.state.saved?.id !== id) return;
-        const d = this.state.dialog;
-        const about = this.aboutSaved(d);
-        this.setState({ saved: null, notice: { kind: 'error', text: lostChart(status) }, dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy });
-        this.address.navigate(null, false);
-        this.address.scheduleUrl();
-        // The Charts list as it is now (unless it was what said so): it still had this chart, and
-        // maybe more of the owner's, deleted with it.
-        if (reload && this.listsCharts()) void this.savedCharts.load();
-    }
-
-    /** A dialog about the saved chart on screen, which closes with it: rename, share, revert, delete. Save as stays. */
-    private aboutSaved(d: State['dialog']): boolean {
-        return !!d && (d.kind === 'revert' || d.kind === 'delete' || (d.kind === 'save' && (d.mode === 'rename' || d.mode === 'share')));
-    }
+    /** What Save and the dialogs about saved charts do on screen, each dialog kept to the chart it was opened on. */
+    private savedDialogs: SavedChartDialogs = new SavedChartDialogs({
+        state: () => this.state,
+        update: (patch) => this.setState(patch as Pick<State, keyof DialogState>),
+        generation: () => this.chartGen,
+        mounted: () => this.mounted,
+        savedCharts: this.savedCharts,
+        adapted: (state) => this.adapted(state, 'saved'),
+        suggestedTitle: () => this.suggestedTitle(),
+        navigate: (id, push) => this.address.navigate(id, push),
+        scheduleUrl: () => this.address.scheduleUrl(),
+        toast: (text) => this.toast(text),
+        fire: (event, payload) => this.props.componentEvents.fireComponentEvent(event, payload),
+        focusIntent: (id) => this.focusIntent(id),
+        listsCharts: () => this.listsCharts()
+    });
 
     /**
      * Whether the chart reads the saved charts' list (and sends star clicks again after a reload):
@@ -1700,143 +1691,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private wrapEl: HTMLElement | null = null;
     private setWrap = (el: HTMLElement | null) => { this.wrapEl = el; };
-
-    private onSave = () => {
-        const saved = this.state.saved;
-        if (saved && saved.canEdit) {
-            this.saveExisting();
-        } else {
-            this.openSave('save');
-        }
-    };
-
-    private rolesAsked = 0;
-
-    /**
-     * Opens the Save, Save a copy, Rename or Share dialog. One that shares asks the gateway for the
-     * roles to share with (the previous answer shows meanwhile).
-     */
-    private openSave(mode: SaveMode) {
-        this.setState({ dialog: { kind: 'save', mode }, dialogError: null });
-        const u = this.state.user;
-        if (mode === 'rename' || !u.canShare) return;
-        const ask = ++this.rolesAsked;
-        const gen = this.configGen;
-        void this.savedCharts.shareRoles().then((shareRoles) => {
-            if (this.mounted && ask === this.rolesAsked && gen === this.configGen) this.setState({ shareRoles });
-        });
-    }
-
-    private async saveExisting() {
-        const saved = this.state.saved!;
-        const state = this.state.chart;
-        // (A second click while the first save is on its way is not sent again.)
-        const r = await this.savedCharts.save(saved, state);
-        if (!this.mounted || !r) return;
-        if (r.ok && !r.current) {
-            // Another chart is on screen now: the reply belongs to the one that was saved.
-            this.toast('Saved.');
-            void this.savedCharts.load();
-        } else if (r.ok) {
-            const next = r.value;
-            this.focusIntent(next.id);
-            this.setState({ saved: { ...next, state }, notice: null });
-            this.toast('Saved.');
-            this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
-            void this.savedCharts.load();
-        } else if (!r.current) {
-            this.toast(`A chart was not saved: ${errorText(r.error)}`);
-        } else if (!this.savedCharts.lostBy(r.error, saved.id)) {
-            this.setState({ notice: { kind: 'error', text: `Not saved: ${errorText(r.error)}` } });
-        }
-    }
-
-    private submitSave = async (v: SaveValues) => {
-        const d = this.state.dialog;
-        if (!d || d.kind !== 'save') return;
-        this.setState({ dialogBusy: true, dialogError: null });
-        const saved = this.state.saved;
-        const gen = this.chartGen;
-        const fresh = d.mode === 'save' || d.mode === 'copy';
-        const state = this.state.chart;
-        const r = fresh ? await this.savedCharts.create({ title: v.title, folder: v.folder, visibility: v.visibility, roles: v.roles, state })
-            : saved ? await this.savedCharts.update(saved, d.mode === 'rename'
-                ? { title: v.title, folder: v.folder } : { visibility: v.visibility, roles: v.roles }) : null;
-        if (!this.mounted || !r) return;
-        if (r.ok && !r.current) {
-            // Another chart is on screen now: the dialog goes, the list shows what was done.
-            this.setState({ dialog: null, dialogBusy: false });
-            void this.savedCharts.load();
-            return;
-        }
-        if (r.ok) {
-            if (fresh) {
-                const next = { ...r.value, state };
-                this.focusIntent(next.id);
-                this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
-                this.address.navigate(next.id, true);
-                this.toast(d.mode === 'copy' ? 'Saved as a copy.' : 'Saved.');
-                this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
-            } else if (saved) {
-                // Rename and share do not save the chart on screen: keep the saved state as it was.
-                this.setState({ saved: { ...r.value, state: saved.state }, dialog: null, dialogBusy: false });
-                this.toast(d.mode === 'rename' ? 'Renamed.' : v.visibility === 'private' ? 'The chart is private.' : 'Sharing updated.');
-            }
-            void this.savedCharts.load();
-            return;
-        }
-        // (Renamed or shared after someone else deleted it: said as on a link to it.)
-        if (gen === this.chartGen && saved && !fresh && this.savedCharts.lostBy(r.error, saved.id)) return;
-        // The dialog shows the error only while it still belongs to the chart on screen.
-        if (gen === this.chartGen) this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
-        else this.toast(`Not done: ${errorText(r.error)}`);
-    };
-
-    /** Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and revision). */
-    private openDelete = () => {
-        const chart = deleteTarget(this.state.saved);
-        if (chart) this.setState({ dialog: { kind: 'delete', chart }, dialogError: null });
-    };
-
-    /**
-     * Deletes the saved chart the confirmation was about, at the revision it showed (see
-     * openDelete). The dialog closes as soon as the chart on screen is another or was saved again
-     * (componentDidUpdate): what it asked about is then no longer what is there.
-     */
-    private submitDelete = async () => {
-        const d = this.state.dialog;
-        if (!d || d.kind !== 'delete' || !deleteStillAsked(d.chart, this.state.saved)) return;
-        const target = d.chart;
-        this.setState({ dialogBusy: true, dialogError: null });
-        const r = await this.savedCharts.remove(target);
-        if (!this.mounted) return;
-        // (Whether this dialog is still open: it closes when the chart on screen changed meanwhile.)
-        const open = this.state.dialog === d;
-        if (r.ok && !r.current) {
-            if (open) this.setState({ dialog: null, dialogBusy: false });
-            void this.savedCharts.load();
-        } else if (r.ok) {
-            this.setState({ saved: null, dialog: open ? null : this.state.dialog, dialogBusy: open ? false : this.state.dialogBusy });
-            this.address.navigate(null, false);
-            this.address.scheduleUrl();
-            this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
-            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: target.id });
-            void this.savedCharts.load();
-        } else if (open) {
-            // The dialog shows the error only while it still belongs to the chart on screen.
-            this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
-        } else {
-            this.toast(`Not deleted: ${errorText(r.error)}`);
-        }
-    };
-
-    private onRevert = () => {
-        const saved = this.state.saved;
-        if (!saved) return;
-        // (As Open has it: cut to what the configuration allows now, the saved chart kept as saved.)
-        const cut = this.adapted(saved.state, 'saved');
-        this.setState({ chart: cut.chart, history: emptyHistory(saved.state), dialog: null, notice: cut.notice ?? this.state.notice });
-    };
 
     // ----- export -----
 
@@ -2267,11 +2121,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onNotes={(on) => this.setState({ showNotes: on }, () => this.overlays.notesAgain())}
                     onNoteMode={(on) => this.setState({ noteMode: on })}
                     onExport={this.onExport} onPanel={() => this.setState({ panelOpen: !s.panelOpen })} onCopyLink={this.onCopyLink} onHint={(text) => this.toast(text)}
-                    onNew={() => this.newChart(true)} onSave={this.onSave}
-                    onSaveCopy={() => this.openSave('copy')}
-                    onRename={() => this.openSave('rename')}
-                    onShare={() => this.openSave('share')}
-                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={this.openDelete} /></div>}
+                    onNew={() => this.newChart(true)} onSave={() => this.savedDialogs.save()}
+                    onSaveCopy={() => this.savedDialogs.openSave('copy')}
+                    onRename={() => this.savedDialogs.openSave('rename')}
+                    onShare={() => this.savedDialogs.openSave('share')}
+                    onRevert={() => this.savedDialogs.openRevert()} onDelete={() => this.savedDialogs.openDelete()} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
@@ -2498,22 +2352,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!d || isEditor(d)) return null;
         const close = () => this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         if (d.kind === 'save') {
-            const saved = s.saved;
-            const initial: SaveValues = d.mode === 'copy'
-                ? { title: saved ? `Copy of ${saved.title}` : '', folder: saved?.mine ? saved.folder : '', visibility: 'private', roles: [] }
-                : saved && d.mode !== 'save'
-                    ? { title: saved.title, folder: saved.folder, visibility: saved.visibility, roles: saved.roles }
-                    : { title: this.suggestedTitle(), folder: '', visibility: 'private', roles: [] };
-            return <SaveDialog mode={d.mode} initial={initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
-                roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
+            return <SaveDialog mode={d.mode} initial={d.initial} onCopyLink={this.onCopyLink} canShare={s.user.canShare} folders={this.existingFolders()}
+                roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={(v) => void this.savedDialogs.submitSave(v)} onClose={close} />;
         }
         if (d.kind === 'delete') {
-            return <ConfirmDialog title="Delete chart" text={`Delete "${d.chart.title}"? Links to it will say it was deleted.`}
-                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.asked.chart.title}"? Links to it will say it was deleted.`}
+                ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={() => void this.savedDialogs.submitDelete()} onClose={close} />;
         }
         if (d.kind === 'revert') {
-            return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${s.saved?.title}" was saved?`}
-                ok="Discard changes" busy={false} error={null} onOk={this.onRevert} onClose={close} />;
+            return <ConfirmDialog title="Revert to saved" text={`Discard the changes since "${d.asked.chart.title}" was saved?`}
+                ok="Discard changes" busy={false} error={null} onOk={() => this.savedDialogs.revert()} onClose={close} />;
         }
         const notePens = this.canNote() ? this.notePens() : [];
         const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;

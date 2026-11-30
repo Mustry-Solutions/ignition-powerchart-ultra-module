@@ -1,4 +1,4 @@
-import { deleteStillAsked, deleteTarget } from '../chart/actions';
+import { savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
 import { SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
@@ -193,17 +193,22 @@ describe('the saved chart on screen', () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');
         // (The dialog opened at revision 1; the save on its way came back as revision 2.)
-        const asked = deleteTarget(h.state.saved)!;
+        const target = savedTarget(h.state.saved)!;
+        const asked = { gen: 0, chart: target };
         h.state.saved = { ...h.state.saved, revision: 2 };
-        expect(deleteStillAsked(asked, h.state.saved)).toBe(false);
-        void h.charts.remove(asked);
+        expect(stillAsked(asked, 0, h.state.saved)).toBe(false);
+        void h.charts.remove(target);
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1 });
         // Still the same chart at the same revision: still asked; another chart: not.
-        expect(deleteStillAsked(asked, { id: 'a', revision: 1 })).toBe(true);
-        expect(deleteStillAsked(asked, { id: 'b', revision: 1 })).toBe(false);
-        expect(deleteStillAsked(asked, null)).toBe(false);
-        expect(asked).toEqual({ id: 'a', title: h.state.saved.title, revision: 1 });
-        expect(deleteTarget(null)).toBeNull();
+        expect(stillAsked(asked, 0, { id: 'a', revision: 1 })).toBe(true);
+        expect(stillAsked(asked, 1, { id: 'a', revision: 1 })).toBe(false);
+        expect(stillAsked(asked, 0, { id: 'b', revision: 1 })).toBe(false);
+        expect(stillAsked(asked, 0, null)).toBe(false);
+        expect(target).toEqual({ id: 'a', title: h.state.saved.title, revision: 1 });
+        expect(savedTarget(null)).toBeNull();
+        // A dialog opened on an unsaved chart is about no saved chart: once one is on screen, not asked.
+        expect(stillAsked({ gen: 0, chart: null }, 0, null)).toBe(true);
+        expect(stillAsked({ gen: 0, chart: null }, 0, { id: 'a', revision: 1 })).toBe(false);
     });
 
     test('a save answered after another chart was put on screen says it is not current', async () => {
