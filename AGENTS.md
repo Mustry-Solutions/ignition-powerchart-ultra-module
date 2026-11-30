@@ -322,7 +322,8 @@ Perspective session.
     `EARLIEST`, to the year 9999, at most 100 years, `MAX_SPAN`).
   - `timeRange.ts`, `rangePicker.ts`: the time picker's expressions and quick ranges (a time no
     Date holds or a day the calendar has not is no time; a fixed Time Range value is the instants
-    it was written with, `fixedBound`).
+    it was written with, `fixedBound`; a day, week, month or year starts when its first day starts,
+    `format.startOfDay`, and a To rounded up moves the date on first, `startOf` with `next`).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends.
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
@@ -366,8 +367,10 @@ Perspective session.
     calculated pens worked out only for the pens asked for, each result bounded by its inputs
     before it is made, `CalcOptions`, `CalcTooLarge`; with that budget, the series an expression
     aligns are bounded by it too, not by the chart's `calc.MAX_POINTS`).
-  - `actions.ts`: the toolbar's actions for a user and a chart, why a chart cannot open, and what
-    a chart says as it starts (`startNotice`: nothing of the chart a saved chart opening replaces).
+  - `actions.ts`: the toolbar's actions for a user and a chart, why a chart cannot open, what
+    a chart says as it starts (`startNotice`: nothing of the chart a saved chart opening replaces),
+    and the one rule of a dialog about a saved chart: the chart generation and saved chart (id,
+    revision) it opened on, `Asked`, still on screen (`stillAsked`).
   - `editor.ts`: where an editor opens and its step from pen to pen.
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
   - `layout.ts`: the pixel geometry of plots, lanes and axes.
@@ -423,13 +426,19 @@ Perspective session.
     `shownNotes`).
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
     of their answers, star clicks kept across a reload; a clean display reads no list).
+  - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
+    charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
+    screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
+    chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render.
-  - `props.ts`: the component's props, read from the property tree.
+  - `props.ts`: the component's props, read from the property tree, and whether it is drawn in the
+    Designer (`inDesigner`), where neither component writes its props: the Designer saves every
+    prop a component holds with the view (8.3.6, `exportPropertyTreeForSave`).
   - `gateway.ts`: the browser end of the gateway delegate (requests, `series` and `live` events,
     the browser's deadline).
   - `Toolbar.tsx`: the toolbar: title, changed mark, star, Save, the time picker and the Plots,

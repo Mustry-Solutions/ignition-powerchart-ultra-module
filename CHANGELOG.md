@@ -5,6 +5,21 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: dialogs kept to their chart, day starts where midnight is skipped, exact export coverage, Designer
+
+- Save, Save a copy, Rename, Share, Revert and Delete keep the chart they were opened on (its id and
+  revision). Once another chart is on screen (opened, new, browser Back or Forward, a pasted link,
+  another configuration) or the chart was saved again, the dialog closes and is never applied: a
+  Share or Rename left open at browser Back no longer changes the chart Back shows.
+- Today, This week, This month, This year, a typed date and a day picked in the calendar start a day
+  as the gateway does: where the clocks skip midnight (America/Santiago on 7 September 2025) at the
+  first instant after the skip, not at 23:00 the day before; where midnight happens twice at the
+  first. A range's end moves the date on first, then finds that day's start.
+- An export needs a bound pen's `start` and `end` to cover its range to the millisecond (the chart
+  on screen still allows a second): a binding that read a moment less is waited for, then refused.
+- In the Designer neither the chart's `output` nor the Time Range's props are written: the Designer
+  saves every prop a component holds with the view, so they changed the view each time it showed.
+
 ### Gateway: renamed configurations keep their charts, note moves, export text, Core quality
 
 - A chart table's owner is recorded by the configuration's key (the `uuid` in its `resource.json`,
