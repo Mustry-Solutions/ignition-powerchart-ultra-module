@@ -110,4 +110,22 @@ class BarReaderTest {
         assertEquals(61, out.getAsJsonArray("counts").get(0).getAsLong(), out.toString());
         assertEquals(0, room.used(), "given back");
     }
+
+    @Test
+    void aMedianOnAHistorianThatCannotCountKeepsUpToTheMedianLimit() throws Exception {
+        // (Two hours a value a second: 7,201 values, more than the 999 an unknown count once allowed.)
+        TestHistorian h = new TestHistorian().every(T0, T0 + 2 * H, 1_000);
+        h.counting = false;
+        long[] edges = {T0, T0 + 2 * H + 1};
+        BarReader.Budget room = new BarReader.Budget(PeriodBars.MEDIAN_LIMIT);
+        JsonObject out = new BarReader(new HistoryService(h.manager()), room).bars(TAG, edges, PeriodBars.Value.MEDIAN);
+        assertEquals(7_201, out.getAsJsonArray("counts").get(0).getAsLong(), out.toString());
+        assertEquals(0, room.used(), "given back");
+    }
+
+    @Test
+    void anUnknownBarPeriodIsTheModulesOwnRefusal() {
+        org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
+            () -> Periods.Unit.parse("fortnight"));
+    }
 }

@@ -3,6 +3,7 @@ package com.mustrysolutions.powerchartultra.gateway.tags;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -384,7 +385,7 @@ public final class TagInfoReader {
     }
 
     private static String key(TagRef r) {
-        return r.full().toLowerCase();
+        return r.full().toLowerCase(Locale.ROOT);
     }
 
     private static Double num(QualifiedValue qv) {

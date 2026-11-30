@@ -117,7 +117,9 @@ public final class BarReader {
         }
         // (Room for what was counted and what may still be stored while it is read; the read keeps
         // no more than that.)
-        long room = Math.min(PeriodBars.MEDIAN_LIMIT, count + Math.max(1_000, count / 10));
+        // (A historian that cannot count, -1: room for the most a median keeps.)
+        long room = count < 0 ? PeriodBars.MEDIAN_LIMIT
+            : Math.min(PeriodBars.MEDIAN_LIMIT, count + Math.max(1_000, count / 10));
         if (!medians.take(room)) {
             throw new HistoryService.Busy("Medians of other charts take the memory the gateway keeps for them just "
                 + "now. Try again in a moment, or pick another value per bar.");
