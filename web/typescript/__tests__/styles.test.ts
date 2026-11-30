@@ -24,6 +24,13 @@ describe('state colours', () => {
         expect(colorFor('Auto', undefined, colors)).toBeUndefined();
     });
 
+    test('by layer: the first layer that names a state, by value or label, wins; within a layer its value first', () => {
+        expect(colorFor(2, { 2: 'Cleaning' }, [{ cleaning: '#aaaaaa' }, { 2: '#bbbbbb' }])).toBe('#aaaaaa');
+        expect(colorFor(2, { 2: 'Cleaning' }, [{ Idle: '#aaaaaa' }, { 2: '#bbbbbb', Cleaning: '#cccccc' }])).toBe('#bbbbbb');
+        expect(colorFor(2, { 2: 'Cleaning' }, [{ Cleaning: '#cccccc', 2: '#bbbbbb' }])).toBe('#bbbbbb');
+        expect(colorFor(5, undefined, [{ 2: '#bbbbbb' }, {}])).toBeUndefined();
+    });
+
     test('a set colour wins over the automatic one; a state without one keeps its automatic colour', () => {
         expect(stateColor('Cleaning', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' })).toBe('#2f6fb0');
         expect(stateColor('Auto', '#2a78d6', undefined, STATE_PALETTE, { Cleaning: '#2f6fb0' }))

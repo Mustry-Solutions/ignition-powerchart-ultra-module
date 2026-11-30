@@ -1,4 +1,5 @@
 import { parseBoundPens } from '../chart/boundPens';
+import { colorFor } from '../chart/discrete';
 import { Comparison, comparisonsOf } from '../chart/compare';
 import { coverStates, compareData, evaluateCalcs, penData, PenDataCache, withinCover } from '../chart/penData';
 import { PenFacts, PenFactsInput, TagNodeInfo } from '../chart/penFacts';
@@ -59,11 +60,25 @@ describe('pen facts', () => {
         expect(f.barsKey({ ...pump, style: 'bar', bars })).toBeNull();
     });
 
-    test('state colours: the configuration\'s, then the chart\'s, then the binding\'s', () => {
-        const f = facts({ stateColors: ['Auto = #00aa00', 'Cleaning = #2f6fb0'],
-            bound: parseBoundPens([{ id: 'mode', states: { 1: { label: 'Auto', color: '#111111' } }, data: [] }]) });
-        expect(f.stateColors(tag('p1', '[x]Mode', { stateColors: { Cleaning: '#ffffff' } }))).toMatchObject({ Cleaning: '#ffffff' });
-        expect(f.stateColors(bound('p2', 'mode'))).toMatchObject({ 1: '#111111' });
+    test('state colours by layer, the strongest first: the binding\'s, the chart\'s, the configuration\'s', () => {
+        const f = facts({ stateColors: ['Auto = #00aa00', 'Cleaning = #2f6fb0', '2 = #222222'],
+            bound: parseBoundPens([{ id: 'mode', states: { 1: { label: 'Auto', color: '#111111' }, 2: { label: 'Cleaning', color: '#333333' } },
+                data: [] }]) });
+        const chartPen = tag('p1', '[x]Mode', { stateColors: { cleaning: '#ffffff' } });
+        expect(f.stateColors(chartPen)).toEqual([{ cleaning: '#ffffff' }, { Auto: '#00aa00', Cleaning: '#2f6fb0', 2: '#222222' }]);
+        // The gateway's "Cleaning" does not win over the chart's "cleaning" (another key, the same state).
+        expect(colorFor('Cleaning', undefined, f.stateColors(chartPen))).toBe('#ffffff');
+        // The gateway's entry keyed by 2 does not win over a stronger layer's keyed by the label of 2
+        // (the chart's, as the pen settings write it, or the binding's).
+        const labelled = tag('p4', '[x]Mode', { stateColors: { Cleaning: '#444444' } });
+        expect(colorFor(2, { 2: 'Cleaning' }, f.stateColors(labelled))).toBe('#444444');
+        const states = f.states(bound('p2', 'mode'));
+        expect(states).toEqual({ 1: 'Auto', 2: 'Cleaning' });
+        expect(f.stateColors(bound('p2', 'mode'))).toEqual([{ 1: '#111111', 2: '#333333' }, { Auto: '#00aa00', Cleaning: '#2f6fb0', 2: '#222222' }]);
+        expect(colorFor(2, states, f.stateColors(bound('p2', 'mode')))).toBe('#333333');
+        expect(colorFor(1, states, f.stateColors(bound('p2', 'mode')))).toBe('#111111');
+        // A state no stronger layer names keeps the configuration's.
+        expect(colorFor('Auto', undefined, f.stateColors(tag('p3', '[x]Mode')))).toBe('#00aa00');
         expect(facts().stateColors(tag('p1', '[x]Mode'))).toBeUndefined();
     });
 
