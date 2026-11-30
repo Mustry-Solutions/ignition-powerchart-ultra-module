@@ -116,13 +116,42 @@ class HistoryRequestsTest {
         }
     };
 
-    private HistoryRequests requests(int running, long timeoutMs) {
+    /** The requests with each one's deadline stamped as the gateway does when it arrives: {@code timeoutMs} after. */
+    private record Timed(HistoryRequests r, long timeoutMs) {
+        long due() {
+            return System.currentTimeMillis() + timeoutMs;
+        }
+
+        void arrived(String load, String stream, long seq) {
+            r.arrived(load, stream, seq);
+        }
+
+        void barsArrived(String load, String stream, long seq) {
+            r.barsArrived(load, stream, seq);
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> history(Access a, String load, long seq, String stream,
+                long start, long end, int raw, int buckets, List<HistoryRequests.Pen> pens) {
+            return r.history(a, load, seq, stream, start, end, raw, buckets, pens, due());
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> bars(Access a, String load, long seq, String stream,
+                long start, long end, String zone, List<HistoryRequests.BarPen> pens) {
+            return r.bars(a, load, seq, stream, start, end, zone, pens, due());
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> queued(Access a, HistoryRequests.Read read) {
+            return r.queued(a, due(), read);
+        }
+    }
+
+    private Timed requests(int running, long timeoutMs) {
         return requests(new ReadQueue(pool, running), timeoutMs);
     }
 
-    private HistoryRequests requests(ReadQueue queue, long timeoutMs) {
-        return new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled, deadline),
-            queue, timer, () -> false, (load, seq, key, series) -> sent.put(key, series), timeoutMs);
+    private Timed requests(ReadQueue queue, long timeoutMs) {
+        return new Timed(new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled,
+            deadline), queue, timer, () -> false, (load, seq, key, series) -> sent.put(key, series)), timeoutMs);
     }
 
     private static List<HistoryRequests.Pen> pens(int n) {
@@ -214,7 +243,7 @@ class HistoryRequestsTest {
     @Test
     void aNewerRequestOfTheStreamReplacesAnOlderOneStillWaiting() throws Exception {
         historian.hold = new CountDownLatch(1);
-        HistoryRequests r = requests(1, 10_000);
+        Timed r = requests(1, 10_000);
         r.arrived("", "", 1);
         var first = r.history(access, "", 1, "", START, NOW, 5000, 100, pens(2));
         r.arrived("", "", 2);
@@ -228,7 +257,7 @@ class HistoryRequestsTest {
 
     @Test
     void tooManyPensOrTooLongARangeIsRefusedBeforeAnyRead() {
-        HistoryRequests r = requests(3, 10_000);
+        Timed r = requests(3, 10_000);
         assertThrows(Errors.Invalid.class, () -> r.history(access, "", 1, "", START, NOW, 5000, 100, pens(21)));
         assertThrows(Errors.Invalid.class,
             () -> r.history(access, "", 1, "", NOW - 9 * 86_400_000L, NOW, 5000, 100, pens(1)));
@@ -239,7 +268,7 @@ class HistoryRequestsTest {
     void aNewerRequestTakesTheOlderOnesWaitingReadsOutOfTheQueueAtOnce() throws Exception {
         historian.hold = new CountDownLatch(1);
         ReadQueue q = new ReadQueue(pool, 1);
-        HistoryRequests r = requests(q, 10_000);
+        Timed r = requests(q, 10_000);
         r.arrived("load-a", "", 1);
         var first = r.history(access, "load-a", 1, "", START, NOW, 5000, 100, pens(5));
         assertEquals(4, q.load()[1]);
@@ -256,7 +285,7 @@ class HistoryRequestsTest {
     @Test
     void anotherLoadOfTheComponentStartsANewCountWhateverItsNumbers() throws Exception {
         historian.hold = new CountDownLatch(1);
-        HistoryRequests r = requests(1, 10_000);
+        Timed r = requests(1, 10_000);
         // (The tab reloaded: the new load counts from 1 again, below the old load's 41.)
         r.arrived("old", "", 41);
         var old = r.history(access, "old", 41, "", START, NOW, 5000, 100, pens(2));
@@ -279,7 +308,7 @@ class HistoryRequestsTest {
     void aQueuedReadIsAnsweredAtItsDeadlineAndOneStillWaitingNeverRuns() throws Exception {
         historian.hold = new CountDownLatch(1);
         ReadQueue q = new ReadQueue(pool, 1);
-        HistoryRequests r = requests(q, 300);
+        Timed r = requests(q, 300);
         // (Something without a deadline holds the one place; the export page behind it waits. A
         // read past its own deadline would give its place back.)
         q.submit(() -> {
@@ -383,7 +412,7 @@ class HistoryRequestsTest {
     void aNewerBarsRequestOfTheStreamReplacesAnOlderOneAndItsWaitingReadsLeaveTheQueue() throws Exception {
         historian.hold = new CountDownLatch(1);
         ReadQueue q = new ReadQueue(pool, 1);
-        HistoryRequests r = requests(q, 10_000);
+        Timed r = requests(q, 10_000);
         List<HistoryRequests.BarPen> pens = List.of(
             new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
             new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"),
@@ -417,8 +446,8 @@ class HistoryRequestsTest {
         // (One pen read, the second waiting for the only place, the configuration narrowed meanwhile.)
         CountDownLatch second = new CountDownLatch(1);
         ReadQueue q = new ReadQueue(pool, 1);
-        HistoryRequests r = new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled,
-            deadline), q, timer, () -> false, (load, seq, key, series) -> { }, 10_000);
+        Timed r = new Timed(new HistoryRequests((cancelled, deadline) -> new HistoryService(historian.manager(), cancelled,
+            deadline), q, timer, () -> false, (load, seq, key, series) -> { }), 10_000);
         List<HistoryRequests.BarPen> pens = List.of(
             new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
             new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"));
@@ -458,7 +487,7 @@ class HistoryRequestsTest {
     private CompletableFuture<JsonObject> barsWithTheSecondPenStillChecking(CountDownLatch secondWaits, String unit) {
         historianOf.put("[default]Line1/Flow0", "Timescale");
         historianWait.put("[default]Line1/Flow1", secondWaits);
-        HistoryRequests r = requests(new ReadQueue(pool, 1), 10_000);
+        Timed r = requests(new ReadQueue(pool, 1), 10_000);
         return r.bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
             new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, unit, "sum"),
             new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, unit, "sum")));
@@ -637,5 +666,27 @@ class HistoryRequestsTest {
         HistoryRequests.stillAllowed(rules(List.of(), 7).under(OPERATOR), new HistoryRequests.Allowed(t, null, OPERATOR));
         assertThrows(SecurityException.class, () -> HistoryRequests.stillAllowed(rules(List.of(), 7).under(ENGINEER),
             new HistoryRequests.Allowed(t, null, OPERATOR)));
+    }
+
+    @Test
+    void aRequestEndsAtTheDeadlineStampedWhenItArrivedNotAFullTimeAfterItReachesTheQueue() throws Exception {
+        historian.hold = new CountDownLatch(1);
+        HistoryRequests r = requests(3, 120_000).r();
+        // (It arrived 119.7 s ago: waiting for the session's queue took its time already.)
+        long arrivedDeadline = System.currentTimeMillis() + 300;
+        long before = System.nanoTime();
+        JsonObject out = r.history(access, "", 1, "", START, NOW, 5000, 100, pens(1), arrivedDeadline)
+            .get(5, TimeUnit.SECONDS);
+        assertTrue(System.nanoTime() - before < TimeUnit.SECONDS.toNanos(3), "answered at its own deadline");
+        assertEquals(1, out.get("timedOut").getAsInt());
+        assertEquals("timeout", sent.get("p0").get("error").getAsString());
+        // (A queued read whose deadline passed before its turn is never read.)
+        java.util.concurrent.atomic.AtomicInteger read = new java.util.concurrent.atomic.AtomicInteger();
+        var page = r.queued(access, System.currentTimeMillis() - 1, (cancelled, deadline) -> {
+            read.incrementAndGet();
+            return new JsonObject();
+        });
+        assertThrows(java.util.concurrent.ExecutionException.class, () -> page.get(5, TimeUnit.SECONDS));
+        assertEquals(0, read.get());
     }
 }

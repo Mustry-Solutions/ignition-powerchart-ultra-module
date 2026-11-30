@@ -142,18 +142,45 @@ class OverlayRequestsTest {
     /** Alarms read from a journal that waits until {@code hold} opens. */
     private final AtomicReference<String> readFrom = new AtomicReference<>();
 
-    private OverlayRequests overlays(ReadQueue q, long timeoutMs) {
+    /** The overlays with each request's deadline stamped as the gateway does when it arrives: {@code timeoutMs} after. */
+    private record Timed(OverlayRequests o, long timeoutMs) {
+        long due() {
+            return System.currentTimeMillis() + timeoutMs;
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> notes(OverlayRequests.Access a, List<String> paths, long start,
+                long end) {
+            return o.notes(a, paths, start, end, due());
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> alarms(OverlayRequests.Access a, List<String> paths, long start,
+                long end) throws Exception {
+            return o.alarms(a, paths, start, end, due());
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> saveNote(OverlayRequests.Access a, String path, String id,
+                long noteTime, long time, long endTime, String text) throws Exception {
+            return o.saveNote(a, path, id, noteTime, time, endTime, text, due());
+        }
+
+        java.util.concurrent.CompletableFuture<JsonObject> deleteNote(OverlayRequests.Access a, String path, String id,
+                long time) throws Exception {
+            return o.deleteNote(a, path, id, time, due());
+        }
+    }
+
+    private Timed overlays(ReadQueue q, long timeoutMs) {
         return overlays(q, timeoutMs, slowStore);
     }
 
-    private OverlayRequests overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes) {
+    private Timed overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes) {
         return overlays(q, timeoutMs, notes, HistoryService.Threads.NONE);
     }
 
-    private OverlayRequests overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes,
+    private Timed overlays(ReadQueue q, long timeoutMs, HistorianNotes.Store notes,
             HistoryService.Threads threads) {
-        HistoryRequests h = new HistoryRequests((c, d) -> null, q, timer, () -> false, (l, s, k, j) -> { }, timeoutMs);
-        return new OverlayRequests(h, new OverlayRequests.Readers() {
+        HistoryRequests h = new HistoryRequests((c, d) -> null, q, timer, () -> false, (l, s, k, j) -> { });
+        return new Timed(new OverlayRequests(h, new OverlayRequests.Readers() {
             @Override
             public HistorianNotes notes(long deadline) {
                 return new HistorianNotes(notes, threads, deadline);
@@ -170,7 +197,7 @@ class OverlayRequestsTest {
                 }
                 return new JsonObject();
             }
-        });
+        }), timeoutMs);
     }
 
     /** Waits until the store or journal has been asked {@code n} times. */
@@ -234,7 +261,7 @@ class OverlayRequestsTest {
     @Test
     void aNoteWriteNotStartedByItsDeadlineNeverStarts() throws Exception {
         ReadQueue q = new ReadQueue(pool, 1);
-        OverlayRequests o = overlays(q, 300);
+        Timed o = overlays(q, 300);
         // (Something without a deadline holds the only place; the write waits behind it past its
         // deadline. A read past its own deadline would give its place back.)
         q.submit(() -> {
@@ -263,7 +290,7 @@ class OverlayRequestsTest {
 
     /** A note write queued behind a notes read that holds the only place. */
     private CompletableFuture<JsonObject> writeBehindARead() throws Exception {
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000);
         o.notes(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW);
         untilQueried(1);
         return o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
@@ -364,7 +391,7 @@ class OverlayRequestsTest {
     void aNoteIdOfAnotherTagIsNeitherChangedNorRemoved() throws Exception {
         Notes store = new Notes();
         String id = levelNote(store);
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
         // (Alice may note on Line1/Flow; the id she sends is the note of Line1/Level.)
         var change = o.saveNote(access, "[default]Line1/Flow", id, NOW, NOW, 0, "Mine now");
         var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
@@ -381,7 +408,7 @@ class OverlayRequestsTest {
     void aNoteIsChangedAndRemovedOnTheTagAndAtTheTimeItIsOn() throws Exception {
         Notes store = new Notes();
         String id = levelNote(store);
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
         // (Not at the time it is stored at: refused.)
         var wrongTime = o.saveNote(access, "[default]Line1/Level", id, NOW - 60_000, NOW, 0, "Moved");
         assertThrows(ExecutionException.class, () -> wrongTime.get(5, TimeUnit.SECONDS));
@@ -402,7 +429,7 @@ class OverlayRequestsTest {
         String id = java.util.UUID.randomUUID().toString();
         store.store(List.of(Annotation.newBuilder().path(HistoryService.qualified(LEVEL)).type("batch")
             .start(new Date(NOW)).data("Batch 41").storageId(java.util.UUID.fromString(id)).build()));
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
         var out = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Batch 42").get(5, TimeUnit.SECONDS);
         assertEquals("batch", out.get("type").getAsString());
         assertEquals("batch", store.stored.get(0).getType());
@@ -420,7 +447,7 @@ class OverlayRequestsTest {
         rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
         Notes store = new Notes();
         String id = levelNote(store);
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
         store.onQuery = () -> historian.set("Timescale");
         var change = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Changed");
         var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
@@ -433,7 +460,7 @@ class OverlayRequestsTest {
         rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
         Notes store = new Notes();
         levelNote(store);
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
         store.onQuery = () -> historian.set("Timescale");
         var out = o.notes(access, List.of("[default]Line1/Level"), NOW - 3_600_000, NOW + 1);
         var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
@@ -468,7 +495,7 @@ class OverlayRequestsTest {
         rules.set(rules(List.of("[default]Line1"), List.of("Core")));
         Notes store = new Notes();
         List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
             () -> permissions.set(new ChartPermissions("Administrator", List.of(), List.of(), List.of("Engineer")))));
         var write = o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
         var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
@@ -484,7 +511,7 @@ class OverlayRequestsTest {
         Notes store = new Notes();
         String id = levelNote(store);
         List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, waitingPlace(entered,
             () -> rules.set(rules(List.of("[default]Line1"), List.of("Timescale")))));
         var remove = o.deleteNote(access, "[default]Line1/Level", id, NOW);
         var e = assertThrows(ExecutionException.class, () -> remove.get(5, TimeUnit.SECONDS));
@@ -497,7 +524,7 @@ class OverlayRequestsTest {
     void aNoteWriteWhoseRequestAnsweredWhileItWaitedForItsPlaceNeverStarts() throws Exception {
         Notes store = new Notes();
         List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
-        OverlayRequests o = overlays(new ReadQueue(pool, 1), 300, store, waitingPlace(entered, () -> {
+        Timed o = overlays(new ReadQueue(pool, 1), 300, store, waitingPlace(entered, () -> {
             try {
                 Thread.sleep(600);
             } catch (InterruptedException ex) {
@@ -526,7 +553,7 @@ class OverlayRequestsTest {
         assertEquals(0, queried.get());
         AtomicReference<List<TagRef>> asked = new AtomicReference<>();
         HistoryRequests h = new HistoryRequests((c, d) -> null, new ReadQueue(pool, 1), timer, () -> false,
-            (l, s, k, j) -> { }, 10_000);
+            (l, s, k, j) -> { });
         new OverlayRequests(h, new OverlayRequests.Readers() {
             @Override
             public HistorianNotes notes(long deadline) {
@@ -538,7 +565,8 @@ class OverlayRequestsTest {
                 asked.set(tags);
                 return new JsonObject();
             }
-        }).alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW).get(5, TimeUnit.SECONDS);
+        }).alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW, System.currentTimeMillis() + 10_000)
+            .get(5, TimeUnit.SECONDS);
         assertEquals(List.of(), asked.get());
     }
 }

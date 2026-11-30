@@ -394,7 +394,7 @@ Protocol:
   place on the query threads is taken by) waits until that request's deadline at most, so none
   keeps a query thread past it unseen by `QueryThreads`. A tag search ends after
   30 s with what it found, and a newer search of the chart stops the one before. Timeouts
-  are staggered: one platform read 90 s, a history request 120 s, the browser 150 s
+  are staggered: one platform read 90 s, a history request 120 s (from its arrival, the one deadline its reads and queue wait share), the browser 150 s
   (`web/typescript/component/gateway.ts`). These are response deadlines, not the provider's
   runtime: the platform's history API has no timeout or cancel (8.3.6), so a read a
   historian never ends keeps its query thread after its request has answered. Such a read

@@ -63,12 +63,12 @@ public final class OverlayRequests {
         this.readers = readers;
     }
 
-    /** The notes on the pens' tags over [start, end]; a tag not allowed has none. */
-    public CompletableFuture<JsonObject> notes(Access access, List<String> paths, long start, long end) {
+    /** The notes on the pens' tags over [start, end]; a tag not allowed has none. Answered by {@code until}, the request's deadline. */
+    public CompletableFuture<JsonObject> notes(Access access, List<String> paths, long start, long end, long until) {
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, start, end);
         checkCount(rules, paths);
-        return requests.queued(access, (cancelled, deadline) -> {
+        return requests.queued(access, until, (cancelled, deadline) -> {
             List<Allowed> tags = allowed(access, paths, start, end, deadline);
             JsonObject out = readers.notes(deadline).query(tags(tags), start, end);
             stillAllowed(access, tags, start, end, deadline);
@@ -77,13 +77,13 @@ public final class OverlayRequests {
     }
 
     /** The alarms of the pens' tags over [start, end] from the configuration's journal. */
-    public CompletableFuture<JsonObject> alarms(Access access, List<String> paths, long start, long end)
+    public CompletableFuture<JsonObject> alarms(Access access, List<String> paths, long start, long end, long until)
             throws ChartException {
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, start, end);
         checkCount(rules, paths);
         journal(access);
-        return requests.queued(access, (cancelled, deadline) -> {
+        return requests.queued(access, until, (cancelled, deadline) -> {
             String journal = journal(access);
             List<Allowed> tags = allowed(access, paths, start, end, deadline);
             JsonObject out = readers.alarms(journal, tags(tags), start, end, deadline);
@@ -112,7 +112,7 @@ public final class OverlayRequests {
      * {@link #existing}), so a note id is never trusted alone.
      */
     public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long noteTime, long time,
-            long endTime, String text) throws ChartException {
+            long endTime, String text, long until) throws ChartException {
         mayNote(access.writer());
         if (time <= 0) {
             throw new ChartException(Code.INVALID, "A note needs a time.");
@@ -121,7 +121,7 @@ public final class OverlayRequests {
         if (change && noteTime <= 0) {
             throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
         }
-        return requests.queued(access, (cancelled, deadline) -> {
+        return requests.queued(access, until, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
             NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime, deadline);
             Allowed tag = found.tag();
@@ -142,13 +142,13 @@ public final class OverlayRequests {
     }
 
     /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that id at that time on that tag. */
-    public CompletableFuture<JsonObject> deleteNote(Access access, String path, String id, long time)
+    public CompletableFuture<JsonObject> deleteNote(Access access, String path, String id, long time, long until)
             throws ChartException {
         mayNote(access.writer());
         if (id == null || id.isBlank() || time <= 0) {
             throw new ChartException(Code.INVALID, "Which note to remove: its id and time.");
         }
-        return requests.queued(access, (cancelled, deadline) -> {
+        return requests.queued(access, until, (cancelled, deadline) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = noteTag(access, notes, path, id, time, deadline).tag();
             try {

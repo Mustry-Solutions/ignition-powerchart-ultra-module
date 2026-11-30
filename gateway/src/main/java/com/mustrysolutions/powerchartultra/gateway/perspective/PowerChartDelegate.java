@@ -321,7 +321,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         try {
             selection.check(sel);
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
-            CompletableFuture<JsonObject> later = dispatchLater(op, req, sel);
+            CompletableFuture<JsonObject> later = dispatchLater(op, req, sel, deadline);
             if (later != null) {
                 later.whenComplete((data, error) -> {
                     if (error != null) {
@@ -370,28 +370,35 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         };
     }
 
-    /** The requests answered once read (note writes too), started here; null for every other request. */
-    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, Selection sel) throws Exception {
+    /**
+     * The requests answered once read (note writes too), started here; null for every other request.
+     * Each is answered by {@code deadline}, stamped when it arrived.
+     */
+    private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, Selection sel, long deadline)
+            throws Exception {
         return switch (op) {
-            case "history" -> history(req, sel);
-            case "bars" -> bars(req, sel);
-            case "export.page" -> exportPage(req, sel);
+            case "history" -> history(req, sel, deadline);
+            case "bars" -> bars(req, sel, deadline);
+            case "export.page" -> exportPage(req, sel, deadline);
             case "notes" -> {
                 configuration(sel);
-                yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
+                yield overlays.notes(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+                    deadline);
             }
             case "notes.save" -> {
                 configuration(sel);
                 yield overlays.saveNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "noteTime", 0),
-                    lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""));
+                    lng(req, "time", 0), lng(req, "endTime", 0), str(req, "text", ""), deadline);
             }
             case "notes.delete" -> {
                 configuration(sel);
-                yield overlays.deleteNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0));
+                yield overlays.deleteNote(access(sel), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
+                    deadline);
             }
             case "alarms" -> {
                 configuration(sel);
-                yield overlays.alarms(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0));
+                yield overlays.alarms(access(sel), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+                    deadline);
             }
             default -> null;
         };
@@ -628,17 +635,18 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     // ----- history, bars, export -----
 
-    private CompletableFuture<JsonObject> history(JsonObject req, Selection sel) throws Exception {
+    private CompletableFuture<JsonObject> history(JsonObject req, Selection sel, long deadline) throws Exception {
         configuration(sel);
         List<HistoryRequests.Pen> pens = new ArrayList<>();
         for (JsonObject pen : objects(req, "pens")) {
             pens.add(new HistoryRequests.Pen(str(pen, "key", ""), str(pen, "path", ""), bool(pen, "discrete", false)));
         }
         return history.history(access(sel), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
-            lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens);
+            lng(req, "start", 0), lng(req, "end", 0), integer(req, "rawLimit", 5000), integer(req, "buckets", 1000), pens,
+            deadline);
     }
 
-    private CompletableFuture<JsonObject> bars(JsonObject req, Selection sel) throws Exception {
+    private CompletableFuture<JsonObject> bars(JsonObject req, Selection sel, long deadline) throws Exception {
         configuration(sel);
         List<HistoryRequests.BarPen> pens = new ArrayList<>();
         for (JsonObject pen : objects(req, "pens")) {
@@ -646,7 +654,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 str(pen, "unit", "hour"), str(pen, "value", "sum")));
         }
         return history.bars(access(sel), str(req, "loadId", ""), lng(req, "seq", 0), str(req, "stream", ""),
-            lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens);
+            lng(req, "start", 0), lng(req, "end", 0), str(req, "tz", "UTC"), pens, deadline);
     }
 
     private void sendSeries(String loadId, long seq, String key, JsonObject series) {
@@ -672,13 +680,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /** The next page of one pen of an export, read on the session's read queue, answered at the latest at its deadline. */
-    private CompletableFuture<JsonObject> exportPage(JsonObject req, Selection sel) throws Exception {
+    private CompletableFuture<JsonObject> exportPage(JsonObject req, Selection sel, long deadline) throws Exception {
         configuration(sel);
         String token = str(req, "token", "");
         int pen = integer(req, "pen", -1);
         HistoryRequests.Access a = access(sel);
-        return history.queued(a, (cancelled, deadline) -> exports.page(token, pen, a,
-            dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), deadline), deadline));
+        return history.queued(a, deadline, (cancelled, until) -> exports.page(token, pen, a,
+            dropped -> reader(() -> cancelled.getAsBoolean() || dropped.getAsBoolean(), until), until));
     }
 
     /**
