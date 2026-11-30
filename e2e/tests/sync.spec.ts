@@ -268,3 +268,28 @@ test('a Time Range longer than its chart allows: the chart shows its last 7 days
     // The Time Range keeps what was picked.
     await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 30 days');
 });
+
+test('a chart with a range of its own that says the Time Range\'s From and To does not move the Time Range', async ({ page }) => {
+    // The sample's /ownrange page: a Time Range above a chart bound to it and a chart whose own
+    // range is "now-8h" to "now" too.
+    await openChart(page, '/ownrange');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const [bound, own] = [roots.nth(0), roots.nth(1)];
+    for (const r of [bound, own]) await expect(r.getByTestId('pcu-plot')).toBeVisible();
+    const picker = page.getByTestId('pcu-timerange');
+    await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
+    await boxZoom(page, own, 0.4, 0.7);
+    await expect(own).toHaveAttribute('data-live', 'false');
+    // (Given time to write back, were it to: the Time Range and the bound chart stay.)
+    await page.waitForTimeout(1500);
+    await expect(picker.getByTestId('pcu-range-label')).toHaveText('Last 8 hours');
+    await expect(bound).toHaveAttribute('data-live', 'true');
+    await expect(bound).toHaveAttribute('data-span', String(8 * 3600_000));
+    // A zoom in the bound chart is written back to its Time Range; the other chart keeps its own zoom.
+    const ownZoom = await range(own);
+    await boxZoom(page, bound, 0.2, 0.5);
+    await expect(picker.getByTestId('pcu-range-label')).toHaveText(await bound.getByTestId('pcu-range-label').innerText());
+    await expect(picker.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
+    expect(await range(own)).toEqual(ownZoom);
+});

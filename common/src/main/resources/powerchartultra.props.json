@@ -236,6 +236,10 @@
                 },
                 "live": {
                     "type": "boolean"
+                },
+                "source": {
+                    "type": "string",
+                    "description": "The Time Range component that wrote this range (its value carries it): a zoom or pan in the chart is written back to that Time Range only."
                 }
             }
         },

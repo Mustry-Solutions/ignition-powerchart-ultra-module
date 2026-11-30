@@ -200,13 +200,16 @@ export class SyncLink {
         if (key === this.reflectedKey) return;
         // (The Time Range's own time, or no change at all, such as the clock moving a live range on.)
         if (key === this.rangeKey || key === timeKey(this.fullOf(prevChart))) return;
+        // (Only to the Time Range the range prop names: one that only shows the same From and To is another's.)
         const scope = this.host.pageScope();
-        if (!this.rangeSource || !rangeSources.has(scope, this.rangeSource)) this.rangeSource = rangeSources.find(scope, r.from, r.to);
+        if (!this.rangeSource || this.rangeSource.id !== r.source || !rangeSources.has(scope, this.rangeSource)) {
+            this.rangeSource = rangeSources.find(scope, r.source);
+        }
         if (!this.rangeSource) return;
         this.reflectedKey = key;
         const w = this.rangeSource.reflect(t);
         // (Its zone does not change by this: the value comes back with the zone it has now.)
-        const next = this.keyOf({ from: w.from, to: w.to, timeZone: r.timeZone });
+        const next = this.keyOf({ from: w.from, to: w.to, timeZone: r.timeZone, source: r.source });
         // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
         // it is left alone until the one written now comes back.)
         if (next !== this.followed) this.staleRanges.push(this.followed);
@@ -215,26 +218,18 @@ export class SyncLink {
     }
 
     /**
-     * The Time Range a range prop's From and To came from: the one on the page that alone wrote
-     * them, else the one followed so far when it wrote them too (two that show the same range
-     * cannot be told apart). Null when none did: the range is the view's own (a fixed range, a
-     * start and end, another binding), and the chart writes its time back to no Time Range.
+     * The Time Range a range prop came from: the one on the page whose id it names (`source`).
+     * Null when it names none on the page: the range is the view's own (a fixed range, a start and
+     * end, another binding), and the chart writes its time back to no Time Range.
      */
-    private sourceOf(from: string | undefined, to: string | undefined): RangeSource | null {
-        if (!from && !to) return null;
-        const scope = this.host.pageScope();
-        const found = rangeSources.find(scope, from, to);
-        if (found) return found;
-        const was = this.rangeSource;
-        if (!was || !rangeSources.has(scope, was)) return null;
-        const w = was.written();
-        return w.from === (from ?? '') && w.to === (to ?? '') ? was : null;
+    private sourceOf(r: BoundRange): RangeSource | null {
+        return r.from || r.to ? rangeSources.find(this.host.pageScope(), r.source) : null;
     }
 
-    /** A bound range in a word: From, To and their zone, or start and end. */
+    /** A bound range in a word: From, To, their zone and the Time Range that wrote them, or start and end. */
     private keyOf(r: BoundRange): string {
         const text = !!(r.from || r.to);
-        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone] : [undefined, undefined, r.start, r.end]);
+        return JSON.stringify(text ? [r.from || undefined, r.to || undefined, r.timeZone, r.source] : [undefined, undefined, r.start, r.end]);
     }
 
     /**
@@ -263,8 +258,8 @@ export class SyncLink {
         if (this.staleRanges.includes(key)) return;
         this.staleRanges = [];
         this.followed = key;
-        // (The Time Range this value came from: the one on the page that wrote this From and To.)
-        this.rangeSource = this.sourceOf(r.from, r.to);
+        // (The Time Range this value came from: the one on the page its source names.)
+        this.rangeSource = this.sourceOf(r);
         // The whole range, also one longer than this chart's maximum: the chart shows its newest
         // part and shares the whole with its group.
         const b = boundRange(r, this.host.tz(), this.host.now());

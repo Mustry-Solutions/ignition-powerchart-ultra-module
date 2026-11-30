@@ -175,6 +175,8 @@ export interface BoundRange {
     end?: number;
     /** The zone From and To are said in (a Time Range writes its own); absent: the chart's. */
     timeZone?: string;
+    /** The Time Range component that wrote it (its id), if one did: a chart writes its time back only to that one. */
+    source?: string;
 }
 
 /** The zone a bound range's From and To are said in: its own when it names a valid one, else the chart's. */
