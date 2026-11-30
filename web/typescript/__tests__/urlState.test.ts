@@ -1,5 +1,5 @@
-import { base64urlDecode, base64urlEncode, decodeEntry, decodeState, encodeEntry, encodeState, keptState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
-import { defaultState, normalizeState } from '../chart/state';
+import { base64urlDecode, base64urlEncode, decodeEntry, decodeState, encodeEntry, encodeState, keptState, linkHash, parseHash, sameInAddress, stateOf, withStateInHash } from '../chart/urlState';
+import { defaultState, normalizeState, sameChart } from '../chart/state';
 import { adaptChart, emptyChart, viewBlank } from '../chart/timeModel';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -136,6 +136,22 @@ describe('the state a chart keeps in the address', () => {
         const notes = { ...blank, notes: [{ id: 'n1', t: NOW - 1000, text: 'x' }] };
         expect(keptState(notes, blank, blank)).toBe(notes);
         expect(keptState(blank, notes, blank)).toBe(blank);
+    });
+
+    test('pinned x-traces go in the address and the link, though they never mark the chart Changed', () => {
+        const saved = { ...blank, pens: [pen] };
+        const traced = { ...saved, traces: [NOW - 60_000] };
+        expect(sameChart(traced, saved)).toBe(true);
+        expect(keptState(traced, saved, blank)).toBe(traced);
+        expect(decodeState(encodeState(keptState(traced, saved, blank)!), NOW)).toMatchObject({ ok: true, state: { traces: [NOW - 60_000] } });
+        // (The same traces in another order are the same.)
+        const two = { ...saved, traces: [NOW - 1000, NOW - 2000] };
+        expect(keptState({ ...saved, traces: [NOW - 2000, NOW - 1000] }, two, blank)).toBeNull();
+        expect(keptState({ ...saved, traces: [] }, two, blank)).not.toBeNull();
+        // An unsaved chart without pens: a pinned trace is kept too.
+        const bare = { ...blank, traces: [NOW - 1000] };
+        expect(keptState(bare, null, blank)).toBe(bare);
+        expect(sameInAddress(bare, blank)).toBe(false);
     });
 });
 
