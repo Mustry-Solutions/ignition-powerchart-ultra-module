@@ -173,3 +173,29 @@ describe('alarms', () => {
         expect(h.ops('alarms')).toHaveLength(2);
     });
 });
+
+describe('another configuration', () => {
+    test('a reset drops alarms and notes and their replies on the way; the next read reads both again', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('alarms')[0].resolve({ events: [{ path: '[default]Tank/Level', name: 'High', active: T0 - MIN }] });
+        h.ops('notes')[0].resolve({ items: [note('a', T0 - MIN)] });
+        await settle();
+        expect(h.state.alarms).toHaveLength(1);
+        expect(h.state.hnotes).toHaveLength(1);
+        // Read again, then the configuration changes before the answers come.
+        h.loader.notesAgain();
+        h.loader.alarmsSwitched();
+        h.loader.reset();
+        expect(h.state).toMatchObject({ alarms: [], hnotes: [], alarmError: null, notesError: null });
+        h.ops('alarms')[1].resolve({ events: [{ path: '[default]Tank/Level', name: 'High', active: T0 - MIN }] });
+        h.ops('notes')[1].resolve({ items: [note('a', T0 - MIN)] });
+        await settle();
+        expect(h.state.alarms).toEqual([]);
+        expect(h.state.hnotes).toEqual([]);
+        // The same range is no longer counted as read.
+        h.loader.covered(T0);
+        expect(h.ops('alarms')).toHaveLength(3);
+        expect(h.ops('notes')).toHaveLength(3);
+    });
+});

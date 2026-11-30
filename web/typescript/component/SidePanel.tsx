@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { PenState } from '../chart/state';
+import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import { ShowAs } from '../chart/showAs';
 
@@ -15,22 +16,7 @@ import type { ChartSummary } from './SavedCharts';
 /** A screen used by touch only (no pointer that hovers): it is tapped, not clicked, and nothing is dragged. */
 const touchOnly = (): boolean => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(hover: none)').matches;
 
-export interface TagNodeInfo {
-    path: string;
-    name: string;
-    friendlyName: string;
-    description?: string;
-    unit: string;
-    format: string;
-    dataType: string;
-    discrete: boolean;
-    history: boolean;
-    historyProvider: string;
-    /** Its engineering range (EngLow, EngHigh), when the high is above the low. */
-    eng?: { low: number; high: number };
-    /** The limits its alarms give (the gateway's TagLimits), by level. */
-    limits?: Partial<Record<'hihi' | 'hi' | 'lo' | 'lolo', { value: number; alarm: string }>>;
-}
+export type { TagNodeInfo };
 
 /** A folder's children as the gateway shows them: a big folder only its first ones, by name. */
 export interface TagListing {

@@ -186,6 +186,34 @@ test('a clean dashboard: only charts, no controls, the wheel leaves the range al
     await expect(first.locator('[data-testid=pcu-trace-box]').first()).toBeVisible();
 });
 
+test('a tile without its legend still says why its saved chart is not there', async ({ page }) => {
+    await page.goto('/data/perspective/client/powerchart/dashboard');
+    const tile = page.locator('[data-testid=pcu-root][data-display=clean]').first();
+    await expect(tile.getByTestId('pcu-legend')).toContainText('Line1/Flow', { timeout: 60_000 });
+    // (Written in the browser, as a binding would: no legend, then a saved chart that does not exist.)
+    const wrote = await page.evaluate(() => {
+        const client = (window as any).__client;
+        const view = [...client.page.views.values()][0];
+        const find = (x: any): any => {
+            if (!x) return null;
+            if (x.def?.type === 'mustrysolutions.powerchartultra.chart' && x.def?.meta?.name === 'flow') return x;
+            for (const k of x.childComponents ? [...x.childComponents] : []) {
+                const f = find(k);
+                if (f) return f;
+            }
+            return null;
+        };
+        const chart = find(view.root);
+        if (!chart) return false;
+        chart.props.write('legend', false);
+        chart.props.write('chartId', 'no-such-chart');
+        return true;
+    });
+    expect(wrote).toBe(true);
+    await expect(tile.getByTestId('pcu-legend')).toContainText('There is no chart at this link');
+    await expect(tile.locator('[data-testid=pcu-legend-item]')).toHaveCount(0);
+});
+
 test.describe('readings', () => {
     test('a range ending later than now (Today) shows its readings, not a load that never ends', async ({ page }) => {
         await openChart(page);

@@ -327,6 +327,33 @@ def view(title, chart_component, params=None):
                      "children": [header(title), chart_component]}}
 
 
+def switch_page():
+    """A chart whose configuration two buttons switch (from the gateway, as a binding would): what it
+    read under one configuration is read again under the other."""
+    def pick(name, config):
+        return {"type": "ia.input.button", "version": 0, "meta": {"name": name},
+                "props": {"text": config.capitalize(), "style": {"fontSize": "13px"}},
+                "position": {"shrink": 0, "basis": "110px"},
+                "events": {"component": {"onActionPerformed": {"type": "script", "scope": "G", "config": {
+                    "script": "\tself.view.custom.configuration = '%s'" % config}}}}}
+    bar = {"type": "ia.container.flex", "version": 0, "meta": {"name": "bar"}, "position": {"shrink": 0},
+           "props": {"direction": "row", "alignItems": "center",
+                     "style": {"gap": "8px", "padding": "6px 12px", "borderBottom": "1px solid #e0dfd9"}},
+           "children": [label("label", "Configuration:"), pick("useDefault", "default"), pick("useRestricted", "restricted"),
+                        label("current", binding={"type": "property", "config": {"path": "view.custom.configuration"}})]}
+    c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlKey": "sw",
+               "initial": {"pens": [{"path": "[default]PowerChartDemo/Line1/Flow"},
+                                    {"path": "[default]PowerChartDemo/Line2/Flow"},
+                                    {"path": "[default]PowerChartDemo/Line2/Pressure"}],
+                           "span": "8h", "live": True, "stacked": False}}, chart_id=False)
+    c["propConfig"]["props.configuration"] = {"binding": {"type": "property", "config": {"path": "view.custom.configuration"}}}
+    return {"custom": {"configuration": "default"}, "params": {}, "propConfig": {},
+            "props": {"defaultSize": {"width": 1280, "height": 760}},
+            "root": {"type": "ia.container.flex", "version": 0, "meta": {"name": "root"},
+                     "props": {"direction": "column", "style": {"backgroundColor": "#fcfcfb"}},
+                     "children": [header("PowerChart Ultra: switching configuration"), bar, c]}}
+
+
 # The Trends page's quick ranges: the built-in twelve, two more, and an integrator's own shifts
 # (see quickRanges in the README).
 TREND_RANGES = json.load(open(os.path.join(os.path.dirname(__file__), '..', '..', 'common', 'src', 'main', 'resources',
@@ -371,6 +398,7 @@ views = {
     "TwoCharts": two_charts_page(),
     "Limited": limited_page(),
     "Pinned": pinned_page(),
+    "Switch": switch_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -405,6 +433,7 @@ pages = {"pages": {
     "/limited": {"title": "Limited range", "viewPath": "Limited"},
     "/pinned": {"title": "Pinned", "viewPath": "Pinned"},
     "/pinned/:chartId": {"title": "Pinned trend", "viewPath": "Pinned"},
+    "/switch": {"title": "Switching configuration", "viewPath": "Switch"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
 write(os.path.join(ROOT, 'page-config', 'resource.json'),

@@ -154,8 +154,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
             select(ConfigSelection.nameOf(props.read("configuration").map(QualifiedValue::getValue).orElse(null)));
+            // (The value, not the event's json: a bound prop's json carries its quality and time too.)
             configSubscription = props.subscribe("configuration", Origin.allBut(Origin.Browser),
-                ev -> select(ConfigSelection.nameOf(ev.json)));
+                ev -> select(ConfigSelection.nameOf(Optional.ofNullable(ev.readValue()).map(QualifiedValue::getValue).orElse(null))));
         });
     }
 

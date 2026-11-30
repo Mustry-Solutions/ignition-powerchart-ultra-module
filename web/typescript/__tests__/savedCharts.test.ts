@@ -159,6 +159,27 @@ describe('the saved chart on screen', () => {
         expect(h.ops('charts.update')[0].payload).toMatchObject({ id: 'a', revision: 1 });
     });
 
+    test('a second Save while the first is on its way is not sent (no false conflict); after the answer it is', async () => {
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        const state = defaultState(T0, 3_600_000);
+        const first = h.charts.save(h.state.saved, state);
+        expect(await h.charts.save(h.state.saved, state)).toBeNull();
+        expect(h.ops('charts.update')).toHaveLength(1);
+        h.ops('charts.update')[0].resolve({ chart: record('a', 2) });
+        expect(await first).toMatchObject({ ok: true, current: true, value: { revision: 2 } });
+        // The next Save goes out, at the revision the first one's answer gave.
+        h.state.saved = (await first)!.ok ? { ...h.state.saved, revision: 2 } : h.state.saved;
+        const again = h.charts.save(h.state.saved, state);
+        expect(h.ops('charts.update')).toHaveLength(2);
+        expect(h.ops('charts.update')[1].payload).toMatchObject({ id: 'a', revision: 2, patch: { state } });
+        h.ops('charts.update')[1].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        expect(await again).toMatchObject({ ok: false });
+        // (A failed save lets the next one go too.)
+        void h.charts.save(h.state.saved, state);
+        expect(h.ops('charts.update')).toHaveLength(3);
+    });
+
     test('a refusal because the chart is gone says so once', async () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');
@@ -189,5 +210,24 @@ describe('the saved chart on screen', () => {
         jest.advanceTimersByTime(30_000);
         h.charts.focused();
         expect(h.ops('charts.open')).toHaveLength(2);
+    });
+});
+
+describe('the roles to share with', () => {
+    test('asked of the gateway; an older gateway that does not know the request gives init\'s roles', async () => {
+        const h = harness();
+        const asked = h.charts.shareRoles({ roles: ['Old'] });
+        h.ops('charts.shareRoles')[0].resolve({ roles: ['Engineer', 'Lead', 3], problem: '' });
+        expect(await asked).toEqual({ roles: ['Engineer', 'Lead'] });
+        const why = h.charts.shareRoles(null);
+        h.ops('charts.shareRoles')[1].resolve({ roles: [], problem: 'No user source here.' });
+        expect(await why).toEqual({ roles: [], problem: 'No user source here.' });
+        const older = h.charts.shareRoles({ roles: ['Old'], problem: 'From init.' });
+        h.ops('charts.shareRoles')[2].reject(Object.assign(new Error('Unknown request: charts.shareRoles'), { code: 'invalid' }));
+        expect(await older).toEqual({ roles: ['Old'], problem: 'From init.' });
+        // (Without roles from init, the failure is said where the roles would be.)
+        const failed = h.charts.shareRoles(null);
+        h.ops('charts.shareRoles')[3].reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        expect((await failed).problem).toMatch(/could not be listed: The gateway is busy/);
     });
 });
