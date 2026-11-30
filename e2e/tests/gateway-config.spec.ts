@@ -311,6 +311,52 @@ test('gateway page: a renamed configuration keeps its chart table once its old n
     }
 });
 
+test('gateway page: a table claimed before keys under its name in other letters is keyed only after the rename back to that name', async ({ page }) => {
+    test.setTimeout(180_000);
+    const id = Date.now().toString(36).slice(-6);
+    const name = `e2e-case-${id}`;
+    const stored = name.toUpperCase();
+    const prefix = `pck${id}_`;
+    await gatewayLogin(page);
+    try {
+        // (An owner table as the module made it before keys, its claim in other letters than the
+        // configuration's name: renamed by hand before the upgrade.)
+        sql(`CREATE TABLE ${prefix}owner (owner_slot BIGINT NOT NULL PRIMARY KEY, config_name VARCHAR(255), claimed_at BIGINT)`);
+        sql(`INSERT INTO ${prefix}owner (owner_slot, config_name, claimed_at) VALUES (1, '${stored}', 0)`);
+        expect((await api(page, 'POST', `/data/api/v1/resources/${TYPE}`, [{ name, enabled: false,
+            config: { databaseConnection: 'powerchart', tablePrefix: prefix } }])).status).toBe(200);
+        await page.goto(LIST);
+        await expect(row(page, name)).toContainText('DISABLED');
+        // Its key is not written there, and a rename to another name is refused with why.
+        await expect.poll(() => sql(`SELECT count(*) FROM information_schema.columns WHERE table_name = '${prefix}owner' `
+            + `AND column_name = 'config_key'`), { timeout: 30_000 }).toBe('1');
+        expect(sql(`SELECT coalesce(config_key, 'none') FROM ${prefix}owner`)).toBe('none');
+        await menu(page, name, 'Rename');
+        await page.locator('input:visible').last().fill(`${name}-b`);
+        await page.getByRole('button', { name: 'Rename', exact: true }).last().click();
+        await expect(toast(page)).toContainText(`was claimed under the name '${stored}' before keys, which no configuration `
+            + `has exactly, so its key is not recorded there. Rename it to '${stored}' first`);
+        // (The toast slides in from the right.)
+        await expect(toast(page)).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: test.info().outputPath('rename-refused.png') });
+        await page.getByRole('button', { name: 'Cancel', exact: true }).last().click();
+        expect(sql(`SELECT config_name || ' ' || coalesce(config_key, 'none') FROM ${prefix}owner`)).toBe(`${stored} none`);
+        // The rename back to the name its table records goes ahead; then its key is recorded there.
+        const key = (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${name}`)).json?.attributes?.uuid;
+        expect(key).toMatch(/^[0-9a-f-]{36}$/);
+        expect((await api(page, 'POST', `/data/api/v1/resources/rename/${TYPE}/${name}`, { name: stored })).status).toBe(200);
+        await expect.poll(() => sql(`SELECT coalesce(config_key, 'none') FROM ${prefix}owner`), { timeout: 30_000 }).toBe(key);
+    } finally {
+        for (const n of [name, stored, `${name}-b`]) {
+            const found = await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/${n}`);
+            if (found.status === 200 && found.json?.signature) {
+                await api(page, 'DELETE', `/data/api/v1/resources/${TYPE}/${n}/${found.json.signature}`);
+            }
+        }
+        sql(`DROP TABLE IF EXISTS ${prefix}owner`);
+    }
+});
+
 test('gateway page: a configuration disabled and renamed keeps its chart table from one on a second connection to the same database', async ({ page }) => {
     test.setTimeout(240_000);
     const id = Date.now().toString(36).slice(-6);

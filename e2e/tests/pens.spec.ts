@@ -151,6 +151,59 @@ test('alarm overlay and notes', async ({ page }) => {
     await expect(page.getByTestId('pcu-note-item').filter({ hasText: text })).toHaveCount(0);
 });
 
+test('a note moved to where a note with the same text is stays beside it', async ({ page }) => {
+    await openChart(page);
+    await signIn(page, 'alice');
+    await page.getByTestId('pcu-search').fill('tank');
+    await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]').click();
+    await preset(page, '1d');
+    // Two notes with one text at two times on the same tag.
+    const text = unique('Same text');
+    const plot = await page.getByTestId('pcu-plot').boundingBox();
+    for (const at of [0.3, 0.6]) {
+        await page.getByTestId('pcu-note').click();
+        await page.mouse.click(plot!.x + plot!.width * at, plot!.y + plot!.height * 0.5);
+        await page.getByTestId('pcu-note-pen').selectOption({ label: 'Tank/Level' });
+        await page.getByTestId('pcu-note-text').fill(text);
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+    }
+    await openTab(page, 'pens');
+    const items = page.getByTestId('pcu-note-item').filter({ hasText: text });
+    await expect(items).toHaveCount(2);
+    const timeOf = async (i: number) => {
+        await items.nth(i).locator('button').click();
+        const t = await page.getByTestId('pcu-note-time').inputValue();
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+        return t;
+    };
+    const times = [await timeOf(0), await timeOf(1)];
+    expect(times[0]).not.toBe(times[1]);
+    // The first moved to the time of the second: a note of its own there, the other kept.
+    await items.nth(0).locator('button').click();
+    await page.getByTestId('pcu-note-time').fill(times[1]);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+    await expect(items).toHaveCount(2);
+    // As the historian has them, read again in a new session.
+    await page.reload();
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await preset(page, '1d');
+    await openTab(page, 'pens');
+    await expect(items).toHaveCount(2, { timeout: 30_000 });
+    for (let i = 0; i < 2; i++) {
+        expect(await timeOf(i)).toBe(times[1]);
+    }
+    // (Removed again: the demo's historian keeps no test notes.)
+    for (let i = 0; i < 2; i++) {
+        await items.first().locator('button').click();
+        await page.getByTestId('pcu-note-delete').click();
+        await page.getByTestId('pcu-note-delete-confirm').click();
+        await expect(items).toHaveCount(1 - i);
+    }
+});
+
 test('an anonymous note stays with the chart', async ({ page }) => {
     await openChart(page);
     await page.getByTestId('pcu-note').click();
