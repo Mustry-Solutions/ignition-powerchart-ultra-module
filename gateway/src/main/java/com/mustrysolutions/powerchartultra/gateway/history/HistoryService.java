@@ -398,25 +398,13 @@ public final class HistoryService {
     }
 
     /** Tall rows, of which only the last is kept. */
-    private static final class LastWriter extends Writer {
+    private static final class LastWriter extends TallRows {
         Point last;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        void row(Object[] row, QualityCode[] qualities) {
-            long t = time(row[ti]);
+        void point(long t, Object v, int q) {
             if (last == null || t >= last.t()) {
-                last = new Point(t, value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+                last = new Point(t, v, q);
             }
         }
     }
@@ -698,13 +686,10 @@ public final class HistoryService {
     }
 
     /** Tall rows: path, value, quality, timestamp; the first {@code limit} kept, the rest read through. */
-    static final class TallWriter extends Writer {
+    static final class TallWriter extends TallRows {
         private final Series out;
         private final int limit;
         boolean limited;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         TallWriter(Series out, int limit) {
             this.out = out;
@@ -712,20 +697,12 @@ public final class HistoryService {
         }
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        void row(Object[] row, QualityCode[] qualities) {
+        void point(long t, Object v, int q) {
             if (out.size() >= limit) {
                 limited = true;
                 return;
             }
-            out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            out.add(t, v, q);
         }
     }
 
@@ -734,7 +711,7 @@ public final class HistoryService {
      * out with the page before), then at most {@code limit} kept, the rest read through. Every row
      * is counted, kept or not.
      */
-    static final class ExportWriter extends Writer {
+    static final class ExportWriter extends TallRows {
         private final Series out;
         private final long skipAt;
         private final int skip;
@@ -742,9 +719,6 @@ public final class HistoryService {
         private int skipped;
         boolean limited;
         long rows;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         ExportWriter(Series out, long skipAt, int skip, int limit) {
             this.out = out;
@@ -754,17 +728,8 @@ public final class HistoryService {
         }
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        void row(Object[] row, QualityCode[] qualities) {
+        void point(long t, Object v, int q) {
             rows++;
-            long t = time(row[ti]);
             if (skipped < skip && t == skipAt) {
                 skipped++;
                 return;
@@ -773,7 +738,7 @@ public final class HistoryService {
                 limited = true;
                 return;
             }
-            out.add(t, value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            out.add(t, v, q);
         }
     }
 
@@ -782,27 +747,16 @@ public final class HistoryService {
     }
 
     /** Tall rows streamed into slices, nothing kept. */
-    private static final class BucketWriter extends Writer {
+    private static final class BucketWriter extends TallRows {
         private final Buckets slices;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         BucketWriter(Buckets slices) {
             this.slices = slices;
         }
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        void row(Object[] row, QualityCode[] qualities) {
-            slices.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        void point(long t, Object v, int q) {
+            slices.add(t, v, q);
         }
     }
 
