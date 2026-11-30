@@ -23,6 +23,10 @@ All notable changes to PowerChart Ultra. The format follows
   read and again right before the answer, never from the minute's cache: a tag moved to a historian
   the chart may not read gets no limits read or sent. Browse and search show a tag only by its
   historian as the tag says now, and the info they send carries it.
+- A tag whose history settings cannot be read (no `historyEnabled`, or one at bad quality; history
+  on without a readable `historyProvider`) no longer counts as storing no history: while the
+  configuration names allowed historians, tag info refuses it with why and sends no limits, and
+  browse and search leave it out.
 - Bars on the TimescaleDB historian come from its aggregates only in slices its rollups fit: its
   sums, minima and maxima of 5 minutes or more come from UTC rollups, each counted in the slice it
   starts in, so a chart in Asia/Kolkata (UTC+5:30) reads hourly bars in half hours and a day's bars

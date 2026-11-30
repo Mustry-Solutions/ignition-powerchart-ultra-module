@@ -169,7 +169,7 @@ public final class TagInfoReader {
             }
             TagInfo info = new TagInfo(r.full(), name, tooltip.isEmpty() ? name : tooltip,
                 doc, str(values.get(b)), str(values.get(b + 1)), exists ? dataType.getValue().toString() : "",
-                bool(values.get(b + 3)), str(values.get(b + 4)), exists, num(values.get(b + 8)), num(values.get(b + 9)),
+                history(values.get(b + 3), values.get(b + 4)), exists, num(values.get(b + 8)), num(values.get(b + 9)),
                 null, false);
             keep(infoCache, key(r), info, now, version);
             out.put(key(r), info);
@@ -275,23 +275,79 @@ public final class TagInfoReader {
         return out;
     }
 
-    /** A tag's history settings as read from the tag now: whether it stores history, and on which historian. */
-    public record History(boolean enabled, String provider) {
-        /** Whether the rules show a tag of these settings: one that stores no history, or stores it on an allowed historian. */
-        public boolean allowedBy(PathRules rules) {
-            return !enabled || rules.allowsHistorian(provider);
+    /**
+     * A tag's history settings as read from the tag now: whether it stores history, and on which
+     * historian. {@code known} false when they could not be read (no {@code historyEnabled}, or one
+     * at bad quality; or history on and no {@code historyProvider}): then which historian holds its
+     * history is not known, which is not the same as storing none.
+     */
+    public record History(boolean enabled, String provider, boolean known) {
+        public History(boolean enabled, String provider) {
+            this(enabled, provider, true);
         }
 
-        /** Whether two reads of the settings name the same historian (or both no history). */
-        public boolean same(History other) {
-            return other != null && enabled == other.enabled && provider.equalsIgnoreCase(other.provider);
+        /** Settings that could not be read. */
+        public static final History UNKNOWN = new History(false, "", false);
+
+        /**
+         * Whether the rules show a tag of these settings: one that stores no history, or stores it
+         * on an allowed historian. With allowed historians named, settings that could not be read
+         * are refused: the tag may store on any historian.
+         */
+        public boolean allowedBy(PathRules rules) {
+            if (rules.historians().isEmpty()) {
+                return true;
+            }
+            return known && (!enabled || rules.allowsHistorian(provider));
         }
+
+        /** Why {@link #allowedBy} refuses it. */
+        public String refusal() {
+            return known ? "This tag's historian is not allowed here."
+                : "This tag's history settings cannot be read just now, so whether its historian is allowed here is not known.";
+        }
+
+        /** Whether two reads of the settings name the same historian (or both no history); unknown is never the same. */
+        public boolean same(History other) {
+            return other != null && known && other.known && enabled == other.enabled
+                && provider.equalsIgnoreCase(other.provider);
+        }
+    }
+
+    /**
+     * The history settings from the tag's {@code historyEnabled} and {@code historyProvider} as read:
+     * not known when {@code historyEnabled} has no good true or false, or is true without a good
+     * {@code historyProvider}.
+     */
+    static History history(QualifiedValue enabled, QualifiedValue provider) {
+        Boolean on = flag(enabled);
+        if (on == null) {
+            return History.UNKNOWN;
+        }
+        boolean named = provider != null && provider.getQuality().isGood() && provider.getValue() != null;
+        if (on && !named) {
+            return History.UNKNOWN;
+        }
+        return new History(on, str(provider));
+    }
+
+    /** A Boolean property as read: null when it has no good true or false. */
+    private static Boolean flag(QualifiedValue qv) {
+        if (qv == null || !qv.getQuality().isGood() || qv.getValue() == null) {
+            return null;
+        }
+        Object v = qv.getValue();
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        String t = v.toString().trim();
+        return t.equalsIgnoreCase("true") ? Boolean.TRUE : t.equalsIgnoreCase("false") ? Boolean.FALSE : null;
     }
 
     /**
      * The history settings of these tags ({@code historyEnabled}, {@code historyProvider}), read
      * from the tags now (never the cache), in one read, waited for at most until {@code deadline};
-     * by lower-case full path. A setting that cannot be read counts as no history and no provider.
+     * by lower-case full path. Settings that cannot be read are {@link History#known not known}.
      */
     public Map<String, History> histories(List<TagRef> refs, long deadline) throws Exception {
         Map<String, History> out = new LinkedHashMap<>();
@@ -307,7 +363,7 @@ public final class TagInfoReader {
         List<QualifiedValue> v = tags.readAsync(paths).get(wait, TimeUnit.MILLISECONDS);
         for (int i = 0; i < refs.size(); i++) {
             int b = 2 * i;
-            out.put(key(refs.get(i)), new History(b < v.size() && bool(v.get(b)), b + 1 < v.size() ? str(v.get(b + 1)) : ""));
+            out.put(key(refs.get(i)), history(b < v.size() ? v.get(b) : null, b + 1 < v.size() ? v.get(b + 1) : null));
         }
         return out;
     }
@@ -439,13 +495,5 @@ public final class TagInfoReader {
             return "";
         }
         return qv.getValue().toString().trim();
-    }
-
-    private static boolean bool(QualifiedValue qv) {
-        if (qv == null || !qv.getQuality().isGood() || qv.getValue() == null) {
-            return false;
-        }
-        Object v = qv.getValue();
-        return v instanceof Boolean b ? b : Boolean.parseBoolean(v.toString());
     }
 }

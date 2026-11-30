@@ -152,7 +152,7 @@ public final class TagBrowser {
             return rules.allowsBrowse(ref) && rules.allowsProvider(ref.provider());
         }
         TagInfo i = n.info();
-        return rules.allowsTag(ref) && (i == null || !i.historyEnabled() || rules.allowsHistorian(i.historyProvider()));
+        return rules.allowsTag(ref) && (i == null || i.history().allowedBy(rules));
     }
 
     /**
@@ -172,7 +172,7 @@ public final class TagBrowser {
         List<Node> out = new ArrayList<>();
         for (TagRef r : refs) {
             TagInfo i = info.get(r.full().toLowerCase(Locale.ROOT));
-            if (i != null && !rules.allowsHistorian(i.historyProvider()) && i.historyEnabled()) {
+            if (i != null && !i.history().allowedBy(rules)) {
                 continue;
             }
             out.add(new Node(r.full(), r.name(), false, false, i));
