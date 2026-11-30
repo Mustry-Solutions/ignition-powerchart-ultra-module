@@ -417,6 +417,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   some were left out. A chart saved while the list is read moves to the newest, ahead
   of where the list is: once the list has read more than 500, it reads the charts
   saved since two minutes before it started once more, so such a chart is not left out.
+- The list, and a chart you open, tell each chart as it was when the gateway last read
+  its row for that request, under your access at that moment. A change of its sharing
+  (or a delete) saved after that read applies from your next request: the next list,
+  or opening the chart again. Reading the rows again before answering would only move
+  that moment, not close the gap.
 - A copied link carries the chart as shown: its pens (tag paths), range, chart
   notes and pinned x-traces travel in the link itself (the traces also for a saved
   chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
