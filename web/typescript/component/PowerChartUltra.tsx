@@ -16,7 +16,7 @@ import { Geometry, xOf } from '../chart/layout';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
-import { Address, linkRefused } from './Address';
+import { Address, linkRefused, Navigation } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
 import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
 import { chartModel } from '../chart/chartModel';
@@ -58,7 +58,7 @@ import { noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
-import { editorBox, stepPen } from '../chart/editor';
+import { ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
 import { errorText, startAgain } from './errors';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
@@ -99,12 +99,26 @@ interface Me extends UserInfo {
 const PANEL_DOCKS = 900;
 
 /** An editor: a sheet beside the chart (the whole component on a phone), not a dialog over it. */
-type Editor =
+type Editor = (
     | { kind: 'pen'; id: string }
     | { kind: 'settings' }
     // (Opened from another editor: closing it goes back there.)
     | { kind: 'calc'; editId: string | null; back?: Editor }
-    | { kind: 'compare'; back?: Editor };
+    | { kind: 'compare'; back?: Editor }
+    // (The chart generation it was opened on: closed once another chart is on screen, see newGeneration.)
+) & ChartScoped;
+
+/** What the start read, for the chart it puts on screen (PowerChartUltra.go). */
+interface StartContext {
+    config: ConfigInfo | null;
+    configNotice: Notice | null;
+    /** The view's chart as it opens under the configuration read, with its notice. */
+    first: { chart: ChartState; notice: Notice | null };
+    /** A link in the address that could not be read. */
+    refused: Notice | null;
+    /** Started again (a switch of configuration): the chart on screen goes to the address. */
+    again: boolean;
+}
 
 type Dialog =
     | Editor
@@ -309,9 +323,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         blank: () => viewBlank(this.props.props.initial, this.limitsOf(), this.viewAt),
         location: () => window.location,
         history: () => window.history,
-        openChart: (id, state) => this.openChart(id, false, state),
-        newChart: () => this.newChart(false, false),
-        linked: (state, history) => this.showLinked(state, !history),
+        go: (to, from) => void this.go(to, from),
         notice: (text) => this.setState({ notice: { kind: 'error', text } }),
         redraw: () => this.forceUpdate()
     });
@@ -402,15 +414,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) {
             // (While starting, start() opens the chart asked for once it is ready, see there. A
-            // chartId beside the saved chart the address names already (its path, or a link's
-            // entry), a binding that came late, opens nothing again: a link's state on that chart
-            // stays on screen. The address decides, Address.reroute.)
-            const { id, changed } = this.address.reroute();
-            if (this.state.phase === 'ready' && changed) {
-                if (id) this.openChart(id, false);
-                // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
-                else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
-            }
+            // chartId beside the chart the address names already (its path, or a link's entry, an
+            // unsaved chart's too), a binding that came late, opens nothing again: a link's state
+            // stays on screen. The address decides, Address.onChartIdChange.)
+            const to = this.address.onChartIdChange();
+            if (this.state.phase === 'ready' && to) void this.go(to, 'prop');
         }
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its
@@ -510,13 +518,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.startFailures = 0;
         // (An export running stops: nothing more is asked or saved under the old configuration.)
         [...this.exportStops].forEach((stop) => stop());
-        this.chartGen++;
+        this.newGeneration();
         this.tags.reset();
         this.loader.reset();
         this.bars.reset();
         this.overlays.reset();
         this.savedCharts.reset();
-        if (!this.address.requestedChartId()) this.address.routeId = null;
+        this.address.configurationSwitched();
         const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
         // (A dialog about the chart as a saved chart closes with the new chart generation, see savedDialogs.)
         this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null },
@@ -600,11 +608,67 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private showLinked(state: ChartState, url: boolean, start: { config: ConfigInfo | null; notice: Notice | null } | null = null): void {
         const { chart, notice } = this.adapted(state, 'link', start ? start.config : this.state.config);
-        this.chartGen++;
+        this.newGeneration();
         this.address.fromLink = true;
         this.setState({ phase: 'ready', saved: null, chart, history: emptyHistory(chart), notice: start?.notice ?? notice,
             data: {}, compare: {}, compareBars: {}, loaded: null, alarms: [], alarmError: null, alarmsTruncated: false });
         this.afterChartChange(chart, url);
+    }
+
+    /**
+     * The one chart transition of the address (Address's Navigation): what the start, the address
+     * or the chartId prop asks for goes on screen here. A saved chart opens with its access checked
+     * by the gateway, with a link's state on top or as saved; an unsaved chart's state from a link
+     * opens as an unsaved chart, never on a saved chart the view names (so Save makes a new chart of
+     * it, and a saved chart the user may not read is never asked for); the view's chart. Each moves
+     * the chart generation on (newGeneration), which closes the editors and dialogs of the chart
+     * before. `from`: the start (`start`: what it read, and the view's chart it shows), browser
+     * history (the address left as it is), a link pasted into the tab (the chart's entry written as
+     * it opens), the chartId prop (the view's chart only in place of a saved chart, shown or on its
+     * way).
+     */
+    private async go(to: Navigation, from: 'start' | 'history' | 'paste' | 'prop', start: StartContext | null = null): Promise<void> {
+        if (to.kind === 'saved') {
+            if (start) {
+                // A saved chart's page shows nothing of the link's state until access is confirmed.
+                // (openChart cuts the link's state to the pen limit and says so.)
+                // (Nothing is said of the chart on screen: the saved chart replaces it, and its answer
+                // says its own, also that the configuration switched to has no such chart.)
+                if (to.state) this.address.fromLink = true;
+                this.setState({ notice: startNotice({ link: start.refused, config: start.configNotice, chart: start.first.notice }, true) });
+            }
+            await this.openChart(to.id, false, to.state);
+        } else if (to.kind === 'linked') {
+            this.showLinked(to.state, from === 'paste', start ? { config: start.config, notice: start.configNotice } : null);
+        } else if (start) {
+            const { first } = start;
+            const notice = startNotice({ link: start.refused, config: start.configNotice, chart: first.notice }, false);
+            this.setState({ phase: 'ready', chart: first.chart, notice, history: emptyHistory(first.chart) });
+            // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.
+            // That chart, cut to the new configuration's limits maybe, goes to the address then: what is
+            // there is no longer what is on screen.)
+            this.afterChartChange(first.chart, start.again);
+        } else if (from === 'history') {
+            this.newChart(false, false);
+        } else if (from !== 'prop' || this.state.saved || this.opening === this.chartGen) {
+            // (For the chartId prop also while a chart asked for is still on its way: it no longer is
+            // asked for, so it does not open.)
+            this.newChart(false);
+        }
+    }
+
+    /**
+     * Another chart goes on screen (a saved chart opening, a link's state, a new chart, a switch of
+     * configuration): the chart generation moves on, and an editor of the chart before (a pen's
+     * settings, a calculated pen's draft, comparisons, chart settings) closes; a submit from one
+     * opened before is refused (editorOn). The dialogs about a saved chart and the note dialog
+     * close by the same generation (savedDialogs.changed, noteDialogs.changed).
+     */
+    private newGeneration(): number {
+        const gen = ++this.chartGen;
+        this.setState((s) => (isEditor(s.dialog) && !editorOn(s.dialog, gen)
+            ? { dialog: null, dialogBusy: false, dialogError: null, pointPen: null } : null));
+        return gen;
     }
 
     /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
@@ -648,40 +712,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!again) this.viewAt = now;
         const first = !again ? this.adapted(this.viewChart(now), 'view', config)
             : this.adapted(this.state.chart, 'chart', config);
-        const link = this.address.linkedEntry(now);
-        const linked = link?.ok ? link.entry : null;
-        const refused: Notice | null = link && !link.ok ? { kind: 'error', text: linkRefused(link.reason) } : null;
-        // (A chart that does not own the path may name its saved chart in its entry: read above, it
-        // counts first while that entry is the chart's, Address.requestedChartId.)
-        const chartId = this.address.reroute().id ?? '';
+        // (Where the address takes the chart: a link's entry counts first, on the saved chart it or
+        // the path names, or as the unsaved chart it is, Address.atStart.)
+        const { to, refused: why } = this.address.atStart(now);
+        const refused: Notice | null = why ? { kind: 'error', text: linkRefused(why) } : null;
         const prop = this.props.props.chartId;
-        if (chartId) {
-            // A saved chart's page shows nothing of the link's state until access is confirmed.
-            // (openChart cuts the link's state to the pen limit and says so.)
-            // (Nothing is said of the chart on screen: the saved chart replaces it, and its answer
-            // says its own, also that the configuration switched to has no such chart.)
-            if (linked?.state) this.address.fromLink = true;
-            this.setState({ notice: startNotice({ link: refused, config: configNotice, chart: first.notice }, true) });
-            await this.openChart(chartId, false, linked?.state ?? null);
-            if (!current()) return;
-            this.setState({ phase: 'ready' });
-        } else if (linked?.state) {
-            this.showLinked(linked.state, false, { config, notice: configNotice });
-        } else {
-            const notice = startNotice({ link: refused, config: configNotice, chart: first.notice }, false);
-            this.setState({ phase: 'ready', chart: first.chart, notice, history: emptyHistory(first.chart) });
-            // (Bars too: after a switch of configuration the chart on screen is the same, so no change of it reads them.
-            // That chart, cut to the new configuration's limits maybe, goes to the address then: what is
-            // there is no longer what is on screen.)
-            this.afterChartChange(first.chart, again);
-        }
+        await this.go(to, 'start', { config, configNotice, first, refused, again });
+        if (!current()) return;
+        if (to.kind === 'saved') this.setState({ phase: 'ready' });
         // The page asked for another chart while this one started (its chartId changed then,
         // which componentDidUpdate leaves to here): that one opens instead. (Only then: a link
         // refused as it opened stays refused, its notice on screen.)
-        const asked = this.address.requestedChartId();
-        if (this.props.props.chartId !== prop && asked !== chartId) {
-            if (asked) this.openChart(asked, false);
-            else this.newChart(false);
+        const asked = this.address.asked();
+        if (this.props.props.chartId !== prop && asked && this.address.askedId() !== (to.kind === 'saved' ? to.id : null)) {
+            void this.go(asked, 'start');
         }
         // The list, and star clicks a reload cut short, once the user and configuration from init
         // are in the state: React applies them later (read before, a chart that opened no saved
@@ -1224,7 +1268,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private submitCalc = (v: CalcValues) => {
         const d = this.state.dialog;
-        if (!d || d.kind !== 'calc') return;
+        // (Refused when opened on another chart than the one on screen: its draft names that chart's pens.)
+        if (!d || d.kind !== 'calc' || !editorOn(d, this.chartGen)) return;
         // Names are kept as the ids of the pens they name today, so renaming or removing a pen
         // later never redirects the calculation to another one.
         const expr = this.exprWithIds(v.expr, this.state.chart.pens);
@@ -1249,7 +1294,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Opens a pen's settings (the pen is pointed out on the chart while they are open). */
     private openPenEditor = (id: string) => {
-        this.setState({ dialog: { kind: 'pen', id }, dialogError: null, pointPen: null });
+        this.setState({ dialog: { kind: 'pen', id, gen: this.chartGen }, dialogError: null, pointPen: null });
     };
 
     /** The previous or next pen's settings, in the legend's order. */
@@ -1257,7 +1302,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.state.dialog;
         if (d?.kind !== 'pen') return;
         const next = stepPen(this.state.chart.pens.map((x) => x.id), d.id, dir);
-        if (next) this.setState({ dialog: { kind: 'pen', id: next } });
+        if (next && editorOn(d, this.chartGen)) this.setState({ dialog: { kind: 'pen', id: next, gen: d.gen } });
     };
 
     private closeEditor = () => {
@@ -1565,7 +1610,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
         const now = Date.now();
-        const gen = ++this.chartGen;
+        const gen = this.newGeneration();
         this.opening = gen;
         const r = await this.savedCharts.open(id);
         if (this.opening === gen) this.opening = null;
@@ -1611,7 +1656,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** A new chart; with `nav` false the address is left as it is (browser Back restored it). */
     private newChart(push: boolean, nav = true) {
-        this.chartGen++;
+        this.newGeneration();
         this.address.fromLink = false;
         const chart = this.initialChart(Date.now());
         this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, compareBars: {}, loaded: null,
@@ -2044,8 +2089,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     autoStacked={this.optionCache?.autoStacked}
                     compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}
                     otherCount={comparisons.filter((c) => c.source !== 'preset').length}
-                    onOtherTimes={() => this.setState({ dialog: { kind: 'compare' }, dialogError: null })}
-                    onSettings={() => this.setState({ dialog: { kind: 'settings' }, dialogError: null })}
+                    onOtherTimes={() => this.setState({ dialog: { kind: 'compare', gen: this.chartGen }, dialogError: null })}
+                    onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.chartGen }, dialogError: null })}
                     onNoCompare={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                     markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
@@ -2108,7 +2153,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             signedIn={s.user.authenticated}
                             onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
-                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null } })}
+                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null, gen: this.chartGen } })}
                             onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null} hidden={!!editor}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
                             onPenPlot={this.onPenPlot}
@@ -2242,9 +2287,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private renderEditor(box: ReturnType<typeof editorBox>, rows: PenRow[], plotCount: number, comparisons: Comparison[]): React.ReactElement | null {
         const s = this.state;
         const d = s.dialog;
-        if (!isEditor(d) || s.phase !== 'ready') return null;
+        if (!isEditor(d) || s.phase !== 'ready' || !editorOn(d, this.chartGen)) return null;
         const chart = s.chart;
         const close = this.closeEditor;
+        // (What it does lands only on the chart it was opened on.)
+        const live = () => this.state.dialog === d && editorOn(d, this.chartGen);
         if (d.kind === 'pen') {
             const i = chart.pens.findIndex((x) => x.id === d.id);
             const row = rows.find((r) => r.pen.id === d.id);
@@ -2256,10 +2303,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     : `Bars of a ${pen.bars?.value === 'count' ? 'count' : 'sum'} per period are not in the pen's units, so its limits are not drawn on them or named in the x-trace. They are kept, and apply again with another value per period or another style.`}
                 onLimitsShown={() => pen.kind === 'tag' && pen.path && this.refreshLimits([pen.path])}
                 onLimitsDiscarded={(text) => this.mounted && this.toast(text)}
-                onChange={(patch) => this.changePen(d.id, patch)} onPlot={(plot) => this.onPenPlot(d.id, plot)}
-                onMove={(dir) => this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
-                onRemove={() => { this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
-                onEditExpression={() => this.setState({ dialog: { kind: 'calc', editId: d.id, back: d } })} />;
+                onChange={(patch) => live() && this.changePen(d.id, patch)} onPlot={(plot) => live() && this.onPenPlot(d.id, plot)}
+                onMove={(dir) => live() && this.movePen(d.id, dir)} onStep={this.stepPenEditor} onClose={close}
+                onRemove={() => { if (!live()) return; this.updatePens((ps) => ps.filter((x) => x.id !== d.id)); this.setState({ dialog: null, pointPen: null }); }}
+                onEditExpression={() => live() && this.setState({ dialog: { kind: 'calc', editId: d.id, back: d, gen: d.gen } })} />;
         }
         if (d.kind === 'settings') {
             return <ChartSettings box={box} plots={chart.stacked ? (chart.plotMode ?? 'unit') : 'single'} autoStacked={this.optionCache?.autoStacked}
@@ -2274,7 +2321,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 onMultiPin={(on) => this.setState({ multiPin: on })}
                 onCompare={(c) => this.setState({ chart: c ? { ...this.state.chart, compare: c }
                     : { ...this.state.chart, compare: null, compareShifts: undefined } })}
-                onOtherTimes={() => this.setState({ dialog: { kind: 'compare', back: d } })} onClose={close} />;
+                onOtherTimes={() => this.setState({ dialog: { kind: 'compare', back: d, gen: d.gen } })} onClose={close} />;
         }
         if (d.kind === 'compare') {
             return <CompareDialog start={chart.start} end={chart.end} live={chart.live} tz={this.tz} comparisons={comparisons} box={box}
@@ -2288,8 +2335,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const edit = d.editId ? chart.pens.find((p) => p.id === d.editId) : undefined;
         return <CalcDialog pens={pens} editing={!!edit} validate={this.validateExpr} onSubmit={this.submitCalc} onClose={close} box={box}
             backLabel={d.back ? 'Pen' : undefined}
-            // (A new key for another pen: the editor starts from that pen's expression.)
-            key={d.editId ?? 'new'} initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
+            // (A new key for another pen or another chart: the editor starts from that pen's expression.)
+            key={`${d.gen}:${d.editId ?? 'new'}`} initial={{ name: edit?.name ?? '', unit: edit?.unit ?? '', expr: edit?.expr ?? '' }} />;
     }
 
     private renderDialog() {

@@ -425,3 +425,83 @@ test('a link\'s saved chart in the second chart stays, with its state, when that
     }
     await context.close();
 });
+
+test('an unsaved second chart\'s link opens as an unsaved chart, never on the recipient\'s chartId, also one they may not read', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await openChart(page, '/pair');
+    await signIn(page, 'alice');
+    await openChart(page, '/pair');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const side = roots.nth(1);
+    const chartIdInput = (p: Page) => p.locator('input[placeholder="Saved chart id for the side chart"]');
+    const save = async (p: Page, root: typeof side, title: string) => {
+        await root.getByTestId('pcu-save').click();
+        await p.getByTestId('pcu-dialog-title').fill(title);
+        await p.getByTestId('pcu-vis-private').check();
+        await p.getByTestId('pcu-dialog-ok').click();
+        await expect(root.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+        await expect.poll(() => entryOf(p.url(), 'side')?.chart).toBeTruthy();
+        return String(entryOf(p.url(), 'side')!.chart);
+    };
+    // Alice's own saved side chart over a day: the chart her chartId binding will name.
+    await pick(page, side, 'Last 24 hours');
+    const titleB = unique('E2E side bound');
+    const b = await save(page, side, titleB);
+    // Then an unsaved side chart over a week (New), and its link: marked unsaved, no saved chart in it.
+    await side.getByTestId('pcu-chart-menu').click();
+    await side.getByTestId('pcu-new').click();
+    await expect(side.getByTestId('pcu-title-text')).not.toHaveText(titleB);
+    await pick(page, side, 'Last 7 days');
+    await expect.poll(() => entryOf(page.url(), 'side')?.span).toBe(7 * 86_400_000);
+    expect(entryOf(page.url(), 'side')?.new).toBe(1);
+    expect(entryOf(page.url(), 'side')?.chart).toBeUndefined();
+    const link = `${page.url().split('#')[0].replace(/\/pair\/.*$/, '/pair')}#side=${/[#&]side=([^&]*)/.exec(new URL(page.url()).hash)![1]}`;
+
+    // Alice opens it in another tab, then her side chart's chartId binding names B: the unsaved week stays.
+    const other = await context.newPage();
+    await other.goto(link);
+    const side2 = other.getByTestId('pcu-root').nth(1);
+    await expect(side2).toHaveAttribute('data-span', String(7 * 86_400_000), { timeout: 60_000 });
+    await chartIdInput(other).fill(b);
+    await other.keyboard.press('Enter');
+    await expect(side2).toHaveAttribute('data-chart-id', b);
+    await other.waitForTimeout(3000);
+    await expect(side2).toHaveAttribute('data-span', String(7 * 86_400_000));
+    await expect(side2.getByTestId('pcu-title-text')).not.toHaveText(titleB);
+    // Save makes a new chart of it; B stays as it was saved.
+    const titleC = unique('E2E side from link');
+    const c = await save(other, side2, titleC);
+    expect(c).not.toBe(b);
+    await other.close();
+    await chartIdInput(page).fill(b);
+    await page.keyboard.press('Enter');
+    await expect(side.getByTestId('pcu-title-text')).toHaveText(titleB, { timeout: 30_000 });
+    await expect(side).toHaveAttribute('data-span', String(86_400_000));
+
+    // Bob may not read B: with his chartId binding naming it, the link opens all the same, nothing refused.
+    const { context: bobs, page: bob } = await sessionAs(browser, 'bob', '/pair');
+    await bob.goto(link);
+    const side3 = bob.getByTestId('pcu-root').nth(1);
+    await expect(side3).toHaveAttribute('data-span', String(7 * 86_400_000), { timeout: 60_000 });
+    await chartIdInput(bob).fill(b);
+    await bob.keyboard.press('Enter');
+    await bob.waitForTimeout(3000);
+    await expect(side3).toHaveAttribute('data-span', String(7 * 86_400_000));
+    await expect(side3.getByTestId('pcu-notice')).toHaveCount(0);
+    await expect(side3).not.toContainText(titleB);
+    await bobs.close();
+
+    for (const [id, title] of [[c, titleC], [b, titleB]]) {
+        await chartIdInput(page).fill(id);
+        await page.keyboard.press('Enter');
+        await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+        await side.getByTestId('pcu-chart-menu').click();
+        await side.getByTestId('pcu-delete').click();
+        await page.getByTestId('pcu-dialog-ok').click();
+        await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+    }
+    await context.close();
+});
