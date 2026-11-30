@@ -332,6 +332,79 @@ class BarReaderTest {
         org.junit.jupiter.api.Assertions.assertFalse(out.has("incomplete"), out.toString());
     }
 
+    // ----- a planned slice the historian gave no row for -----
+
+    /**
+     * A historian whose aggregate reads give a row of sum 1, count 1 for each slice asked for that
+     * starts before {@code until}, except the slice starting at {@code skipped}; nine values counted.
+     */
+    private TagHistoryManager slicesExcept(long skipped, long until) {
+        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
+            (proxy, method, args) -> {
+                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
+                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
+                if (count(p, w, 9)) {
+                    return null;
+                }
+                long from = p.getStartDate().getTime();
+                long to = p.getEndDate().getTime();
+                int n = p.getReturnSize();
+                long slice = (to - from) / n;
+                sliceReads.add(new long[] {from, to, slice});
+                w.initialize(new String[] {"t_stamp", "sum", "count", "min", "max"},
+                    new Class<?>[] {Date.class, Double.class, Long.class, Double.class, Double.class}, true, n);
+                for (int k = 0; k < n; k++) {
+                    long t = from + k * slice;
+                    if (t != skipped && t < until) {
+                        w.write(new Object[] {new Date(t), 1.0, 1L, 1.0, 1.0}, GOOD);
+                    }
+                }
+                w.finish();
+                return null;
+            });
+    }
+
+    @Test
+    void aSliceTheHistorianGaveNoRowForLeavesItsPeriodOutUnlessItLeavesEmptySlicesOut() throws Exception {
+        // (Two days; on an unknown historian read in slices of two hours, the TimescaleDB one in days.)
+        long day = 24 * H;
+        long[] edges = {T0, T0 + day, T0 + 2 * day};
+        JsonObject out = new BarReader(new HistoryService(slicesExcept(T0 + 4 * H, Long.MAX_VALUE)), BarReader.MEDIANS,
+            HistorianType.UNKNOWN, 1).bars(TAG, edges, PeriodBars.Value.SUM);
+        assertEquals(2 * H, sliceReads.get(0)[2], "slices of two hours");
+        // (The first day would be the sum of 11 of its 12 slices: no bar, said.)
+        assertEquals(1, out.getAsJsonArray("v").size(), out.toString());
+        assertEquals(T0 + day, out.getAsJsonArray("t").get(0).getAsLong(), out.toString());
+        assertEquals(12.0, out.getAsJsonArray("v").get(0).getAsDouble(), 1e-9, out.toString());
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("incomplete").getAsBoolean(), out.toString());
+        // (The Core historian answers every slice, an empty one too: one missing is as unsure.)
+        sliceReads.clear();
+        out = new BarReader(new HistoryService(slicesExcept(T0 + 4 * H, Long.MAX_VALUE)), BarReader.MEDIANS,
+            HistorianType.CORE, 1).bars(TAG, edges, PeriodBars.Value.SUM);
+        org.junit.jupiter.api.Assertions.assertTrue(out.get("incomplete").getAsBoolean(), out.toString());
+        // (The TimescaleDB historian leaves a slice with nothing stored out: an empty day, no bar, not unsure.)
+        sliceReads.clear();
+        out = new BarReader(new HistoryService(slicesExcept(T0, Long.MAX_VALUE)), BarReader.MEDIANS,
+            HistorianType.TIMESCALEDB, 1).bars(TAG, edges, PeriodBars.Value.SUM);
+        assertEquals(day, sliceReads.get(0)[2], "slices of a day");
+        assertEquals(1, out.getAsJsonArray("v").size(), out.toString());
+        assertEquals(T0 + day, out.getAsJsonArray("t").get(0).getAsLong(), out.toString());
+        org.junit.jupiter.api.Assertions.assertFalse(out.has("incomplete"), out.toString());
+    }
+
+    @Test
+    void aSliceStartingAfterNowIsNoSliceMissed() throws Exception {
+        // (Four hourly bars from two hours ago: the slice still to come has no row.)
+        long now = System.currentTimeMillis();
+        long from = Math.floorDiv(now, H) * H - 2 * H;
+        long[] edges = {from, from + H, from + 2 * H, from + 3 * H, from + 4 * H};
+        JsonObject out = new BarReader(new HistoryService(slicesExcept(-1, now)), BarReader.MEDIANS,
+            HistorianType.UNKNOWN, 1).bars(TAG, edges, PeriodBars.Value.SUM);
+        assertEquals(H, sliceReads.get(0)[2], "slices of an hour");
+        assertEquals(3, out.getAsJsonArray("v").size(), out.toString());
+        org.junit.jupiter.api.Assertions.assertFalse(out.has("incomplete"), out.toString());
+    }
+
     // ----- reading raw is bounded: above the limit the aggregates, said to maybe hold bad values -----
 
     /** Two hours, a value a second (7,201), one in every 1,000 bad (its value -1,000,000). */
