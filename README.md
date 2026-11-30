@@ -188,7 +188,8 @@ activation, no fee per gateway.
   from the Pens tab (a note moved to another time is stored under a new id, the
   one before removed; when that removal does not happen, or the gateway cannot tell
   in time, the chart says so and keeps both, and the same move again removes the old
-  one without storing a third). Annotations you bind (batches, shifts, ...) show too. A chart
+  one without storing a third, also from another session and before the historian lists
+  the new one; moves of one note are made one at a time). Annotations you bind (batches, shifts, ...) show too. A chart
   shows the newest 1,000 notes of its range over all its pens, those of the range on
   screen first, the margin read around it only filling what they leave; since the historian
   hands over a range's notes as one list, the gateway reads each pen's notes back
