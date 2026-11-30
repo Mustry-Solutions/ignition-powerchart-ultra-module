@@ -1,4 +1,4 @@
-import { canonical, defaultState, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
+import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -16,6 +16,37 @@ describe('chart state', () => {
             expect(() => normalizeState(raw, NOW)).not.toThrow();
         }
         expect(normalizeState({ axes: { a: { min: 2, max: 1 } } }, NOW).axes).toEqual({});
+    });
+
+    test('a link\'s numbers too large for JSON (read as Infinity) are not kept', () => {
+        const raw = JSON.parse('{"axes":{"a":{"min":0,"max":1e999},"b":{"min":-1e999,"max":5},"c":{"min":1,"max":2}},'
+            + '"notes":[{"t":1000,"t2":1e999,"text":"x"},{"t":1000,"t2":9e15,"text":"y"},{"t":1000,"t2":2000,"text":"z"}]}');
+        const s = normalizeState(raw, NOW);
+        expect(s.axes).toEqual({ c: { min: 1, max: 2 } });
+        expect(s.notes.map((n) => n.t2)).toEqual([undefined, undefined, 2000]);
+        expect(9e15).toBeGreaterThan(MAX_TIME);
+    });
+
+    test('a bar period is kept only within the gateway\'s bounds per unit', () => {
+        expect(barSpecOf({ every: 1440, unit: 'minute', value: 'sum' })).toEqual({ every: 1440, unit: 'minute', value: 'sum' });
+        expect(barSpecOf({ every: 1441, unit: 'minute', value: 'sum' })).toBeUndefined();
+        expect(barSpecOf({ every: 24, unit: 'hour', value: 'avg' })).toBeDefined();
+        expect(barSpecOf({ every: 48, unit: 'hour', value: 'avg' })).toBeUndefined();
+        for (const unit of ['day', 'week', 'month']) {
+            expect(barSpecOf({ every: 999, unit, value: 'max' })).toBeDefined();
+            expect(barSpecOf({ every: 1000, unit, value: 'max' })).toBeUndefined();
+        }
+    });
+
+    test('the pen limit: the gateway\'s word, else Maximum Pens, else as many as a state keeps', () => {
+        expect(penLimit({ maxPens: null, penLimit: 200 })).toBe(200);
+        expect(penLimit({ maxPens: 12, penLimit: 12 })).toBe(12);
+        // (An older gateway sends no penLimit: an empty Maximum Pens is the gateway's 200, never no limit.)
+        expect(penLimit({ maxPens: null })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 30 })).toBe(30);
+        expect(penLimit(null)).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 0, penLimit: Number.NaN })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ penLimit: 5000 })).toBe(MAX_PENS_IN_STATE);
     });
 
     test('duplicate and unsafe pen ids are replaced', () => {

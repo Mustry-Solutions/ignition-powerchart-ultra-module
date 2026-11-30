@@ -985,8 +985,8 @@ Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> (Core
 historian), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
 `/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
 `/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
-Range longer than it allows), `/pinned` (a tile beside a saved chart's page) and
-the gateway page at
+Range longer than it allows), `/pinned` (a tile beside a saved chart's page), `/switch`
+(a chart whose configuration two buttons switch) and the gateway page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

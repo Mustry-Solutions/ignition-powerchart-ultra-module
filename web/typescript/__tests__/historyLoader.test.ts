@@ -422,6 +422,32 @@ describe('bars per period', () => {
         expect(h.state.compareBars).toEqual({});
     });
 
+    test('after a reset (another configuration), a fixed range read before is read again: history and bars', async () => {
+        const h = harness({ bars: [flow], span: 3 * H });
+        h.state.chart = { start: T0 - 4 * H, end: T0 - H, live: false };
+        h.loader.schedule(true);
+        h.loader.scheduleBars(true);
+        jest.advanceTimersByTime(0);
+        h.ops('history')[0].resolve({});
+        h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 4 * H], [5]) } });
+        await settle();
+        // Covered: nothing is read again for the same range.
+        h.loader.schedule(false);
+        h.loader.scheduleBars(false);
+        jest.advanceTimersByTime(1000);
+        expect(h.ops('history')).toHaveLength(1);
+        expect(h.ops('bars')).toHaveLength(1);
+        // The chart forgets what it read (as on a switch of configuration) and the loader is reset.
+        h.state.loaded = null;
+        h.state.barData = {};
+        h.nextChart();
+        h.loader.schedule(false);
+        h.loader.scheduleBars(false);
+        jest.advanceTimersByTime(1000);
+        expect(h.ops('history')).toHaveLength(2);
+        expect(h.ops('bars')).toHaveLength(2);
+    });
+
     test('a slow read is not given up for the 30-second refresh: its answer shows, then the next read starts', async () => {
         const h = harness({ bars: [flow], span: 3 * H });
         h.loader.scheduleBars(true);

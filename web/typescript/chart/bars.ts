@@ -1,7 +1,7 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
 import { formatBoxDate, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
-import { BAR_VALUES, BarSpec, BarUnit, BarValue } from './state';
+import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
     // singular, plural, short
@@ -67,11 +67,7 @@ export function isRate(unit: string | undefined): boolean {
         || /\bper\s+(second|minute|hour|day|week|month|year)$/i.test(u);
 }
 
-/**
- * The most units one bar covers, as the gateway allows: minutes and hours start again at every
- * midnight, so a bar of them is at most a day.
- */
-export const MAX_EVERY: Record<BarUnit, number> = { minute: 1440, hour: 24, day: 999, week: 999, month: 999 };
+export { MAX_EVERY };
 
 /** How many units per bar, kept within what the unit allows. */
 export function everyFor(unit: BarUnit, every: number): number {

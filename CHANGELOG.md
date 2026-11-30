@@ -11,6 +11,24 @@ All notable changes to PowerChart Ultra. The format follows
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
+### Browser: a switch of configuration, the pen limit and saving twice
+
+- A chart whose configuration changes (a binding on its configuration prop) reads everything again
+  under the new one: tag info and limits, history, bars and the range they cover, comparisons,
+  alarms, notes and the roles to share with. Answers still on their way for the old one are
+  dropped. Before, a fixed range kept the bars read under a configuration that allowed the tag.
+  A configuration set by a binding is now read as its value on the gateway too.
+- The pen limit is the gateway's: with Maximum Pens empty a chart takes at most 200 pens, also
+  from the tag browser, the initial pens and bound pens that join later.
+- A second click on Save while the first save is on its way is not sent again (it was refused as
+  someone else's change).
+- A clean tile without its legend (`legend: false`) still says why its saved chart is not there:
+  deleted, no access or not found.
+- The share dialog asks the gateway for the roles to share with when it opens
+  (`charts.shareRoles`); with an older gateway it uses the roles from init.
+- A link or saved state with numbers too large for JSON (1e999) keeps no axis scale or note end
+  of them, and a bar period the gateway refuses (48 hours, 1000 days) is not kept.
+
 ### Gateway: history that never holds up the rest, bars from good values, safe configuration writes
 
 - History, bars and export pages no longer hold a request thread while a historian reads: init,

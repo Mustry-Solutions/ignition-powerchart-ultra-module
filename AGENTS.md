@@ -221,9 +221,18 @@ Perspective session.
   `ReadingContext`), lanes, export and its size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
   `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
-  `draw.ts`), plus small browser registries shared by the charts on a page (sync
+  `draw.ts`), what a chart knows of each pen beyond its settings (`penFacts.ts`: name,
+  unit, format, lane, states and their colours, style, bars key, limits from its source,
+  calculation references, from the tag info and bindings handed in), the data per pen and
+  per comparison with calculated pens and the cache that keeps them (`penData.ts`), plus
+  small browser registries shared by the charts on a page (sync
   groups in `sync.ts`, URL keys and the page path's owner in `urlKeys.ts`).
   `web/typescript/component/`: the React class component and its parts;
+  `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
+  path and its URL key, the state in the fragment, navigation, the link to copy, browser
+  Back and a pasted link), with a host handed in; `SyncLink.ts`, the same for its sync
+  group and the Time Range it follows (time, traces and hover shared and taken, the clip
+  of a shorter maximum range, the range prop followed and written back);
   `HistoryLoader.ts`, a plain class (no React) that reads history, comparisons
   and bars and keeps live values, with the request function and the chart's view
   and state handed in (its races are Jest tested; a bar read names its stream,

@@ -113,6 +113,22 @@ export class OverlayLoader {
         this.notesTicker = undefined;
     }
 
+    /**
+     * The chart's configuration changed: what was read under the old one goes, replies on their
+     * way too (the new one may allow other tags and another alarm journal), and the next history
+     * read reads both again.
+     */
+    reset(): void {
+        this.alarmSeq++;
+        this.notesSeq++;
+        this.alarmTried = null;
+        this.alarmsInFlight = false;
+        this.alarmsAgain = false;
+        this.notesTried = null;
+        this.noteEdits.clear();
+        this.host.update(() => ({ alarms: [], alarmError: null, alarmsTruncated: false, hnotes: [], notesError: null, notesTruncated: false }));
+    }
+
     /** A history read answered (or there are no tag pens): alarms and notes follow it. */
     afterRead(): void {
         this.refreshAlarms();
