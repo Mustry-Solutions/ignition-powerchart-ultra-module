@@ -18,6 +18,8 @@ All notable changes to PowerChart Ultra. The format follows
   list now reads the charts saved since two minutes before it started once more.
 - The roles a chart is shared with go in the chart list and an opened chart only to who may
   change it (its owner, an admin). Before, every reader was told them.
+- A release tag whose version has no section in `CHANGELOG.md` stops the release workflow before
+  it publishes (`ops/changelog-notes.py` exits with why); before, it published placeholder notes.
 
 ### Gateway: review round 24
 
