@@ -397,11 +397,10 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 {s.results ? (
                     <div>
                         {s.searching && <div className="pcu-muted">Searching…</div>}
-                        {s.results.items.length === 0 && !s.searching && <div className="pcu-muted">No tags match "{s.query}".
-                            {/* (A path typed outside the tags this chart may show: say so, not only "no match".) */}
-                            {/^\[|\//.test(s.query) && s.roots && s.roots.length > 0 && <> This chart shows tags under {s.roots.map((r) => r.path).join(', ')} only.</>}</div>}
+                        {s.results.items.length === 0 && !s.searching
+                            && <SearchNone query={s.query} complete={s.results.complete} roots={(s.roots ?? []).map((r) => r.path)} />}
                         <ul className="pcu-tree pcu-tree-results" role="tree" aria-label="Matching tags">{s.results.items.map((n, i) => this.renderTag(n, 0, true, i === 0))}</ul>
-                        {!s.results.complete && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
+                        {!s.results.complete && s.results.items.length > 0 && <div className="pcu-muted">Showing the first matches. Type more to narrow down.</div>}
                     </div>
                 ) : s.searching ? <div className="pcu-muted">Searching…</div> : (
                     <div className="pcu-tree-wrap">
@@ -734,6 +733,21 @@ function stateStripes(colors: string[]): string {
     const cs = colors.slice(0, 4);
     const step = 100 / cs.length;
     return `linear-gradient(to right, ${cs.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(', ')})`;
+}
+
+/**
+ * What a search that found nothing says: no tag matches, or, when it stopped before it saw every
+ * tag (a folder cut at its limit, its time up, a folder that could not be browsed), none in the
+ * part it saw. A path typed outside the tags this chart may show says so too.
+ */
+export function SearchNone(p: { query: string; complete: boolean; roots: string[] }): JSX.Element {
+    return (
+        <div className="pcu-muted" data-testid="pcu-search-none">
+            {p.complete ? <>No tags match "{p.query}".</>
+                : <>No tags match "{p.query}" in the tags searched, but the search stopped before it saw every tag. Open the folders to look further.</>}
+            {/^\[|\//.test(p.query) && p.roots.length > 0 && <> This chart shows tags under {p.roots.join(', ')} only.</>}
+        </div>
+    );
 }
 
 export function toHex(c: string): string {
