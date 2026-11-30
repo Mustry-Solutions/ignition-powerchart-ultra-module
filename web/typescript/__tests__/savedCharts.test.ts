@@ -128,6 +128,43 @@ describe('stars', () => {
     });
 });
 
+describe('the list', () => {
+    test('an answer to an older list than the one shown is not shown, nor is its failure', async () => {
+        const h = harness();
+        void h.charts.load();
+        void h.charts.load();
+        const [older, newer] = h.ops('charts.list');
+        newer.resolve({ items: [summary('b')], favourites: [] });
+        await settle();
+        older.resolve({ items: [summary('a'), summary('removed')], favourites: [] });
+        await settle();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['b']);
+        void h.charts.load();
+        void h.charts.load();
+        const [third, fourth] = h.ops('charts.list').slice(2);
+        fourth.resolve({ items: [summary('c')], favourites: [] });
+        await settle();
+        third.reject(new Error('The chart database is down.'));
+        await settle();
+        expect(h.state.chartsError).toBeNull();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['c']);
+    });
+
+    test('answers in the order asked are each shown, the newest last', async () => {
+        const h = harness();
+        void h.charts.load();
+        void h.charts.load();
+        const [older, newer] = h.ops('charts.list');
+        older.reject(new Error('Busy.'));
+        await settle();
+        expect(h.state.chartsError).toBe('Busy.');
+        newer.resolve({ items: [summary('b')], favourites: [] });
+        await settle();
+        expect(h.state.chartsError).toBeNull();
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['b']);
+    });
+});
+
 describe('the saved chart on screen', () => {
     test('an open answered for a chart that is no longer asked for is dropped', async () => {
         const h = harness();
@@ -301,5 +338,19 @@ describe('a switch of configuration', () => {
         await settle();
         expect(h.state.charts![0]).toMatchObject({ starred: true, stars: 1 });
         expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
+    });
+
+    test('a click waiting behind one on its way is not sent under the new configuration', async () => {
+        const h = harness();
+        h.charts.star('a', true);
+        h.charts.star('a', false);
+        expect(h.ops('charts.star')).toHaveLength(1);
+        h.switchTo('other');
+        h.ops('charts.star')[0].resolve({ starred: true, stars: 3 });
+        await settle();
+        // (The old queue sent nothing more through the chart's gateway end, now the new configuration's.)
+        expect(h.ops('charts.star')).toHaveLength(1);
+        expect(h.store.getItem(STAR_WISHES_KEY)).toBeNull();
+        expect(h.said.toasts).toEqual([]);
     });
 });
