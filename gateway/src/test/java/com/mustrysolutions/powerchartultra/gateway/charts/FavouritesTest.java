@@ -566,4 +566,37 @@ class FavouritesTest {
         // (Never someone else's: dave of a named identity provider does not list it.)
         assertTrue(Charts.list(s, ChartUser.of("default", "dave", List.of("Operator"))).isEmpty());
     }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void anEmptyIdentityProviderNameIsOneValueWhetherItsDatabaseStoresItEmptyOrNull(TestDb db) throws Exception {
+        // (A session of no identity provider name ("") creates a private chart; Oracle stores the
+        // empty owner source as NULL, as the update below makes it here: create, list, open and edit
+        // treat both as the one owner.)
+        ChartService s = service(db, "pcu_");
+        ChartUser plain = ChartUser.of("", "dave", List.of("Operator"));
+        ChartUser named = ChartUser.of("default", "dave", List.of("Operator"));
+        ChartRecord mine = Charts.create(s, plain, "Dave's own", "", Visibility.PRIVATE, List.of(), "{}");
+        String table = StoreSchema.chartTable("pcu_");
+        for (String stored : new String[] {"NULL", "''"}) {
+            db.exec("UPDATE " + table + " SET owner_source = " + stored + " WHERE chart_id = '" + mine.id() + "'");
+            assertEquals(List.of(mine.id()), Charts.list(s, plain).stream().map(ChartRecord::id).toList(), stored);
+            ChartService.Opened opened = s.open(plain, mine.id());
+            assertEquals(ReadStatus.OK, opened.status(), stored);
+            assertTrue(opened.access().mine(), stored);
+            assertTrue(opened.access().canEdit(), stored);
+            ChartRecord renamed = Charts.update(s, plain, mine.id(),
+                new ChartService.Patch("Dave's own " + stored, null, null, null, null));
+            assertEquals("Dave's own " + stored, renamed.title());
+            assertEquals("", renamed.ownerSource());
+            // (Never someone else's: dave of a named identity provider neither opens nor changes it.)
+            assertTrue(Charts.list(s, named).isEmpty(), stored);
+            assertEquals(ReadStatus.NO_ACCESS, s.open(named, mine.id()).status(), stored);
+            assertThrows(ChartException.class, () -> Charts.update(s, named, mine.id(),
+                new ChartService.Patch("Taken", null, null, null, null), renamed.revision()));
+        }
+        db.exec("UPDATE " + table + " SET owner_source = NULL WHERE chart_id = '" + mine.id() + "'");
+        Charts.delete(s, plain, mine.id());
+        assertTrue(Charts.list(s, plain).isEmpty());
+    }
 }

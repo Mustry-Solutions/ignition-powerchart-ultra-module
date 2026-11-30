@@ -238,7 +238,8 @@ Perspective session.
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more).
     - `ShareRoles`: the roles to share with, looked up on the lookup threads and waited for
       `LOOKUP_MS` (10 s) at most (`within`).
-    - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends.
+    - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends;
+      an empty identity provider name and a NULL one (as Oracle stores it) are one owner (`owns`).
     - `ChartRecord`: a saved chart as stored. `ReadStatus`: what opening a saved chart came to,
       none but OK with its title or state. `ChartException`: a refused or failed chart action with
       its code.
