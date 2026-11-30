@@ -70,6 +70,8 @@ public final class LiveFeed {
     private long generation = Long.MIN_VALUE;
     /** The load of the component the generation counts in. */
     private String load;
+    /** The load of the newest live request to arrive (see {@link #arrived}); null before the first. */
+    private String newestLoad;
     private boolean stopped;
 
     private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
@@ -98,10 +100,25 @@ public final class LiveFeed {
     }
 
     /**
+     * A live request of this load arrived, before it waits for anything: called in arrival order.
+     * Once a request of another load has arrived, the loads before it are over, and their requests
+     * still under way (an old load's cleanup that ran late) change nothing.
+     */
+    public synchronized void arrived(String loadId) {
+        if (loadId != null) {
+            newestLoad = loadId;
+        }
+    }
+
+    /**
      * As {@link #set(Map, long, long)}, for one load of the component ({@code loadId}, null when
      * the browser sends none): generations count within a load, so a new load starts them again.
+     * A request of a load that is no longer the newest to arrive is refused.
      */
     public synchronized boolean set(Map<String, TagRef> pens, long intervalMs, long gen, String loadId) {
+        if (loadId != null && newestLoad != null && !loadId.equals(newestLoad)) {
+            return false;
+        }
         if (loadId != null && !loadId.equals(load)) {
             load = loadId;
             generation = Long.MIN_VALUE;
@@ -214,16 +231,19 @@ public final class LiveFeed {
         s.add(t, HistoryService.value(qv.getValue()), HistoryService.quality(qv.getQuality()));
     }
 
+    /**
+     * One batch. Nothing it throws leaves it: an exception out of a task scheduled with a fixed
+     * delay would end the task, and with it the chart's live values.
+     */
     void flush() {
         synchronized (sendLock) {
-            JsonObject msg = next();
-            if (msg == null) {
-                return;
-            }
             try {
-                send.accept(msg);
+                JsonObject msg = next();
+                if (msg != null) {
+                    send.accept(msg);
+                }
             } catch (RuntimeException e) {
-                log.debugf("Live: send failed: %s", e.getMessage());
+                log.debugf("Live: a batch failed: %s", e.toString());
             }
         }
     }

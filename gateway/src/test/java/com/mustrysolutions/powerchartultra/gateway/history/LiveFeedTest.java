@@ -222,4 +222,49 @@ class LiveFeedTest {
         assertTrue(feed.set(Map.of(), 1000, 2, "load-b"));
         feed.stop();
     }
+
+    @Test
+    void anOldLoadsCleanupAppliedAfterTheNewLoadsSubscriptionChangesNothing() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10);
+        Map<String, TagRef> pens = Map.of("p1", new TagRef("default", List.of("Tank", "Level")));
+        feed.arrived("old");
+        assertTrue(feed.set(pens, 1000, 1, "old"));
+        // The component loads again: the old load's cleanup (no pens) arrives first, then the new
+        // load's subscription, but the request threads apply them the other way round.
+        feed.arrived("old");
+        feed.arrived("new");
+        assertTrue(feed.set(pens, 1000, 1, "new"));
+        assertFalse(feed.set(Map.of(), 1000, 2, "old"));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        feed.flush();
+        assertEquals(1, sent.size());
+        assertEquals("new", sent.get(0).get("loadId").getAsString());
+        assertEquals(List.of(1000L), times(sent.get(0), "p1"));
+        feed.stop();
+    }
+
+    @Test
+    void aBatchThatFailsDoesNotEndTheLiveValues() throws Exception {
+        AtomicInteger clockAsked = new AtomicInteger();
+        List<JsonObject> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        // (The clock fails once, inside the first scheduled batch: asked first by the subscription.)
+        LiveFeed feed = new LiveFeed(recording(listeners), scheduler, sent::add, t -> true, () -> 10, () -> {
+            if (clockAsked.incrementAndGet() == 2) {
+                throw new IllegalStateException("a batch that fails");
+            }
+            return System.currentTimeMillis();
+        });
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 200, 1));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        // (The first scheduled batch throws inside; later ones still run.)
+        for (int i = 0; i < 50 && sent.isEmpty(); i++) {
+            Thread.sleep(50);
+        }
+        assertTrue(clockAsked.get() > 2);
+        assertFalse(sent.isEmpty(), "a later batch went out");
+        feed.stop();
+    }
 }
