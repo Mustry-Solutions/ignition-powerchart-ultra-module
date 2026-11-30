@@ -253,10 +253,12 @@ class ExportPagerTest {
 
     @Test
     void aPageOfLongTextValuesEndsByItsTextAndEveryPointGoesOutOnce() throws Exception {
-        TestHistorian h = new TestHistorian().every(START, START + 30_000 * 1_000L - 1, 1_000);
-        String text = "x".repeat(4096);
+        // (Budgets scaled down: a page of 64 KiB of text, values of 1 KiB.)
+        long pageBytes = 64 * 1024;
+        TestHistorian h = new TestHistorian().every(START, START + 3_000 * 1_000L - 1, 1_000);
+        String text = "x".repeat(1024);
         h.valueOf = p -> text;
-        ExportPager x = new ExportPager();
+        ExportPager x = new ExportPager(System::currentTimeMillis, ExportPager.MAX_WORK, pageBytes, ExportPager.MAX_BYTES);
         String token = start(x, access, START + DAY);
         List<Long> times = new ArrayList<>();
         int pages = 0;
@@ -269,33 +271,36 @@ class ExportPagerTest {
                 times.add(o.getAsJsonArray("t").get(i).getAsLong());
             }
             // (A page ends once its text reaches the page's budget: one value past it at most.)
-            assertTrue(bytes <= ExportPager.PAGE_BYTES + text.length(), "page " + pages + ": " + bytes);
+            assertTrue(bytes <= pageBytes + text.length(), "page " + pages + ": " + bytes);
             pages++;
             if (o.get("done").getAsBoolean()) {
                 break;
             }
         }
-        assertEquals(30_000, times.size());
-        assertEquals(30_000, new java.util.HashSet<>(times).size(), "each once");
+        assertEquals(3_000, times.size());
+        assertEquals(3_000, new java.util.HashSet<>(times).size(), "each once");
         for (int i = 1; i < times.size(); i++) {
             assertTrue(times.get(i) > times.get(i - 1));
         }
-        assertTrue(pages >= 14, "ended by its text, not its points: " + pages);
+        assertTrue(pages >= 3_000 / 64, "ended by its text, not its points: " + pages);
     }
 
     @Test
     void anExportWhoseValuesComeToMoreTextThanItMayHoldIsRefusedNamingTheRange() throws Exception {
-        // (8,400 values of 64 KiB: 525 MiB of text, in far fewer points than the point budgets.)
-        TestHistorian h = new TestHistorian().every(START, START + 8_400 * 1_000L - 1, 1_000);
-        String text = "y".repeat(64 * 1024);
+        // (Budgets scaled down: 1 MiB of text for the export; 2,000 values of 1 KiB, far fewer
+        // points than the point budgets.)
+        TestHistorian h = new TestHistorian().every(START, START + 2_000 * 1_000L - 1, 1_000);
+        String text = "y".repeat(1024);
         h.valueOf = p -> text;
-        ExportPager x = new ExportPager();
+        ExportPager x = new ExportPager(System::currentTimeMillis, ExportPager.MAX_WORK, 256 * 1024, 1024 * 1024);
         String token = start(x, access, START + DAY);
         Errors.Invalid e = assertThrows(Errors.Invalid.class, () -> exportAll(x, token, access, h));
-        assertTrue(e.getMessage().contains("more than 512 MiB of text"), e.getMessage());
+        assertTrue(e.getMessage().contains("more than 1 MiB of text"), e.getMessage());
         assertTrue(e.getMessage().contains(java.time.Instant.ofEpochMilli(START) + " to "
             + java.time.Instant.ofEpochMilli(START + DAY)), e.getMessage());
         assertEquals(0, x.size(), "the export is dropped");
+        assertEquals("512 MiB", ExportPager.mib(ExportPager.MAX_BYTES));
+        assertEquals("8 MiB", ExportPager.mib(ExportPager.PAGE_BYTES));
     }
 
     @Test

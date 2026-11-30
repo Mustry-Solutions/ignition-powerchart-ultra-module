@@ -63,6 +63,11 @@ public final class ExportPager {
     /** What a value that is no text counts towards the text budgets (a number's text is about as long). */
     static final int NUMBER_SIZE = 16;
 
+    /** A text budget in words: whole MiB, else KiB. */
+    static String mib(long bytes) {
+        return bytes >= 1 << 20 ? (bytes >> 20) + " MiB" : (bytes >> 10) + " KiB";
+    }
+
     /** How much a value counts towards the text budgets: a text by its length, any other value as {@link #NUMBER_SIZE}. */
     static long textSize(Object v) {
         if (v instanceof CharSequence c) {
@@ -118,14 +123,23 @@ public final class ExportPager {
     private final Map<String, Export> exports = new ConcurrentHashMap<>();
     private final java.util.function.LongSupplier clock;
     private final long maxWork;
+    private final long pageBytes;
+    private final long maxBytes;
 
     public ExportPager() {
         this(System::currentTimeMillis, MAX_WORK);
     }
 
     ExportPager(java.util.function.LongSupplier clock, long maxWork) {
+        this(clock, maxWork, PAGE_BYTES, MAX_BYTES);
+    }
+
+    /** With text budgets of its own (tests): {@code pageBytes} per page, {@code maxBytes} per export. */
+    ExportPager(java.util.function.LongSupplier clock, long maxWork, long pageBytes, long maxBytes) {
         this.clock = clock;
         this.maxWork = maxWork;
+        this.pageBytes = pageBytes;
+        this.maxBytes = maxBytes;
     }
 
     /**
@@ -235,7 +249,7 @@ public final class ExportPager {
             long to = next.end();
             // (The points at the cursor that went out with the page before are read through, not
             // kept: a page keeps at most PAGE points however many share one timestamp.)
-            ExportRead read = readPage(history, tag, from, to, skip, PAGE, PAGE_BYTES, page);
+            ExportRead read = readPage(history, tag, from, to, skip, PAGE, pageBytes, page);
             boolean whole = read.whole();
             // (The historian's work is done whether or not this page goes out: counted at once.)
             synchronized (x) {
@@ -298,11 +312,11 @@ public final class ExportPager {
                     throw new Errors.Invalid("More than " + MAX_READ + " points read for this export: "
                         + "choose a shorter range or fewer pens.");
                 }
-                if (x.bytes + bytes > MAX_BYTES) {
+                if (x.bytes + bytes > maxBytes) {
                     exports.remove(token);
                     throw new Errors.Invalid("The values stored for this export from " + java.time.Instant.ofEpochMilli(x.start)
-                        + " to " + java.time.Instant.ofEpochMilli(x.end) + " come to more than " + (MAX_BYTES >> 20)
-                        + " MiB of text (" + tag.full() + " the last pen read), more than an export may hold: "
+                        + " to " + java.time.Instant.ofEpochMilli(x.end) + " come to more than " + mib(maxBytes)
+                        + " of text (" + tag.full() + " the last pen read), more than an export may hold: "
                         + "choose a shorter range or fewer pens.");
                 }
                 x.used += out.size();
