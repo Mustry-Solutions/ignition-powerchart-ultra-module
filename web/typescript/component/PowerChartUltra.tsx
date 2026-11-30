@@ -1331,9 +1331,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return r.ok ? { ...c, start: r.start, end: r.end, live: r.live } : { ...c, expr: undefined };
     }
 
-    /** The clock moved: a live range follows it, a calendar-bound one keeps its start there. */
+    /** The clock moved: a live range follows it, a calendar-bound one keeps its start there (in a bound Time Range's zone). */
     private tickChart(c: ChartState, now: number): ChartState {
-        return followClock(c, now, this.tz, this.maxRange);
+        return followClock(c, now, this.sync.exprZone(), this.maxRange);
     }
     private onShift = (direction: -1 | 1) => this.setChart(shiftHalf(this.state.chart, direction, this.now()));
     private onZoomOut = () => this.setChart(zoomOut(this.state.chart, this.now(), this.maxRange));

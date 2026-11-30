@@ -29,6 +29,8 @@ export interface TimeRangeProps {
 export interface RangeValue {
     from: string;
     to: string;
+    /** The zone From and To are said in: a chart bound to this value works them out there too. */
+    timeZone: string;
     start: number;
     end: number;
     live: boolean;
@@ -189,7 +191,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         this.recent = [...this.recent.filter((x) => x !== `${from}\u0000${to}`), `${from}\u0000${to}`].slice(-6);
         this.wroteAt = Date.now();
         const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
-        const value: RangeValue = { from, to, start: s.start, end: s.end, live: s.live, label };
+        const value: RangeValue = { from, to, timeZone: this.tz, start: s.start, end: s.end, live: s.live, label };
         const w = this.props.store.props;
         w.write('from', from);
         w.write('to', to);

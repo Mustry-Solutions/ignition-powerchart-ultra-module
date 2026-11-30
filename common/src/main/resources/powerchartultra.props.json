@@ -216,13 +216,16 @@
         },
         "range": {
             "type": "object",
-            "description": "A time range the chart follows, such as a PowerChart Ultra Time Range component's value: from and to as in the time picker (now-8h, now/d, 2026-11-26 08:00), or start and end in epoch milliseconds. Each change moves the chart there. Empty: the chart keeps its own range.",
+            "description": "A time range the chart follows, such as a PowerChart Ultra Time Range component's value: from and to as in the time picker (now-8h, now/d, 2026-11-26 08:00), in timeZone when it has one (else the chart's), or start and end in epoch milliseconds. Each change moves the chart there. Empty: the chart keeps its own range.",
             "default": {},
             "properties": {
                 "from": {
                     "type": "string"
                 },
                 "to": {
+                    "type": "string"
+                },
+                "timeZone": {
                     "type": "string"
                 },
                 "start": {

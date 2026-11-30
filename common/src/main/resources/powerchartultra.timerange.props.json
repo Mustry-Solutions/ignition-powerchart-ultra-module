@@ -70,7 +70,7 @@
         },
         "value": {
             "type": "object",
-            "description": "Written by the component: from, to, start, end, live and label together. Bind a PowerChart Ultra chart's range prop to it, so the chart follows this time range. It starts as the From and To below, so a binding to it has a value from the first moment the view shows.",
+            "description": "Written by the component: from, to, timeZone, start, end, live and label together. Bind a PowerChart Ultra chart's range prop to it, so the chart follows this time range. It starts as the From and To below, so a binding to it has a value from the first moment the view shows.",
             "default": {"from": "now-8h", "to": "now"},
             "properties": {
                 "from": {
@@ -78,6 +78,10 @@
                 },
                 "to": {
                     "type": "string"
+                },
+                "timeZone": {
+                    "type": "string",
+                    "description": "The zone from and to are said in: a chart bound to this value works them out there too."
                 },
                 "start": {
                     "type": "number"

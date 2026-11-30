@@ -1,6 +1,6 @@
 /** The component's props, read from the property tree. */
 import { PropertyTree } from '@inductiveautomation/perspective-client';
-import { parseQuickRanges, QuickRange } from '../chart/timeRange';
+import { BoundRange, parseQuickRanges, QuickRange } from '../chart/timeRange';
 
 export interface InitialPen {
     path?: string;
@@ -33,8 +33,8 @@ export interface PowerChartProps {
     display: 'full' | 'clean';
     /** Clean display: the legend with names and values above the plot. */
     legend: boolean;
-    /** A range to follow (a Time Range component's value): from and to, or start and end. */
-    range: { from?: string; to?: string; start?: number; end?: number };
+    /** A range to follow (a Time Range component's value): from and to (in its time zone), or start and end. */
+    range: BoundRange;
     /** The time picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
 }
@@ -100,5 +100,6 @@ function rangeOf(x: unknown): PowerChartProps['range'] {
     if (typeof o.to === 'string' && o.to.trim()) out.to = o.to.trim();
     if (typeof o.start === 'number' && Number.isFinite(o.start)) out.start = o.start;
     if (typeof o.end === 'number' && Number.isFinite(o.end)) out.end = o.end;
+    if (typeof o.timeZone === 'string' && o.timeZone.trim()) out.timeZone = o.timeZone.trim();
     return out;
 }
