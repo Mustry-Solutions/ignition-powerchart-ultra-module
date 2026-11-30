@@ -28,8 +28,9 @@ export const BARS_QUALITY_MIXED = 'These bars may include bad-quality values: th
     + 'to read one by one, so they come from the historian\'s own sums per period.';
 
 /** What bars with periods left out say (the gateway's `incomplete`). */
-export const BARS_INCOMPLETE = 'Some periods have no bar: part of each holds values the historian gives no sum, count, '
-    + 'minimum or maximum for, too many to read one by one, so no bar of the rest is shown.';
+export const BARS_INCOMPLETE = 'Some periods have no bar: they hold too many values to read one by one, and the '
+    + 'historian\'s own totals for them are missing, disagree with its count, or (for an average over several slices) '
+    + 'cannot be combined, so no bar of a part is shown.';
 
 /** "hour", "15 minutes", "8 hours", "day"; short: "h", "15 min". */
 export function periodWords(spec: Pick<BarSpec, 'every' | 'unit'>, short = false): string {
