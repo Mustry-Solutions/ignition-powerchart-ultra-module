@@ -44,6 +44,11 @@ final class Authorization {
         boolean discrete(TagRef tag);
 
         long gapAfter(TagRef tag);
+
+        /** Whether the historian's share of good counts samples (see {@code BarReader#goodBySample}). */
+        default boolean goodBySample(String historian) {
+            return false;
+        }
     }
 
     private final ConfigSelection selection;
@@ -130,6 +135,11 @@ final class Authorization {
             @Override
             public long gapAfter(TagRef tag) {
                 return tags.gapAfter(tag);
+            }
+
+            @Override
+            public boolean goodBySample(String historian) {
+                return tags.goodBySample(historian);
             }
         };
     }

@@ -70,7 +70,7 @@ class BarReaderTest {
     void aSliceWhoseCountIsUnknownIsReadRawAndAnEmptyOneIsNot() throws Exception {
         // (Two bars: three hours, then one; slices of an hour fit both.)
         long[] edges = {T0, T0 + 3 * H, T0 + 4 * H};
-        JsonObject out = new BarReader(new HistoryService(historian())).bars(TAG, edges, PeriodBars.Value.SUM);
+        JsonObject out = new BarReader(new HistoryService(historian()), true).bars(TAG, edges, PeriodBars.Value.SUM);
         assertEquals(1, rawReads.size(), "only the slice whose count is unknown is read raw");
         assertEquals(T0 + H, rawReads.get(0)[0]);
         assertEquals(T0 + 2 * H, rawReads.get(0)[1]);
@@ -127,5 +127,87 @@ class BarReaderTest {
     void anUnknownBarPeriodIsTheModulesOwnRefusal() {
         org.junit.jupiter.api.Assertions.assertThrows(com.mustrysolutions.powerchartultra.gateway.Errors.Invalid.class,
             () -> Periods.Unit.parse("fortnight"));
+    }
+
+    // ----- an aggregate only where the historian says per sample that no sample was bad -----
+
+    /** The aggregate reads asked for. */
+    private final List<long[]> sliceReads = new CopyOnWriteArrayList<>();
+
+    /**
+     * A historian whose two slices of an hour each hold good values 5 and 7, the second also a bad
+     * 1000 between them (held a millisecond: a share of good weighed by time is all but whole).
+     * Its sums count the bad value too; its share of good is {@code shareOfSecond} there.
+     */
+    private TagHistoryManager withABadSample(double shareOfSecond) {
+        return (TagHistoryManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagHistoryManager.class},
+            (proxy, method, args) -> {
+                TagHistoryQueryParams p = (TagHistoryQueryParams) args[0];
+                StreamingDatasetWriter w = (StreamingDatasetWriter) args[1];
+                long from = p.getStartDate().getTime();
+                long to = p.getEndDate().getTime();
+                if (p.getAliases() != null && p.getAliases().size() == 5) {
+                    sliceReads.add(new long[] {from, to});
+                    w.initialize(new String[] {"t_stamp", "sum", "count", "min", "max", "pctgood"},
+                        new Class<?>[] {Date.class, Double.class, Long.class, Double.class, Double.class, Double.class}, true, 2);
+                    w.write(new Object[] {new Date(T0), 12.0, 2L, 5.0, 7.0, 100.0}, GOOD);
+                    w.write(new Object[] {new Date(T0 + H), 1012.0, 3L, 5.0, 1000.0, shareOfSecond}, GOOD);
+                } else {
+                    rawReads.add(new long[] {from, to});
+                    w.initialize(new String[] {"path", "value", "quality", "timestamp"},
+                        new Class<?>[] {String.class, Double.class, Integer.class, Date.class}, true, 6);
+                    QualityCode[] bad = {QualityCode.Good, QualityCode.Good, QualityCode.Bad_Failure, QualityCode.Good};
+                    for (long base : new long[] {T0, T0 + H}) {
+                        for (long[] point : new long[][] {{base + 60_000, 5}, {base + 120_000, 7}}) {
+                            if (point[0] >= from && point[0] < to) {
+                                w.write(new Object[] {"Line1/Flow", (double) point[1], 192, new Date(point[0])}, GOOD);
+                            }
+                        }
+                    }
+                    long t = T0 + H + 90_000;
+                    if (t >= from && t < to) {
+                        w.write(new Object[] {"Line1/Flow", 1000.0, QualityCode.Bad_Failure.getCode(), new Date(t)}, bad);
+                    }
+                }
+                w.finish();
+                return null;
+            });
+    }
+
+    @Test
+    void onAHistorianWhoseShareOfGoodIsWeighedByTimeEveryBarIsReadRaw() throws Exception {
+        long[] edges = {T0, T0 + H, T0 + 2 * H};
+        // (A bad sample held a millisecond: a share of good weighed by time is all but whole.)
+        JsonObject out = new BarReader(new HistoryService(withABadSample(0.99999)), false).bars(TAG, edges,
+            PeriodBars.Value.SUM);
+        assertEquals(0, sliceReads.size(), "no aggregate is asked for");
+        assertEquals(12.0, out.getAsJsonArray("v").get(0).getAsDouble(), 1e-9, out.toString());
+        assertEquals(12.0, out.getAsJsonArray("v").get(1).getAsDouble(), 1e-9, "the bad 1000 left out: " + out);
+    }
+
+    @Test
+    void onAHistorianThatCountsItsShareOfGoodBySampleOnlyAWholeSliceIsTakenFromItsAggregates() throws Exception {
+        long[] edges = {T0, T0 + H, T0 + 2 * H};
+        // (One sample of three was bad: its share is 66.7, read raw. The first slice is whole: its sum.)
+        JsonObject out = new BarReader(new HistoryService(withABadSample(66.7)), true).bars(TAG, edges,
+            PeriodBars.Value.SUM);
+        assertEquals(1, sliceReads.size());
+        assertEquals(1, rawReads.size(), "only the slice with a bad sample is read raw");
+        assertEquals(T0 + H, rawReads.get(0)[0]);
+        assertEquals(12.0, out.getAsJsonArray("v").get(0).getAsDouble(), 1e-9, out.toString());
+        assertEquals(12.0, out.getAsJsonArray("v").get(1).getAsDouble(), 1e-9, "the bad 1000 left out: " + out);
+        // (Not quite whole is not whole.)
+        rawReads.clear();
+        out = new BarReader(new HistoryService(withABadSample(99.99999)), true).bars(TAG, edges, PeriodBars.Value.SUM);
+        assertEquals(1, rawReads.size());
+        assertEquals(12.0, out.getAsJsonArray("v").get(1).getAsDouble(), 1e-9, out.toString());
+    }
+
+    @Test
+    void onlyAHistorianKnownToCountItsShareOfGoodBySampleIsTrustedWithIt() {
+        org.junit.jupiter.api.Assertions.assertTrue(BarReader.goodBySample("timescaledb-historian"));
+        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample("CoreHistorian"));
+        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample("SqlHistorian"));
+        org.junit.jupiter.api.Assertions.assertFalse(BarReader.goodBySample(null));
     }
 }

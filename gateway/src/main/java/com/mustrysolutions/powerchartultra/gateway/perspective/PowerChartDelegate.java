@@ -46,6 +46,7 @@ import com.mustrysolutions.powerchartultra.gateway.charts.SavedChartRequests;
 import com.mustrysolutions.powerchartultra.gateway.charts.ShareRoles;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.BarReader;
 import com.mustrysolutions.powerchartultra.gateway.history.ExportPager;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
@@ -92,6 +93,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
     /** The platform's identity provider resources (8.3: {@code ignition/identity-provider/<name>}). */
     private static final ResourceType IDENTITY_PROVIDER = new ResourceType("ignition", "identity-provider");
+    /** The platform's historian resources (8.3: {@code com.inductiveautomation.historian/historian-provider/<name>}). */
+    private static final ResourceType HISTORIAN_PROVIDER = new ResourceType("com.inductiveautomation.historian",
+        "historian-provider");
 
     private final Services services;
     private final ExportPager exports = new ExportPager();
@@ -487,7 +491,27 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 TagInfoReader r = infos;
                 return r == null ? 0 : r.gapAfter(tag);
             }
+
+            @Override
+            public boolean goodBySample(String historian) {
+                return BarReader.goodBySample(historianType(historian));
+            }
         });
+    }
+
+    /** A historian's type as its configuration names it ({@code profile.type}), null when it cannot be read. */
+    private String historianType(String historian) {
+        try {
+            return services.context().getConfigurationManager().getNamedResource(HISTORIAN_PROVIDER, historian)
+                .flatMap(r -> r.getDataReader("config.json")).map(PowerChartDelegate::readAll)
+                .map(text -> {
+                    JsonObject o = com.inductiveautomation.ignition.common.gson.JsonParser.parseString(text).getAsJsonObject();
+                    JsonObject profile = o.has("profile") && o.get("profile").isJsonObject() ? o.getAsJsonObject("profile") : null;
+                    return profile == null ? null : str(profile, "type", null);
+                }).orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
