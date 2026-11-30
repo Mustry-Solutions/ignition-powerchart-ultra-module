@@ -33,6 +33,27 @@ describe('time expressions', () => {
         expect(formatInput(parseTime('now-1d', TZ, t)!, TZ)).toBe('2026-03-29 12:00:00');
     });
 
+    it('moves by years and months on the calendar, the day kept within the month it lands in', () => {
+        const from = (wall: string, text: string) => formatInput(parseTime(text, TZ, parseTime(wall, TZ, NOW)!)!, TZ);
+        // A leap day a year back or on: 28 February, never a day in March.
+        expect(from('2024-02-29 10:15', 'now-1y')).toBe('2023-02-28 10:15:00');
+        expect(from('2024-02-29 10:15', 'now+1y')).toBe('2025-02-28 10:15:00');
+        expect(from('2024-02-29 10:15', 'now-4y')).toBe('2020-02-29 10:15:00');
+        expect(from('2024-02-29 10:15', 'now-12M')).toBe('2023-02-28 10:15:00');
+        // Month ends: the last day of a shorter month, across a year's end both ways.
+        expect(from('2026-03-31 08:00', 'now-1M')).toBe('2026-02-28 08:00:00');
+        expect(from('2024-03-31 08:00', 'now-1M')).toBe('2024-02-29 08:00:00');
+        expect(from('2026-05-31 08:00', 'now-1M')).toBe('2026-04-30 08:00:00');
+        expect(from('2026-01-31 08:00', 'now-2M')).toBe('2025-11-30 08:00:00');
+        expect(from('2025-12-31 08:00', 'now+2M')).toBe('2026-02-28 08:00:00');
+        expect(from('2026-01-30 08:00', 'now+1M')).toBe('2026-02-28 08:00:00');
+        expect(from('2026-01-15 08:00', 'now-13M')).toBe('2024-12-15 08:00:00');
+        // Each offset in turn: a month back from 31 March, then a year back.
+        expect(from('2024-03-31 08:00', 'now-1M-1y')).toBe('2023-02-28 08:00:00');
+        // The wall time is kept across a clock change (31 March 2025: summer time in Brussels).
+        expect(from('2025-04-30 12:00', 'now-1M')).toBe('2025-03-30 12:00:00');
+    });
+
     it('reads dates and date-times', () => {
         expect(at('2026-11-20')).toBe('2026-11-20 00:00:00');
         expect(atUp('2026-11-20')).toBe('2026-11-21 00:00:00');
