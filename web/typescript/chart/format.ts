@@ -259,6 +259,31 @@ export function fromWallTime(w: Omit<WallTime, 'weekday'>, tz: string): number {
 }
 
 /**
+ * The instant a calendar day starts in the zone, by Java's rule (`LocalDate.atStartOfDay(zone)`,
+ * the gateway's): its midnight, the earlier one where midnight happens twice, and where the
+ * clocks skip midnight the first instant after the skip (America/Santiago on 7 September 2025
+ * starts at 01:00, 04:00 UTC).
+ */
+export function startOfDay(year: number, month: number, day: number, tz: string): number {
+    const midnight = { year, month, day, hour: 0, minute: 0, second: 0, ms: 0 };
+    const at = wallInstants(midnight, tz);
+    if (at.length) return at[0];
+    // In a skip: midnight read with the offset after it is an instant before the change, read
+    // with the offset before it one after. The change lies between them, on a quarter hour.
+    const guess = Date.UTC(year, month - 1, day);
+    const near = guess - offsetAt(guess, tz);
+    const early = offsetAt(near - 3 * 3_600_000, tz);
+    const late = offsetAt(near + 3 * 3_600_000, tz);
+    const from = guess - Math.max(early, late);
+    const to = guess - Math.min(early, late);
+    const Q = 900_000;
+    for (let t = Math.ceil(from / Q) * Q; t <= to; t += Q) {
+        if (offsetAt(t, tz) !== offsetAt(from, tz)) return t;
+    }
+    return fromWallTime(midnight, tz);
+}
+
+/**
  * Every instant at which the zone's clock shows this wall time: none in a gap (clocks
  * going forward), two in a fold (clocks going back, by an hour or by 30 minutes), else
  * one. In time order. The one resolver behind typed times and the time axis.

@@ -1,5 +1,5 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
-import { formatBoxDate, fromWallTime, wallTime } from './format';
+import { formatBoxDate, startOfDay, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
 import { GOOD, PenData } from './series';
 import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
@@ -249,18 +249,18 @@ const FIRST_MONDAY = 4;
 
 /**
  * The end of the bar period that holds t, on the gateway's rule of periods (its `Periods`): minutes
- * and hours from every midnight in the zone (a period that does not divide the day ends at the next
+ * and hours from the start of every day in the zone (`startOfDay`) (a period that does not divide the day ends at the next
  * midnight), days, weeks (from Monday) and months counted on the calendar since 1970. Null for a
  * unit it does not know.
  */
 export function barPeriodEnd(t: number, every: number, unit: string, tz: string): number | null {
     const w = wallTime(t, tz);
-    // (A calendar day as days since 1970, and the midnight in the zone that starts it.)
+    // (A calendar day as days since 1970, and the instant it starts in the zone, as the gateway
+    // has it: its midnight, or the first instant after the clocks skip midnight.)
     const epochDay = Date.UTC(w.year, w.month - 1, w.day) / DAY_MS;
     const midnight = (d: number) => {
         const u = new Date(d * DAY_MS);
-        return fromWallTime({ year: u.getUTCFullYear(), month: u.getUTCMonth() + 1, day: u.getUTCDate(), hour: 0, minute: 0,
-            second: 0, ms: 0 }, tz);
+        return startOfDay(u.getUTCFullYear(), u.getUTCMonth() + 1, u.getUTCDate(), tz);
     };
     const n = Math.max(1, Math.round(every));
     const mod = (a: number, b: number) => ((a % b) + b) % b;
