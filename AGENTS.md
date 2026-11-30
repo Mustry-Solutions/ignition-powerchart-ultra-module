@@ -190,8 +190,9 @@ Perspective session.
   wait, and of the work threads for saved charts, browse, search and tag info
   (`ReadQueue`), the platform reads on the query threads by historian, with spare threads
   for reads held past their deadline (`QueryThreads`), export paging (`ExportPager`) and
-  the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (a failure's
-  own text in the gateway log under a reference); `tags/` path rules (`PathRules`),
+  the live feed (`LiveFeed`); `Errors` what the browser is told of a failure (the module's own refusals as
+  `Errors.Told`, `Errors.Invalid` for a request that is not valid; any other failure's
+  own text, a platform's `IllegalArgumentException` too, in the gateway log under a reference); `tags/` path rules (`PathRules`),
   browse, search with its deadline and tag info with the limits merge (`TagRequests`),
   over `TagBrowser`, `TagInfoReader` (capped caches), `TagLimits` and how often a tag
   stores at most (`StoreRate`); `overlays/` notes reads and writes and alarms reads

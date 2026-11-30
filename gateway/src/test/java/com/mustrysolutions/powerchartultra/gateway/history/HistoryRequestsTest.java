@@ -21,6 +21,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
@@ -207,8 +208,8 @@ class HistoryRequestsTest {
     @Test
     void tooManyPensOrTooLongARangeIsRefusedBeforeAnyRead() {
         HistoryRequests r = requests(3, 10_000);
-        assertThrows(IllegalArgumentException.class, () -> r.history(access, "", 1, "", START, NOW, 5000, 100, pens(21)));
-        assertThrows(IllegalArgumentException.class,
+        assertThrows(Errors.Invalid.class, () -> r.history(access, "", 1, "", START, NOW, 5000, 100, pens(21)));
+        assertThrows(Errors.Invalid.class,
             () -> r.history(access, "", 1, "", NOW - 9 * 86_400_000L, NOW, 5000, 100, pens(1)));
         assertEquals(0, historian.counts.get() + historian.reads.get());
     }
@@ -331,7 +332,7 @@ class HistoryRequestsTest {
         HistoryRequests.checkBarRead(seven, day);
         long[] month = Periods.edges(at("2026-11-10T10:00"), at("2026-11-11T10:00"), java.time.ZoneId.of("Europe/Brussels"),
             1, Periods.Unit.MONTH, 100);
-        assertThrows(IllegalArgumentException.class, () -> HistoryRequests.checkBarRead(seven, month));
+        assertThrows(Errors.Invalid.class, () -> HistoryRequests.checkBarRead(seven, month));
     }
 
     @Test
@@ -399,7 +400,11 @@ class HistoryRequestsTest {
         assertFalse(raw.get("message").getAsString().contains("db01"), raw.toString());
         assertTrue(raw.get("message").getAsString().contains("reference"), raw.toString());
         assertEquals("The time range is not valid.",
-            HistoryRequests.errorOf(new IllegalArgumentException("The time range is not valid.")).get("message").getAsString());
+            HistoryRequests.errorOf(new Errors.Invalid("The time range is not valid.")).get("message").getAsString());
+        // (A platform's own refusal is logged, never sent as it is.)
+        JsonObject platform = HistoryRequests.errorOf(new IllegalArgumentException("Bad path: db01.sqlth_te"));
+        assertFalse(platform.get("message").getAsString().contains("db01"), platform.toString());
+        assertTrue(platform.get("message").getAsString().contains("reference"), platform.toString());
         assertEquals("busy", HistoryRequests.errorOf(new HistoryService.Busy("not answering")).get("error").getAsString());
     }
 

@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
@@ -115,7 +116,7 @@ public final class OverlayRequests {
             String saved;
             try {
                 saved = readers.notes(deadline).save(tag, id, time, endTime > 0 ? endTime : null, text);
-            } catch (IllegalArgumentException e) {
+            } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
             JsonObject out = new JsonObject();
@@ -132,7 +133,7 @@ public final class OverlayRequests {
             TagRef tag = noteTag(access, path);
             try {
                 readers.notes(deadline).delete(tag, id, time);
-            } catch (IllegalArgumentException e) {
+            } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
             return new JsonObject();
@@ -160,7 +161,7 @@ public final class OverlayRequests {
     /** As many paths as tag info takes at most (each costs a tag read). */
     private static void checkCount(Rules rules, List<String> paths) {
         if (paths.size() > (long) rules.maxPens() * 2 + 10) {
-            throw new IllegalArgumentException("Too many tags.");
+            throw new Errors.Invalid("Too many tags.");
         }
     }
 

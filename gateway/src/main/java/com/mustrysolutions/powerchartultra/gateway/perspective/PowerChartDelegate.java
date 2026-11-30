@@ -361,7 +361,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
             case "export.start" -> exportStart(req, sel, deadline);
             case "live" -> live(req, sel);
-            default -> throw new IllegalArgumentException("Unknown request: " + op);
+            default -> throw new Errors.Invalid("Unknown request: " + op);
         };
     }
 
@@ -408,7 +408,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             replyError(id, c.key(), c.getMessage());
         } else if (e instanceof SecurityException) {
             replyError(id, "forbidden", e.getMessage());
-        } else if (e instanceof IllegalArgumentException) {
+        } else if (e instanceof Errors.Invalid) {
             replyError(id, "invalid", e.getMessage());
         } else if (e instanceof RejectedExecutionException) {
             replyError(id, "busy", "The gateway is busy. Try again in a moment.");
@@ -704,7 +704,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         ChartConfiguration cfg = act.config();
         List<JsonObject> pens = objects(req, "pens");
         if (pens.size() > cfg.penLimit()) {
-            throw new IllegalArgumentException("A chart here has at most " + cfg.penLimit() + " pens.");
+            throw new Errors.Invalid("A chart here has at most " + cfg.penLimit() + " pens.");
         }
         Map<String, TagRef> want = new LinkedHashMap<>();
         JsonArray refused = new JsonArray();

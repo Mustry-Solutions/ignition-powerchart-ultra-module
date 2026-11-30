@@ -25,6 +25,17 @@ public final class Errors {
         }
     }
 
+    /**
+     * A request the module refuses as not valid (a range, a number of pens, a period, a note's
+     * text), said as it is. Only these go out with their own message: an
+     * {@link IllegalArgumentException} from platform code is logged under a reference instead.
+     */
+    public static class Invalid extends Told {
+        public Invalid(String message) {
+            super(message);
+        }
+    }
+
     /** The exception's message, or its kind when it has none (for the gateway log, or a message of the module's own). */
     public static String messageOf(Throwable e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();

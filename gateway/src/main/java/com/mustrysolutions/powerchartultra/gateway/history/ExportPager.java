@@ -108,7 +108,7 @@ public final class ExportPager {
     public JsonObject start(Access access, List<String> paths, long start, long end, long deadline) throws Exception {
         Rules first = access.rules();
         if (paths.isEmpty()) {
-            throw new IllegalArgumentException("Nothing to export.");
+            throw new Errors.Invalid("Nothing to export.");
         }
         HistoryRequests.checkPens(first, paths.size());
         HistoryRequests.checkRange(first, start, end);
@@ -159,10 +159,10 @@ public final class ExportPager {
         Export x = exports.get(token);
         if (x == null || clock.getAsLong() - x.createdAt > TTL_MS) {
             exports.remove(token);
-            throw new IllegalArgumentException("This export is no longer running. Start it again.");
+            throw new Errors.Invalid("This export is no longer running. Start it again.");
         }
         if (pen < 0 || pen >= x.tags.size()) {
-            throw new IllegalArgumentException("No such pen in this export.");
+            throw new Errors.Invalid("No such pen in this export.");
         }
         TagRef tag = x.tags.get(pen);
         // The configuration may have changed since the export started: every page is checked
@@ -194,7 +194,7 @@ public final class ExportPager {
             x.work += read.rows();
             if (x.work > maxWork) {
                 exports.remove(token);
-                throw new IllegalArgumentException("This export read more than " + maxWork + " points from the "
+                throw new Errors.Invalid("This export read more than " + maxWork + " points from the "
                     + "historian, many of them again (too many points share one timestamp): choose a shorter range.");
             }
             x.span[pen] = next.counted() ? Math.max(1_000, to - from)
@@ -214,12 +214,12 @@ public final class ExportPager {
             long budget = Math.min(x.budget, rules.exportLimit());
             if (x.usedPen[pen] > budget) {
                 exports.remove(token);
-                throw new IllegalArgumentException("More than " + budget + " points stored for " + tag.full()
+                throw new Errors.Invalid("More than " + budget + " points stored for " + tag.full()
                     + " in this range, more than an export may hold: choose a shorter range.");
             }
             if (x.used > MAX_READ) {
                 exports.remove(token);
-                throw new IllegalArgumentException("More than " + MAX_READ + " points read for this export: "
+                throw new Errors.Invalid("More than " + MAX_READ + " points read for this export: "
                     + "choose a shorter range or fewer pens.");
             }
             o = out.toJson();

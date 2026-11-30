@@ -6,6 +6,8 @@ import java.util.Locale;
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
+
 /**
  * One bar per period, from the values stored in it: their sum, mean, median, minimum, maximum
  * or count. Fed either value by value (a raw read) or slice by slice (the historian's sum,
@@ -25,7 +27,7 @@ public final class PeriodBars {
                 case "min", "minimum" -> MINIMUM;
                 case "max", "maximum" -> MAXIMUM;
                 case "count" -> COUNT;
-                default -> throw new IllegalArgumentException("Unknown bar value: " + s);
+                default -> throw new Errors.Invalid("Unknown bar value: " + s);
             };
         }
     }
@@ -45,7 +47,7 @@ public final class PeriodBars {
 
     public PeriodBars(long[] edges, Value value) {
         if (edges.length < 2) {
-            throw new IllegalArgumentException("A bar needs a start and an end.");
+            throw new Errors.Invalid("A bar needs a start and an end.");
         }
         this.edges = edges;
         this.value = value;
@@ -99,7 +101,7 @@ public final class PeriodBars {
         hi[k] = Math.max(hi[k], d);
         if (values != null) {
             if (++kept > MEDIAN_LIMIT) {
-                throw new IllegalArgumentException("A median reads every stored value, and this range holds more than "
+                throw new Errors.Invalid("A median reads every stored value, and this range holds more than "
                     + MEDIAN_LIMIT + ": pick a shorter range or another value per bar.");
             }
             double[] a = values[k];

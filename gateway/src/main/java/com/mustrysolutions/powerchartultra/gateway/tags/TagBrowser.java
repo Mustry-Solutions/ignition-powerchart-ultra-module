@@ -94,7 +94,7 @@ public final class TagBrowser {
      * name), waited for at most {@code waitMs}.
      */
     Listing children(String path, int max, long waitMs) throws Exception {
-        TagRef folder = PathRules.parse(path).orElseThrow(() -> new IllegalArgumentException("Not a tag path: " + path));
+        TagRef folder = PathRules.parse(path).orElseThrow(() -> new Errors.Invalid("Not a tag path: " + path));
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
             throw new SecurityException("This folder is outside the tags this chart may use.");
         }

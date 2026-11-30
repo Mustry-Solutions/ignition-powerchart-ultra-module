@@ -10,6 +10,8 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.Arrays;
 import java.util.Locale;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
+
 /**
  * The periods of a bar chart: one bar per so many minutes, hours, days, weeks or months, on
  * the clock and calendar of the chart's time zone (a day from midnight to midnight, also on
@@ -60,10 +62,10 @@ public final class Periods {
     public static void requireEvery(int every, Unit unit) {
         String name = unit.name().toLowerCase(Locale.ROOT);
         if (every < 1) {
-            throw new IllegalArgumentException("A bar covers at least one " + name + ".");
+            throw new Errors.Invalid("A bar covers at least one " + name + ".");
         }
         if (every > maxEvery(unit)) {
-            throw new IllegalArgumentException("A bar covers at most " + maxEvery(unit) + " " + name + "s"
+            throw new Errors.Invalid("A bar covers at most " + maxEvery(unit) + " " + name + "s"
                 + (unit == Unit.MINUTE || unit == Unit.HOUR ? ": pick days for a longer bar." : "."));
         }
     }
@@ -89,7 +91,7 @@ public final class Periods {
             }
             // (n edges so far, and more to come: at least n bars.)
             if (n > max) {
-                throw new IllegalArgumentException("That is more than " + max
+                throw new Errors.Invalid("That is more than " + max
                     + " bars over this range: pick a longer period per bar or a shorter range.");
             }
             t = next(t, zone, every, unit);
@@ -120,7 +122,7 @@ public final class Periods {
                 long m = (first.getYear() - 1970L) * 12 + first.getMonthValue() - 1;
                 return first.minusMonths(Math.floorMod(m, every)).atStartOfDay(zone).toInstant().toEpochMilli();
             }
-            default -> throw new IllegalArgumentException("Unknown unit " + unit);
+            default -> throw new Errors.Invalid("Unknown unit " + unit);
         }
     }
 

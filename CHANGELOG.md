@@ -22,6 +22,9 @@ All notable changes to PowerChart Ultra. The format follows
   many charts cannot take them all. A request ends at its deadline (120 s): the pens still out come
   back as timed out, each on its own, and no read starts after it. One historian read waits at most
   90 s and the browser 150 s, so the chart says which pen did not answer.
+- A refusal of the module's own (a range too long, too many pens, a period not offered) goes to
+  the chart as it is written; the text of an argument error from the platform is kept in the
+  gateway log under a reference and the chart gets a plain message with that reference.
 - Starting an export runs on the session's own work threads with one deadline, and reads its pens'
   historians from the tags in one read instead of one tag after another: exports of many pens
   against a slow tag provider no longer hold up init and live of other charts.
