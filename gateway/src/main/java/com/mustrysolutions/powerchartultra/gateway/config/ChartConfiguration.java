@@ -42,7 +42,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
  * @param saveRoles roles that may save charts; empty: every signed-in user
  * @param shareRoles roles that may share charts; empty: everyone who may save
  * @param historianProviders historian providers pens may read from; empty: all
- * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider
+ * @param browseRoots tag paths the browser starts at and pens must be under, such as [default]Plant; empty: every tag provider but [System]
  * @param maxPens most pens on one chart; null: {@link #UNSET_MAX_PENS}
  * @param maxRangeDays longest time range, in days; null: no limit
  * @param alarmJournal alarm journal for the alarm overlay; blank: no alarm overlay
@@ -113,7 +113,7 @@ public record ChartConfiguration(
     @FormField(FormFieldType.TEXTAREA)
     @ListType(String.class)
     @Description("One tag path per line, such as [default]Plant. The tag browser starts here and pens must be "
-        + "under one of them. Empty: every tag provider.")
+        + "under one of them. Empty: every tag provider but [System].")
     List<String> browseRoots,
 
     @FormCategory(LIMITS)
