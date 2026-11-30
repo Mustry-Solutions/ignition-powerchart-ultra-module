@@ -317,8 +317,8 @@ public final class ChartService {
         ChartUser user = first.user();
         ChartRecord current = editable(first, id);
         if (expectedRevision != current.revision()) {
-            throw new ChartException(Code.CONFLICT, "Someone else saved this chart since you asked to delete it. "
-                + "Open it again to see their version.");
+            throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
+                + "was deleted. Open it again to see that version.");
         }
         try {
             if (!store.markDeleted(current.id(), current.revision(), clock.getAsLong(), user.userName(),

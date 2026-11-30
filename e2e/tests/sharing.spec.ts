@@ -189,3 +189,26 @@ test('a sign-in typed in capitals is the same user: their private chart is still
     await expect(page.getByTestId('pcu-notice')).toHaveCount(0);
     await context.close();
 });
+
+test('a delete confirmed after someone saved the chart again is refused and says so', async ({ browser }) => {
+    const title = unique('E2E delete race');
+    const alice = await sessionAs(browser, 'alice');
+    await alice.page.getByTestId('pcu-save').click();
+    await alice.page.getByTestId('pcu-dialog-title').fill(title);
+    await alice.page.getByTestId('pcu-vis-private').check();
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = alice.page.url().split('#')[0].split('/').pop()!;
+    // (Alice asks to delete it; before she confirms, her other tab saves new work on it.)
+    await chartAction(alice.page, 'pcu-delete');
+    const other = await alice.context.newPage();
+    await openChart(other, `/trends/${id}`);
+    await preset(other, '1d');
+    await other.getByTestId('pcu-save').click();
+    await expect(other.getByTestId('pcu-changed')).toHaveCount(0);
+    await alice.page.getByTestId('pcu-dialog-ok').click();
+    await expect(alice.page.getByRole('alert')).toContainText('This chart was saved again since you asked to delete it: nothing was deleted.');
+    await other.reload();
+    await expect(other.getByTestId('pcu-title')).toContainText(title);
+    await alice.context.close();
+});
