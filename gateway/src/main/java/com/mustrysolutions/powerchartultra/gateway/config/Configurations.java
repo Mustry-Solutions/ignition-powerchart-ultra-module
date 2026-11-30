@@ -327,18 +327,7 @@ public final class Configurations {
 
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
-        // Every configuration that exists, enabled or not, with the chart table it names: one
-        // disabled for maintenance keeps its chart table; a renamed or deleted one hands it on.
-        Map<String, String> existing = new java.util.HashMap<>();
-        for (DecodedResource<ChartConfiguration> r : resources) {
-            existing.put(r.name().toLowerCase(Locale.ROOT), storageKey(r.config()));
-        }
-        for (DecodedResource<ChartConfiguration> r : resources()) {
-            existing.put(r.name().toLowerCase(Locale.ROOT), storageKey(r.config()));
-        }
-        // (One that cannot be read may name any table: it keeps what it owns.)
-        unreadable.keySet().forEach(n -> existing.putIfAbsent(n, null));
-        this.existingTables = existing;
+        this.existingTables = records(resources(), resources, unreadable.keySet());
         java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
@@ -410,27 +399,90 @@ public final class Configurations {
     }
 
     /**
-     * Every configuration resource (enabled or not) by name in lower case, with the chart table it
-     * names ({@link #storageKey}; null when it cannot be read), for chart table ownership.
+     * Every configuration resource (enabled or not) by name in lower case, with its settings
+     * (null when it cannot be read, or when two records share the name but for case), for chart
+     * table ownership.
      */
-    private volatile Map<String, String> existingTables = Map.of();
+    private volatile Map<String, ChartConfiguration> existingTables = Map.of();
 
     /**
-     * Whether the configuration {@code owner} recorded on a chart table keeps it from
-     * {@code self}, which stores in the table {@code key}: only while a configuration of that name
-     * exists and still names that table (or cannot be read). One renamed away (its name now on
-     * another configuration, with a table of its own) or deleted hands the table on.
+     * The configuration records by name in lower case: every record the platform keeps (disabled
+     * ones too: one disabled for maintenance keeps its chart table; a renamed or deleted one hands
+     * it on), the update being applied over them (it can be newer). One that cannot be read, or a
+     * name two records share but for case, maps to null: it may name any table and keeps what it owns.
      */
-    public static boolean keepsTable(String owner, String self, String key, Map<String, String> tables) {
+    static Map<String, ChartConfiguration> records(List<DecodedResource<ChartConfiguration>> all,
+            List<DecodedResource<ChartConfiguration>> update, java.util.Collection<String> unreadable) {
+        Map<String, ChartConfiguration> out = new java.util.HashMap<>();
+        java.util.Set<String> ambiguous = new java.util.HashSet<>();
+        for (List<DecodedResource<ChartConfiguration>> list : List.of(all, update)) {
+            Map<String, String> seen = new java.util.HashMap<>();
+            for (DecodedResource<ChartConfiguration> r : list) {
+                String lower = r.name().toLowerCase(Locale.ROOT);
+                String other = seen.put(lower, r.name());
+                if (other != null && !other.equals(r.name())) {
+                    ambiguous.add(lower);
+                }
+                out.put(lower, r.config());
+            }
+        }
+        ambiguous.forEach(n -> out.put(n, null));
+        unreadable.forEach(n -> out.putIfAbsent(n.toLowerCase(Locale.ROOT), null));
+        return out;
+    }
+
+    /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
+    @FunctionalInterface
+    public interface Claims {
+        Optional<ChartStore.Claim> in(ChartConfiguration c);
+    }
+
+    /**
+     * Whether the configuration {@code owner}, recorded on the chart table {@code self} wants to
+     * use (its settings {@code mine}) with the claim id {@code claimId}, keeps that table. It is
+     * handed on only once it has verifiably left that table: no record of that name exists (it
+     * was deleted or renamed), it saves no charts, or the table it names is another one. A table
+     * of another prefix is another table; one of the same prefix through another connection
+     * name (which may reach the same database) only while that connection shows a claim of the
+     * owner with another id (claim ids are never used twice, so one table read through two
+     * connections shows one id). Anything that cannot be verified (a record that cannot be
+     * read, a database that does not answer, a claim from before ids) keeps the table.
+     */
+    public static boolean keepsTable(String owner, String claimId, String self, ChartConfiguration mine,
+            Map<String, ChartConfiguration> records, Claims claims) {
         if (owner.equalsIgnoreCase(self)) {
             return false;
         }
         String lower = owner.toLowerCase(Locale.ROOT);
-        if (!tables.containsKey(lower)) {
+        if (!records.containsKey(lower)) {
             return false;
         }
-        String theirs = tables.get(lower);
-        return theirs == null || theirs.equals(key);
+        ChartConfiguration theirs = records.get(lower);
+        if (theirs == null) {
+            return true;
+        }
+        if (!theirs.savesCharts()) {
+            return false;
+        }
+        if (!theirs.tablePrefix().equalsIgnoreCase(mine.tablePrefix())) {
+            return false;
+        }
+        if (theirs.databaseConnection().equalsIgnoreCase(mine.databaseConnection())) {
+            return true;
+        }
+        Optional<ChartStore.Claim> there = claims.in(theirs);
+        boolean elsewhere = there.isPresent() && there.get().config().equalsIgnoreCase(owner)
+            && there.get().id() != null && !there.get().id().equals(claimId);
+        return !elsewhere;
+    }
+
+    /** The claim in a configuration's own chart table, read through its own database connection. */
+    private Optional<ChartStore.Claim> claimIn(ChartConfiguration c) {
+        try (java.sql.Connection conn = context.getDatasourceManager().getConnection(c.databaseConnection())) {
+            return ChartStore.claimOf(conn, c.tablePrefix());
+        } catch (Exception e) {
+            return Optional.empty();
+        }
     }
 
     private Active build(String name, ChartConfiguration c) {
@@ -448,7 +500,7 @@ public final class Configurations {
         // enabled configuration (looked up at that moment) that owns it keeps it.
         ChartStore store = new ChartStore(c.tablePrefix(),
             () -> context.getDatasourceManager().getConnection(db), new SchemaSetup(), name,
-            n -> keepsTable(n, name, storageKey(c), existingTables));
+            (owner, claimId) -> keepsTable(owner, claimId, name, c, existingTables, this::claimIn));
         // (Its tables are checked right after, in the background: see checkTables.)
         return new Active(name, c, new ChartService(store, c.permissions()), null);
     }

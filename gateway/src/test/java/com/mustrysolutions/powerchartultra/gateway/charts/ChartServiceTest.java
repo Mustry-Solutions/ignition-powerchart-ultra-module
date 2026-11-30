@@ -15,6 +15,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
+import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
+import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 
 /** The saved-chart model end to end on real databases (H2 and SQLite, in memory). */
 class ChartServiceTest {
@@ -231,28 +233,103 @@ class ChartServiceTest {
         assertEquals(1, s.open(ALICE, "old1").chart().revision());
     }
 
+    /** A configuration on a database connection and table prefix. */
+    static ChartConfiguration config(String connection, String prefix) {
+        return new ChartConfiguration(connection, prefix, "Administrator", List.of(), List.of(), List.of(), List.of(), 5, 5,
+            "", 5000, null);
+    }
+
+    /** A configuration's store as the gateway builds it, its connections by name from {@code dbs}. */
+    static ChartStore store(String name, ChartConfiguration c, java.util.Map<String, ChartConfiguration> records,
+            java.util.Map<String, TestDb> dbs) {
+        TestDb db = dbs.get(c.databaseConnection());
+        return new ChartStore(c.tablePrefix(), db, db, name, (owner, claimId) -> Configurations.keepsTable(owner, claimId,
+            name, c, records, theirs -> {
+                try (java.sql.Connection conn = dbs.get(theirs.databaseConnection()).open()) {
+                    return ChartStore.claimOf(conn, theirs.tablePrefix());
+                } catch (Exception e) {
+                    return java.util.Optional.empty();
+                }
+            }));
+    }
+
     @ParameterizedTest
     @MethodSource("databases")
     void aRenamedConfigurationKeepsItsTableAfterItsOldNameGoesToAnotherTable(TestDb db) throws Exception {
         // (Plant saves a chart on pcu_; disabled, it is renamed Site, and a new Plant is made on pcn_
         // before Site runs again: the table still records Plant.)
-        java.util.Map<String, String> tables = new java.util.HashMap<>(java.util.Map.of("plant", "db|pcu_"));
-        ChartStore plant = new ChartStore("pcu_", db, db, "Plant",
-            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Plant", "db|pcu_", tables));
+        java.util.Map<String, TestDb> dbs = java.util.Map.of("db", db);
+        java.util.Map<String, ChartConfiguration> records = new java.util.HashMap<>(
+            java.util.Map.of("plant", config("db", "pcu_")));
         ChartPermissions anyone = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
-        ChartService first = new ChartService(plant, anyone);
+        ChartService first = new ChartService(store("Plant", config("db", "pcu_"), records, dbs), anyone);
         ChartRecord c = Charts.create(first, ALICE, "Kept", "", Visibility.PRIVATE, List.of(), "{}");
-        tables.clear();
-        tables.put("site", "db|pcu_");
-        tables.put("plant", "db|pcn_");
-        ChartStore newPlant = new ChartStore("pcn_", db, db, "Plant",
-            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Plant", "db|pcn_", tables));
-        assertEquals(0, Charts.listLive(newPlant).size());
-        ChartStore site = new ChartStore("pcu_", db, db, "Site",
-            n -> com.mustrysolutions.powerchartultra.gateway.config.Configurations.keepsTable(n, "Site", "db|pcu_", tables));
-        // (Site takes its own table on, with its chart.)
+        records.clear();
+        records.put("site", config("db", "pcu_"));
+        records.put("plant", config("db", "pcn_"));
+        assertEquals(0, Charts.listLive(store("Plant", config("db", "pcn_"), records, dbs)).size());
+        ChartStore site = store("Site", config("db", "pcu_"), records, dbs);
+        // (Site takes its own table on, with its chart: Plant's prefix now names another table.)
         assertEquals(List.of(c.id()), Charts.listLive(site).stream().map(ChartRecord::id).toList());
         assertEquals("Kept", new ChartService(site, anyone).open(ALICE, c.id()).chart().title());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void twoConnectionNamesOnOneDatabaseNeverShareItsChartTable(TestDb db) throws Exception {
+        // (The connections "plantDb" and "siteDb" reach one database; both configurations use pcu_.)
+        java.util.Map<String, TestDb> dbs = java.util.Map.of("plantDb", db, "siteDb", db);
+        java.util.Map<String, ChartConfiguration> records = java.util.Map.of(
+            "plant", config("plantDb", "pcu_"), "site", config("siteDb", "pcu_"));
+        ChartPermissions admins = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
+        ChartService plant = new ChartService(store("Plant", config("plantDb", "pcu_"), records, dbs), admins);
+        ChartRecord c = Charts.create(plant, ALICE, "Private", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartService site = new ChartService(store("Site", config("siteDb", "pcu_"), records, dbs), admins);
+        // Site's admin neither lists nor opens Plant's private chart: the table stays Plant's.
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.list(site, ADMIN)).code());
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> site.open(ADMIN, c.id())).code());
+        assertEquals("Private", plant.open(ALICE, c.id()).chart().title());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aTableIsHandedOnOnceItsOwnerShowsAClaimOnAnotherDatabase(TestDb db) throws Exception {
+        TestDb other = TestDb.h2("charts" + DB.incrementAndGet());
+        java.util.Map<String, TestDb> dbs = java.util.Map.of("oldDb", db, "newDb", other, "siteDb", db);
+        java.util.Map<String, ChartConfiguration> records = new java.util.HashMap<>(
+            java.util.Map.of("plant", config("oldDb", "pcu_")));
+        ChartPermissions admins = new ChartPermissions("Administrator", List.of(), List.of(), List.of());
+        ChartRecord c = Charts.create(new ChartService(store("Plant", config("oldDb", "pcu_"), records, dbs), admins),
+            ALICE, "Left behind", "", Visibility.EVERYONE, List.of(), "{}");
+        // Plant moves to another connection (another database, the same prefix); Site uses the old one.
+        records.put("plant", config("newDb", "pcu_"));
+        records.put("site", config("siteDb", "pcu_"));
+        ChartStore site = store("Site", config("siteDb", "pcu_"), records, dbs);
+        // Until Plant has claimed a table through its new connection, nothing shows it left.
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(site)).code());
+        Charts.listLive(store("Plant", config("newDb", "pcu_"), records, dbs));
+        // Its claim there has another id: the old table is another one, and passes to Site.
+        assertEquals(List.of(c.id()), Charts.listLive(site).stream().map(ChartRecord::id).toList());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aClaimFromBeforeClaimIdsGetsOneAndStaysItsOwners(TestDb db) throws Exception {
+        java.util.Map<String, TestDb> dbs = java.util.Map.of("plantDb", db, "siteDb", db);
+        java.util.Map<String, ChartConfiguration> records = java.util.Map.of(
+            "plant", config("plantDb", "pcu_"), "site", config("siteDb", "pcu_"));
+        ChartStore plant = store("Plant", config("plantDb", "pcu_"), records, dbs);
+        Charts.listLive(plant);
+        db.exec("UPDATE pcu_owner SET claim_id = NULL WHERE owner_slot = 1");
+        ChartStore site = store("Site", config("siteDb", "pcu_"), records, dbs);
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(site)).code());
+        Charts.listLive(plant);
+        try (java.sql.Connection conn = db.open()) {
+            ChartStore.Claim claim = ChartStore.claimOf(conn, "pcu_").orElseThrow();
+            assertEquals("Plant", claim.config());
+            assertTrue(claim.id() != null);
+        }
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(site)).code());
     }
 
     @ParameterizedTest
@@ -260,16 +337,16 @@ class ChartServiceTest {
     void aChartTableBelongsToOneConfiguration(TestDb db) throws Exception {
         ChartStore a = new ChartStore("pcu_", db::open, db);
         ChartStore b = new ChartStore("pcu_", db::open, db);
-        a.claim("plant", n -> n.equals("lab"));
-        a.claim("plant", n -> true); // its own claim again
-        // A second configuration reaching the same table while the first exists: refused.
-        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> b.claim("lab", n -> n.equals("plant"))).code());
-        // Once the first is gone (renamed or deleted), the table passes on.
-        b.claim("lab", n -> false);
-        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> a.claim("plant", n -> n.equals("lab"))).code());
+        a.claim("plant", (n, id) -> n.equals("lab"));
+        a.claim("plant", (n, id) -> true); // its own claim again
+        // A second configuration reaching the same table while the first keeps it: refused.
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> b.claim("lab", (n, id) -> n.equals("plant"))).code());
+        // Once the first has left it (renamed or deleted), the table passes on.
+        b.claim("lab", (n, id) -> false);
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> a.claim("plant", (n, id) -> n.equals("lab"))).code());
         // A configuration's store claims on first use (after a database outage at start, say):
-        // while "lab" exists, "plant" cannot use the table at all.
-        ChartStore late = new ChartStore("pcu_", db::open, db, "plant", n -> n.equals("lab"));
+        // while "lab" keeps it, "plant" cannot use the table at all.
+        ChartStore late = new ChartStore("pcu_", db::open, db, "plant", (n, id) -> n.equals("lab"));
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(late)).code());
     }
 
@@ -278,7 +355,7 @@ class ChartServiceTest {
     void ownershipIsCheckedOnEveryOperation(TestDb db) throws Exception {
         // "lab" uses the table first; then the owner row says "plant" (another database the
         // connection now points at, say): lab's next operation is refused, not served.
-        ChartStore lab = new ChartStore("pcu_", db::open, db, "lab", n -> n.equals("plant"));
+        ChartStore lab = new ChartStore("pcu_", db::open, db, "lab", (n, id) -> n.equals("plant"));
         Charts.listLive(lab);
         db.exec("UPDATE pcu_owner SET config_name = 'plant' WHERE owner_slot = 1");
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(lab)).code());
@@ -318,7 +395,7 @@ class ChartServiceTest {
                         });
                 });
         };
-        ChartService s = new ChartService(new ChartStore("pcu_", source, db, "default", n -> false),
+        ChartService s = new ChartService(new ChartStore("pcu_", source, db, "default", ChartStore.Owners.NONE),
             new ChartPermissions("Administrator", List.of(), List.of(), List.of()));
         ChartRecord c = Charts.create(s, ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.list(s, ALICE);

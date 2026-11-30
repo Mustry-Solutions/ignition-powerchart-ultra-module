@@ -46,6 +46,15 @@ All notable changes to PowerChart Ultra. The format follows
 - A CSV export is built in parts of 50,000 rows: a file within the export's budgets (up to
   20,000,000 points) no longer fails for being longer than a browser allows one string to be.
 
+### Gateway: chart tables kept by their owner, configuration names, medians, tag info
+
+- A chart table passes from the configuration recorded in it to another only once that one has
+  verifiably left it: it was deleted or renamed, it saves no charts, it names another table prefix,
+  or its own connection shows a claim of its own with another id. Two connection names reaching
+  one database with the same prefix no longer let the second take the first one's charts (its admin
+  could list and open private charts). Every claim gets an id; one from before gets its id at its
+  owner's next use. A table conflict on Open says why instead of a storage failure.
+
 ### Gateway: saves at the revision read, honest aggregates, bounded bar answers
 
 - A save names the revision the chart was read at (`charts.update` without one is refused), and

@@ -199,6 +199,8 @@ public final class ChartService {
         Optional<ChartRecord> found;
         try {
             found = store.find(id.trim());
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("open the chart", e);
         }
@@ -483,6 +485,8 @@ public final class ChartService {
         }
         try {
             return store.find(trimmed).map(ChartRecord::id).orElse(trimmed);
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("open the chart", e);
         }

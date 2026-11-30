@@ -61,7 +61,7 @@ public final class ChartStore {
     private final String ownerTable;
     private final String favouriteTable;
     private final String owner;
-    private final java.util.function.Predicate<String> otherExists;
+    private final Owners otherExists;
     private volatile boolean schemaReady;
     /**
      * Why the favourite table is not there (it could not be created), null when it is. Saved
@@ -74,7 +74,35 @@ public final class ChartStore {
     static final long FAVOURITE_RETRY_MILLIS = 60_000;
 
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
-        this(tablePrefix, connections, installer, null, n -> false);
+        this(tablePrefix, connections, installer, null, Owners.NONE);
+    }
+
+    /** The claim recorded in a chart table: the configuration it belongs to and the claim's id (null from before ids). */
+    public record Claim(String config, String id) {}
+
+    /**
+     * Whether the configuration recorded as a chart table's owner keeps it from the one asking:
+     * {@code owner} as recorded, {@code claimId} the id of that claim in this table (null when it
+     * has none yet). It may read the owner's own table to tell.
+     */
+    @FunctionalInterface
+    public interface Owners {
+        Owners NONE = (owner, claimId) -> false;
+
+        boolean keeps(String owner, String claimId);
+    }
+
+    /**
+     * The claim recorded in the chart table of {@code tablePrefix} on this connection; empty when
+     * there is none (no owner table, no row).
+     */
+    public static Optional<Claim> claimOf(Connection c, String tablePrefix) throws SQLException {
+        try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id FROM " + StoreSchema.ownerTable(tablePrefix)
+                + " WHERE owner_slot = 1");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getString(1) != null ? Optional.of(new Claim(rs.getString(1), rs.getString(2)))
+                : Optional.empty();
+        }
     }
 
     /**
@@ -82,7 +110,7 @@ public final class ChartStore {
      * (see {@link #claim}), so it is never used while another configuration owns it.
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
-            java.util.function.Predicate<String> otherExists) {
+            Owners otherExists) {
         this.owner = owner;
         this.otherExists = otherExists;
         this.table = StoreSchema.chartTable(tablePrefix);
@@ -203,47 +231,69 @@ public final class ChartStore {
 
     /**
      * Claims the chart table for a configuration. The table keeps the name of the
-     * configuration that stores in it; another configuration that still exists may not use
-     * it (CONFLICT). If the recorded one no longer exists (it was renamed or deleted), the
-     * claim passes to this one. (The store claims on every use; tests claim directly.)
+     * configuration that stores in it, with an id new for every claim; another configuration
+     * that keeps it ({@link Owners}) may not use it (CONFLICT). Otherwise the claim passes to
+     * this one, only from the claim that was judged (a change meanwhile is read again). A claim
+     * from before ids gets one at its owner's next use. (The store claims on every use; tests
+     * claim directly.)
      */
-    void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
+    void claim(String configName, Owners otherExists) throws Exception {
         try (Connection c = open()) {
             claim(c, configName, otherExists);
         }
     }
 
-    private void claim(Connection c, String configName, java.util.function.Predicate<String> otherExists) throws Exception {
+    private void claim(Connection c, String configName, Owners otherExists) throws Exception {
         for (int attempt = 0; attempt < 2; attempt++) {
             String current = null;
-            try (PreparedStatement ps = prepare(c, "SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
+            String currentId = null;
+            try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id FROM " + ownerTable + " WHERE owner_slot = 1");
                  ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     current = rs.getString(1);
+                    currentId = rs.getString(2);
                 }
             }
             if (current != null && current.equalsIgnoreCase(configName)) {
+                if (currentId == null) {
+                    try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
+                            + " SET claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND claim_id IS NULL")) {
+                        ps.setString(1, newClaimId());
+                        ps.setString(2, current);
+                        ps.executeUpdate();
+                    } catch (SQLException e) {
+                        // (Tried again at the next use; the claim itself stands.)
+                        log.debugf("The chart table's claim id could not be recorded: %s", e.getMessage());
+                    }
+                }
                 return;
             }
-            if (current != null && otherExists.test(current)) {
+            if (current != null && otherExists.keeps(current, currentId)) {
                 throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
-                    + "configuration '" + current + "', which reaches the same database. Give this configuration its "
-                    + "own table prefix.");
+                    + "configuration '" + current + "', which may reach the same database. It is handed on once that "
+                    + "configuration is deleted, renamed or uses a table prefix of its own; or give this configuration "
+                    + "its own table prefix.");
             }
             try {
                 if (current == null) {
                     try (PreparedStatement ps = prepare(c, "INSERT INTO " + ownerTable
-                            + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
+                            + " (owner_slot, config_name, claimed_at, claim_id) VALUES (1, ?, ?, ?)")) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
+                        ps.setString(3, newClaimId());
                         ps.executeUpdate();
                     }
                 } else {
                     try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
-                            + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
+                            + " SET config_name = ?, claimed_at = ?, claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND "
+                            + (currentId == null ? "claim_id IS NULL" : "claim_id = ?"))) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
-                        ps.setString(3, current);
+                        ps.setString(3, newClaimId());
+                        ps.setString(4, current);
+                        if (currentId != null) {
+                            ps.setString(5, currentId);
+                        }
                         if (ps.executeUpdate() == 0) {
                             continue; // changed meanwhile: read again
                         }
@@ -260,6 +310,10 @@ public final class ChartStore {
             return;
         }
         throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
+    }
+
+    private static String newClaimId() {
+        return java.util.UUID.randomUUID().toString();
     }
 
     /** Stores a new chart, {@code check} passed right before. */

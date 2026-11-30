@@ -136,24 +136,82 @@ class ConfigurationsTest {
             + "schema public. Saved charts work (2 saved charts).", r.message());
     }
 
+    private static ChartConfiguration on(String connection, String prefix) {
+        return new ChartConfiguration(connection, prefix, "", List.of(), List.of(), List.of(), List.of(), 5, 5, "", 5000, null);
+    }
+
+    private static final Configurations.Claims NO_CLAIMS = c -> Optional.empty();
+
     @Test
-    void aRenamedConfigurationKeepsItsTableWhenItsOldNameIsTakenByAnotherTable() {
-        // (Plant, on pcu_, was disabled and renamed Site; a new Plant was made on pcn_. The table
-        // pcu_ still records Plant as its owner.)
-        java.util.Map<String, String> tables = java.util.Map.of("site", "db|pcu_", "plant", "db|pcn_");
-        assertFalse(Configurations.keepsTable("Plant", "Site", "db|pcu_", tables), "handed on to Site");
-        // (While Plant still names pcu_, it keeps it; deleted, it hands it on.)
-        assertTrue(Configurations.keepsTable("Plant", "Site", "db|pcu_", java.util.Map.of("plant", "db|pcu_")));
-        assertFalse(Configurations.keepsTable("Plant", "Site", "db|pcu_", java.util.Map.of("site", "db|pcu_")));
+    void aTableIsHandedOnOnlyOnceItsOwnerVerifiablyLeftIt() {
+        ChartConfiguration site = on("db", "pcu_");
+        // (Plant, on pcu_, was renamed Site; a new Plant was made on pcn_. The table still records Plant.)
+        java.util.Map<String, ChartConfiguration> tables = java.util.Map.of("site", site, "plant", on("db", "pcn_"));
+        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, tables, NO_CLAIMS), "another prefix, another table");
+        // (While Plant still names pcu_ on the same connection, it keeps it; deleted, it hands it on.)
+        assertTrue(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("DB", "PCU_")), NO_CLAIMS));
+        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("site", site), NO_CLAIMS));
         // (Two configurations that swapped names each take their own table.)
-        java.util.Map<String, String> swapped = java.util.Map.of("a", "db|t2_", "b", "db|t1_");
-        assertFalse(Configurations.keepsTable("A", "B", "db|t1_", swapped));
-        assertFalse(Configurations.keepsTable("B", "A", "db|t2_", swapped));
+        java.util.Map<String, ChartConfiguration> swapped = java.util.Map.of("a", on("db", "t2_"), "b", on("db", "t1_"));
+        assertFalse(Configurations.keepsTable("A", "x", "B", on("db", "t1_"), swapped, NO_CLAIMS));
+        assertFalse(Configurations.keepsTable("B", "x", "A", on("db", "t2_"), swapped, NO_CLAIMS));
         // (A configuration that cannot be read may name any table: it keeps what it owns.)
-        java.util.Map<String, String> unread = new java.util.HashMap<>();
+        java.util.Map<String, ChartConfiguration> unread = new java.util.HashMap<>();
         unread.put("plant", null);
-        assertTrue(Configurations.keepsTable("Plant", "Site", "db|pcu_", unread));
-        assertFalse(Configurations.keepsTable("site", "Site", "db|pcu_", tables), "its own claim");
+        assertTrue(Configurations.keepsTable("Plant", "x", "Site", site, unread, NO_CLAIMS));
+        assertFalse(Configurations.keepsTable("site", "x", "Site", site, tables, NO_CLAIMS), "its own claim");
+        // (One that saves no charts uses no table.)
+        assertFalse(Configurations.keepsTable("Plant", "x", "Site", site, java.util.Map.of("plant", on("", "pcu_")), NO_CLAIMS));
+    }
+
+    @Test
+    void theSamePrefixThroughAnotherConnectionIsKeptUnlessThatConnectionShowsAnotherClaim() {
+        ChartConfiguration site = on("siteDb", "pcu_");
+        java.util.Map<String, ChartConfiguration> tables = java.util.Map.of("plant", on("plantDb", "pcu_"), "site", site);
+        // (The two connection names may reach one database.)
+        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables, NO_CLAIMS), "cannot be read");
+        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c1"))),
+            "the same claim: the same table");
+        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Lab", "c2"))),
+            "not Plant's claim there");
+        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", null))),
+            "a claim from before ids");
+        assertFalse(Configurations.keepsTable("Plant", "c1", "Site", site, tables,
+            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("plant", "c2"))),
+            "another claim of Plant: another table");
+        assertFalse(Configurations.keepsTable("Plant", null, "Site", site, tables,
+            c -> Optional.of(new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore.Claim("Plant", "c2"))),
+            "this table's claim from before ids, Plant's own with one");
+    }
+
+    private static com.inductiveautomation.ignition.gateway.config.DecodedResource<ChartConfiguration> record(
+            String name, boolean enabled, String json) throws Exception {
+        return CODEC.decode(Resource.newBuilder()
+            .setResourcePath(new ResourcePath(ChartConfiguration.RESOURCE_TYPE, name))
+            .setResourceCollectionName("core")
+            .setApplicationScope("A")
+            .putData("config.json", json.getBytes(StandardCharsets.UTF_8))
+            .putAttribute("enabled", enabled)
+            .build());
+    }
+
+    @Test
+    void tableOwnershipReadsEveryRecordDisabledOnesToo() throws Exception {
+        var plant = record("Plant", false, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcu_\"}");
+        var site = record("Site", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcs_\"}");
+        var renamed = record("Site", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcn_\"}");
+        java.util.Map<String, ChartConfiguration> r = Configurations.records(List.of(plant, site), List.of(renamed),
+            List.of("Broken"));
+        assertEquals("pcu_", r.get("plant").tablePrefix(), "disabled, still the owner");
+        assertEquals("pcn_", r.get("site").tablePrefix(), "the update applied is newer");
+        assertTrue(r.containsKey("broken") && r.get("broken") == null, "cannot be read: keeps what it owns");
+        // (Two records whose names differ only by case: neither is known for sure.)
+        var lower = record("plant", true, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\"}");
+        java.util.Map<String, ChartConfiguration> both = Configurations.records(List.of(plant, lower), List.of(), List.of());
+        assertTrue(both.containsKey("plant") && both.get("plant") == null);
     }
 
     @Test

@@ -179,8 +179,10 @@ Perspective session.
 - `gateway`: `config/` named configurations (NamedResourceHandler, changes apply
   at once; the resource type with its route delegate, status delegate and
   validating actions; text lists; the description move on upgrade, written onto the
-  latest revision only) and DBTableSchema setup; `charts/` the saved-chart store (with
-  favourites) and service; `ChartPermissions` the pure part (who may save, share, edit,
+  latest revision only; chart table ownership from every configuration record, disabled ones
+  too, a table passed on only once its owner verifiably left it, `Configurations.keepsTable`)
+  and DBTableSchema setup; `charts/` the saved-chart store (with favourites, and the owner row
+  with an id new for every claim, `ChartStore.claimOf`) and service; `ChartPermissions` the pure part (who may save, share, edit,
   note, unit tested); `ChartStateRules` what a stored chart state may hold;
   `SavedChartRequests` the `charts.*` requests and their answers (summary, full chart,
   stars); `ShareRoles` the roles to share with; `history/` history reads through
