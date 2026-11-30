@@ -88,6 +88,34 @@ class TagBrowserTest {
     }
 
     @Test
+    void aSearchWithAFolderThatCouldNotBeBrowsedIsNotComplete() throws Exception {
+        // (The provider's root holds Flow and the folder Zone; Zone cannot be browsed.)
+        List<NodeDescription> root = List.of(
+            NodeDescription.newBuilder().name("Flow").objectType(TagObjectType.AtomicTag).build(),
+            NodeDescription.newBuilder().name("Zone").objectType(TagObjectType.Folder).hasChildren(true).build());
+        TagManager broken = (TagManager) Proxy.newProxyInstance(TagBrowserTest.class.getClassLoader(),
+            new Class<?>[] {TagManager.class}, (proxy, method, args) -> {
+                if (method.getName().equals("browseAsync")) {
+                    return args[0].toString().contains("Zone")
+                        ? CompletableFuture.failedFuture(new IllegalStateException("provider faulted"))
+                        : CompletableFuture.completedFuture(Results.of(root));
+                }
+                if (method.getName().equals("readAsync")) {
+                    List<QualifiedValue> out = new ArrayList<>();
+                    for (Object ignored : (List<?>) args[0]) {
+                        out.add(new BasicQualifiedValue(null, QualityCode.Bad_NotFound));
+                    }
+                    return CompletableFuture.completedFuture(out);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+        var out = browser(broken).search("flow", () -> false, System.currentTimeMillis() + 10_000);
+        assertEquals(1, out.getAsJsonArray("items").size(), out.toString());
+        assertFalse(out.get("complete").getAsBoolean(), "Zone was not searched");
+        assertFalse(out.has("timedOut"), "not for lack of time");
+    }
+
+    @Test
     void aSearchReplacedByANewerOneStops() {
         java.util.concurrent.atomic.AtomicInteger asked = new java.util.concurrent.atomic.AtomicInteger();
         org.junit.jupiter.api.Assertions.assertThrows(TagBrowser.Replaced.class,

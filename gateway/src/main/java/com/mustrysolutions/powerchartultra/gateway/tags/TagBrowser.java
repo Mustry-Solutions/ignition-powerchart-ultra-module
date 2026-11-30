@@ -233,6 +233,8 @@ public final class TagBrowser {
                 }
                 continue;
             } catch (Exception e) {
+                // (A folder that could not be browsed: what it holds was not searched.)
+                complete = false;
                 continue;
             }
             for (Node n : kids) {
