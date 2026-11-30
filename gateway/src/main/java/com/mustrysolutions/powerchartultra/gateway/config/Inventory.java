@@ -1,13 +1,17 @@
 package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
@@ -62,7 +66,7 @@ final class Inventory {
      * for a copy. Null when it has none (a record written by hand before the module gave it one).
      */
     static String key(Resource r) {
-        return r == null ? null : ResourceUtil.getUuid(r).map(java.util.UUID::toString).orElse(null);
+        return r == null ? null : ResourceUtil.getUuid(r).map(UUID::toString).orElse(null);
     }
 
     /** Every record, with its key. */
@@ -108,6 +112,13 @@ final class Inventory {
         return out;
     }
 
+    /** Records that are disabled, by name in lower case. */
+    Set<String> disabled() {
+        Set<String> out = new HashSet<>();
+        entries.values().stream().filter(e -> !e.enabled()).forEach(e -> out.add(e.name().toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
     /**
      * Names two or more records share but for case, and names of records that share a key (copies of
      * one configuration), in lower case, with why none of them runs.
@@ -135,7 +146,7 @@ final class Inventory {
     }
 
     /** The names that two or more of {@code names} share but for case, in lower case, with why they do not run. */
-    static Map<String, String> ambiguous(java.util.Collection<String> names) {
+    static Map<String, String> ambiguous(Collection<String> names) {
         Map<String, TreeSet<String>> byLower = new HashMap<>();
         for (String n : names) {
             byLower.computeIfAbsent(n.toLowerCase(Locale.ROOT), k -> new TreeSet<>()).add(n);
@@ -156,7 +167,7 @@ final class Inventory {
      * outside the platform's own copy (a resource folder copied on disk, a backup restored beside
      * the original) keeps the key, and both would take one chart table and its private charts.
      */
-    static Map<String, String> copies(java.util.Collection<Entry> entries) {
+    static Map<String, String> copies(Collection<Entry> entries) {
         Map<String, TreeSet<String>> byKey = new HashMap<>();
         for (Entry e : entries) {
             if (e.key() != null) {

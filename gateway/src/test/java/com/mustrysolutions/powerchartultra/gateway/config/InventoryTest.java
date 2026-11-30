@@ -192,4 +192,29 @@ class InventoryTest {
         // (A uuid that is no uuid counts as none.)
         assertNull(Inventory.key(keyed(bare, "not-a-uuid")));
     }
+
+    @Test
+    void aChartNamingADisabledOrUnreadableConfigurationIsToldSoNotToCreateIt() throws Exception {
+        Resource off = stored("Off", false, "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pcx_\"}");
+        Resource running = on("Plant", "pcu_");
+        Inventory inv = Inventory.of(List.of(off, unreadable("Broken"), running), List.of(decoded(off), decoded(running)));
+        assertEquals(Set.of("off"), inv.disabled());
+        // (Found ignoring case, as a chart finds its configuration.)
+        String disabled = Configurations.notRunning("off", inv.ambiguous(), inv.disabled(), inv.unreadable());
+        assertTrue(disabled.contains("'off' is disabled"), disabled);
+        assertFalse(disabled.contains("Create it"), disabled);
+        String broken = Configurations.notRunning("Broken", inv.ambiguous(), inv.disabled(), inv.unreadable());
+        assertTrue(broken.contains("could not be read") && broken.contains("the gateway page says why"), broken);
+        // (Why it could not be read is the gateway page's to tell: its file's text is not.)
+        assertFalse(broken.contains("twelve"), broken);
+        assertFalse(broken.contains("Create it"), broken);
+        // A name no record has: create it.
+        assertEquals(Configurations.notFound("Other"),
+            Configurations.notRunning("Other", inv.ambiguous(), inv.disabled(), inv.unreadable()));
+        // A disabled record whose name another shares but for case: that says why first.
+        Resource twin = on("off", "pcy_");
+        Inventory both = Inventory.of(List.of(off, twin), List.of(decoded(off), decoded(twin)));
+        assertTrue(Configurations.notRunning("Off", both.ambiguous(), both.disabled(), both.unreadable())
+            .contains("differ only in case"));
+    }
 }
