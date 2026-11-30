@@ -126,8 +126,10 @@ activation, no fee per gateway.
   Live values continue the line as they come, however far apart: a value that
   does not change is not sent again. When a pen's values come faster than the
   gateway passes them on (more than 5,000 between two live batches), the chart
-  reads the history of the range again a few seconds later for the ones skipped,
-  and says so when the history does not hold them. A tag with neither setting (on change, or a
+  reads the history of the range again a few seconds later for the ones skipped.
+  The mark goes only when that read is raw and its stored values reach across
+  the whole skipped time; otherwise the pen keeps it and the chart says the
+  history does not show that all of them were stored. A tag with neither setting (on change, or a
   deadband) has no gaps: a long time without a stored value is the value
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max

@@ -84,6 +84,13 @@ export const LIVE_LATE_MS = 20_000;
  */
 export const LIVE_SKIPPED_READ_MS = 5_000;
 
+/**
+ * What a pen's series says when its read did not come through this time (the gateway busy, the
+ * historian or the gateway not answering in time): the pen is read again, with the backoff of a
+ * failed read, and the rest of the read counts as loaded.
+ */
+const TRANSIENT = ['busy', 'timeout'];
+
 /** The gateway's answer to a live subscription (perspective/LiveRequests). */
 interface LiveAnswer {
     gen?: number;
@@ -175,6 +182,10 @@ export class HistoryLoader {
      */
     private failure: { span: number; at: number; wait: number } | null = null;
     private failures = 0;
+    /** Pens of the current read whose series did not come through this time (TRANSIENT, or none came). */
+    private transient = new Set<string>();
+    /** The read again of pens that did not come through (see TRANSIENT), after the backoff. */
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
     /** A loaded range set in this update, before the state update lands. */
     private loadedNow: Loaded | null = null;
     /** Where the chart stood when live was last switched off. */
@@ -210,6 +221,7 @@ export class HistoryLoader {
         this.liveSubs = {};
         this.failure = null;
         this.failures = 0;
+        this.clearRetry();
         this.skipped = {};
         this.skippedAsked = false;
         if (this.skippedTimer) clearTimeout(this.skippedTimer);
@@ -219,6 +231,7 @@ export class HistoryLoader {
     /** The component goes away: timers stop, and the live subscription ends. */
     dispose(): void {
         clearTimeout(this.queryTimer);
+        this.clearRetry();
         if (this.skippedTimer) clearTimeout(this.skippedTimer);
         this.skippedTimer = null;
         if (this.liveRetry) clearTimeout(this.liveRetry);
@@ -247,6 +260,11 @@ export class HistoryLoader {
     }
 
     // ----- history -----
+
+    private clearRetry(): void {
+        if (this.retryTimer) clearTimeout(this.retryTimer);
+        this.retryTimer = null;
+    }
 
     /** Whether a read is on its way. */
     reading(): boolean {
@@ -323,6 +341,9 @@ export class HistoryLoader {
         this.dataPath = Object.fromEntries(pens.map((p) => [p.id, p.path]));
         this.pendingAgg = false;
         this.received = new Set();
+        this.transient = new Set();
+        // (This read is the read again of pens that did not come through, if one was owed.)
+        this.clearRetry();
         if (!pens.length) {
             this.inFlight = null;
             this.host.update(() => ({ data, loaded: { start, end, asOf: now, aggregated: false, width } }));
@@ -351,11 +372,24 @@ export class HistoryLoader {
                 pens: pens.map((p) => ({ key: p.id, path: p.path, discrete: p.discrete }))
             });
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
-            this.failure = null;
-            this.failures = 0;
             this.lastReadEnd = end;
             // A pen the gateway sent nothing for is an error, not an empty curve.
             const missing = pens.filter((p) => !this.received.has(p.id));
+            // Pens that did not come through this time (busy, no answer in time) are not loaded:
+            // read again after the backoff of a failed read, live or not; the others are.
+            const again = pens.filter((p) => this.transient.has(p.id) || !this.received.has(p.id));
+            if (again.length) {
+                const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.failures, 3));
+                this.failure = { span: end - start, at: Date.now(), wait };
+                this.failures++;
+                this.retryTimer = setTimeout(() => {
+                    this.retryTimer = null;
+                    if (this.host.mounted() && gen === this.host.generation()) this.schedule(true);
+                }, wait);
+            } else {
+                this.failure = null;
+                this.failures = 0;
+            }
             this.host.update((s) => {
                 const next = { ...s.data };
                 missing.forEach((p) => { next[p.id] = { error: { code: 'timeout', message: 'No answer from the gateway.' } }; });
@@ -498,6 +532,8 @@ export class HistoryLoader {
         const r = readSeries(raw);
         if (r.error?.code === 'stale') return;
         this.received.add(key);
+        if (r.error && TRANSIENT.includes(r.error.code ?? '')) this.transient.add(key);
+        else this.transient.delete(key);
         if (r.data) this.drawn.add(key);
         // A reduced discrete lane is re-read when zoomed in, like aggregated data.
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
@@ -607,26 +643,28 @@ export class HistoryLoader {
         }, LIVE_SKIPPED_READ_MS);
     }
 
-    /** Whether a history read holds the whole time of skipped live values: it starts before them and what it stored reaches past them. */
+    /**
+     * Whether a history read verifiably holds the whole time of skipped live values: a raw read, whole
+     * (not reduced or cut short), with a stored value at or before their start and one at or after
+     * their end, both within the read. A read of slices, or one whose values do not reach across
+     * that time, proves nothing (what the historian says it stored up to does not either: with a
+     * deadband a later sample says nothing of the changes before it), so the mark stays.
+     */
     private holdsGap(h: PenData, gap: { from: number; to: number | null }, readStart: number, readEnd: number): boolean {
-        if (gap.to === null || readStart > gap.from) return false;
-        let stored = h.storedUntil ?? -Infinity;
-        if (h.storedUntil === undefined) {
-            for (let i = h.t.length - 1; i >= 0; i--) if (h.t[i] <= readEnd) { stored = h.t[i]; break; }
-        }
-        return stored >= gap.to;
+        if (gap.to === null || readStart > gap.from || h.mode !== 'raw' || h.reduced || h.truncated) return false;
+        return h.t.some((t) => t <= gap.from) && h.t.some((t) => t >= gap.to! && t <= readEnd);
     }
 
     /**
-     * A history read answered: skipped live values it was to bring back and did not (the historian
-     * does not hold them, or not yet) are said once; the pen keeps its mark in the Pens tab.
+     * A history read answered: skipped live values it was to bring back and did not verifiably
+     * (see holdsGap) are said once; the pen keeps its mark in the Pens tab.
      */
     private skippedRead(seq: number): void {
         const lost = Object.entries(this.skipped).filter(([, g]) => g.seq !== undefined && g.seq <= seq).map(([k]) => k);
         if (!lost.length) return;
         lost.forEach((k) => delete this.skipped[k]);
         this.host.toast(`Live values of ${lost.map((k) => this.host.penName(k)).join(', ')} came faster than the chart can take: `
-            + 'some were skipped, and the history read again does not hold them.');
+            + 'some were skipped, and the history read again does not show that all of them were stored.');
     }
 
     /** While pens are subscribed, checks every few seconds that live messages still come. */
