@@ -38,10 +38,11 @@ export function parseSpan(text: string | number): number {
 }
 
 /**
- * The times any chart shows, whatever its configuration allows: from 2 January 1970 (1970 in
- * every zone; the gateway reads nothing before 1970) to 31 December 9999, at most MAX_SPAN long.
+ * The times any chart shows, whatever its configuration allows: from 1 February 1970 (the gateway
+ * reads nothing before 1970, and the whole month a first bar covers starts after it in every zone)
+ * to 31 December 9999, at most MAX_SPAN long.
  */
-export const EARLIEST = Date.UTC(1970, 0, 2);
+export const EARLIEST = Date.UTC(1970, 1, 1);
 export const LATEST = Date.UTC(9999, 11, 31);
 /** The longest range: 100 years (of 365 days). */
 export const MAX_SPAN = 100 * 365 * DAY;
