@@ -42,8 +42,13 @@ jobs:
 
       - name: Derive version + publish flag
         id: ver
+        # (The inputs reach the script as environment variables, never pasted into it.)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
             version="${GITHUB_REF_NAME#v}"
             # Policy: plain x.y.z tags only. Ignition's module.xml version
             # parser is numeric-only: a prerelease suffix (v0.4.0-beta.1)
@@ -57,8 +62,18 @@ jobs:
             echo "version=$version" >> "$GITHUB_OUTPUT"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
-            echo "publish=${{ !inputs.dry_run }}" >> "$GITHUB_OUTPUT"
+            # (Later steps paste the version into their scripts: only a version's own characters.)
+            # (The whole value, not a line of it.)
+            if ! [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Version '$INPUT_VERSION' is not x.y.z (or x.y.z-suffix for a dry run)."
+              exit 1
+            fi
+            echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Set up JDK 17
