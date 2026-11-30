@@ -100,4 +100,45 @@ class AlarmOverlayTest {
         assertEquals(1005, kept.get(0).active);
         assertEquals(1000 + AlarmOverlay.MAX_EVENTS + 4, kept.get(kept.size() - 1).active);
     }
+
+    @Test
+    void pastTheJournalRowsReadTheNewestPeriodsAreKeptWhateverOrderTheJournalAnswersIn() {
+        // A minute of alarms each second for 20 hours: more events than one read takes, the
+        // journal answering oldest first (a cut keeps the oldest rows).
+        long start = 1_000_000_000_000L;
+        long end = start + 20 * 3_600_000L;
+        List<Row> journal = new java.util.ArrayList<>();
+        for (long t = start; t < end; t += 1000) {
+            journal.add(row("e" + t, t, 0, t + 500));
+        }
+        List<long[]> reads = new java.util.ArrayList<>();
+        AlarmOverlay.Journal j = (from, to) -> {
+            reads.add(new long[] {from, to});
+            List<Row> found = new java.util.ArrayList<>();
+            boolean cut = false;
+            for (Row r : journal) {
+                if (r.active() >= from && r.active() <= to) {
+                    if (found.size() >= AlarmOverlay.MAX_ROWS) {
+                        cut = true;
+                        break;
+                    }
+                    found.add(r);
+                }
+            }
+            return new AlarmOverlay.JournalRead(from, found, java.util.Map.of(), cut);
+        };
+        AlarmOverlay.JournalRead read = AlarmOverlay.newest(j, start - AlarmOverlay.LOOKBACK_MS, end);
+        assertTrue(read.truncated());
+        assertTrue(reads.size() > 1);
+        var kept = AlarmOverlay.newest(AlarmOverlay.assemble(read.rows(), Set.of(), start, end, read.from()));
+        assertEquals(AlarmOverlay.MAX_EVENTS, kept.size());
+        // (The newest alarm of the range is the last one kept: never the cut's own end.)
+        assertEquals(end - 1000, kept.get(kept.size() - 1).active);
+        // A window that fits is read once, whole.
+        reads.clear();
+        AlarmOverlay.JournalRead whole = AlarmOverlay.newest(j, end - 3_600_000L, end);
+        assertFalse(whole.truncated());
+        assertEquals(1, reads.size());
+        assertEquals(3600, whole.rows().size());
+    }
 }
