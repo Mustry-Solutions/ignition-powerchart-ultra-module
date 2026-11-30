@@ -9,6 +9,7 @@
  */
 import { AlarmEvent } from '../chart/options';
 import { Note, PenState } from '../chart/state';
+import { EARLIEST } from '../chart/timeModel';
 import { errorText } from './errors';
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
@@ -101,7 +102,7 @@ export const NOTE_EDIT_MS = 120_000;
  * the span, so panning a little needs no new read; a live chart a minute ahead), within the
  * configuration's longest range. The margins give way, never the visible range: a range near the
  * longest one is read with less margin or none, and one longer than it (which the chart does not
- * allow) keeps its newest part.
+ * allow) keeps its newest part. The margin before stops at the earliest time a chart shows.
  */
 export function notesRange(chart: { start: number; end: number; live: boolean }, now: number, maxRange: number): { start: number; end: number } {
     const end = chart.live ? now : chart.end;
@@ -110,7 +111,8 @@ export function notesRange(chart: { start: number; end: number; live: boolean },
     const room = maxRange - span;
     const before = Math.min(Math.round(span / 4), Math.floor(room / 2));
     const after = Math.min(chart.live ? 60_000 : Math.round(span / 4), room - before);
-    return { start: chart.start - before, end: end + after };
+    // (Never before the earliest time a chart shows: the gateway reads nothing before 1970.)
+    return { start: Math.max(Math.min(chart.start, EARLIEST), chart.start - before), end: end + after };
 }
 
 export class OverlayLoader {
