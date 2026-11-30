@@ -29,7 +29,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * The history and bars requests of one chart, from the moment they arrive until every pen is
  * answered: no request thread waits for a historian. Each pen is its own read on the session's
  * {@link ReadQueue}; the request ends when every pen has answered or at its deadline
- * ({@link #REQUEST_TIMEOUT_MS}), whichever comes first, and a pen not answered by then is sent
+ * ({@link #REQUEST_TIMEOUT_MS} after it arrived, stamped then), whichever comes first, and a pen not answered by then is sent
  * as timed out (once; what it still reads is dropped). No read starts after the deadline.
  *
  * <p>What the chart may read is asked of {@link Access} for every pen before its read, after it
@@ -158,7 +158,6 @@ public final class HistoryRequests {
     public record BarPen(String key, String path, int every, String unit, String value) {}
 
     private final Historians historians;
-    private final long timeoutMs;
     private final ReadQueue reads;
     private final ScheduledExecutorService timer;
     private final BooleanSupplier stopped;
@@ -173,13 +172,6 @@ public final class HistoryRequests {
 
     public HistoryRequests(Historians historians, ReadQueue reads, ScheduledExecutorService timer,
             BooleanSupplier stopped, Sink sink) {
-        this(historians, reads, timer, stopped, sink, REQUEST_TIMEOUT_MS);
-    }
-
-    /** As above, with a deadline of its own (tests). */
-    public HistoryRequests(Historians historians, ReadQueue reads, ScheduledExecutorService timer, BooleanSupplier stopped,
-            Sink sink, long timeoutMs) {
-        this.timeoutMs = timeoutMs;
         this.historians = historians;
         this.reads = reads;
         this.timer = timer;
@@ -437,9 +429,11 @@ public final class HistoryRequests {
     /**
      * History of the pens over [start, end]: each pen goes to the sink as soon as it is read (an
      * error series when it cannot be, never silence); the answer says how many pens timed out.
+     * {@code deadline} is the request's own, stamped when it arrived ({@link #REQUEST_TIMEOUT_MS}
+     * after), so its wait for the session's queue counts too.
      */
     public CompletableFuture<JsonObject> history(Access access, String loadId, long seq, String stream, long start,
-            long end, int rawLimit, int buckets, List<Pen> pens) {
+            long end, int rawLimit, int buckets, List<Pen> pens, long deadline) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         // Never past the gateway's own now: a browser clock that runs ahead would otherwise
@@ -452,7 +446,6 @@ public final class HistoryRequests {
         // Given up once a newer read of this stream comes, or the chart shuts down: a read not
         // started leaves the queue, one under way drains and drops its rows.
         BooleanSupplier superseded = () -> stopped.getAsBoolean() || replaced(newest, loadId, seq);
-        long deadline = System.currentTimeMillis() + timeoutMs;
         BooleanSupplier gone = () -> superseded.getAsBoolean() || System.currentTimeMillis() >= deadline;
         AtomicInteger timedOut = new AtomicInteger();
         List<Answer> answers = new ArrayList<>();
@@ -522,7 +515,7 @@ public final class HistoryRequests {
      * still waiting leave the queue. A request without a {@code loadId} is never replaced.
      */
     public CompletableFuture<JsonObject> bars(Access access, String loadId, long seq, String stream, long start,
-            long end, String timeZone, List<BarPen> pens) {
+            long end, String timeZone, List<BarPen> pens, long deadline) {
         Rules rules = access.rules();
         checkPens(rules, pens.size());
         long until = Math.min(end, Math.max(start + 1, System.currentTimeMillis()));
@@ -536,7 +529,6 @@ public final class HistoryRequests {
         String load = loadId == null ? "" : loadId;
         AtomicReference<Mark> newest = load.isEmpty() ? null : newest(barStream(stream));
         BooleanSupplier superseded = () -> stopped.getAsBoolean() || (newest != null && replaced(newest, load, seq));
-        long deadline = System.currentTimeMillis() + timeoutMs;
         Map<String, Result> series = new java.util.LinkedHashMap<>();
         List<Answer> answers = new ArrayList<>();
         long inAnswer = 0;
@@ -633,13 +625,12 @@ public final class HistoryRequests {
     }
 
     /**
-     * A read on the session's queue, answered when read or at its deadline
-     * ({@link #REQUEST_TIMEOUT_MS}) as timed out, whichever comes first: never later. One still
+     * A read on the session's queue, answered when read or at its request's {@code deadline}
+     * (stamped when it arrived) as timed out, whichever comes first: never later. One still
      * waiting at the deadline leaves the queue unread. What it read goes out only while the
      * configuration still allows the chart to read ({@link Access#rules}, asked again at the end).
      */
-    public CompletableFuture<JsonObject> queued(Access access, Read read) {
-        long deadline = System.currentTimeMillis() + timeoutMs;
+    public CompletableFuture<JsonObject> queued(Access access, long deadline, Read read) {
         CompletableFuture<JsonObject> out = new CompletableFuture<>();
         BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
         reads.submit(() -> {

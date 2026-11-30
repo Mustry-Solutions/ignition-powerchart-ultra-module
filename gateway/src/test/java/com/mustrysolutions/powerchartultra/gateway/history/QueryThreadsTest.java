@@ -108,10 +108,10 @@ class QueryThreadsTest {
         };
         java.util.Map<String, JsonObject> sent = new java.util.concurrent.ConcurrentHashMap<>();
         HistoryRequests r = new HistoryRequests((c, d) -> new HistoryService(h.manager(), c, d, places),
-            new ReadQueue(pool, 3), timer, () -> false, (l, s, k, j) -> sent.put(k, j), 10_000);
+            new ReadQueue(pool, 3), timer, () -> false, (l, s, k, j) -> sent.put(k, j));
         long t = System.currentTimeMillis();
         r.history(access, "", 1, "", t - 3_600_000, t, 5000, 100,
-            List.of(new HistoryRequests.Pen("p", "[default]Line1/Flow", false))).get(5, TimeUnit.SECONDS);
+            List.of(new HistoryRequests.Pen("p", "[default]Line1/Flow", false)), t + 10_000).get(5, TimeUnit.SECONDS);
         assertEquals("busy", sent.get("p").get("error").getAsString(), sent.toString());
         assertTrue(sent.get("p").get("message").getAsString().contains("not answering"));
         assertEquals(0, h.reads.get() + h.counts.get(), "the historian was not asked");
