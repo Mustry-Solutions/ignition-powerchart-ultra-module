@@ -19,6 +19,7 @@ import { barQualifier, barValueChoice, periodWords } from '../chart/bars';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
+import { Address, linkRefused } from './Address';
 import { AlarmEvent, alarmColor, buildOption, RenderPen, sameRenderPens } from '../chart/options';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { evaluateCalcs, PenDataCache } from '../chart/penData';
@@ -37,11 +38,10 @@ import {
     shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
 import { boundRange, followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
-import { decodeState, encodeState, linkHash, stateOf, withStateInHash } from '../chart/urlState';
+import { decodeState } from '../chart/urlState';
 import {
     Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey, tracesKey
 } from '../chart/sync';
-import { PATH_KEY, pathOwners, routesCharts, UrlKeyClaimant, urlKeys } from '../chart/urlKeys';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { gapText, ReadingContext, readoutReading, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, LegendPen, Readout, ReadoutRow, Swatch } from './Legend';
@@ -214,12 +214,6 @@ const DEFAULT_MAX_RANGE = 366 * 24 * HOUR;
 /** The scope of sync groups and URL keys for a chart that cannot say which page it is on. */
 const NO_PAGE = {};
 
-/** Base of this project's pages in the address bar, such as /data/perspective/client/demo. */
-function projectBase(): string | null {
-    const m = /^(.*\/data\/perspective\/client\/[^/]+)/.exec(window.location.pathname);
-    return m ? m[1] : null;
-}
-
 /**
  * PowerChart Ultra. The chart state (pens, range, view options) is the component's own
  * state; saved charts, the URL and props.output follow it. Data comes from the gateway
@@ -229,9 +223,6 @@ function projectBase(): string | null {
 export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, State> {
     private delegate: PowerChartDelegate | null = null;
     private unsubscribe: Array<() => void> = [];
-    private urlTimer = 0;
-    private urlPending = false;
-    private urlAt = 0;
     private outputTimer = 0;
     private ticker = 0;
     private mounted = false;
@@ -283,103 +274,41 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.unsubscribe.push(d.onLive((s, g, r, f, n, l) => this.loader.onLive(s, g, r, f, n, l)),
                 d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)));
         }
-        window.addEventListener('hashchange', this.onHashChange);
-        window.addEventListener('popstate', this.onPopState);
-        window.addEventListener('pagehide', this.flushUrl);
-        this.claimUrl();
+        window.addEventListener('hashchange', this.address.onHashChange);
+        window.addEventListener('popstate', this.address.onPopState);
+        window.addEventListener('pagehide', this.address.flushUrl);
+        this.address.claim();
         this.start();
     }
 
-    /**
-     * Browser Back or Forward to an address this component made (New, Open, Save): the chart
-     * of that address comes back on screen, its access checked again.
-     */
-    private onPopState = () => {
-        // (A chart out of the URL never changed the address, so going back through it is not its own.)
-        if (!this.mounted || this.state.phase !== 'ready' || !this.ownsPath()) return;
-        const id = this.chartIdOfPath(window.location.pathname);
-        if (id === undefined) return; // not an address of this project
-        const encoded = this.urlOn() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
-        const shown = this.state.saved?.id ?? this.routeId ?? null;
-        // Nothing to do when the address shows what is on screen already.
-        if (id === shown && (encoded ?? null) === this.lastHash) return;
-        const d = encoded ? decodeState(encoded, Date.now()) : null;
-        this.lastHash = encoded ?? null;
-        if (id) {
-            // A saved chart, again with its access checked: with the link's state, or as saved.
-            this.routeId = id;
-            this.openChart(id, false, d && d.ok ? d.state : null);
-        } else {
-            this.newChart(false, false);
-            if (d && d.ok) {
-                this.fromLink = true;
-                this.setState({ chart: d.state, history: emptyHistory(d.state) });
-                this.afterChartChange(d.state, false);
-            }
-        }
-    };
-
-    /** The saved chart id of one of this chart's page addresses, null for the new-chart page. */
-    private chartIdOfPath(pathname: string): string | null | undefined {
-        const base = projectBase();
-        if (!base || !pathname.startsWith(base)) return undefined;
-        const rest = pathname.slice(base.length);
-        const norm = (x: string) => (x.startsWith('/') ? x : `/${x}`);
-        const p = this.props.props;
-        if (p.chartUrl && p.chartUrl.includes('{chartId}')) {
-            const [pre, post] = norm(p.chartUrl).split('{chartId}');
-            if (rest.startsWith(pre) && rest.endsWith(post) && rest.length > pre.length + post.length) {
-                try {
-                    return decodeURIComponent(rest.slice(pre.length, rest.length - post.length));
-                } catch {
-                    return undefined; // a damaged address
-                }
-            }
-        }
-        // Any other address of the project where this chart still stands (its new-chart page,
-        // or a landing page showing the same view) has no saved chart.
-        return null;
-    }
-
-    /** A link pasted into the same tab only changes the hash: apply its chart. */
-    private onHashChange = () => {
-        if (!this.mounted || this.state.phase !== 'ready' || !this.urlOn() || this.isDesigner()) return;
-        const encoded = stateOf(window.location.hash, this.props.props.urlKey);
-        if (!encoded || encoded === this.lastHash) return;
-        const d = decodeState(encoded, Date.now());
-        if (!d.ok) {
-            this.setState({ notice: { kind: 'error', text: d.reason === 'newer'
-                ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
-                : 'The chart in this link could not be read.' } });
-            return;
-        }
-        this.lastHash = encoded;
-        this.fromLink = true;
-        // On a saved chart's page the state applies only once its access is checked again.
-        const chartId = this.state.saved?.id ?? this.routeId;
-        if (chartId) {
-            this.openChart(chartId, false, d.state);
-            return;
-        }
-        this.chartGen++;
-        const linked = this.withExpr(d.state, Date.now());
-        this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice: null });
-        this.afterChartChange(linked);
-    };
-
-    private lastHash: string | null = null;
     /** Bound pen ids seen so far: one that appears later and is marked visible joins the chart. */
     private knownBound = new Set<string>();
-    /** The chart on screen came from a link's state, which lists its pens itself. */
-    private fromLink = false;
-    /**
-     * The saved chart id of the address on screen. Perspective can keep the bound chartId
-     * of an earlier page after the component changed the address (New, Delete), so the
-     * component keeps its own.
-     */
-    private routeId: string | null = null;
-    /** The default chart shown after a denied link: not written to the address. */
-    private urlHold: ChartState | null = null;
+
+    /** The chart's place in the address bar: its saved chart's page and its state under its URL key (Address.ts). */
+    private address = new Address({
+        props: () => this.props.props,
+        pageScope: () => this.pageScope(),
+        isDesigner: () => this.isDesigner(),
+        mounted: () => this.mounted,
+        ready: () => this.state.phase === 'ready',
+        shown: () => this.state,
+        location: () => window.location,
+        history: () => window.history,
+        openChart: (id, state) => this.openChart(id, false, state),
+        newChart: () => this.newChart(false, false),
+        backTo: (state) => {
+            this.setState({ chart: state, history: emptyHistory(state) });
+            this.afterChartChange(state, false);
+        },
+        linked: (state) => {
+            this.chartGen++;
+            const linked = this.withExpr(state, Date.now());
+            this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice: null });
+            this.afterChartChange(linked);
+        },
+        notice: (text) => this.setState({ notice: { kind: 'error', text } }),
+        redraw: () => this.forceUpdate()
+    });
 
     // ----- sizes and labels for the legend -----
 
@@ -445,12 +374,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.mounted = false;
         window.removeEventListener('focus', this.onWindowFocus);
         this.leaveGroup();
-        this.releaseUrl();
-        window.removeEventListener('hashchange', this.onHashChange);
-        window.removeEventListener('popstate', this.onPopState);
-        window.removeEventListener('pagehide', this.flushUrl);
+        this.address.release();
+        window.removeEventListener('hashchange', this.address.onHashChange);
+        window.removeEventListener('popstate', this.address.onPopState);
+        window.removeEventListener('pagehide', this.address.flushUrl);
         this.unsubscribe.forEach((u) => u());
-        window.clearTimeout(this.urlTimer);
         window.clearTimeout(this.outputTimer);
         window.clearInterval(this.ticker);
         window.clearInterval(this.futureTicker);
@@ -460,35 +388,16 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.overlays.dispose();
     }
 
-    /**
-     * The saved chart the page asks for. Perspective keeps a page parameter when the chart
-     * itself changed the address (after Delete or New the address says /trends while the
-     * parameter still holds the old id): a parameter the address does not show is stale.
-     * An address on the saved-chart route (chartUrl) names its chart itself: for a chart that is
-     * given a saved chart and keeps the address, that id counts, also when a new page load first
-     * hands over an earlier page's parameter.
-     */
-    private requestedChartId(): string {
-        const id = this.props.props.chartId;
-        // (Only the chart that owns the path reads it: any other honours its own chartId.)
-        if (!id || !this.ownsPath()) return id;
-        const inPath = this.chartIdOfPath(window.location.pathname);
-        if (inPath) return inPath;
-        const own = this.chartPath(id);
-        const fresh = this.chartPath(null);
-        return own && fresh && window.location.pathname !== own && window.location.pathname === fresh ? '' : id;
-    }
-
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
         this.applyFocusIntent();
         this.announceAutoStack();
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) {
-            this.routeId = this.requestedChartId() || null;
+            this.address.routeId = this.address.requestedChartId() || null;
             // (While starting, start() opens the chart asked for once it is ready, see there.)
         }
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
-            const id = this.requestedChartId();
+            const id = this.address.requestedChartId();
             if (id) this.openChart(id, false);
             else if (this.state.saved) this.newChart(false);
         }
@@ -509,7 +418,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.refreshTagInfo(this.state.chart);
         }
         if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState || prev.props.chartUrl !== p.chartUrl
-            || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.claimUrl();
+            || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.address.claim();
         this.followRange();
         if (this.state.phase !== 'ready') return;
         if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.joinGroup();
@@ -536,12 +445,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.scheduleBars(false);
             this.syncLive();
             this.syncTicker();
-            this.scheduleUrl();
+            this.address.scheduleUrl();
             this.scheduleOutput();
         }
         if (prevState.saved !== this.state.saved) {
             this.scheduleOutput();
-            this.scheduleUrl();
+            this.address.scheduleUrl();
         }
         if (prevState.bindingShifts !== this.state.bindingShifts && prevState.chart === chart) {
             // The view's comparisons changed: read them, and tell bound pens how far back to read.
@@ -650,21 +559,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen).
         let chart = this.state.phase === 'starting' ? this.initialChart(now, maxPens) : this.state.chart;
         let notice = this.state.notice;
-        const hash = this.urlOn() && !this.isDesigner() ? stateOf(window.location.hash, this.props.props.urlKey) : undefined;
+        const hash = this.address.linkedState();
         let fromUrl: ChartState | null = null;
         if (hash) {
             const d = decodeState(hash, now);
             if (d.ok) {
                 fromUrl = this.withExpr(d.state, now);
-                this.fromLink = true;
+                this.address.fromLink = true;
             } else {
-                notice = { kind: 'error', text: d.reason === 'newer'
-                    ? 'This link was made by a newer version of PowerChart Ultra and cannot be opened here.'
-                    : 'The chart in this link could not be read.' };
+                notice = { kind: 'error', text: linkRefused(d.reason) };
             }
         }
-        const chartId = this.requestedChartId();
-        this.routeId = chartId || null;
+        const chartId = this.address.requestedChartId();
+        this.address.routeId = chartId || null;
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             this.setState({ notice });
@@ -685,7 +592,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         // The page asked for another chart while this one started (its chartId changed then,
         // which componentDidUpdate leaves to here): that one opens instead.
-        const asked = this.requestedChartId();
+        const asked = this.address.requestedChartId();
         if (asked !== chartId) {
             if (asked) this.openChart(asked, false);
             else this.newChart(false);
@@ -1112,67 +1019,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     // ----- URL and outputs -----
 
-    private chartPath(id: string | null): string | null {
-        const base = projectBase();
-        if (!base) return null;
-        const p = this.props.props;
-        const tpl = id ? p.chartUrl : p.newChartUrl;
-        if (!tpl) return null;
-        const path = id ? tpl.replace('{chartId}', encodeURIComponent(id)) : tpl;
-        return base + (path.startsWith('/') ? path : `/${path}`);
-    }
-
-    /**
-     * The address follows the chart: a change on its own at once (after the state it sets is on
-     * screen), quick changes such as a zoom with the wheel at most every 400 ms.
-     */
-    private scheduleUrl() {
-        if (this.isDesigner() || this.urlPending) return;
-        this.urlPending = true;
-        this.urlTimer = window.setTimeout(this.writeUrl, Math.max(0, this.urlAt + 400 - Date.now()));
-    }
-
-    /** A change still waiting to reach the address goes there at once when the page is left or reloaded. */
-    private flushUrl = () => {
-        if (!this.urlPending) return;
-        window.clearTimeout(this.urlTimer);
-        this.writeUrl();
-    };
-
-    private writeUrl = () => {
-        this.urlPending = false;
-        this.urlAt = Date.now();
-        if (!this.mounted) return;
-        const { chart, saved } = this.state;
-        // After a denied link the address stays clean until the user changes the chart.
-        if (this.urlHold) {
-            if (!saved && sameChart(chart, this.urlHold)) return;
-            this.urlHold = null;
-        }
-        const changed = !saved || !sameChart(chart, saved.state);
-        const encoded = changed && (chart.pens.length || saved) ? encodeState(chart) : null;
-        const hash = this.urlOn() ? withStateInHash(window.location.hash, encoded, this.props.props.urlKey) : window.location.hash;
-        // (A chart out of the address has nothing there: browser Back on the page leaves it as it is.)
-        this.lastHash = this.urlOn() ? encoded : null;
-        const path = window.location.pathname;
-        if (hash !== window.location.hash) {
-            window.history.replaceState(window.history.state, '', path + window.location.search + hash);
-        }
-    };
-
-    private navigate(id: string | null, push: boolean) {
-        this.routeId = id;
-        // Only the chart that owns the path changes it (see ownsPath).
-        if (!this.ownsPath()) return;
-        const path = this.chartPath(id);
-        if (!path || path === window.location.pathname) return;
-        // Other charts' entries in the fragment stay; this chart's own goes (it opens anew).
-        const url = path + window.location.search + (this.urlOn()
-            ? withStateInHash(window.location.hash, null, this.props.props.urlKey) : window.location.hash);
-        if (push) window.history.pushState(window.history.state, '', url);
-        else window.history.replaceState(window.history.state, '', url);
-    }
-
     private lastOutput: { start: number; end: number; dataStart: number; live: boolean; chartId: string; title: string; changed: boolean } | null = null;
 
     private scheduleOutput() {
@@ -1242,25 +1088,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.refreshTagInfo(next);
     }
 
-    /**
-     * The link to what is on screen: the saved chart's page, with the view in the fragment
-     * when it differs from the saved one (or always, for an unsaved chart).
-     */
-    private linkToChart(): string {
-        const { chart, saved } = this.state;
-        const changed = !saved || !sameChart(chart, saved.state);
-        const encoded = changed && (chart.pens.length || saved) && this.urlOn() ? encodeState(chart) : null;
-        const path = (saved ? this.chartPath(saved.id) : null) ?? window.location.pathname;
-        // (To another page, such as the saved chart's own, only this chart's entry goes along; a chart
-        // that stays out of the address leaves the entry of the chart that keeps its key.)
-        return window.location.origin + path + window.location.search
-            + linkHash(window.location.hash, encoded, this.props.props.urlKey, path === window.location.pathname, this.urlOn());
-    }
-
     private onCopyLink = async () => {
-        const link = this.linkToChart();
+        const link = this.address.link();
         const s = this.state;
-        const what = this.urlShared() ? (s.saved ? `It opens "${s.saved.title}" as saved: another chart on this page keeps this chart's urlKey.`
+        const what = this.address.urlShared() ? (s.saved ? `It opens "${s.saved.title}" as saved: another chart on this page keeps this chart's urlKey.`
             : 'It opens this page; another chart on this page keeps this chart\'s urlKey, so the link does not carry this chart.')
             : !s.saved ? 'It opens this chart as it is now, without saving it.'
             : sameChart(s.chart, s.saved.state) ? `It opens "${s.saved.title}" for whoever may open it.`
@@ -1333,7 +1164,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (this.state.phase !== 'ready') return;
         const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
         fresh.forEach((b) => this.knownBound.add(b.id));
-        if (this.state.saved || this.routeId || this.fromLink) return;
+        if (this.state.saved || this.address.routeId || this.address.fromLink) return;
         const room = Math.max(0, penLimit(this.state.config) - this.state.chart.pens.length);
         // Within the pen limit; the rest stay in the side panel to add by hand.
         const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id))
@@ -1467,75 +1298,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private pageScope(): object {
         const page = (this.props.store as unknown as { view?: { page?: object } }).view?.page;
         return page ?? NO_PAGE;
-    }
-
-    private urlClaim: { scope: object; key: string } | null = null;
-    private urlClaimant: UrlKeyClaimant = {
-        changed: () => {
-            if (!this.mounted) return;
-            // The chart that kept this key left: this one keeps the address from now on.
-            if (this.urlOn() && this.state.phase === 'ready') this.scheduleUrl();
-            this.forceUpdate();
-        }
-    };
-
-    private pathClaim: object | null = null;
-
-    /**
-     * Whether this chart owns the page's address path (see pathOwners): a full chart that opens and
-     * saves charts on its own route (chartUrl with {chartId}), the first such on the page, that
-     * also keeps its urlKey (a saved chart's page would otherwise open with another chart's state).
-     */
-    private ownsPath(): boolean {
-        return !this.isDesigner() && !!this.pathClaim && pathOwners.keeps(this.pathClaim, PATH_KEY, this.urlClaimant) && !this.urlShared();
-    }
-
-    /** Lines up for this chart's URL key (with urlState on; a dashboard tile has it off), and for the path. */
-    private claimUrl() {
-        const p = this.props.props;
-        const scope = this.pageScope();
-        const pathScope = routesCharts(p) ? scope : null;
-        if (pathScope !== this.pathClaim) {
-            if (this.pathClaim) pathOwners.release(this.pathClaim, PATH_KEY, this.urlClaimant);
-            this.pathClaim = pathScope;
-            if (pathScope) pathOwners.claim(pathScope, PATH_KEY, this.urlClaimant);
-        }
-        const key = p.urlState ? p.urlKey : null;
-        if (this.urlClaim?.key === key && this.urlClaim?.scope === scope) return;
-        this.releaseUrlKey();
-        if (key === null) return;
-        this.urlClaim = { scope, key };
-        if (!urlKeys.claim(scope, key, this.urlClaimant) && !this.isDesigner()) {
-            console.warn(`PowerChart Ultra: another chart on this page keeps urlKey "${key}", so this chart stays out of the URL. `
-                + 'Give it its own urlKey, or set urlState to false.');
-        }
-    }
-
-    /** Leaves both lines: the path's and the URL key's. */
-    private releaseUrl() {
-        if (this.pathClaim) {
-            pathOwners.release(this.pathClaim, PATH_KEY, this.urlClaimant);
-            this.pathClaim = null;
-        }
-        this.releaseUrlKey();
-    }
-
-    private releaseUrlKey() {
-        if (!this.urlClaim) return;
-        urlKeys.release(this.urlClaim.scope, this.urlClaim.key, this.urlClaimant);
-        this.urlClaim = null;
-    }
-
-    /** This chart keeps its state in the URL: urlState is on and no other chart on the page keeps its key. */
-    private urlOn(): boolean {
-        const c = this.urlClaim;
-        return this.props.props.urlState && !!c && c.key === this.props.props.urlKey && urlKeys.keeps(c.scope, c.key, this.urlClaimant);
-    }
-
-    /** Another chart on the page keeps this chart's urlKey: this one stays out of the URL. */
-    private urlShared(): boolean {
-        const c = this.urlClaim;
-        return !!c && urlKeys.sharedWith(c.scope, c.key, this.urlClaimant);
     }
 
     private group: { scope: object; name: string } | null = null;
@@ -1963,8 +1725,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.state.dialog;
         const about = !!d && (d.kind === 'revert' || d.kind === 'delete' || (d.kind === 'save' && (d.mode === 'rename' || d.mode === 'share')));
         this.setState({ saved: null, notice: { kind: 'error', text: lostChart(status) }, dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy });
-        this.navigate(null, false);
-        this.scheduleUrl();
+        this.address.navigate(null, false);
+        this.address.scheduleUrl();
         // The Charts list as it is now (unless it was what said so): it still had this chart, and
         // maybe more of the owner's, deleted with it.
         if (reload && this.listsCharts()) void this.savedCharts.load();
@@ -1996,12 +1758,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             // found) takes that state out of the address: one that did not come (busy, timed out,
             // not connected) leaves the link as it is, to open again.
             const chart = this.initialChart(now);
-            this.urlHold = chart;
             const why = openRefused(r, this.state.user.authenticated, chart.pens.length ? 'new' : 'empty');
-            if (why.clearLink) {
-                this.lastHash = null;
-                this.clearHash();
-            }
+            this.address.refused(chart, why.clearLink);
             this.setState({ notice: { kind: 'error', text: why.text }, saved: null, chart, history: emptyHistory(chart), data: {}, compare: {}, compareBars: {}, loaded: null,
                 alarms: [] });
             this.afterChartChange(chart, false);
@@ -2013,7 +1771,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : null;
         this.setState({ saved, chart, history: emptyHistory(saved.state), notice, data: {}, compare: {}, compareBars: {}, loaded: null,
             alarms: [] });
-        this.navigate(saved.id, push);
+        this.address.navigate(saved.id, push);
         this.afterChartChange(chart);
     }
 
@@ -2025,28 +1783,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.scheduleQuery(true);
         this.syncLive();
         this.syncTicker();
-        if (url) this.scheduleUrl();
+        if (url) this.address.scheduleUrl();
         this.scheduleOutput();
-    }
-
-    /** Drops the chart state from the address, keeping anything else in the fragment. */
-    private clearHash() {
-        if (!this.urlOn() || this.isDesigner()) return;
-        const hash = withStateInHash(window.location.hash, null, this.props.props.urlKey);
-        if (hash === window.location.hash) return;
-        const url = window.location.pathname + window.location.search + hash;
-        window.history.replaceState(window.history.state, '', url);
     }
 
     /** A new chart; with `nav` false the address is left as it is (browser Back restored it). */
     private newChart(push: boolean, nav = true) {
         this.chartGen++;
-        this.fromLink = false;
+        this.address.fromLink = false;
         const chart = this.initialChart(Date.now());
         this.setState({ saved: null, chart, history: emptyHistory(chart), notice: null, data: {}, compare: {}, compareBars: {}, loaded: null,
             alarms: [], alarmError: null, alarmsTruncated: false });
-        if (nav) this.navigate(null, push);
-        else this.routeId = null;
+        if (nav) this.address.navigate(null, push);
+        else this.address.routeId = null;
         this.afterChartChange(chart, nav);
     }
 
@@ -2158,7 +1907,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 const next = { ...r.value, state };
                 this.focusIntent(next.id);
                 this.setState({ saved: next, dialog: null, dialogBusy: false, notice: null, history: emptyHistory(state) });
-                this.navigate(next.id, true);
+                this.address.navigate(next.id, true);
                 this.toast(d.mode === 'copy' ? 'Saved as a copy.' : 'Saved.');
                 this.props.componentEvents.fireComponentEvent('onChartSaved', { chartId: next.id, title: next.title });
             } else if (saved) {
@@ -2188,8 +1937,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             void this.savedCharts.load();
         } else if (r.ok) {
             this.setState({ saved: null, dialog: null, dialogBusy: false });
-            this.navigate(null, false);
-            this.scheduleUrl();
+            this.address.navigate(null, false);
+            this.address.scheduleUrl();
             this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
             this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
             void this.savedCharts.load();
@@ -2872,7 +2621,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             <div {...emit} data-testid="pcu-root" data-live={chart.live ? 'true' : 'false'} data-chart-id={p.chartId}
                 data-display={p.display} data-start={formatInput(chart.start, this.tz)} data-end={formatInput(chart.end, this.tz)}
                 data-span={chart.end - chart.start} data-sync-group={p.syncGroup || undefined}
-                data-url={this.urlOn() ? 'own' : this.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
+                data-url={this.address.urlOn() ? 'own' : this.address.urlShared() ? 'shared' : 'off'} data-hover={hover ? 'true' : 'false'}
                 // (A comparison pointed at goes when the mouse is anywhere else, also when its key's
                 // pointer-leave was missed; one tapped stays.)
                 onPointerMove={(e) => {
@@ -2935,7 +2684,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                         <button type="button" className="pcu-icon" aria-label="Dismiss" onClick={() => this.setState({ notice: null })}>×</button>
                     </div>
                 )}
-                {this.isDesigner() && this.urlShared() && (
+                {this.isDesigner() && this.address.urlShared() && (
                     <div className="pcu-notice pcu-notice--error" role="alert" data-testid="pcu-urlkey-warning">
                         <span>Another chart on this page has urlKey "{p.urlKey}" too, so this chart stays out of the URL: its
                             state is not kept in links or over a reload. Give it its own urlKey, or set urlState to false.</span>
