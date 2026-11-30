@@ -309,3 +309,48 @@ test('two charts with their own keys on a saved chart\'s page: the second\'s lin
     }
     await context.close();
 });
+
+test('Back past a pasted link on a two-chart page takes the second chart back to the chart the page asks for', async ({ page }) => {
+    test.setTimeout(150_000);
+    await openChart(page, '/pair');
+    await signIn(page, 'alice');
+    await openChart(page, '/pair');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const side = roots.nth(1);
+    // The side chart saved over a day, so its saved chart and its view's own chart (8 hours) differ.
+    await pick(page, side, 'Last 24 hours');
+    const title = unique('E2E pair back');
+    await side.getByTestId('pcu-save').click();
+    await page.getByTestId('pcu-dialog-title').fill(title);
+    await page.getByTestId('pcu-vis-private').check();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await expect.poll(() => entryOf(page.url(), 'side')?.chart).toBeTruthy();
+    const pasted = `side=${/[#&]side=([^&]*)/.exec(new URL(page.url()).hash)![1]}`;
+
+    // The page afresh, then the link pasted into the tab: the side chart opens the saved chart its entry names.
+    await openChart(page, '/pair');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    await expect(side).toHaveAttribute('data-span', String(8 * 3600_000), { timeout: 30_000 });
+    await page.evaluate((h) => { window.location.hash = h; }, pasted);
+    await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+    await expect(side).toHaveAttribute('data-span', String(24 * 3600_000));
+
+    // Back takes the entry away: the side chart shows its view's chart again, as the address says.
+    await page.goBack();
+    await expect(side).toHaveAttribute('data-span', String(8 * 3600_000), { timeout: 30_000 });
+    // (Its entry then is the view's chart, as on the page afresh: no saved chart named.)
+    await expect.poll(() => entryOf(page.url(), 'side')?.span).toBe(8 * 3600_000);
+    expect(entryOf(page.url(), 'side')?.chart).toBeUndefined();
+    await expect(side).not.toContainText(title);
+    await expect(side.getByTestId('pcu-legend')).toContainText('Tank/Level');
+    // Forward brings the link back.
+    await page.goForward();
+    await expect(side.getByTestId('pcu-title-text')).toHaveText(title, { timeout: 30_000 });
+
+    await side.getByTestId('pcu-chart-menu').click();
+    await side.getByTestId('pcu-delete').click();
+    await page.getByTestId('pcu-dialog-ok').click();
+    await expect(page.getByTestId('pcu-toast').first()).toContainText('Chart deleted');
+});

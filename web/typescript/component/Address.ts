@@ -369,10 +369,23 @@ export class Address {
         }
     };
 
-    /** A link pasted into the same tab only changes the hash: its chart is applied. */
+    /**
+     * A link pasted into the same tab only changes the hash: its chart is applied. For a chart that
+     * does not own the path (browser Back and Forward are left to it here, see onPopState), an entry
+     * it applied or wrote that is gone from the address (Back past a pasted link) takes the chart
+     * back to the one the page asks for without it: its own chartId, access checked, or the view's
+     * chart.
+     */
     onHashChange = (): void => {
         if (!this.host.mounted() || !this.host.ready() || !this.urlOn() || this.host.isDesigner()) return;
         const encoded = stateOf(this.host.location().hash, this.host.props().urlKey);
+        if (!encoded && this.lastHash !== null && !this.ownsPath()) {
+            this.lastHash = null;
+            const id = this.requestedChartId(null);
+            if (id) this.host.openChart(id, null);
+            else this.host.newChart();
+            return;
+        }
         if (!encoded || encoded === this.lastHash) return;
         const d = decodeEntry(encoded, Date.now());
         if (!d.ok) {

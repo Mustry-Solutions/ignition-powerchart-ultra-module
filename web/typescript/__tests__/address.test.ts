@@ -332,6 +332,52 @@ describe('two editable charts on one saved chart\'s page, each with its own key'
         release();
     });
 
+    test('Back past a pasted link takes the second chart back to its own chartId, or to the view\'s chart', () => {
+        const { primary, secondary, release } = page();
+        secondary.props.chartId = 'tile';
+        // A same-page link opens the saved chart its entry names.
+        secondary.loc.hash = withStateInHash('', encodeEntry(null, 'pasted'), 'side');
+        primary.loc.hash = secondary.loc.hash;
+        secondary.address.onPopState();
+        secondary.address.onHashChange();
+        expect(secondary.asked).toEqual(['open pasted']);
+        // Back removes that entry: the chart the page asks for without it, its access checked again.
+        secondary.loc.hash = '';
+        primary.loc.hash = '';
+        secondary.address.onPopState();
+        secondary.address.onHashChange();
+        expect(secondary.asked).toEqual(['open pasted', 'open tile']);
+        // (Once: the address and the chart agree again.)
+        secondary.address.onHashChange();
+        expect(secondary.asked).toHaveLength(2);
+        // The first chart's own Back is its popstate's, as before: nothing for it here.
+        primary.address.onHashChange();
+        expect(primary.asked).toEqual([]);
+        // With no chartId of its own: the view's chart.
+        secondary.props.chartId = '';
+        secondary.loc.hash = withStateInHash('', encodeEntry(withPen(defaultState(T0)), null), 'side');
+        secondary.address.onHashChange();
+        secondary.loc.hash = '';
+        secondary.address.onHashChange();
+        expect(secondary.asked.slice(2)).toEqual(['linked', 'new']);
+        release();
+    });
+
+    test('an entry the second chart wrote itself and Back takes away: the chart the page asks for without it', () => {
+        const { secondary, release } = page();
+        secondary.shown.chart = withPen(defaultState(T0, 3_600_000));
+        secondary.address.scheduleUrl();
+        jest.advanceTimersByTime(0);
+        expect(stateOf(secondary.loc.hash, 'side')).toBeDefined();
+        secondary.loc.hash = '';
+        secondary.address.onHashChange();
+        expect(secondary.asked).toEqual(['new']);
+        // A chart with no entry to lose does nothing.
+        secondary.address.onHashChange();
+        expect(secondary.asked).toEqual(['new']);
+        release();
+    });
+
     test('a saved chart its own chartId asks for, or a chart out of the URL, keeps its link as before', () => {
         const { secondary, release } = page();
         const theirs = withPen(defaultState(T0));
