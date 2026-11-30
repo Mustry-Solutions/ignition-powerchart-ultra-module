@@ -161,11 +161,36 @@ class ChartServiceTest {
             () -> Charts.create(s, ALICE, "x", "", Visibility.ROLES, List.of(" "), "{}")).code());
         // The cap is in UTF-8 bytes, so a state of multi-byte text cannot overflow a column.
         String wide = "{\"n\":\"" + "\u00e9".repeat(ChartService.MAX_STATE / 2) + "\"}";
-        assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), wide)).code());
+        ChartException large = assertThrows(ChartException.class,
+            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), wide));
+        assertEquals(Code.INVALID, large.code());
+        assertEquals("This chart is too large to save (at most 60 kB as stored). Charts grow mostly with many chart "
+            + "notes or many long tag paths: remove chart notes or pens it no longer needs.", large.getMessage());
         String fits = "{\"n\":\"" + "x".repeat(ChartService.MAX_STATE - 20) + "\"}";
         assertEquals(fits, s.open(ALICE, Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), fits).id())
             .chart().state());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aTitleOrFolderFitsAStringColumnInBytesToo(TestDb db) throws Exception {
+        ChartService s = open(db);
+        // (150 accented letters: within 200 characters, 300 bytes as stored.)
+        ChartException title = assertThrows(ChartException.class,
+            () -> Charts.create(s, ALICE, "\u00e9".repeat(150), "", Visibility.PRIVATE, List.of(), "{}"));
+        assertEquals(Code.INVALID, title.code());
+        assertEquals("This title is too long: a title has at most 200 characters, fewer with accented letters or "
+            + "symbols (255 bytes as stored).", title.getMessage());
+        ChartException folder = assertThrows(ChartException.class,
+            () -> Charts.create(s, ALICE, "x", "\u00fc".repeat(128), Visibility.PRIVATE, List.of(), "{}"));
+        assertTrue(folder.getMessage().startsWith("This folder path is too long"), folder.getMessage());
+        // (127 of them, 254 bytes, fit; so do 200 plain letters.)
+        ChartRecord fits = Charts.create(s, ALICE, "\u00e9".repeat(127), "\u00fc".repeat(127), Visibility.PRIVATE,
+            List.of(), "{}");
+        assertEquals("\u00e9".repeat(127), s.open(ALICE, fits.id()).chart().title());
+        Charts.create(s, ALICE, "x".repeat(200), "y".repeat(200), Visibility.PRIVATE, List.of(), "{}");
+        assertThrows(ChartException.class, () -> Charts.update(s, ALICE, fits.id(),
+            new ChartService.Patch("\u20ac".repeat(86), null, null, null, null)), "a rename is checked so too");
     }
 
     @ParameterizedTest
