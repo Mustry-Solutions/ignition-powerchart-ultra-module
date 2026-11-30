@@ -215,6 +215,15 @@ class ConfigurationsTest {
     }
 
     @Test
+    void namesTwoRecordsShareButForCaseDoNotRunAndSayWhy() {
+        java.util.Map<String, String> twice = Configurations.ambiguous(List.of("Plant", "Site", "plant", "Lab", "Plant"));
+        assertEquals(java.util.Set.of("plant"), twice.keySet());
+        assertEquals("The configurations 'Plant', 'plant' differ only in case, so none of them runs: a chart finds its "
+            + "configuration by name whatever the case. Rename or delete all but one.", twice.get("plant"));
+        assertTrue(Configurations.ambiguous(List.of("Plant", "Site")).isEmpty());
+    }
+
+    @Test
     void aLimitThatIsNoWholeNumberSaysSoAsTheReasonItIsNotRead() {
         Resource r = stored("{\"maxPens\": \"twelve\"}", null);
         Exception e = assertThrows(Exception.class, () -> CODEC.decode(r));

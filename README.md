@@ -196,7 +196,10 @@ does nothing, so no demo user with a known password appears.
 
 ## Gateway configuration
 
-Each named configuration (**Services > PowerChart Ultra**) has:
+Each named configuration (**Services > PowerChart Ultra**) has a name of its own: a chart finds
+its configuration by name whatever the case, so two names that differ only in case are refused,
+and two such configurations already stored (copied in by hand, say) do not run until all but one
+are renamed or deleted; the gateway page says so. Each has:
 
 | Setting | Meaning |
 |---|---|

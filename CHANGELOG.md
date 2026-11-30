@@ -54,6 +54,10 @@ All notable changes to PowerChart Ultra. The format follows
   one database with the same prefix no longer let the second take the first one's charts (its admin
   could list and open private charts). Every claim gets an id; one from before gets its id at its
   owner's next use. A table conflict on Open says why instead of a storage failure.
+- Configuration names that differ only in case are refused on create, change, copy and rename
+  (a chart finds its configuration whatever the case, so a view naming `Plant` could get the
+  broader rules of `plant`). Two such configurations already stored do not run: both are kept,
+  shown as faulted with why on the gateway page, and a chart naming either says so.
 
 ### Gateway: saves at the revision read, honest aggregates, bounded bar answers
 

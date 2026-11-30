@@ -284,6 +284,40 @@ public final class Configurations {
     }
 
     /**
+     * Why no configuration of this name runs, for a chart that names it: its name is shared but
+     * for case, or none has it.
+     */
+    public String notRunning(String name) {
+        String why = name == null ? null : ambiguous.get(name.trim().toLowerCase(Locale.ROOT));
+        return why != null ? why : "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway "
+            + "under Services > PowerChart Ultra, or set the component's configuration prop.";
+    }
+
+    /**
+     * Names that two or more configuration records (enabled or not, read or not) share but for
+     * case, by name in lower case, with why none of them runs: a chart finds its configuration by
+     * name ignoring case, so it could get another one's roots and permissions.
+     */
+    private volatile Map<String, String> ambiguous = Map.of();
+
+    /** The names that two or more of {@code names} share but for case, in lower case, with why they do not run. */
+    static Map<String, String> ambiguous(java.util.Collection<String> names) {
+        Map<String, java.util.TreeSet<String>> byLower = new java.util.HashMap<>();
+        for (String n : names) {
+            byLower.computeIfAbsent(n.toLowerCase(Locale.ROOT), k -> new java.util.TreeSet<>()).add(n);
+        }
+        Map<String, String> out = new java.util.HashMap<>();
+        byLower.forEach((lower, same) -> {
+            if (same.size() > 1) {
+                out.put(lower, "The configurations " + same.stream().map(n -> "'" + n + "'")
+                    .collect(java.util.stream.Collectors.joining(", ")) + " differ only in case, so none of them runs: "
+                    + "a chart finds its configuration by name whatever the case. Rename or delete all but one.");
+            }
+        });
+        return out;
+    }
+
+    /**
      * Every configuration resource, enabled or not. (The handler hands over only the enabled
      * ones, but a disabled configuration still owns its chart table.) One that cannot be read
      * (a hand-edited config.json with a limit that is no whole number, say) is left out: logged
@@ -292,7 +326,9 @@ public final class Configurations {
     public List<DecodedResource<ChartConfiguration>> resources() {
         List<DecodedResource<ChartConfiguration>> out = new ArrayList<>();
         Map<String, String> notRead = new java.util.HashMap<>();
+        List<String> names = new ArrayList<>();
         for (Resource r : context.getConfigurationManager().getResources(ChartConfiguration.RESOURCE_TYPE)) {
+            names.add(r.getResourceName());
             try {
                 out.add(ChartConfiguration.META.getCodec().decode(r));
             } catch (Exception e) {
@@ -305,8 +341,12 @@ public final class Configurations {
             }
         }
         unreadable = notRead;
+        recordNames = names;
         return out;
     }
+
+    /** The names of every configuration record, enabled or not, read or not. */
+    private volatile List<String> recordNames = List.of();
 
     /** Configuration resources that could not be read, by name in lower case, with why. */
     private volatile Map<String, String> unreadable = Map.of();
@@ -328,12 +368,24 @@ public final class Configurations {
     private synchronized void apply(List<DecodedResource<ChartConfiguration>> resources) {
         Map<String, Active> next = new ConcurrentHashMap<>();
         this.existingTables = records(resources(), resources, unreadable.keySet());
+        List<String> recorded = new ArrayList<>(recordNames);
+        resources.forEach(r -> recorded.add(r.name()));
+        Map<String, String> twice = ambiguous(recorded);
+        twice.forEach((lower, why) -> {
+            if (!why.equals(ambiguous.get(lower))) {
+                log.warnf("%s", why);
+            }
+        });
+        this.ambiguous = twice;
         java.util.Set<Active> built = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         for (DecodedResource<ChartConfiguration> r : resources) {
             if (!r.enabled()) {
                 continue;
             }
             String name = r.name();
+            if (twice.containsKey(name.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
             // (Switch Chart Storage is no setting: see clearSwitchTicks.)
             ChartConfiguration c = r.config().settled();
             Active previous = active.get(name.toLowerCase(Locale.ROOT));
@@ -540,6 +592,10 @@ public final class Configurations {
      * check has run the status says what the configuration was built with.
      */
     HealthCheck.Result status(String name) {
+        String twice = name == null ? null : ambiguous.get(name.toLowerCase(Locale.ROOT));
+        if (twice != null) {
+            return ConfigurationStatus.faulted(twice, Map.of(ConfigurationStatus.SAVES_CHARTS, false));
+        }
         Optional<DecodedResource<ChartConfiguration>> r = handler.findResource(name);
         if (r.isEmpty()) {
             String why = name == null ? null : unreadable.get(name.toLowerCase(Locale.ROOT));
@@ -635,7 +691,8 @@ public final class Configurations {
     private TestResult check(String name) {
         Optional<Active> a = find(name);
         if (a.isEmpty()) {
-            return new TestResult(false, "No enabled configuration named '" + name + "'.", 0);
+            String twice = name == null ? null : ambiguous.get(name.trim().toLowerCase(Locale.ROOT));
+            return new TestResult(false, twice != null ? twice : "No enabled configuration named '" + name + "'.", 0);
         }
         Active act = a.get();
         if (act.charts() == null) {

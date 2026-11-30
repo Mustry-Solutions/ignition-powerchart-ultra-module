@@ -47,6 +47,29 @@ class ConfigurationRulesTest {
     }
 
     @Test
+    void aNameThatDiffersOnlyByCaseIsRefusedOnCreateModifyCopyAndRename() throws Exception {
+        List<DecodedResource<ChartConfiguration>> stored = List.of(resource("Plant", DEFAULT));
+        String other = "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pc2_\"}";
+        // Create.
+        assertTrue(check("plant", other, stored).orElseThrow().startsWith("Configuration 'Plant' has this name but for case"));
+        assertEquals(Optional.empty(), check("plant 2", other, stored));
+        // Modify of one of two that collide already (on disk): a change is refused, Enable or Disable not.
+        List<DecodedResource<ChartConfiguration>> both = List.of(resource("Plant", DEFAULT), resource("plant", other));
+        assertTrue(check("plant", "{\"databaseConnection\": \"db\", \"tablePrefix\": \"pc3_\"}", both).isPresent());
+        assertEquals(Optional.empty(), check("plant", other, both));
+        // Copy.
+        assertTrue(ConfigurationRules.check(List.of(resource("PLANT", other)), "Plant", stored).isPresent());
+        // Two in one submission.
+        assertTrue(ConfigurationRules.check(List.of(resource("Lab", other), resource("lab", DEFAULT)), null, List.of())
+            .orElseThrow().contains("has this name but for case"));
+        // Rename: onto another's name but for case refused; a change of its own case is fine.
+        assertTrue(ConfigurationRules.checkRename("plant", "Lab", List.of("Plant", "Lab")).isPresent());
+        assertEquals(Optional.empty(), ConfigurationRules.checkRename("PLANT", "Plant", List.of("Plant", "Lab")));
+        assertEquals(Optional.empty(), ConfigurationRules.checkRename("Site", "Plant", List.of("Plant", "Lab")));
+        assertTrue(ConfigurationRules.checkRename("-x", "Plant", List.of("Plant")).isPresent());
+    }
+
+    @Test
     void aBadPrefixRootOrStateColourIsRefusedWithTheReason() throws Exception {
         assertTrue(check("a", "{\"tablePrefix\": \"x; drop\"}", List.of()).orElseThrow().startsWith("Table prefix"));
         assertTrue(check("a", "{\"browseRoots\": \"Plant/Line1\"}", List.of()).isPresent());

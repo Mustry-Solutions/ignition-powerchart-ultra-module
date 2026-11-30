@@ -108,8 +108,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         this.services = services;
         this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
             .getNamedResource(type, name));
-        this.authorization = new Authorization(selection, name -> services.configurations().find(name), this::user,
-            this::noticeActive);
+        this.authorization = new Authorization(selection, name -> services.configurations().find(name),
+            name -> services.configurations().notRunning(name), this::user, this::noticeActive);
     }
 
     /**
@@ -560,8 +560,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 u.add("saveRoles", Json.array(cfg.saveRoles()));
             }
         } else {
-            c.addProperty("problem", notText ? ConfigSelection.NOT_TEXT : "No PowerChart Ultra configuration named '"
-                + name + "'. Create it on the gateway under Services > PowerChart Ultra.");
+            c.addProperty("problem", notText ? ConfigSelection.NOT_TEXT : services.configurations().notRunning(name));
             u.addProperty("canSave", false);
             u.addProperty("canShare", false);
             u.addProperty("canStar", false);
