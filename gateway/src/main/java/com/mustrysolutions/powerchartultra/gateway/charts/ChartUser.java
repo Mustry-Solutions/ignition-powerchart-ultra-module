@@ -46,6 +46,17 @@ public record ChartUser(String source, String userName, String displayName, Set<
         return wanted.stream().anyMatch(this::hasRole);
     }
 
+    /**
+     * The user now is still the one a request started for ({@code started}): the same identity
+     * provider and user name, signed in or not as then; else the request is refused as stale.
+     */
+    public void requireSame(ChartUser started) throws ChartException {
+        if (!source.equals(started.source) || !userName.equals(started.userName)
+                || authenticated != started.authenticated) {
+            throw new ChartException(ChartException.Code.STALE, "You signed in or out while this request waited. Try again.");
+        }
+    }
+
     /** Whether this user owns a chart stored with the given owner. */
     public boolean owns(String ownerSource, String ownerUser) {
         return authenticated && Objects.equals(source, ownerSource) && userName.equals(ownerUser);

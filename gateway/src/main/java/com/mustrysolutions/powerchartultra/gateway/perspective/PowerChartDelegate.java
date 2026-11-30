@@ -507,18 +507,14 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
 
             @Override
             public boolean discrete(TagRef tag, long deadline) {
-                return discreteType(tag, deadline);
+                // (Discrete by its own data type (Boolean, text), so it is never averaged even when
+                // the browser does not know the type yet.)
+                return fromInfo(tag, deadline, i -> i.exists() && i.discrete(), false);
             }
 
             @Override
             public boolean text(TagRef tag, long deadline) {
-                TagInfoReader r = infos;
-                try {
-                    TagInfo info = r == null ? null : r.read(tag, deadline);
-                    return info != null && info.exists() && info.text();
-                } catch (Exception e) {
-                    return false;
-                }
+                return fromInfo(tag, deadline, i -> i.exists() && i.text(), false);
             }
 
             @Override
@@ -535,19 +531,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /**
-     * Whether the tag's own data type is discrete (Boolean, text), so it is never
-     * averaged even when the browser does not know the type yet. Read by {@code deadline} at most.
+     * What {@code what} says of the tag's info, read by {@code deadline} at most; {@code otherwise}
+     * when it cannot be read.
      */
-    private boolean discreteType(TagRef tag, long deadline) {
+    private <T> T fromInfo(TagRef tag, long deadline, java.util.function.Function<TagInfo, T> what, T otherwise) {
         TagInfoReader r = infos;
-        if (r == null) {
-            return false;
-        }
         try {
-            TagInfo info = r.read(tag, deadline);
-            return info != null && info.exists() && info.discrete();
+            TagInfo info = r == null ? null : r.read(tag, deadline);
+            return info == null ? otherwise : what.apply(info);
         } catch (Exception e) {
-            return false;
+            return otherwise;
         }
     }
 
@@ -620,9 +613,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         mayShare(g);
         ShareRoles.Result roles = shareRoles(g.user());
         Authorization.Grant n = authorization.now(sel);
-        if (!n.user().source().equals(g.user().source()) || !n.user().userName().equals(g.user().userName())) {
-            throw new ChartException(Code.STALE, "You signed in or out while this request waited. Try again.");
-        }
+        n.user().requireSame(g.user());
         mayShare(n);
         JsonObject out = new JsonObject();
         out.add("roles", Json.array(roles.roles()));
@@ -738,13 +729,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * read by {@code until} at most.
      */
     private String historianOf(TagRef tag, long until) {
-        TagInfoReader r = infos;
-        try {
-            TagInfo i = r == null ? null : r.read(tag, until);
-            return i == null || i.historyProvider() == null ? "" : i.historyProvider();
-        } catch (Exception e) {
-            return "";
-        }
+        return fromInfo(tag, until, i -> i.historyProvider() == null ? "" : i.historyProvider(), "");
     }
 
     // ----- live -----

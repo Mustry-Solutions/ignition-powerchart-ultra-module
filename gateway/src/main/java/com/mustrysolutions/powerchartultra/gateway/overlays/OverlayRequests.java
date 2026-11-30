@@ -18,6 +18,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
 
 /**
  * The overlays of one chart: its pens' notes ({@link HistorianNotes}) and alarms
@@ -259,7 +260,7 @@ public final class OverlayRequests {
     }
 
     private static String key(TagRef t) {
-        return t.full().toLowerCase(java.util.Locale.ROOT);
+        return TagAccess.key(t);
     }
 
     /**

@@ -104,10 +104,7 @@ public final class SavedChartRequests {
             throw new ChartException(ChartException.Code.STALE,
                 "The chart database of this configuration changed while this request waited. Try again.");
         }
-        if (!now.user().source().equals(before.user().source()) || !now.user().userName().equals(before.user().userName())
-                || now.user().authenticated() != before.user().authenticated()) {
-            throw new ChartException(ChartException.Code.STALE, "You signed in or out while this request waited. Try again.");
-        }
+        now.user().requireSame(before.user());
         return now;
     }
 

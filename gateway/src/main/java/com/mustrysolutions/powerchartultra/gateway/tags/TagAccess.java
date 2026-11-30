@@ -105,7 +105,10 @@ public final class TagAccess {
         return "Your security levels do not allow reading this tag: " + path;
     }
 
-    /** A tag's key in what {@link #unreadable} answers: its full path in lower case. */
+    /**
+     * A tag's key in what the tag reads answer ({@link #unreadable}, {@link TagInfoReader}'s maps):
+     * its full path in lower case.
+     */
     public static String key(TagRef t) {
         return t.full().toLowerCase(Locale.ROOT);
     }
