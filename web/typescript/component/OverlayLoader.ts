@@ -394,6 +394,15 @@ export class OverlayLoader {
             return;
         }
         const end = chart.live ? Date.now() : Math.min(chart.end, Date.now());
+        // (A range wholly after now has had no alarms yet: none, read once it has started.)
+        if (end <= chart.start) {
+            this.alarmTried = { start: chart.start, end, complete: true, span: chart.end - chart.start };
+            this.alarmsInFlight = false;
+            this.alarmsAgain = false;
+            const s = this.host.state();
+            if (s.alarmsTruncated || s.alarms.length || s.alarmError) this.host.update(() => ({ alarms: [], alarmError: null, alarmsTruncated: false }));
+            return;
+        }
         // A failed or cut-off answer is not asked again for the same range.
         this.alarmTried = { start: chart.start, end, complete: false, span: chart.end - chart.start };
         this.alarmsInFlight = true;

@@ -14,7 +14,7 @@
 import { barsEnd, barsRefreshFrom, mergeBars } from '../chart/bars';
 import { Comparison, shiftForward } from '../chart/compare';
 import { CompareBars } from '../chart/penData';
-import { PenData, PenResult, readSeries } from '../chart/series';
+import { emptyData, PenData, PenResult, readSeries } from '../chart/series';
 import { finalReadDue } from '../chart/timeModel';
 import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { LoadCount } from './LoadCount';
@@ -340,8 +340,22 @@ export class BarsLoader {
             ? (TRANSIENT.includes(codeOf(failed)) ? asked.map((p) => p.id) : [])
             : asked.filter((p) => TRANSIENT.includes(readSeries(res?.pens?.[p.id]).error?.code ?? '')).map((p) => p.id));
         const range = { start: chart.start, end: chart.end, live: chart.live };
+        // (A stream's range wholly after now, 14:00 to 16:00 at noon, has nothing stored yet: its
+        // bars are empty, nothing is read, and a read of it on its way is dropped; the bars' clock
+        // reads it every 30 seconds until it has started.)
+        const notYet = (stream: string) => {
+            delete this.reads[stream];
+            delete this.done[stream];
+            this.forgive(stream);
+        };
 
         // The chart's own bars.
+        if (end <= start) {
+            notYet('bars');
+            this.owed = null;
+            this.cover = { start, end: start, key };
+            this.host.update(() => ({ barData: Object.fromEntries(pens.map((p) => [p.id, { data: emptyData(), spec: p.spec }])) }));
+        }
         const own = this.host.state().barData;
         const from = this.refreshFrom('bars', pensKey, start, pens.map((p) => (own[p.id]?.spec === p.spec ? own[p.id].data : undefined)));
         // (Nothing of the range still open when what is shown was read: that read came after it
@@ -383,14 +397,14 @@ export class BarsLoader {
                 // a refresh builds on the older read, so it reads the pens' open periods again.)
                 this.owe('bars', owed, { inputs: pensKey, chart: range, again: readOwn });
             });
-        if (from === null || from < end) {
+        if (end > start && (from === null || from < end)) {
             const r = readOwn(null);
             if (r) reads.push(r);
         }
         // (What is read counts from when its read started: one still on its way, its own range.)
         const ownRead = this.reads.bars;
         if (ownRead) this.cover = { start: ownRead.start, end: ownRead.end, key };
-        else if (from !== null) this.cover = { start, end, key };
+        else if (from !== null && end > start) this.cover = { start, end, key };
         // Each comparison's bars: the same periods and value of the earlier range, moved forward
         // (read to the earlier range's own end, as a comparison's history is), kept with the
         // shift they were read for.
@@ -404,6 +418,12 @@ export class BarsLoader {
                 const b = shown[p.id];
                 return b && b.spec === p.spec && b.shift === shift ? b.data : undefined;
             }));
+            if (until <= start) {
+                notYet(stream);
+                this.host.update((s) => ({ compareBars: { ...s.compareBars,
+                    [cmp.key]: Object.fromEntries(pens.map((p) => [p.id, { data: emptyData(), spec: p.spec, shift }])) } }));
+                return;
+            }
             if (cmpFrom !== null && cmpFrom >= until) return;
             const readCmp = (only: string[] | null): Promise<void> | null => this.begin(stream, inputs, start, until, growing, only !== null,
                 async (barsRead, mine) => {
