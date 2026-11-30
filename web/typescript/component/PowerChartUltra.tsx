@@ -398,7 +398,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (id) this.openChart(id, false);
             else if (this.state.saved) this.newChart(false);
         }
-        if (prev.props.configuration !== p.configuration && this.state.phase === 'ready') {
+        if (prev.props.configuration !== p.configuration) {
+            // (Also while starting or after a failed start: the start under the old one ends, its
+            // init answer is not used, and the chart starts again under the new one.)
             this.switchConfiguration();
             return;
         }
@@ -475,7 +477,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      * search start again too, see its generation). A new chart generation drops the replies; the
      * chart on screen stays, unsaved, and is read again under the new configuration once its init
      * is in (start). A saved chart the view asks for (its chartId, or the page's path) opens again
-     * there, with its access checked under the new configuration.
+     * there, with its access checked under the new configuration. A chart that had not started yet
+     * (its init on its way) or could not start starts anew.
      */
     private switchConfiguration() {
         this.configGen++;
@@ -488,7 +491,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!this.address.requestedChartId()) this.address.routeId = null;
         const d = this.state.dialog;
         const about = this.aboutSaved(d);
-        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
+        const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
+        this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null,
             dialog: about ? null : d, dialogBusy: about ? false : this.state.dialogBusy }, () => this.start());
     }
 

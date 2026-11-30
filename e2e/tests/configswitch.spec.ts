@@ -137,3 +137,73 @@ test('a switch of configuration: a saved chart the view asks for opens again und
     await remove(page, title);
     await context.close();
 });
+
+/**
+ * Holds the gateway's first answer to the chart's init on its way to the browser (every other
+ * message passes), so the configuration can change while the chart starts. `release` sends it on,
+ * as it was or as a failure.
+ */
+async function holdInit(page: Page) {
+    let held: string | null = null;
+    let send: ((m: string) => void) | null = null;
+    await page.routeWebSocket(/\/system\/pws\//, (ws) => {
+        const server = ws.connectToServer();
+        send = (m) => ws.send(m);
+        ws.onMessage((m) => server.send(m));
+        server.onMessage((m) => {
+            const text = String(m);
+            if (held === null && text.startsWith('event-fired:') && /"eventName":\s*"response"/.test(text)
+                && /"configuration":\s*\{/.test(text) && /"canStar"/.test(text)) {
+                held = text;
+                return;
+            }
+            ws.send(m);
+        });
+    });
+    return {
+        held: () => held !== null,
+        release(fail = false) {
+            const m = held!;
+            send!(fail ? m.replace(/"ok":\s*true,\s*"data":\s*\{[\s\S]*\}\s*\}\s*\}\s*$/,
+                '"ok": false, "error": {"code": "error", "message": "The gateway could not answer."}}}') : m);
+        }
+    };
+}
+
+/** The time picker's Last 30 days: within the default configuration's year, beyond the restricted one's 7 days. */
+async function thirtyDaysAllowed(page: Page): Promise<boolean> {
+    await page.getByTestId('pcu-range').click();
+    const item = page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Last 30 days$/ });
+    await expect(item).toBeVisible();
+    const allowed = (await item.getAttribute('aria-disabled')) === null;
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+    return allowed;
+}
+
+test('a switch of configuration while the chart starts: the first init answer is dropped, the chart starts under the new one', async ({ page }) => {
+    const init = await holdInit(page);
+    await page.goto('/data/perspective/client/powerchart/switch');
+    await expect(page.getByTestId('pcu-starting')).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => init.held(), { timeout: 30_000 }).toBe(true);
+    await configure(page, 'Restricted');
+    // The default configuration's answer arrives late: not used.
+    init.release();
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    expect(await thirtyDaysAllowed(page)).toBe(false);
+    await openTab(page, 'tags');
+    await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]')).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line2"]')).toHaveCount(0);
+});
+
+test('a chart that could not start starts again when its configuration changes', async ({ page }) => {
+    const init = await holdInit(page);
+    await page.goto('/data/perspective/client/powerchart/switch');
+    await expect.poll(() => init.held(), { timeout: 60_000 }).toBe(true);
+    init.release(true);
+    await expect(page.getByTestId('pcu-root')).toContainText('PowerChart Ultra could not start: The gateway could not answer.');
+    await configure(page, 'Restricted');
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('pcu-range')).toBeVisible({ timeout: 30_000 });
+    expect(await thirtyDaysAllowed(page)).toBe(false);
+});
