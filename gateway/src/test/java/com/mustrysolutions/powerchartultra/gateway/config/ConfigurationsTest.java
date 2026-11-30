@@ -216,4 +216,60 @@ class ConfigurationsTest {
         assertTrue(off.charts() == null);
         assertEquals("belongs to configuration 'Site'", off.problem());
     }
+
+    // ----- a database check is kept only for the configuration it checked -----
+
+    /** A configuration named Plant on {@code db}, with a chart store that is never used here. */
+    private static Configurations.Active plant(String db, String problem) throws Exception {
+        ChartConfiguration c = CODEC.decode(stored("{\"databaseConnection\": \"" + db + "\", \"tablePrefix\": \"pcu_\"}",
+            null)).config();
+        var store = new com.mustrysolutions.powerchartultra.gateway.charts.ChartStore("pcu_", () -> {
+            throw new java.sql.SQLException("not used");
+        }, new SchemaSetup());
+        return new Configurations.Active("Plant", c,
+            new com.mustrysolutions.powerchartultra.gateway.charts.ChartService(store, c.permissions()), problem);
+    }
+
+    private static Configurations.Checked ok(Configurations.Active a, int charts) {
+        return new Configurations.Checked(a, Configurations.tablesResult(charts, null));
+    }
+
+    @Test
+    void aCheckOfADatabaseTheConfigurationLeftMeanwhileIsNeverShownForTheNewOne() throws Exception {
+        java.util.Map<String, Configurations.Active> active = new java.util.concurrent.ConcurrentHashMap<>();
+        Configurations.Active one = plant("one", null);
+        Configurations.Active two = plant("two", null);
+        active.put("plant", one);
+        Configurations.Probes probes = new Configurations.Probes(active, () -> 42);
+        // (While the first database is checked, the configuration is saved with another one.)
+        Configurations.TestResult r = probes.run(one, a -> {
+            active.put("plant", two);
+            return ok(a, 7);
+        });
+        assertEquals(7, r.charts(), "what was checked is answered");
+        assertTrue(probes.of(two) == null, "not shown for the new database");
+        assertTrue(probes.of(one) == null, "nor kept for a configuration no longer running");
+        // (The new one checked: its own result.)
+        probes.run(two, a -> new Configurations.Checked(a, new Configurations.TestResult(false, "down", 0)));
+        assertEquals("down", probes.of(two).result().message());
+        // (A slow check of the old one that ends now does not replace it.)
+        probes.run(one, a -> ok(a, 7));
+        assertEquals("down", probes.of(two).result().message());
+        // (A check that clears a problem: kept for the configuration it put in place.)
+        Configurations.Active troubled = plant("two", "Database connection 'two': down");
+        Configurations.Active cleared = plant("two", null);
+        active.put("plant", troubled);
+        probes.run(troubled, a -> {
+            active.replace("plant", a, cleared);
+            return ok(cleared, 3);
+        });
+        assertEquals(3, probes.of(cleared).result().charts());
+        assertEquals(42, probes.of(cleared).at());
+        assertTrue(probes.of(troubled) == null);
+        // (A configuration removed while checked keeps nothing.)
+        active.remove("plant");
+        probes.clear();
+        probes.run(cleared, a -> ok(a, 3));
+        assertTrue(probes.of(cleared) == null);
+    }
 }
