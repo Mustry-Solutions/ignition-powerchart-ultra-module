@@ -140,7 +140,9 @@ activation, no fee per gateway.
   The Excel file has a Chart sheet saying what was exported. The configuration's
   export point limit counts every pen in the file, bound and calculated pens too,
   and no one tag read for it (a hidden input of a calculated pen included) may give
-  more; an export reads at most 20,000,000 points in all.
+  more; an export reads at most 20,000,000 points in all. It works out only the
+  calculated pens the file needs (the visible ones and what they use), at most
+  20,000,000 calculated values in all.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
 - **Period comparison**: the same pens a day, week or year earlier, or from

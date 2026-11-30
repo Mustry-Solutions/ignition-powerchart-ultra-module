@@ -13,6 +13,18 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Browser: Back keeps Today so far, exports work out only what they need, refused live pens
+
+- Back and Reset bring back a range kept as an expression with the zone it was worked out in:
+  Today so far in Brussels, zoomed and taken back, is Today so far again and stays at midnight as
+  the clock moves, instead of a span of hours that moved on with it, and a Time Range synchronised
+  with the chart gets Today so far too.
+- An export works out only the calculated pens the file needs (the visible ones and what they
+  use), not every hidden one, and checks each result's size before it is made: past 20,000,000
+  calculated values it is refused with why, instead of running the browser out of memory.
+- A pen whose live values the gateway would not subscribe (outside the allowed roots, or a tag the
+  session may not read) says live values are off, as its history read says why.
+
 ### Gateway: tag read permissions
 
 - A tag's own read permissions in Ignition now apply to a chart: a session whose security levels
