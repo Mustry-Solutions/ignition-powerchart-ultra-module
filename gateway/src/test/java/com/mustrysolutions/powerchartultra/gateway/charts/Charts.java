@@ -64,14 +64,14 @@ final class Charts {
 
     /** Charts the user may open: their own first, then shared ones, each by folder and title. */
     static List<ChartRecord> list(ChartService s, ChartUser user) throws ChartException {
-        return ChartService.readable(s.permissions(), user, s.listing(user, SavedChartRequests.MAX_LISTED).rows());
+        return ChartService.readable(s.permissions(), user, s.listing(user, SavedChartRequests.MAX_LISTED, () -> { }).rows());
     }
 
     static List<ChartService.Favourite> favourites(ChartService s, ChartUser user) throws ChartException {
         if (!user.authenticated()) {
             return List.of();
         }
-        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED);
+        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED, () -> { });
         if (l.favouritesProblem() != null) {
             throw new ChartException(ChartException.Code.STORAGE, l.favouritesProblem());
         }
@@ -93,7 +93,7 @@ final class Charts {
 
     /** A listing whose stars could be read, else why not. */
     private static ChartService.Listing stars(ChartService s, ChartUser user) throws ChartException {
-        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED);
+        ChartService.Listing l = s.listing(user, SavedChartRequests.MAX_LISTED, () -> { });
         if (l.favouritesProblem() != null) {
             throw new ChartException(ChartException.Code.STORAGE, l.favouritesProblem());
         }

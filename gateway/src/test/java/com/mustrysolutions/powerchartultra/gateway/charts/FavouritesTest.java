@@ -62,19 +62,32 @@ class FavouritesTest {
         db.exec("UPDATE pcu_chart SET visibility = 'secret' WHERE chart_id = '" + odd.id() + "'");
         java.util.function.Function<ChartUser, java.util.Set<String>> rows = u -> {
             try {
-                return s.listing(u, SavedChartRequests.MAX_LISTED).rows().stream().map(ChartRecord::id).collect(java.util.stream.Collectors.toSet());
+                return s.listing(u, SavedChartRequests.MAX_LISTED, () -> { }).rows().stream().map(ChartRecord::id).collect(java.util.stream.Collectors.toSet());
             } catch (ChartException e) {
                 throw new IllegalStateException(e);
             }
         };
-        // Alice: her own, the shared ones and what she starred; never Bob's private chart.
-        assertEquals(java.util.Set.of(alices.id(), everyone.id(), leads.id(), was.id(), odd.id()), rows.apply(ALICE));
+        java.util.function.Function<ChartUser, java.util.Set<String>> candidates = u -> {
+            try {
+                return Charts.store("pcu_", db, db).candidates(u, null, 100).stream().map(ChartRecord::id)
+                    .collect(java.util.stream.Collectors.toSet());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        // Alice: the database gives her own and the shared ones, never Bob's private chart; the list
+        // keeps only those she may open, and what she starred.
+        assertEquals(java.util.Set.of(alices.id(), everyone.id(), leads.id(), odd.id()), candidates.apply(ALICE));
+        assertEquals(java.util.Set.of(alices.id(), everyone.id(), was.id()), rows.apply(ALICE));
         assertEquals(List.of(alices.id(), everyone.id()), Charts.list(s, ALICE).stream().map(ChartRecord::id).toList());
         assertEquals(List.of(was.id()), favouriteIds(s, ALICE), "her star says why it cannot be opened");
         // A session without a user: only what is not private.
-        assertEquals(java.util.Set.of(everyone.id(), leads.id(), odd.id()), rows.apply(ChartUser.ANONYMOUS));
+        assertEquals(java.util.Set.of(everyone.id(), leads.id(), odd.id()), candidates.apply(ChartUser.ANONYMOUS));
+        assertEquals(java.util.Set.of(everyone.id()), rows.apply(ChartUser.ANONYMOUS));
         // An admin reads every chart that is not deleted.
         ChartUser admin = ChartUser.of("default", "root", List.of("Administrator"));
+        assertEquals(java.util.Set.of(alices.id(), bobs.id(), everyone.id(), leads.id(), was.id(), odd.id()),
+            candidates.apply(null));
         assertEquals(java.util.Set.of(alices.id(), bobs.id(), everyone.id(), leads.id(), was.id(), odd.id()),
             rows.apply(admin));
     }
