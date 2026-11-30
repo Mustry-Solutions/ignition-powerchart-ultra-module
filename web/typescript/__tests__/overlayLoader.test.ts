@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
+import { EARLIEST } from '../chart/timeModel';
 import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
 import { PenState } from '../chart/state';
 
@@ -93,6 +94,10 @@ describe('the range a notes read asks for', () => {
     test('a quarter of the span on each side when there is room, a live chart a minute ahead', () => {
         expect(notesRange({ start: T0 - 4 * H, end: T0, live: false }, T0, Infinity)).toEqual({ start: T0 - 5 * H, end: T0 + H });
         expect(notesRange({ start: T0 - 4 * H, end: T0, live: true }, T0, Infinity)).toEqual({ start: T0 - 5 * H, end: T0 + MIN });
+        // (The margin before stops at the earliest time a chart shows: the gateway reads nothing before 1970.)
+        const early = { start: EARLIEST + H, end: T0, live: false };
+        expect(notesRange(early, T0, Infinity).start).toBe(EARLIEST);
+        expect(notesRange({ ...early, start: EARLIEST }, T0, Infinity).start).toBe(EARLIEST);
     });
 
     test('near the longest range the margins shrink, never the newest part of the chart', () => {

@@ -4,6 +4,7 @@
  */
 
 import { limitsOf, PenLimits } from './limits';
+import { parseTime } from './timeRange';
 
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
@@ -263,12 +264,16 @@ export function penLimitNotice(source: PenLimitSource, total: number, max: numbe
 
 const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
 
-/** A kept From and To, when both read as time expressions. */
-function exprOf(x: unknown): { from: string; to: string } | undefined {
+/**
+ * A kept From and To, when both read as time expressions that mean a time now (in UTC: a zone
+ * moves a time by hours, never out of what a Date holds): not now-300000y, nor 30 February.
+ */
+function exprOf(x: unknown, now: number): { from: string; to: string } | undefined {
     if (!isObj(x) || typeof x.from !== 'string' || typeof x.to !== 'string') return undefined;
     const from = x.from.slice(0, 60);
     const to = x.to.slice(0, 60);
-    return EXPR.test(from) && EXPR.test(to) && (from.startsWith('now') || to.startsWith('now')) ? { from, to } : undefined;
+    if (!EXPR.test(from) || !EXPR.test(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
+    return parseTime(from, 'UTC', now) !== null && parseTime(to, 'UTC', now, true) !== null ? { from, to } : undefined;
 }
 export const MAX_NOTES = 500;
 export const MAX_TRACES = 10;
@@ -420,7 +425,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
         start,
         end,
         live: raw.live === true,
-        ...(exprOf(raw.expr) ? { expr: exprOf(raw.expr) } : {}),
+        ...(exprOf(raw.expr, now) ? { expr: exprOf(raw.expr, now) } : {}),
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
         ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),

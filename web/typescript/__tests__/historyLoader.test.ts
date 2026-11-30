@@ -12,7 +12,7 @@ interface Sent {
 }
 
 /** A chart as the loader sees it, with the requests it made and what it said. */
-function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[] } = {}) {
+function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Comparison[]; deferred?: boolean } = {}) {
     let comparisons = over.comparisons ?? [];
     const span = over.span ?? 10 * MIN;
     let pens: LoaderPen[] = over.pens ?? [{ id: 'p1', path: '[default]Tank/Level', discrete: false }];
@@ -23,6 +23,13 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
     const sent: Sent[] = [];
     const said = { toasts: [] as string[], failed: [] as string[], afterRead: 0, covered: 0 };
     let gen = 0;
+    // (Deferred: updates wait to be committed together, as React batches them, their callbacks after.)
+    const queued: Array<{ fn: (s: LoaderState) => Partial<LoaderState> | null; done?: () => void }> = [];
+    const commit = () => {
+        const batch = queued.splice(0);
+        for (const u of batch) { const p = u.fn(state); if (p) Object.assign(state, p); }
+        for (const u of batch) u.done?.();
+    };
     const view = (): LoaderView => ({
         chart: state.chart, pens,
         width, comparisons, maxRange: Infinity, tz: 'UTC'
@@ -34,7 +41,10 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
         view,
         state: () => state,
         // (Called twice, as React's StrictMode does: an update has no effects of its own.)
-        update: (fn, done) => { fn(state); const p = fn(state); if (p) Object.assign(state, p); done?.(); },
+        update: (fn, done) => {
+            if (over.deferred) { queued.push({ fn, done }); return; }
+            fn(state); const p = fn(state); if (p) Object.assign(state, p); done?.();
+        },
         generation: () => gen,
         mounted: () => true,
         penName: (id) => id,
@@ -46,7 +56,7 @@ function harness(over: { pens?: LoaderPen[]; span?: number; comparisons?: Compar
     const loader = new HistoryLoader(host);
     const ops = (op: string) => sent.filter((s) => s.op === op);
     return {
-        state, sent, said, loader, ops,
+        state, sent, said, loader, ops, commit,
         nextChart: () => { gen++; loader.reset(); },
         setPens: (p: LoaderPen[]) => { pens = p; },
         setComparisons: (c: Comparison[]) => { comparisons = c; },
@@ -249,6 +259,64 @@ describe('live values', () => {
         expect(h.state.data.p1).toBeUndefined();
         h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [3]));
         expect(h.state.data.p1.data!.t).toEqual([T0 - 5 * MIN, T0 + 1000]);
+    });
+
+    test('a live value before the history, both updates committed together: the value is drawn after the history', async () => {
+        const h = harness({ deferred: true });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const live = h.ops('live')[0];
+        const read = h.ops('history')[0];
+        // (The live batch's update is queued first and finds no history; the history's comes in the same batch.)
+        h.loader.onLive({ p1: raw([T0 + 1000], [99]) }, live.payload.gen, []);
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        h.commit();
+        expect(h.state.data.p1.data!.t).toEqual([T0 - 5 * MIN, T0 + 1000]);
+        expect(h.state.data.p1.data!.v).toEqual([1, 99]);
+        // Nothing is left behind for a later read to find: the next batch follows on.
+        h.loader.onLive({ p1: raw([T0 + 2000], [100]) }, live.payload.gen, []);
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([1, 99, 100]);
+    });
+
+    test('a live value after the history, both updates committed together, is drawn once', async () => {
+        const h = harness({ deferred: true });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const live = h.ops('live')[0];
+        const read = h.ops('history')[0];
+        h.loader.onSeries(read.payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        h.loader.onLive({ p1: raw([T0 + 1000], [99]) }, live.payload.gen, []);
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([1, 99]);
+    });
+
+    test('while a pen is read again, its live values go on drawing on what is on screen', async () => {
+        const h = harness({ deferred: true });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        const live = h.ops('live')[0];
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', raw([T0 - 5 * MIN], [1]));
+        h.ops('history')[0].resolve();
+        await settle();
+        h.commit();
+        // A second read starts (a zoom while live); a value comes before its history.
+        h.state.chart = { start: T0 - 20 * MIN, end: T0, live: true };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.commit();
+        h.loader.onLive({ p1: raw([T0 + 1000], [99]) }, live.payload.gen, []);
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([1, 99]);
+        h.loader.onSeries(h.ops('history')[1].payload.seq, 'p1', raw([T0 - 15 * MIN, T0 - 5 * MIN], [0, 1]));
+        h.commit();
+        expect(h.state.data.p1.data!.v).toEqual([0, 1, 99]);
     });
 
     test('an update called twice (React StrictMode) keeps each batch once: the last 500 before the history come', async () => {
