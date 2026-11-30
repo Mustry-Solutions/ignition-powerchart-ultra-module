@@ -61,6 +61,12 @@ public final class HistoryRequests {
     public static final int MAX_BUCKETS = 5_000;
     /** Most bars of one pen in one read. */
     public static final int MAX_BARS = 5000;
+    /**
+     * Most bars of one bars answer, over all its pens (each bar four numbers): 40 pens of 5,000
+     * bars. A pen past it, in the order asked, is refused with why and not read, so one answer
+     * stays a few MB however many bar pens a chart has.
+     */
+    public static final int MAX_ANSWER_BARS = 200_000;
 
     /** What a configuration lets a chart read; {@code maxRangeDays} null: no limit. */
     public record Rules(PathRules paths, long maxRangeMillis, Integer maxRangeDays, int maxPens, long exportLimit) {}
@@ -468,8 +474,9 @@ public final class HistoryRequests {
 
     /**
      * Pens shown as one bar per period (see {@link Periods}, {@link PeriodBars}), on the chart's
-     * time zone. Checked as history is; answered together, the bars being few, each pen checked
-     * again as the answer is put together. Numbered as history is ({@code loadId}, {@code seq}
+     * time zone. Checked as history is; answered together, at most {@link #MAX_ANSWER_BARS} bars in
+     * all (a pen past it refused with why, unread), each pen checked again as the answer is put
+     * together. Numbered as history is ({@code loadId}, {@code seq}
      * within a {@code stream} of bars): a newer request of the stream gives this one up, its reads
      * still waiting leave the queue. A request without a {@code loadId} is never replaced.
      */
@@ -491,6 +498,7 @@ public final class HistoryRequests {
         long deadline = System.currentTimeMillis() + timeoutMs;
         Map<String, Result> series = new java.util.LinkedHashMap<>();
         List<Answer> answers = new ArrayList<>();
+        long inAnswer = 0;
         for (BarPen pen : pens) {
             Answer a = new Answer(r -> {
                 synchronized (series) {
@@ -498,6 +506,12 @@ public final class HistoryRequests {
                 }
             });
             answers.add(a);
+            inAnswer += barCount(pen, start, until, zone);
+            if (inAnswer > MAX_ANSWER_BARS) {
+                a.give(error("bars", "The bar pens of this chart would make more than " + MAX_ANSWER_BARS
+                    + " bars in one answer: pick a longer period per bar, a shorter range or fewer bar pens."));
+                continue;
+            }
             reads.submit(() -> a.give(readBars(access, pen, start, until, zone, superseded, deadline)),
                 () -> a.give(error("busy", "The gateway is busy. Try again in a moment.")),
                 () -> superseded.getAsBoolean() || System.currentTimeMillis() >= deadline,
@@ -515,13 +529,22 @@ public final class HistoryRequests {
                 for (BarPen pen : pens) {
                     Result r = series.get(pen.key());
                     if (r != null) {
-                        all.add(pen.key(), publishable(access, start, until, r).deepCopy());
+                        all.add(pen.key(), publishable(access, start, until, r));
                     }
                 }
             }
             out.add("pens", all);
             return out;
         });
+    }
+
+    /** How many bars a pen asks for over the range (0 when its period is not one to read: refused when read). */
+    static long barCount(BarPen pen, long start, long end, ZoneId zone) {
+        try {
+            return Periods.edges(start, end, zone, pen.every(), Periods.Unit.parse(pen.unit()), MAX_BARS).length - 1;
+        } catch (RuntimeException e) {
+            return 0;
+        }
     }
 
     private Result readBars(Access access, BarPen pen, long start, long end, ZoneId zone, BooleanSupplier superseded,

@@ -300,7 +300,8 @@ Protocol:
   random text per component load, and `seq`, a counter within it; a newer `seq`, or another
   `loadId`, replaces what came before, so no clock decides; a `bars` request carries
   `stream`, `loadId` and `seq` the same way, numbered in bars streams of its own beside the
-  history streams of the same name, and answers with its `loadId` and `seq`) and live
+  history streams of the same name, and answers with its `loadId` and `seq`, at most
+  `HistoryRequests.MAX_ANSWER_BARS` bars in one answer, a pen past it refused unread) and live
   values as `live` events (numbered `n` from 1, an empty one at least every 5 s while pens
   are subscribed: a skipped number or a silence makes the chart read its range again; a
   `live` request carries the same `loadId` and a `gen` counted within it, and each batch

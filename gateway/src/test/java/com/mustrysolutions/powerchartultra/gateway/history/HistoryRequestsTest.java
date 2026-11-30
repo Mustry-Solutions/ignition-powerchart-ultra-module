@@ -317,6 +317,29 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void oneBarsAnswerHoldsAtMostItsBudgetOfBarsAndRefusesThePensPastItWithWhy() throws Exception {
+        rules.set(new Rules(new PathRules(List.of(), List.of()), 7 * 86_400_000L, 7, 50, 1_000_000));
+        // (41 pens of minute bars over 4,990 minutes: about 4,991 bars each, 40 of them fit.)
+        long from = NOW - 4_990 * 60_000L;
+        List<HistoryRequests.BarPen> pens = new java.util.ArrayList<>();
+        for (int i = 0; i < 41; i++) {
+            pens.add(new HistoryRequests.BarPen("b" + i, "[default]Line1/Flow", 1, "minute", "sum"));
+        }
+        long each = HistoryRequests.barCount(pens.get(0), from, NOW, java.time.ZoneId.of("Europe/Brussels"));
+        assertTrue(each * 40 <= HistoryRequests.MAX_ANSWER_BARS && each * 41 > HistoryRequests.MAX_ANSWER_BARS, "" + each);
+        JsonObject out = requests(3, 10_000).bars(access, "", 0, "", from, NOW, "Europe/Brussels", pens)
+            .get(30, TimeUnit.SECONDS).getAsJsonObject("pens");
+        for (int i = 0; i < 40; i++) {
+            assertFalse(out.getAsJsonObject("b" + i).has("error"), out.getAsJsonObject("b" + i).toString());
+        }
+        JsonObject last = out.getAsJsonObject("b40");
+        assertEquals("bars", last.get("error").getAsString());
+        assertTrue(last.get("message").getAsString().contains("200000 bars"), last.toString());
+        // (Not read: one count and one raw read for each of the forty.)
+        assertEquals(40, historian.counts.get(), "the pen past the budget is not read");
+    }
+
+    @Test
     void aBarPeriodTheEditorDoesNotOfferIsRefused() throws Exception {
         JsonObject out = requests(3, 10_000).bars(access, "", 0, "", at("2026-11-10T00:00"), at("2026-11-11T00:00"),
             "Europe/Brussels", List.of(new HistoryRequests.BarPen("b", "[default]Line1/Flow", 48, "hour", "sum")))

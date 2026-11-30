@@ -54,6 +54,9 @@ All notable changes to PowerChart Ultra. The format follows
   come from the aggregates.
 - A failed aggregate read for bars is answered as the failure it is, with a reference to the
   gateway log, not as "it gives no sums per period, pick a shorter range".
+- One bars answer holds at most 200,000 bars over all its pens (40 pens of 5,000 bars): a pen past
+  that is refused with why and not read, so 200 bar pens no longer build a million bars, and a
+  second copy of them, in one reply.
 
 ### Gateway: historians read as the tags say now, bars read value by value on every historian
 
