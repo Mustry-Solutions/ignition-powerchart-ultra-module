@@ -65,19 +65,21 @@ test('a bound pen\'s long text: cut on the chart as the gateway cuts a tag\'s, w
     await openChart(page, '/longtext');
     await expect(page.getByTestId('pcu-legend-item').filter({ hasText: 'Shift report' })).toBeVisible({ timeout: 30_000 });
     // Hovered where each long value holds: its first characters, its length and a checksum of the whole.
+    // (The pen's step lane, the only thing on the chart, is in the middle of its height.)
     const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
     const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
     const at = (t: number) => plot.x + plot.width * (1 - (Date.now() - t) / (8 * 3_600_000));
     const said: string[] = [];
     for (const t of [hour - 5 * 3_600_000, hour - 3 * 3_600_000]) {
-        await page.mouse.move(at(t), plot.y + plot.height * 0.4);
+        await page.mouse.move(at(t), plot.y + plot.height * 0.5);
         const box = page.getByTestId('pcu-trace-box').filter({ hasText: 'Shift report' });
         await expect(box).toContainText(/Line stopped: Line stopped: .*\u2026 \(4200[34] characters, #[0-9a-f]{8}\)/);
         said.push((await box.textContent())!);
     }
     // (Two values that differ only past the cut: two texts, two states.)
-    expect(said[0]).toContain('(42003 characters, #');
-    expect(said[1]).toContain('(42004 characters, #');
+    // (The CRC-32 of each whole value, as the gateway's Series.chartText writes it.)
+    expect(said[0]).toContain('(42003 characters, #59061d39)');
+    expect(said[1]).toContain('(42004 characters, #eb224933)');
     expect(said[0].replace(/^.*#/, '')).not.toBe(said[1].replace(/^.*#/, ''));
     await page.mouse.move(plot.x - 20, plot.y - 20);
 
