@@ -396,6 +396,10 @@ Protocol:
   one QualityCode, not a list. The Core historian stores annotations through
   store and forward, so a read right after the write can miss it for a moment.
 - `system.util.getModules()` reports a running module's State as `ACTIVE`.
+- A module install or upgrade (Modules page, or `/data/api/v1/modules/upload` then `install`) and
+  a module's disable or enable (`toggle-state`) take effect only at the next gateway start: the
+  running module stays as it was and the page says "Gateway Restart Required" (8.3.6, checked).
+  So a hook's `setup()` never runs twice in one JVM.
 - A sign-in through the internal user source typed in other letters (`ALICE`) gives the session
   the username as stored (`alice`), so a chart's owner key stays the same (8.3.6, checked).
 - An unsigned module in the Docker image is accepted with the

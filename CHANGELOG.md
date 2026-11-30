@@ -39,6 +39,14 @@ All notable changes to PowerChart Ultra. The format follows
 - A period with a slice the historian gives no usable sum, count, minimum or maximum for (the bar's
   value needs it) has no bar, rather than the total of the rest of it: a daily sum no longer leaves
   out an hour without saying so. The pen's legend tooltip says "Some periods have no bar" and why.
+- A change of a note keeps the note's own type when a script stored it with one (say "batch");
+  before, a text correction stored it as a plain note.
+- A tag search that could not browse a folder says it is not complete.
+- A chart whose configuration prop is not text says "The chart's configuration prop must be
+  text." when it starts, not a configuration named with a placeholder.
+- An export page that failed after its read (the value before the range, the final check) counts
+  nothing and is read again whole, that value included; a second page of the same pen while one is
+  read is refused as busy instead of waiting on a query thread.
 - A historian's type (which decides how bars are read) is parsed once and kept while its settings
   stay the same, instead of for every bar pen.
 
