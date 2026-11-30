@@ -94,9 +94,10 @@ public final class BarReader {
 
     /**
      * Most stored values one bar pen reads one by one: above it (or when what it would read cannot
-     * be counted) its bars come from the historian's aggregates instead, which may include bad values. The Core historian reads about 600,000
-     * values a second on the dev stack (2,000,000 in about 3.1 s, 8.3.6, measured), so this many stay
-     * well inside one platform read ({@code HistoryService.TIMEOUT_S}) and the bars' 30-second refresh.
+     * be counted) its bars come from the historian's aggregates instead, which may include bad
+     * values. The Core historian reads about 600,000 values a second on the dev stack (2,000,000
+     * in about 3.1 s, 8.3.6, measured), so this many stay well inside one platform read
+     * ({@code HistoryService.TIMEOUT_S}) and the bars' 30-second refresh.
      */
     static final long RAW_LIMIT = 2_000_000;
 
