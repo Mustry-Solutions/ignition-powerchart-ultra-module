@@ -26,7 +26,8 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  * The one authorization step of a chart's requests: what a request may do at this moment. A
  * request carries the selection it arrived under; {@link #now} resolves, every time it is asked,
  * whether the component still selects it (its generation), the configuration of that name as it
- * is now (its rules, permissions and chart table), the session's user now and the security levels
+ * is now (its rules, permissions and chart table; one whose settings did not validate is refused
+ * with why), the session's user now and the security levels
  * the session holds now, which decide by each tag's own read permissions which tags it may read
  * ({@link TagAccess}). Nothing of it is
  * kept: every reply that carries protected data and every write asks again right before it goes
@@ -111,6 +112,10 @@ final class Authorization {
         }
         Configurations.Active act = configurations.apply(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             notRunning.apply(name)));
+        if (act.invalid()) {
+            // (Its settings did not validate: nothing it would allow is known, so nothing is.)
+            throw new ChartException(Code.NOT_CONFIGURED, act.problem());
+        }
         noticed.accept(act);
         return new Grant(sel, act, user.get());
     }
@@ -183,7 +188,7 @@ final class Authorization {
             Grant g = now(sel);
             Configurations.Active a = g.active();
             if (a.charts() == null) {
-                throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.problem()
+                throw new ChartException(Code.NOT_CONFIGURED, a.problem() != null ? a.chartProblem()
                     : "Configuration '" + a.name() + "' has no database connection, so charts cannot be saved.");
             }
             return new SavedChartRequests.Grant(a.charts(), Configurations.storageKey(a.config()), g.user(),
