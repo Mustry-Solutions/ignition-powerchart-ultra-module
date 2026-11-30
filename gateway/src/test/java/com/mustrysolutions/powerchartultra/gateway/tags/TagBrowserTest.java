@@ -49,7 +49,7 @@ class TagBrowserTest {
 
     private static TagBrowser browser(TagManager tags) {
         return new TagBrowser(tags, () -> List.of("default"), new PathRules(List.of(), List.of()), new TagInfoReader(tags),
-            Clearance.NONE);
+            new TagAccess(tags), Clearance.NONE);
     }
 
     @Test

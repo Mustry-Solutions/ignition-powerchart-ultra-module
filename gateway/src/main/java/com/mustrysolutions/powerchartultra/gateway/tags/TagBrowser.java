@@ -22,10 +22,12 @@ import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
- * The tag browser behind the side panel: folders and tags under the configuration's
- * browse roots, through the session's tag manager, under the session's security levels: a
- * folder or tag those levels may not read is not shown ({@link TagAccess}; the platform's
- * browse lists it all the same). Search walks the same tree, bounded.
+ * The tag browser behind the side panel: it collects the folders and tags under the
+ * configuration's browse roots, through the session's tag manager, under the session's security
+ * levels: a folder or tag those levels may not read is left out as it is listed (asked of
+ * {@link TagAccess}; the platform's browse lists it all the same), so nothing more of it is read
+ * and a search does not walk into it. Search walks the same tree, bounded. What it collected is
+ * checked once more by {@link TagRequests} before it is answered.
  */
 public final class TagBrowser {
 
@@ -56,13 +58,13 @@ public final class TagBrowser {
     private final TagAccess access;
 
     public TagBrowser(TagManager tags, Supplier<List<String>> providers, PathRules rules, TagInfoReader infos,
-            TagAccess.Clearance clearance) {
+            TagAccess access, TagAccess.Clearance clearance) {
         this.tags = tags;
         this.providers = providers;
         this.rules = rules;
         this.infos = infos;
         this.clearance = clearance;
-        this.access = new TagAccess(tags);
+        this.access = access;
     }
 
     /** The top of the browser: the browse roots, or every tag provider but [System]. */
@@ -135,7 +137,7 @@ public final class TagBrowser {
                 continue;
             }
             TagRef ref = child(folder, d.getName());
-            if (ref == null || refused.contains(ref.full().toLowerCase(Locale.ROOT))) {
+            if (ref == null || refused.contains(TagAccess.key(ref))) {
                 continue;
             }
             boolean isFolder = type == TagObjectType.Folder || type == TagObjectType.UdtInstance

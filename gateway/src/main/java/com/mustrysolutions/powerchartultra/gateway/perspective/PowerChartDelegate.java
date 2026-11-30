@@ -359,8 +359,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         }
         return switch (op) {
             case "init" -> init(sel);
-            case "browse" -> tagRequests.browse(authorization.tags(sel), str(req, "path"));
-            case "search" -> tagRequests.search(authorization.tags(sel), str(req, "query", ""), search);
+            case "browse" -> tagRequests.browse(authorization.tags(sel), str(req, "path"), deadline);
+            case "search" -> tagRequests.search(authorization.tags(sel), str(req, "query", ""), search, deadline);
             case "tagInfo" -> tagRequests.tagInfo(authorization.tags(sel), configuration(sel).config().penLimit(),
                 strings(req, "paths"), strings(req, "limits"), bool(req, "fresh", false));
             case "export.start" -> exportStart(req, sel, deadline);
