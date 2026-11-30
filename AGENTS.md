@@ -329,9 +329,16 @@ Perspective session.
       read first with the whole allowance, the margin only filling what they leave (`Reading`);
       a changed note stored as an update of its id
       when only its text or type changed, else under a new id with the old one removed (`save`;
-      before the removal the tag's permissions and historian read again, any refusal or failure
-      then an `incomplete` success with the new id, logged under a reference; the new id told
-      once stored, `stored`; a move asked again finds the note it stored before, `replacement`).
+      before each of a move's two writes, after its last read, the tag's permissions and historian
+      read again, `Recheck`, then the grant and the deadline with nothing read in between, `Guard`;
+      a refusal or failure of the removal an `incomplete` success with the new id, logged under a
+      reference; the new id told once stored, `stored`; a move asked again finds the note it
+      stored before, `replacement`).
+    - `NoteMoves`: the moves of notes over the gateway, one at a time per note (its historian,
+      tag and id, over every configuration and session, waited for until the deadline at most),
+      and each move's replacement kept 5 minutes (`RETRY_WINDOW_MS`, at most 10,000), taken by
+      its id by the same move asked again, also before the historian lists it (the Core
+      historian's store and forward); a note removed through the gateway is never taken again.
   - `perspective/`:
     - `PowerChartDelegate`: the component's gateway end: it holds the session's context (the user
       from the session, the configuration selection from the props in `ConfigSelection`, the
@@ -681,9 +688,14 @@ Protocol:
   only with room to spare; it reads each tag in windows newest first,
   stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
   note is stored at its new time, its id is the answer, also when the request then runs out of
-  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`); a move
-  asked again while its old note is there stores no third note: a note at the new times with the
-  same type and text is taken as the one stored before, and only the removal is made.
+  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`). Moves of
+  one note are made one at a time over the gateway (`overlays/NoteMoves`), and a move reads its
+  tag's permissions and historian again after looking up its replacement, then asks the grant
+  and the deadline right before its store, nothing read in between (and again before its
+  removal). A move asked again while its old note is there stores no third note: the
+  replacement the same move stored within 5 minutes is taken by its id, also from another session
+  and before the historian lists it, else a note at the new times with the same type and text is
+  taken as the one stored before; only the removal is made.
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on

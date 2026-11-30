@@ -12,6 +12,11 @@ All notable changes to PowerChart Ultra. The format follows
   on SQL Server too (it takes 2,100 parameters in one statement). Each chart's row is still read
   once and the answer is built from those rows under the grant then; the deadline and the grant
   are checked before every batch, so no batch starts after either.
+- A note move reads its tag's read permissions and historian again after it looked up the note
+  stored by an earlier attempt, so permissions tightened meanwhile stop it before it writes.
+- Moves of one note are made one at a time over the gateway, and the note a move stored is kept
+  by its id for 5 minutes: the same move asked again, also from another session and before the
+  Core historian's store and forward lists the note, takes it instead of storing another.
 - A chart naming a configuration that is disabled, or could not be read, says so (the gateway
   page says why) instead of asking to create it.
 - Uses of a chart table that start together create or extend it once.

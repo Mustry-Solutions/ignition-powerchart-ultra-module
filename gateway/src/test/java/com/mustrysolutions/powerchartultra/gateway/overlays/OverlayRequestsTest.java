@@ -454,7 +454,7 @@ class OverlayRequestsTest {
     private static String levelNote(Notes store) throws Exception {
         return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).save(HistorianNotesTest.at(LEVEL), null,
             null, NOW, null, "Level probe cleaned",
-            HistorianNotesTest.ANY, HistorianNotesTest.ANY, HistorianNotesTest.NO_ONE).id();
+            HistorianNotesTest.SAME, HistorianNotesTest.ANY, HistorianNotesTest.NO_ONE).id();
     }
 
     @Test
@@ -647,6 +647,36 @@ class OverlayRequestsTest {
         var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof ReadAuthorization.Moved, e.toString());
         assertEquals("Level probe cleaned", store.stored.get(0).getData());
+    }
+
+    @Test
+    void aMoveWhoseTagIsNoLongerReadableOnceItsReplacementIsLookedUpWritesNothing() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        // (The first read finds the note at its old time; while the second looks for a replacement at the
+        // new time, the tag's read permissions are tightened.)
+        store.onQuery = () -> store.onQuery = () -> denied.add("[default]line1/level");
+        var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
+        var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(1, store.stored.size(), "nothing stored, nothing removed");
+        assertEquals(id, store.stored.get(0).getStorageId().toString());
+        assertEquals("Level probe cleaned", store.stored.get(0).getData());
+    }
+
+    @Test
+    void aMoveWhoseTagMovesToAnotherHistorianOnceItsReplacementIsLookedUpWritesNothing() throws Exception {
+        rules.set(rules(List.of("[default]Line1"), List.of("Core", "Timescale")));
+        Notes store = new Notes();
+        String id = levelNote(store);
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        store.onQuery = () -> store.onQuery = () -> historian.set("Timescale");
+        var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
+        var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof ReadAuthorization.Moved, e.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals(id, store.stored.get(0).getStorageId().toString());
     }
 
     @Test

@@ -32,8 +32,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
  * first (each still the one it was read from), then the session's user, their permissions, the
  * alarm journal and the rules are resolved as they are at that moment. A note write takes its
  * place on the query threads by the historian its tag was allowed on before that last check, so
- * nothing waits between the check and the write. A note is changed or removed only on the tag its
- * historian has it on.
+ * nothing waits between the check and the write; a move reads its tag's permissions and historian
+ * again after it looked up its replacement, and again before it removes the note it moved
+ * ({@link HistorianNotes#save}). A note is changed or removed only on the tag its historian has it on.
  */
 public final class OverlayRequests {
 
@@ -148,7 +149,7 @@ public final class OverlayRequests {
                 // (A moved note stored at its new time: from then on the answer is its id, the move
                 // incomplete until its old one is removed, also should the request run out of time.)
                 saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
-                    () -> mayWrite(access, tag), () -> mayRemove(access, tag, deadline),
+                    t -> again(access, t, deadline), t -> mayWrite(access, t),
                     stored -> done.accept(noteSaved(stored, type, HistorianNotes.MOVE_UNKNOWN)));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
@@ -180,7 +181,7 @@ public final class OverlayRequests {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = noteTag(access, notes, path, id, time, deadline).tag();
             try {
-                notes.delete(tag, id, time, () -> mayWrite(access, tag));
+                notes.delete(tag, id, time, t -> mayWrite(access, t));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -233,15 +234,14 @@ public final class OverlayRequests {
     }
 
     /**
-     * Right before a moved note's old one is removed, after the note at its new time was stored:
-     * the tag's read permissions under the session's levels now and its historian read again (one
-     * bounded read, by {@code deadline}; the same historian when historians are named), then the
-     * user, their permissions and the rules as they are now ({@link #mayWrite}).
+     * After the last read a move makes before each of its writes (its replacement looked up, its new
+     * note stored): the tag's read permissions under the session's levels now and its historian read
+     * again (one bounded read, by {@code deadline}; the same historian when historians are named).
+     * Then {@link #mayWrite} decides, reading nothing.
      */
-    private static void mayRemove(Access access, Allowed tag, long deadline) throws Exception {
-        Allowed again = ReadAuthorization.pinned(tag,
+    private static Allowed again(Access access, Allowed tag, long deadline) throws Exception {
+        return ReadAuthorization.pinned(tag,
             ReadAuthorization.allowedTag(access, access.rules(), tag.tag().full(), deadline));
-        mayWrite(access, again);
     }
 
     /**
