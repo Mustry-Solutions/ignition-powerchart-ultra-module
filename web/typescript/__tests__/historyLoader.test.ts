@@ -354,6 +354,28 @@ describe('live values', () => {
         expect(h.state.data.p1.error?.code).toBe('forbidden');
     });
 
+    test('a pen the subscription refused says so, unless its history says why already; an older generation\'s answer is not used', async () => {
+        const h = harness({ pens: [{ id: 'p1', path: '[default]Tank/Level', discrete: false }, { id: 'p2', path: '[other]X', discrete: false }] });
+        h.loader.syncLive();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', raw([T0 - MIN], [1]));
+        h.state.data = { ...h.state.data, p2: { error: { code: 'forbidden', message: 'Not inside the roots.' } } };
+        const first = h.ops('live')[0];
+        // A new set of pens before the first answer: that answer is no longer this chart's.
+        h.loader.syncLive(true);
+        first.resolve({ gen: first.payload.gen, applied: true, subscribed: 0, refused: ['p1', 'p2'] });
+        await settle();
+        expect(h.state.data.p1.error).toBeUndefined();
+        const second = h.ops('live')[1];
+        second.resolve({ gen: second.payload.gen, applied: true, subscribed: 0, refused: ['p1', 'p2'] });
+        await settle();
+        expect(h.state.data.p1.error).toEqual({ code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' });
+        // (Its history stays drawn.)
+        expect(h.state.data.p1.data?.v).toEqual([1]);
+        expect(h.state.data.p2.error?.message).toBe('Not inside the roots.');
+    });
+
     test('nothing is subscribed while the chart is not live, and leaving ends the subscription', () => {
         const h = harness();
         h.state.chart = { ...h.state.chart, live: false };

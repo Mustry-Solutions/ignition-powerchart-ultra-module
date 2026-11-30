@@ -1,11 +1,14 @@
 import { ChartState, defaultState } from '../chart/state';
 import {
-    adaptChart, adaptNotice, emptyHistory, finalReadDue, goToNow, pan, parseSpan, popHistory, pushHistory, restore, setLive, setRange, tick, zoom
+    adaptChart, adaptNotice, emptyHistory, finalReadDue, followClock, goToNow, keptRange, pan, parseSpan, popHistory, pushHistory, restore,
+    setLive, setRange, tick, zoom
 } from '../chart/timeModel';
+import { resolveRange } from '../chart/timeRange';
 
 const H = 3600_000;
 const NOW = Date.UTC(2026, 10, 25, 12);
 const MAX = 366 * 24 * H;
+const tzOther = 'Europe/Brussels';
 const fixed = { start: NOW - 10 * H, end: NOW - 2 * H, live: false, spanLock: false };
 const live = { start: NOW - 8 * H, end: NOW, live: true, spanLock: false };
 
@@ -61,8 +64,53 @@ describe('time model', () => {
         const p = popHistory(h)!;
         expect(p.range).toMatchObject({ start: fixed.start, end: fixed.end });
         const p2 = popHistory(p.history)!;
-        expect(restore(fixed, p2.range, NOW + H)).toMatchObject({ end: NOW + H, live: true, start: NOW - 7 * H });
+        expect(restore(fixed, p2.range, NOW + H, Infinity, 'UTC').chart).toMatchObject({ end: NOW + H, live: true, start: NOW - 7 * H });
         expect(popHistory(p2.history)).toBeNull();
+    });
+
+    test('Today so far in Brussels, a zoom, Back, then a tick: still Brussels\' today, as an expression', () => {
+        const tz = 'Europe/Brussels';
+        // 25 November, 12:00 UTC: Brussels' day started at 24 November 23:00 UTC.
+        const midnight = Date.UTC(2026, 10, 24, 23);
+        const r = resolveRange('now/d', 'now', tz, NOW);
+        if (!r.ok) throw new Error('not a range');
+        const today = { ...defaultState(NOW), start: r.start, end: r.end, live: r.live, expr: r.expr };
+        expect([today.start, today.live]).toEqual([midnight, true]);
+        // The zoom keeps the range it left, with its expression and zone (as the chart's sync link gives it).
+        const h = pushHistory(emptyHistory(), keptRange(today, tz));
+        expect(h.stack[0]).toEqual({ start: midnight, end: NOW, live: true, expr: { from: 'now/d', to: 'now' }, zone: tz });
+        const zoomed = { ...zoom(today, 0.25, 0.5, NOW, MAX), expr: undefined };
+        // Back an hour later, on a chart whose own zone is UTC: Brussels' today, up to now, kept as Today so far.
+        const back = restore(zoomed, popHistory(h)!.range, NOW + H, MAX, 'UTC');
+        expect([back.chart.start, back.chart.end, back.chart.live]).toEqual([midnight, NOW + H, true]);
+        expect(back.chart.expr).toEqual({ from: 'now/d', to: 'now' });
+        expect(back.full).toEqual({ start: midnight, end: NOW + H, live: true, expr: { from: 'now/d', to: 'now' }, zone: tz });
+        // The tick that follows keeps its start at midnight (it no longer creeps forward as a rolling span).
+        const later = followClock(back.chart, NOW + 2 * H, back.full.zone!, MAX);
+        expect([later.start, later.end]).toEqual([midnight, NOW + 2 * H]);
+        // Within a shorter maximum range: the newest part, still the expression; `full` is the whole.
+        const cut = restore(zoomed, popHistory(h)!.range, NOW + H, 4 * H, 'UTC');
+        expect([cut.chart.start, cut.chart.end, cut.chart.expr]).toEqual([NOW - 3 * H, NOW + H, { from: 'now/d', to: 'now' }]);
+        expect(cut.full.start).toBe(midnight);
+    });
+
+    test('Reset brings back the first range with its expression; one kept without a zone is worked out in the chart\'s', () => {
+        const home = { ...defaultState(NOW), start: Date.UTC(2026, 10, 25), end: NOW, live: true, expr: { from: 'now/d', to: 'now' } };
+        const h = emptyHistory(home);
+        // (Only the range is kept, not the chart.)
+        expect(h.home).toEqual({ start: Date.UTC(2026, 10, 25), end: NOW, live: true, expr: { from: 'now/d', to: 'now' } });
+        const r = restore({ ...home, start: NOW - H, expr: undefined }, h.home!, NOW + H, MAX, 'Asia/Tokyo');
+        // Tokyo's day began at 15:00 UTC the day before.
+        expect([r.chart.start, r.chart.end, r.chart.expr]).toEqual([Date.UTC(2026, 10, 24, 15), NOW + H, { from: 'now/d', to: 'now' }]);
+        expect(r.full.zone).toBeUndefined();
+        // The same range in another zone is another entry; the same twice is one.
+        let s = pushHistory(emptyHistory(), keptRange(home, 'UTC'));
+        s = pushHistory(s, keptRange(home, 'UTC'));
+        s = pushHistory(s, keptRange(home, tzOther));
+        expect(s.stack.map((e) => e.zone)).toEqual(['UTC', tzOther]);
+        // A fixed range comes back as it was, without an expression.
+        expect(restore(home, { start: NOW - 3 * H, end: NOW - H, live: false }, NOW + H, MAX, 'UTC').chart)
+            .toMatchObject({ start: NOW - 3 * H, end: NOW - H, live: false, expr: undefined });
     });
 });
 

@@ -1,10 +1,13 @@
-import { buildTable, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, xlsxEntries } from '../chart/exportData';
+import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, readTooLarge, safeText, xlsxEntries } from '../chart/exportData';
 import { BOUND_WAIT_MS, BoundWaitHost, exportRequest, ExportTooLarge, readTags, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
 import { toCsv, unzipStored } from './exportFiles';
 import { parseBoundPens } from '../chart/boundPens';
 import { GAP } from '../chart/series';
+import { penDependencies } from '../chart/calc';
+import { CalcOptions, CalcTooLarge, evaluateCalcs } from '../chart/penData';
+import { PenFacts } from '../chart/penFacts';
 
 const T0 = Date.UTC(2026, 10, 25, 9);
 const pens = [
@@ -335,7 +338,8 @@ describe('an export waits for its bound pens', () => {
         const hidden = { ...lab, visible: false };
         const seen: Array<Record<string, unknown>> = [];
         const r = exportRequest({
-            kind: 'csv', pens: [hidden, flow, sum], visible: [flow, sum], tags: [{ id: 'p3', path: flow.path! }], bound: def(undefined),
+            kind: 'csv', pens: [hidden, flow, sum], visible: [flow, sum], needed: new Set(['p1', 'p3', 'p4']), tags: [{ id: 'p3', path: flow.path! }],
+            bound: def(undefined),
             column: (p) => ({ name: p.id, unit: '', source: p.kind }),
             calculate: (_pens, inputs) => { seen.push(inputs); return {}; },
             info: { title: '', start: START, end: T0, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
@@ -345,6 +349,55 @@ describe('an export waits for its bound pens', () => {
         r.calculate({ p3: { mode: 'raw', t: [T0], v: [2] } });
         expect(Object.keys(seen[0]).sort()).toEqual(['p1', 'p3']);
         expect((seen[0].p1 as { data: { v: unknown[] } }).data.v).toEqual([1]);
+    });
+
+    test('one visible tag and many hidden calculations: none of them is worked out, nor bounded against', () => {
+        const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const hidden: PenState[] = Array.from({ length: 80 }, (_, i) => ({ id: `c${i}`, kind: 'calc', expr: `scale({#p1}, ${i + 2})`,
+            color: '#000', visible: false, axis: 'auto', line: 'linear' }));
+        const all = [flow, ...hidden];
+        const needed = penDependencies(all, (ref) => all.find((p) => `#${p.id}` === ref));
+        expect([...needed]).toEqual(['p1']);
+        const made: string[][] = [];
+        const f = new PenFacts({ tagInfo: {}, tagLimits: {}, bound: [], tz: 'UTC', stateColors: [] });
+        const r = exportRequest({
+            kind: 'csv', pens: all, visible: [flow], needed, tags: [{ id: 'p1', path: flow.path! }], bound: [],
+            column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: (pens, inputs, opts) => {
+                const out = evaluateCalcs(pens, inputs, f, opts);
+                made.push(Object.keys(out));
+                return out;
+            },
+            info: { title: '', start: T0, end: T0 + 1e9, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: () => Promise.reject(new Error('no')), progress: () => undefined
+        });
+        // (80 results the length of the tag's points were made before, none now.)
+        const n = 1000;
+        const t = new Array<number>(n);
+        for (let i = 0; i < n; i++) t[i] = T0 + i;
+        expect(r.calculate({ p1: { mode: 'raw', t, v: t } })).toEqual({});
+        expect(made).toEqual([[]]);
+    });
+
+    test('a calculation the file needs that could take the calculated values past the budget is refused, named, unmade', () => {
+        const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Line1/Flow', color: '#000', visible: false, axis: 'auto', line: 'linear' };
+        const big: PenState = { id: 'c1', kind: 'calc', expr: 'scale({#p1}, 2)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const asked: Array<CalcOptions> = [];
+        const r = exportRequest({
+            kind: 'csv', pens: [flow, big], visible: [big], needed: new Set(['p1', 'c1']), tags: [{ id: 'p1', path: flow.path! }], bound: [],
+            column: (p) => ({ name: p.id === 'c1' ? 'Flow x2' : p.id, unit: '', source: p.kind }),
+            calculate: (_pens, _inputs, opts) => {
+                asked.push(opts);
+                throw new CalcTooLarge('c1', MAX_EXPORT_CELLS + 1);
+            },
+            info: { title: '', start: T0, end: T0 + 1e9, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+            request: () => Promise.reject(new Error('no')), progress: () => undefined
+        });
+        expect(() => r.calculate({ p1: { mode: 'raw', t: [T0], v: [1] } })).toThrow(new ExportTooLarge(calcTooLarge('Flow x2')));
+        expect(asked[0].maxValues).toBe(MAX_EXPORT_CELLS);
+        expect([...asked[0].only!]).toEqual(['p1', 'c1']);
+        expect(calcTooLarge('Flow x2')).toBe('Calculating Flow x2 could take the calculated values of this export past the 20,000,000 '
+            + 'a browser can hold: choose a shorter range or fewer calculated pens.');
     });
 });
 

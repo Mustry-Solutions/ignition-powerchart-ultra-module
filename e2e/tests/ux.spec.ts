@@ -230,6 +230,28 @@ test.describe('readings', () => {
         }).toPass({ timeout: 15_000 });
     });
 
+    test('Today so far, a box zoom, Back: Today so far again, still from midnight as the clock moves', async ({ page }) => {
+        await openChart(page);
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-tp-quick-item').filter({ hasText: /^Today so far$/ }).click();
+        await expect(page.getByTestId('pcu-range-label')).toHaveText(/Today/);
+        await expect.poll(() => fromText(page)).toMatch(/ 00:00:00$/);
+        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+        await page.mouse.move(plot.x + plot.width * 0.3, plot.y + plot.height * 0.5);
+        await page.mouse.down();
+        await page.mouse.move(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5, { steps: 6 });
+        await page.mouse.up();
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
+        await expect(page.getByTestId('pcu-range-label')).not.toHaveText(/Today/);
+        await page.getByTestId('pcu-back').click();
+        // (Not a span of hours that moves on with the clock: midnight stays its start.)
+        await expect(page.getByTestId('pcu-range-label')).toHaveText(/Today/);
+        await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
+        expect(await fromText(page)).toMatch(/ 00:00:00$/);
+        await page.waitForTimeout(2500);
+        expect(await fromText(page)).toMatch(/ 00:00:00$/);
+    });
+
     test('a fixed start up to now stays where it was put, and reopens as typed', async ({ page }) => {
         await openChart(page);
         // (Yesterday 00:30, from the range's end, which is now: always in the past, whatever the time

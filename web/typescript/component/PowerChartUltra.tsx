@@ -1377,17 +1377,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onBack = () => {
         const p = popHistory(this.state.history);
         if (!p) return;
-        // (Within this chart's maximum range; the group gets the range whole.)
-        const chart = restore(this.state.chart, p.range, this.now(), this.maxRange);
-        this.sync.clipTo(chart, p.range);
-        this.setState({ chart, history: p.history });
+        // (As it is now, with its expression and zone; within this chart's maximum range, the group
+        // gets the range whole.)
+        const r = restore(this.state.chart, p.range, this.now(), this.maxRange, this.sync.ownZone());
+        this.sync.restored(r.chart, r.full);
+        this.setState({ chart: r.chart, history: p.history });
     };
 
     private onReset = () => {
         const home = this.state.history.home ?? this.state.saved?.state ?? null;
         const chart = this.state.chart;
-        const next = home ? restore(chart, home, this.now(), this.maxRange) : goToNow(chart, this.now());
-        this.sync.clipTo(next, home);
+        if (home) {
+            const r = restore(chart, home, this.now(), this.maxRange, this.sync.ownZone());
+            this.sync.restored(r.chart, r.full);
+            this.setState({ chart: { ...r.chart, axes: {} }, history: emptyHistory(this.state.history.home) });
+            return;
+        }
+        const next = goToNow(chart, this.now());
+        this.sync.clipTo(next, null);
         this.setState({ chart: { ...next, axes: {} }, history: emptyHistory(this.state.history.home) });
     };
 
@@ -1845,7 +1852,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.toast('Add pens before exporting.');
             return;
         }
-        const tags = this.neededTagPens(chart).map((p) => ({ id: p.id, path: p.path! }));
+        // (The one dependency set the export reads, waits and calculates for.)
+        const needed = this.neededPens(chart);
+        const tags = chart.pens.filter((p) => p.kind === 'tag' && needed.has(p.id)).map((p) => ({ id: p.id, path: p.path! }));
         this.setState({ exporting: 'Exporting…' });
         // Bindings on output learn the exact range of this export now, not only when a live
         // chart has moved a twentieth of its span.
@@ -1855,7 +1864,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.outputHold = true;
         }
         try {
-            const ready = await waitForBound(chart.pens, this.neededPens(chart), start, end, {
+            const ready = await waitForBound(chart.pens, needed, start, end, {
                 bound: () => this.boundPens(),
                 mounted: () => this.mounted,
                 waiting: () => this.setState({ exporting: 'Waiting for bound pen data…' }),
@@ -1869,12 +1878,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 kind,
                 pens: chart.pens,
                 visible,
+                needed,
                 tags,
                 bound: this.boundPens(),
                 // (Columns named by the tag's whole path, or the name set on the chart.)
                 column: (p) => ({ name: p.kind === 'tag' && !p.name && p.path ? p.path : this.labelOf(p.id).text, unit: this.facts().unit(p),
                     source: this.penSource(p) }),
-                calculate: (pens, inputs) => evaluateCalcs(pens, inputs, this.facts()),
+                calculate: (pens, inputs, opts) => evaluateCalcs(pens, inputs, this.facts(), opts),
                 info: { title, start, end, timeZone: this.tz, exportedAt: now,
                     exportedBy: this.state.user.displayName || this.state.user.userName },
                 maxPoints: this.state.config?.maxExportPoints ?? null,

@@ -78,6 +78,16 @@ export interface LoaderHost {
  */
 export const LIVE_LATE_MS = 20_000;
 
+/** The gateway's answer to a live subscription (perspective/LiveRequests). */
+interface LiveAnswer {
+    gen?: number;
+    /** False: an older load's, not made. */
+    applied?: boolean;
+    subscribed?: number;
+    /** The keys of the pens it did not subscribe. */
+    refused?: unknown[];
+}
+
 /** One comparison's read of the earlier history. */
 interface CompareRead {
     /** The comparison's key. */
@@ -679,8 +689,11 @@ export class HistoryLoader {
         this.liveExpect = pens.length > 0;
         this.watchLive(this.liveExpect);
         const gen = this.liveGen;
-        this.host.request('live', { loadId: this.loadId, gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
-            .catch((e) => {
+        this.host.request<LiveAnswer>('live', { loadId: this.loadId, gen, pens: pens.map((p) => ({ key: p.id, path: p.path })), interval })
+            .then((a) => {
+                // (The pens the gateway would not subscribe, of this generation as it was applied.)
+                if (gen === this.liveGen && a?.applied !== false && Array.isArray(a?.refused)) this.liveRefused(a.refused, gen);
+            }, (e) => {
                 if (gen !== this.liveGen) return;
                 // A refusal (too many pens, no configuration) says why and is not retried;
                 // a lost connection or a gateway error is.
@@ -688,6 +701,27 @@ export class HistoryLoader {
                 if (['error', 'offline', 'timeout', 'busy'].includes(code)) this.liveFailed(pens.map((p) => p.id));
                 else this.host.toast(`Live values are off: ${errorText(e)}`);
             });
+    }
+
+    /**
+     * Pens whose tags the gateway would not subscribe (outside the configuration's roots, or not
+     * readable by the session): each says so, as its history read does, unless it says why already
+     * (its history refused); no live values come for it.
+     */
+    private liveRefused(keys: unknown[], gen: number) {
+        const mine = keys.filter((k): k is string => typeof k === 'string' && !!this.liveSubs[k] && gen >= this.liveSubs[k].since);
+        if (!mine.length || !this.host.mounted()) return;
+        this.host.update((s) => {
+            const data = { ...s.data };
+            let changed = false;
+            for (const key of mine) {
+                const was = data[key]?.error;
+                if (was && was.code !== 'liveFailed') continue;
+                data[key] = { ...data[key], error: { code: 'forbidden', message: 'Live values are off: this tag is not allowed here.' } };
+                changed = true;
+            }
+            return changed ? { data } : null;
+        });
     }
 
     /** Live values for these pens could not be subscribed: shown on the pens, tried again (10 s, then up to a minute). */

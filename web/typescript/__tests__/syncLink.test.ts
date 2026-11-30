@@ -1,6 +1,6 @@
 import { defaultState } from '../chart/state';
 import { FromTo, PickerTime, pickerZone, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime, timeKey } from '../chart/sync';
-import { emptyHistory, followClock, pickRange } from '../chart/timeModel';
+import { emptyHistory, followClock, pickRange, popHistory, pushHistory, restore, zoom } from '../chart/timeModel';
 import { SyncHost, SyncLink, SyncState } from '../component/SyncLink';
 
 const H = 3_600_000;
@@ -312,6 +312,45 @@ describe('a sync group of charts in different zones', () => {
         bound.link.leave();
         utc.link.leave();
         other.link.leave();
+    });
+
+    test('Today so far taken in Brussels, a zoom, Back, then a tick: Brussels\' today again, and the group gets it in that zone', () => {
+        const page = {};
+        const midnight = Date.UTC(2026, 10, 29, 23);
+        const bound = chart(page, { tz: 'UTC', range: { from: 'now/d', to: 'now', timeZone: 'Europe/Brussels' } });
+        bound.link.follow();
+        bound.link.join();
+        const utc = chart(page, { tz: 'UTC' });
+        utc.link.join();
+        // A zoom (as the chart does it): the range it leaves goes into the history with its zone, the expression goes.
+        const was = utc.link.fullOf(utc.state.chart);
+        expect(was.zone).toBe('Europe/Brussels');
+        utc.state.history = pushHistory(utc.state.history, was);
+        utc.state.chart = { ...zoom(utc.state.chart, 0.25, 0.5, T0, Infinity), expr: undefined };
+        utc.link.share();
+        expect(bound.state.chart.expr).toBeUndefined();
+        // Back an hour later: the history entry as it is now, in its own zone, not the chart's (UTC).
+        const p = popHistory(utc.state.history)!;
+        const r = restore(utc.state.chart, p.range, T0 + H, Infinity, utc.link.ownZone());
+        utc.link.restored(r.chart, r.full);
+        utc.state.chart = r.chart;
+        utc.state.history = p.history;
+        expect([r.chart.start, r.chart.end, r.chart.expr]).toEqual([midnight, T0 + H, { from: 'now/d', to: 'now' }]);
+        expect(utc.link.exprZone()).toBe('Europe/Brussels');
+        // The tick that follows keeps it at Brussels' midnight.
+        const later = followClock(utc.state.chart, T0 + 2 * H, utc.link.exprZone(), Infinity);
+        expect([later.start, later.end]).toEqual([midnight, T0 + 2 * H]);
+        // The group gets Today so far back, in Brussels.
+        utc.link.share();
+        expect(bound.state.chart.expr).toEqual({ from: 'now/d', to: 'now' });
+        expect(followClock(bound.state.chart, T0 + 2 * H, bound.link.exprZone(), Infinity).start).toBe(midnight);
+        // A chart joining now takes it in Brussels too.
+        const tokyo = chart(page, { tz: 'Asia/Tokyo' });
+        tokyo.link.join();
+        expect(tokyo.link.exprZone()).toBe('Europe/Brussels');
+        tokyo.link.leave();
+        bound.link.leave();
+        utc.link.leave();
     });
 
     test('a UTC Time Range keeps Today so far of a Brussels chart in Brussels: as reflected, as it ticks and in its value', () => {
