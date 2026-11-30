@@ -200,10 +200,11 @@ Perspective session.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars).
     - `ShareRoles`: the roles to share with.
   - `history/`:
-    - `HistoryService`: history reads through `TagHistoryManager`, with its quiet writers; a
-      line's slices its aggregates leave unsure told by their stored values within a budget
-      (`settle`).
-    - `TallRows`: the tall-row decoding the quiet writers share.
+    - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
+      (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
+      budget (`settle`).
+    - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
+      rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
     - `BarReader`: bar reads over it: the stored values on every historian within one counted
       budget per pen, kept by the rows read too, no historian's count or share of good trusted;
       above it the aggregates marked `qualityMixed`, a period lacking an aggregate or with a zero
@@ -215,7 +216,8 @@ Perspective session.
       average takes from the historian's own average of a period read as one slice; and the
       slices its aggregates fit (its rollups, or slices on their own grid since 1970), so it plans
       every aggregate read's slices, a line's on that grid with whole edge slices (`lineSlices`)
-      and bars' (`periodSlices`).
+      and bars' (`periodSlices`); whether it leaves a slice with nothing stored out
+      (`omitsEmptySlices`, the TimescaleDB historian's), so that no Count row is an empty range.
     - `AggregatingHistorian` (tests): answers as the TimescaleDB and the Core historian do, for
       line and bar tests alike.
     - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods and
@@ -246,12 +248,17 @@ Perspective session.
     - `TagBrowser`: what browse and search collect.
     - `TagInfoReader`: tag info, capped caches, read as the gateway.
     - `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
-    - `TagAccess`: whether the session may read a tag by its own read permissions.
+    - `TagAccess`: whether the session may read a tag by its own read permissions, and the
+      lower-case tag key of the tag reads' answers (`key`).
   - `overlays/`:
     - `OverlayRequests`: notes reads and writes and alarms reads.
-    - `AlarmOverlay`: the alarm journal overlay: the window through the range's end, a read cut
-      at 50,000 rows read again over its later part (`newest`), then the later clears of the
-      events kept read earliest first (`clearsAfter`).
+    - `AlarmOverlay`: the alarm journal overlay's platform reads (journal, status, an event by
+      its id) and its answer.
+    - `AlarmPeriods`: what it reads of the journal and the periods it makes, no platform call
+      (`Journal`, `Status`, `Clears`): the range and its week before in windows of bounded time
+      newest first, 50,000 rows kept at most (`windows`), then the later clears of the events left
+      open, by event id or in windows earliest first (`clearsAfter`), the deadline checked before
+      each read; one rule for an activation not read (`byEvent`).
     - `HistorianNotes`: notes as historian annotations
       (`TagHistoryManager.queryAnnotations`/`storeAnnotations`).
   - `perspective/`:
@@ -628,7 +635,8 @@ Protocol:
   a sample good when its `dataintegrity` (the full QualityCode) is 192 or more: Good_Unspecified (0)
   and the other Good codes below 192 are not counted, an Uncertain one is (a slice of only bad
   samples gives Count 0 and PctGood 0 beside a Sum and an Average of them, and a slice with nothing
-  stored no row at all, 8.3.6, measured);
+  stored no row at all, its Count's too, so a range with nothing stored has no Count row, 8.3.6,
+  measured);
   Sum, Minimum, Maximum and Average of a slice of 5 minutes or more from its rollups (5-minute
   buckets under an hour, hours above), on UTC, each in the slice its start falls in, the slices
   starting at the read's start, and a rollup starting at the read's end as one slice more. A
@@ -663,5 +671,11 @@ Protocol:
   match, `null` (use the project's) did.
 - Perspective 8.3 runs React 18; the component is a React 16-style class
   component, which works unchanged.
+- The database and the local alarm journals (`JournalQuery`, `EdgeJournalQuery`) put an
+  `AlarmFilter` of `EVENTUUID` (one id, `StringCondition` Equal: `eventid = ?`), `SOURCE`
+  (`source LIKE`), `DISPPATH`, `PRIORITY` and `EVENTTIME` in their SQL, ordered by `eventtime`;
+  any other condition (`LAST_STATE`, the transition) is tested on each event after the whole
+  result was read. `AlarmManager.queryJournal` returns its whole result as a list and takes no row
+  limit (8.3.6, read in the jars).
 - The 2-hour trial is not reset by a gateway restart. Once it has expired, the
   gateway home page shows a Reset Trial button (as admin) that starts a new one.
