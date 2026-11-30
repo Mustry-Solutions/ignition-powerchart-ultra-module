@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 import com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Allowed;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Pass;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
@@ -26,6 +27,32 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** The one rule of every read: a permission pass holds for the levels it was read under, and the last check compares them. */
 class ReadAuthorizationTest {
+
+    @Test
+    void everyReadIsWithinTheTimesAnyChartShowsAlsoWithoutAMaximumRange() {
+        // (Maximum Range blank: no limit of the configuration's own.)
+        Rules open = new com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration("", "pcu_", "", List.of(),
+            List.of(), List.of(), List.of(), 5, null, "", 5000, null).readRules();
+        long year = 365 * 86_400_000L;
+        // (The browser's EARLIEST, LATEST and MAX_SPAN: Date.UTC(1970, 1, 1), Date.UTC(9999, 11, 31), 100 years.)
+        assertEquals(2_678_400_000L, ReadAuthorization.EARLIEST);
+        assertEquals(253_402_214_400_000L, ReadAuthorization.LATEST);
+        assertEquals(100 * year, ReadAuthorization.MAX_SPAN);
+        ReadAuthorization.checkRange(open, ReadAuthorization.EARLIEST, ReadAuthorization.EARLIEST + 100 * year);
+        ReadAuthorization.checkRange(open, ReadAuthorization.LATEST - 100 * year, ReadAuthorization.LATEST);
+        String why = "The time range is outside the times a chart shows: from 1 February 1970 to 31 December 9999 "
+            + "(UTC), at most 100 years.";
+        assertEquals(why, assertThrows(Errors.Invalid.class, () -> ReadAuthorization.checkRange(open,
+            ReadAuthorization.EARLIEST - 1, ReadAuthorization.EARLIEST + year)).getMessage(), "before February 1970");
+        assertEquals(why, assertThrows(Errors.Invalid.class, () -> ReadAuthorization.checkRange(open,
+            ReadAuthorization.LATEST - year, ReadAuthorization.LATEST + 1)).getMessage(), "past 9999");
+        assertEquals(why, assertThrows(Errors.Invalid.class, () -> ReadAuthorization.checkRange(open,
+            ReadAuthorization.EARLIEST, ReadAuthorization.EARLIEST + 100 * year + 1)).getMessage(), "over 100 years");
+        // (The configuration's own maximum still applies within them.)
+        Rules week = new Rules(new PathRules(List.of(), List.of()), 7 * 86_400_000L, 7, 20, 1_000_000);
+        assertThrows(Errors.Invalid.class, () -> ReadAuthorization.checkRange(week, ReadAuthorization.EARLIEST,
+            ReadAuthorization.EARLIEST + year));
+    }
 
     private static final Clearance OPERATOR = Clearance.of(SecurityLevelConfig.fromPaths(
         new String[] {"Authenticated", "Roles", "Operator"}));

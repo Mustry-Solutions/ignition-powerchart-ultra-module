@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
@@ -240,6 +241,16 @@ class OverlayRequestsTest {
         hold.countDown();
         var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof SecurityException, e.toString());
+    }
+
+    @Test
+    void notesAndAlarmsOutsideTheTimesAnyChartShowsAreRefusedBeforeAnythingIsQueued() {
+        rules.set(new Rules(new PathRules(List.of("[default]Line1"), List.of()), Long.MAX_VALUE, null, 20, 1_000_000));
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000);
+        long century = 100 * 365 * 86_400_000L;
+        assertThrows(Errors.Invalid.class, () -> o.notes(access, List.of("[default]Line1/Flow"), NOW - century - 1, NOW));
+        assertThrows(Errors.Invalid.class, () -> o.alarms(access, List.of("[default]Line1/Flow"), 1_000, NOW));
+        assertEquals(0, queried.get());
     }
 
     @Test
