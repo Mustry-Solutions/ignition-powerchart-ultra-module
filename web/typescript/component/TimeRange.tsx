@@ -7,7 +7,7 @@
 import * as React from 'react';
 import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
 import { browserTimeZone, validTimeZone } from '../chart/format';
-import { FromTo, RangeSource, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
+import { FromTo, newSourceId, RangeSource, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
@@ -35,6 +35,8 @@ export interface RangeValue {
     end: number;
     live: boolean;
     label: string;
+    /** This component's id: a chart bound to this value writes its time back here, to no other Time Range. */
+    source: string;
 }
 
 interface State {
@@ -95,7 +97,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
      * bound to start and end follows.
      */
     private source: RangeSource = {
-        written: () => this.written ?? this.fromTo(),
+        id: newSourceId(),
         reflect: (t: SharedTime) => {
             const next = { start: t.start, end: t.end, live: t.live, expr: t.expr ? { ...t.expr } : undefined };
             if (timeKey(t) === timeKey(sharedTime(this.state))) return this.written ?? this.fromTo();
@@ -191,7 +193,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         this.recent = [...this.recent.filter((x) => x !== `${from}\u0000${to}`), `${from}\u0000${to}`].slice(-6);
         this.wroteAt = Date.now();
         const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
-        const value: RangeValue = { from, to, timeZone: this.tz, start: s.start, end: s.end, live: s.live, label };
+        const value: RangeValue = { from, to, timeZone: this.tz, start: s.start, end: s.end, live: s.live, label, source: this.source.id };
         const w = this.props.store.props;
         w.write('from', from);
         w.write('to', to);
