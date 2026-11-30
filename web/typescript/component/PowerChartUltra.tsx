@@ -26,7 +26,7 @@ import {
 import { ReplyOrder } from '../chart/replyOrder';
 import { CompareBars, HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { HistorianNote, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
-import { SavedChart, SavedCharts, SavedState } from './SavedCharts';
+import { ChartSummary, SavedChart, SavedCharts, SavedState } from './SavedCharts';
 import { BAD, GAP, hasDataIn, indexAtOrBefore, PenData, PenResult, Sample, sampleAt, sliceBracketed, typicalStep, sliceData, Value, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
@@ -49,7 +49,7 @@ import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NoteP
 import { ExportTooLarge, runExport } from './exporter';
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { PowerChartProps, readProps } from './props';
-import { BoundRow, ChartSummary, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode, TagNodeInfo } from './SidePanel';
+import { BoundRow, NoteRow, PenRow, plural, SidePanel, Tab, TagListing, TagNode, TagNodeInfo } from './SidePanel';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';

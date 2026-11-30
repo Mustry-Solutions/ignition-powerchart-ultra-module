@@ -14,8 +14,24 @@ import {
     withoutWish, withWish
 } from '../chart/favourites';
 import { ChartState } from '../chart/state';
-import type { ChartSummary } from './SidePanel';
 import { codeOf, errorText } from './errors';
+
+/** A saved chart as the Charts list and Favourites show it (the gateway's summary, without its state). */
+export interface ChartSummary {
+    id: string;
+    title: string;
+    folder: string;
+    visibility: string;
+    roles: string[];
+    owner: string;
+    mine: boolean;
+    canEdit: boolean;
+    updatedAt: number;
+    /** The session user starred it. */
+    starred?: boolean;
+    /** How many people starred it: a shared chart only, else null. */
+    stars?: number | null;
+}
 
 /** A saved chart as the chart keeps it: the gateway's record, with its state ready to show. */
 export interface SavedChart {
