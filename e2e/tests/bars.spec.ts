@@ -106,9 +106,9 @@ test('a comparison whose earlier bars could not be read for a pen says so beside
     await expect(error).toHaveAttribute('title', /could not be read for .*Flow: /);
 });
 
-// On the TimescaleDB historian, whose share of good counts samples, bars come from its aggregates
-// per slice (every demo value there is good, a value a minute), within the pen's raw-read budget.
-test('bars on the TimescaleDB historian: from its aggregates, every stored value counted, nothing said to be missing', async ({ page }) => {
+// On the TimescaleDB historian, as on any other, bars within the pen's raw-read budget are read value
+// by value (a value a minute there): no count or share of good of its own decides what is read.
+test('bars on the TimescaleDB historian: every stored value read and counted, nothing said to be missing', async ({ page }) => {
     test.setTimeout(120_000);
     await openChart(page, '/timescale');
     await openTab(page, 'pens');
