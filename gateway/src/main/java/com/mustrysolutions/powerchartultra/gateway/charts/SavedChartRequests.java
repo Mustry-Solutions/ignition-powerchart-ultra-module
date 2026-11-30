@@ -6,10 +6,8 @@ import static com.mustrysolutions.powerchartultra.gateway.Json.obj;
 import static com.mustrysolutions.powerchartultra.gateway.Json.str;
 import static com.mustrysolutions.powerchartultra.gateway.Json.strings;
 
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
@@ -149,9 +147,9 @@ public final class SavedChartRequests {
      */
     JsonObject list() throws Exception {
         Grant g = authority.now();
-        // (The stars and counts first, then the chart rows in one read: one row says what the
-        // list and the favourites tell of a chart.)
-        ChartService.Listing l = g.charts().listing(g.user());
+        // (The stars, then the charts newest first until one more than is listed, then the starred
+        // charts' rows: one row says what the list and the favourites tell of a chart.)
+        ChartService.Listing l = g.charts().listing(g.user(), maxListed);
         // (From here on nothing is read: the answer is what the user may see now.)
         Grant n = again(g);
         java.util.Set<String> starred = new java.util.HashSet<>();
@@ -160,7 +158,7 @@ public final class SavedChartRequests {
         JsonArray items = new JsonArray();
         List<ChartRecord> readable = ChartService.readable(n.permissions(), n.user(), l.rows());
         boolean truncated = readable.size() > maxListed;
-        for (ChartRecord r : truncated ? newest(readable, maxListed) : readable) {
+        for (ChartRecord r : ChartService.newest(readable, maxListed)) {
             items.add(stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
                 counted ? l.counts().getOrDefault(r.id(), 0) : null));
         }
@@ -302,13 +300,6 @@ public final class SavedChartRequests {
         return out;
     }
 
-    /** The {@code max} charts saved last (by id when saved at once), in the order {@code charts} has them. */
-    static List<ChartRecord> newest(List<ChartRecord> charts, int max) {
-        Set<String> kept = new HashSet<>(charts.stream()
-            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
-            .limit(max).map(ChartRecord::id).toList());
-        return charts.stream().filter(r -> kept.contains(r.id())).toList();
-    }
 
     /**
      * A chart's star as read: whether the user starred it and how many did (whatever its
