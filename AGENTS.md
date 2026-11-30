@@ -215,8 +215,9 @@ good by sample, else the stored values, all its raw reads within one counted bud
   `resources/mounted/configurations-page.js` the gateway page (Services >
   PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
-- `web/typescript/chart/`: chart logic, all Jest tested (state, URL state, time
-  model, the time picker's expressions and quick ranges, aggregation sizing,
+- `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
+  the pen limit (`withinPenLimit`), URL state, time model (with a fixed range's final read
+  after its end, `finalReadDue`), the time picker's expressions and quick ranges, aggregation sizing,
   series and live appends, bound pens (their rows as bound for an export, gap points
   for the chart), calculated pens and the pens a chart needs (`calc.penDependencies`,
   for exports, and `calc.penReads`, its split into history and bar reads), formats,
@@ -224,7 +225,9 @@ good by sample, else the stored values, all its raw reads within one counted bud
   phone readout both say (`readings.ts`, with the chart's facts handed in as a
   `ReadingContext`, and the trace the readout shows), what the legend shows (`legend.ts`: its
   pens with their tooltips and groups, a step lane's header, the comparisons its head has room
-  for and the earlier bars that failed, the phone readout's rows), lanes, note flags
+  for and the earlier bars that failed, the phone readout's rows, the pen an alarm is on by its
+  whole path, `alarmPen`), the Pens tab's rows and the notes list (`penRows.ts`: plot groups,
+  points without gap points, state colours, bar summaries), lanes, note flags
   (`flags.ts`), bars per period in words and a refresh of the periods still open, which
   replaces every kept bar ending after where it starts (`bars.ts`), export and its
   size check, zip, the
@@ -243,7 +246,7 @@ good by sample, else the stored values, all its raw reads within one counted bud
   Back and a pasted link; a copied link holds only this chart's entry), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
-  Range that wrote the From and To it follows now, worked out in that Time Range's zone);
+  Range whose id its value names (`source`), worked out in that Time Range's zone);
   `HistoryLoader.ts`, a plain class (no React) that reads history and comparisons
   and keeps live values, with the request function and the chart's view
   and state handed in (its races are Jest tested); `BarsLoader.ts`, the same for bars per
@@ -252,7 +255,8 @@ good by sample, else the stored values, all its raw reads within one counted bud
   them to the finished bars it keeps); both number their reads in one `LoadCount.ts` (the
   load's `loadId` and `seq`); `OverlayLoader.ts`, the same for
   alarm periods and historian notes (with the notes range rule, `notesRange`; a note stored
-  or removed, and the notes as the chart draws them, `historianNotes`);
+  or removed, shown only on the chart and configuration it was asked for, and the notes as the
+  chart draws them, `historianNotes`);
   `SavedCharts.ts`, the same for saved charts and stars (list, open, save, delete,
   the order of their answers, star clicks kept across a reload; a clean display
   reads no list); `TagInfoLoader.ts`, the same for tag info and limits (what is not known
