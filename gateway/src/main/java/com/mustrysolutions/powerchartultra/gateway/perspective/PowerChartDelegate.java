@@ -188,6 +188,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             sub.unsubscribe();
         }
         exports.clear();
+        // (Its reads and work still waiting leave the queues now, not when the next is queued.)
         if (sessionId != null) {
             services.reads().release(sessionId);
             services.work().release(sessionId);
