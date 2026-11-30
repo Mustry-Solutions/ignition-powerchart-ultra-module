@@ -43,15 +43,21 @@ export function add(t: number, n: number, unit: Unit, tz: string): number {
         return t + n * fixed;
     }
     const w = wallTime(t, tz);
-    const d = new Date(Date.UTC(w.year, w.month - 1, w.day));
-    if (unit === 'd') d.setUTCDate(d.getUTCDate() + n);
-    else if (unit === 'w') d.setUTCDate(d.getUTCDate() + 7 * n);
-    else if (unit === 'M') d.setUTCMonth(d.getUTCMonth() + n, Math.min(w.day, 28));
-    else d.setUTCFullYear(d.getUTCFullYear() + n);
-    const day = unit === 'M' || unit === 'y'
-        ? Math.min(w.day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()) : d.getUTCDate();
-    return fromWallTime({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day, hour: w.hour, minute: w.minute,
-        second: w.second, ms: w.ms }, tz);
+    let { year, month, day } = w;
+    if (unit === 'M' || unit === 'y') {
+        // (The year and month first, then the day kept within that month: now-1y on 29 February
+        // 2024 is 28 February 2023, now-1M on 31 March is 29 February in a leap year.)
+        const months = year * 12 + (month - 1) + (unit === 'M' ? n : 12 * n);
+        year = Math.floor(months / 12);
+        month = months - 12 * year + 1;
+        day = Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate());
+    } else {
+        const d = new Date(Date.UTC(year, month - 1, day + (unit === 'w' ? 7 * n : n)));
+        year = d.getUTCFullYear();
+        month = d.getUTCMonth() + 1;
+        day = d.getUTCDate();
+    }
+    return fromWallTime({ year, month, day, hour: w.hour, minute: w.minute, second: w.second, ms: w.ms }, tz);
 }
 
 /**
