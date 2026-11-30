@@ -31,7 +31,13 @@ export interface BoundPenDef {
     /** How the binding asks for it to be drawn: "line", "area", "bar" or "points". */
     style?: 'line' | 'area' | 'bar' | 'points';
     visible: boolean;
+    /** What the chart draws: the rows, with a gap point where `gapAfter` breaks the line. */
     data: PenData;
+    /**
+     * The rows as the binding gives them, without the chart's gap points: what an export
+     * writes and calculates from (a row the binding marks bad stays, as it is).
+     */
+    rows: PenData;
     /** Rows that could not be read. */
     skipped: number;
     /**
@@ -333,6 +339,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             style: o.style === 'area' || o.style === 'bar' || o.style === 'points' || o.style === 'line' ? o.style : undefined,
             visible: o.visible !== false,
             data,
+            rows: rows.data,
             skipped,
             covers: coverOf(o.start, o.end),
             ...(gapAfter ? { gapAfter } : {}),

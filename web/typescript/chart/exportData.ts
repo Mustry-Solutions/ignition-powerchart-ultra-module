@@ -84,11 +84,6 @@ export function exportSize(pens: ExportPen[], start: number, end: number): Expor
     return { points, rows, cells: rows * columns };
 }
 
-/**
- * Why an export of this size is refused, or null: more points than the configuration allows
- * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
- * browser can write.
- */
 /** Why a file is refused under the configuration's export limit (it counts every pen in the file). */
 export function fileTooLarge(maxPoints: number): string {
     return `The file would hold more than the ${maxPoints.toLocaleString('en')} points an export may hold here: `
@@ -100,6 +95,11 @@ export function readTooLarge(): string {
     return `More than ${MAX_EXPORT_CELLS.toLocaleString('en')} points read for this export: choose a shorter range or fewer pens.`;
 }
 
+/**
+ * Why an export of this size is refused, or null: more points than the configuration allows
+ * (null: no limit), bound and calculated pens counted as the tag pens are, or a table larger than a
+ * browser can write.
+ */
 export function exportRefusal(size: ExportSize, maxPoints: number | null): string | null {
     if (maxPoints !== null && size.points > maxPoints) return fileTooLarge(maxPoints);
     if (size.cells > MAX_EXPORT_CELLS) {
