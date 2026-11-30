@@ -219,7 +219,7 @@ Perspective session.
     - `ChartStore`: the saved-chart store, with favourites; the chart list's candidates only (not
       private, the user's own (an empty owner source or NULL for a user of no identity provider
       name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
-      exactly in `ChartService`; the starred charts' rows (`charts`); the star counts of given
+      exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
       charts only (`starCounts`).
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
@@ -636,12 +636,13 @@ Protocol:
   cannot be read count as not allowed (`TagInfoReader.History.known`), never as no history.
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: a list reads
   the user's stars, then the candidates newest first in pages of 500 (`ChartService.LIST_PAGE`)
-  until one more chart the user may open than it lists, or none are left, keeping only those
-  (`ChartService.Scan` asked before every statement after the first page: the deadline, and the
-  grant, stale once the configuration's permissions or the user's roles changed), then the starred
-  charts' rows in one statement (the row it uses for a chart both have), then the star counts of
-  the charts in its answer only (`ChartService.listing`), so it never says two things of one
-  chart; a write asks its
+  until one more chart the user may open than it lists, or none are left, keeping only those,
+  then the star counts of those and the starred charts only, then the rows of those same charts
+  read again in one statement, the rows its answer is built from (`ChartService.listing`): every
+  title, visibility and owner it tells is as stored at that last read, checked against the grant
+  then, and it never says two things of one chart (`ChartService.Scan` asked before every
+  statement after the first, the star counts included: the deadline, and the grant, stale once
+  the configuration's permissions or the user's roles changed); a write asks its
   `ChartService.Guard` (`Authorization` again, the request's deadline) on the connection it
   writes with right before its statement, after every read it made, and an update or delete
   only writes the revision it checked. A delete names the revision the user confirmed and is

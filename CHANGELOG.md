@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 22
+
+- The chart list reads the rows of the charts its answer may tell again after the star counts,
+  in one statement, and builds its answer from those: a chart made private (or shared with other
+  roles) while the list was read is not listed, and a star on it says only why it cannot be
+  opened. The request's deadline and grant are checked before every statement after the first,
+  the star counts included.
+
 ### Gateway: review round 21
 
 - A historian's Count is read one way for the count before a raw read, a line's slices and bars

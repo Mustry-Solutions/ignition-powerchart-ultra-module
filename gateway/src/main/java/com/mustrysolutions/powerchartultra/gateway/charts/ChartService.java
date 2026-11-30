@@ -3,9 +3,13 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
@@ -90,10 +94,11 @@ public final class ChartService {
     /**
      * One answer's view of the chart table ({@link #listing}): the user's stars, the chart rows (the
      * candidates scanned and every starred chart) and how many stars each chart of the answer has.
-     * {@code favouritesProblem}: why the stars could not be read (then there are none).
+     * {@code favouritesProblem}: why the stars could not be read (then there are none); {@code more}:
+     * the scan stopped with more charts the user may open than were asked for.
      */
-    public record Listing(List<ChartStore.Star> stars, java.util.Map<String, Integer> counts, String favouritesProblem,
-            List<ChartRecord> rows) {}
+    public record Listing(List<ChartStore.Star> stars, Map<String, Integer> counts, String favouritesProblem,
+            List<ChartRecord> rows, boolean more) {}
 
     /**
      * Whether a chart list may go on reading, asked before each statement after its first: throws
@@ -155,23 +160,26 @@ public final class ChartService {
     static final int LIST_PAGE = 500;
 
     /**
-     * The user's stars, then the chart rows: for an admin every chart, else only those the user may
+     * The user's stars, then the candidates: for an admin every chart, else only those the user may
      * be able to open (not private, or their own), scanned newest first in pages of
      * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
      * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
      * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
-     * them); then the starred charts' rows in one read, the row kept for a chart both have; then the
-     * star counts of the charts the answer holds (the newest {@code listed} the user may open and the
-     * starred ones), none of any other. {@code scan} is asked before every statement after the first
-     * page: the request's deadline, and what it was allowed (stale once that changed).
-     * {@link #readable} and {@link #favourites} then check exactly. When favourites are unavailable
-     * (their table could not be created) the charts are read without them and the listing says why.
+     * them); then the star counts of the charts kept and the starred ones, none of any other; then
+     * the rows of those same charts read again in one statement, the rows the answer is built from,
+     * so every title, visibility and owner it tells is as stored at that last read (a chart made
+     * private while the scan went on is left out by {@link #readable} and {@link #favourites}).
+     * {@code scan} is asked before every statement after the first: the request's deadline, and
+     * what it was allowed (stale once that changed). When favourites are unavailable (their table
+     * could not be created) the charts are read without them and the listing says why.
      */
     public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
+        Statements statements = new Statements(scan);
         List<ChartStore.Star> stars = List.of();
         String problem = null;
         try {
             if (user.authenticated()) {
+                statements.next();
                 stars = store.stars(user.source(), user.userName());
             }
         } catch (Exception e) {
@@ -181,15 +189,12 @@ public final class ChartService {
             stars = List.of();
             problem = e.getMessage();
         }
-        java.util.Map<String, ChartRecord> rows = new java.util.LinkedHashMap<>();
         List<ChartRecord> open = new ArrayList<>();
         try {
             ChartUser candidatesOf = permissions.isAdmin(user) ? null : user;
             ChartStore.After after = null;
             while (true) {
-                if (after != null) {
-                    scan.check();
-                }
+                statements.next();
                 List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE);
                 // (Newest first: the first ones the user may open are the newest. Nothing else is kept.)
                 for (ChartRecord r : page) {
@@ -198,7 +203,6 @@ public final class ChartService {
                     }
                     if (permissions.canRead(user, r)) {
                         open.add(r);
-                        rows.put(r.id(), r);
                     }
                 }
                 if (page.size() < LIST_PAGE || open.size() > listed) {
@@ -206,22 +210,17 @@ public final class ChartService {
                 }
                 after = ChartStore.After.of(page.get(page.size() - 1));
             }
-            if (after != null) {
-                scan.check();
-            }
-            for (ChartRecord r : store.charts(stars.stream().map(ChartStore.Star::chartId).toList())) {
-                rows.put(r.id(), r);
-            }
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
             throw storage("list the saved charts", e);
         }
-        java.util.Map<String, Integer> counts = java.util.Map.of();
-        if (problem == null) {
-            java.util.Set<String> shown = new java.util.LinkedHashSet<>();
-            newest(open, listed).forEach(r -> shown.add(r.id()));
-            stars.forEach(st -> shown.add(st.chartId()));
+        Set<String> shown = new LinkedHashSet<>();
+        open.forEach(r -> shown.add(r.id()));
+        stars.forEach(st -> shown.add(st.chartId()));
+        Map<String, Integer> counts = Map.of();
+        if (problem == null && !shown.isEmpty()) {
+            statements.next();
             try {
                 counts = store.starCounts(shown);
             } catch (Exception e) {
@@ -232,7 +231,44 @@ public final class ChartService {
                 problem = e.getMessage();
             }
         }
-        return new Listing(stars, counts, problem, new ArrayList<>(rows.values()));
+        // (The rows the answer tells, read last: what the scan saw of them may have changed since.)
+        List<ChartRecord> rows = new ArrayList<>();
+        if (!shown.isEmpty()) {
+            statements.next();
+            try {
+                Map<String, ChartRecord> read = new HashMap<>();
+                store.charts(shown).forEach(r -> read.put(r.id(), r));
+                // (In the scan's order, newest first, then the stars.)
+                for (String id : shown) {
+                    ChartRecord r = read.get(id);
+                    if (r != null) {
+                        rows.add(r);
+                    }
+                }
+            } catch (ChartException e) {
+                throw e;
+            } catch (Exception e) {
+                throw storage("list the saved charts", e);
+            }
+        }
+        return new Listing(stars, counts, problem, rows, open.size() > listed);
+    }
+
+    /** The statements of one list: {@code scan} asked before each but the first. */
+    private static final class Statements {
+        private final Scan scan;
+        private boolean first = true;
+
+        Statements(Scan scan) {
+            this.scan = scan;
+        }
+
+        void next() throws ChartException {
+            if (!first) {
+                scan.check();
+            }
+            first = false;
+        }
     }
 
     /** Of these charts, the newest {@code max} (by when they were last saved, then by id), in the order given. */
@@ -240,7 +276,7 @@ public final class ChartService {
         if (charts.size() <= max) {
             return charts;
         }
-        java.util.Set<String> kept = new java.util.HashSet<>(charts.stream()
+        Set<String> kept = new HashSet<>(charts.stream()
             .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
             .limit(max).map(ChartRecord::id).toList());
         return charts.stream().filter(r -> kept.contains(r.id())).toList();
@@ -531,7 +567,7 @@ public final class ChartService {
         if (!user.authenticated()) {
             return List.of();
         }
-        java.util.Map<String, ChartRecord> charts = new java.util.HashMap<>();
+        Map<String, ChartRecord> charts = new HashMap<>();
         for (ChartRecord r : listing.rows()) {
             charts.put(r.id(), r);
         }

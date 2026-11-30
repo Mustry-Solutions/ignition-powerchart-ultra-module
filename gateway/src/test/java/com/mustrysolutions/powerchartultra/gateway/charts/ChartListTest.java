@@ -73,20 +73,20 @@ class ChartListTest {
         List<ChartRecord> made = made(s);
         // (A third of the first page Alice may not open: 300 she may open are within it.)
         // (Kept: the newest 300 she may open and one more, nothing of what she may not open. Asked
-        // before every statement after the first page: none here.)
+        // before every statement after the first: her stars, one page, the counts, the rows again.)
         AtomicInteger asked = new AtomicInteger();
         ChartService.Listing one = s.listing(ALICE, 300, asked::incrementAndGet);
         assertEquals(newestOpen(made, 301), one.rows().stream().map(ChartRecord::id).toList());
-        assertEquals(0, asked.get(), "one page read");
+        assertEquals(3, asked.get(), "one page read, then the counts and the rows");
         // (A few more and the scan goes on into the second page, past ties on its edge.)
         ChartService.Listing two = s.listing(ALICE, 340, asked::incrementAndGet);
         assertEquals(341, two.rows().size());
-        assertEquals(2, asked.get(), "two pages read, then the starred rows");
+        assertEquals(4, asked.get() - 3, "two pages read, then the counts and the rows");
         // Every chart she may open is read once over the pages, none left out at a page's edge.
         asked.set(0);
         ChartService.Listing all = s.listing(ALICE, MADE, asked::incrementAndGet);
         assertEquals(newestOpen(made, MADE), all.rows().stream().map(ChartRecord::id).toList());
-        assertEquals(3, asked.get(), "three pages read, then the starred rows");
+        assertEquals(5, asked.get(), "three pages read, then the counts and the rows");
         // The answer: the newest it lists, said to be cut, the same as reading them all would give.
         for (int listed : new int[] {300, 340, 666}) {
             SavedChartRequests r = new SavedChartRequests(() -> new SavedChartRequests.Grant(s, "", ALICE, 5,
@@ -184,5 +184,50 @@ class ChartListTest {
             again.getAndIncrement() == 0 ? s : other, "", ALICE, 5, RULES), Long.MAX_VALUE, System::currentTimeMillis, MADE);
         assertEquals(ChartException.Code.STALE, org.junit.jupiter.api.Assertions.assertThrows(ChartException.class,
             () -> r2.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject())).code());
+    }
+
+    @ParameterizedTest
+    @MethodSource("databases")
+    void aChartMadePrivateBetweenTheScanAndTheAnswerIsNotTold(TestDb db) throws Exception {
+        ChartService s = service(db);
+        ChartRecord shared = Charts.create(s, BOB, "Bob's secret plan", "", Visibility.EVERYONE, List.of(), "{}");
+        ChartRecord open = Charts.create(s, BOB, "Open", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.star(s, ALICE, shared.id(), true);
+        // (The grant is asked when the list starts, then before each statement after the first: the
+        // candidates, the star counts, the rows read again; then for the answer. Bob makes the chart
+        // private once the scan has read it shared: before the counts, then before the rows.)
+        for (int at : new int[] {3, 4}) {
+            Charts.update(s, BOB, shared.id(), new ChartService.Patch(null, null, Visibility.EVERYONE, null, null));
+            AtomicInteger grants = new AtomicInteger();
+            AtomicInteger made = new AtomicInteger();
+            SavedChartRequests list = new SavedChartRequests(() -> {
+                if (grants.incrementAndGet() == at) {
+                    try {
+                        Charts.update(s, BOB, shared.id(), new ChartService.Patch(null, null, Visibility.PRIVATE,
+                            null, null));
+                        made.incrementAndGet();
+                    } catch (ChartException e) {
+                        throw new AssertionError(e);
+                    }
+                }
+                return new SavedChartRequests.Grant(s, "", ALICE, 5, RULES);
+            }, Long.MAX_VALUE, System::currentTimeMillis, 10);
+            JsonObject out = list.handle("charts.list", JsonParser.parseString("{}").getAsJsonObject());
+            assertEquals(1, made.get(), "made private during the list");
+            assertEquals(5, grants.get());
+            // Neither listed nor told among her stars: by its id and status only.
+            assertFalse(out.toString().contains("secret"), out.toString());
+            assertEquals(List.of(open.id()), ids(out.getAsJsonArray("items")));
+            JsonObject star = out.getAsJsonArray("favourites").get(0).getAsJsonObject();
+            assertEquals(shared.id(), star.get("id").getAsString());
+            assertEquals(ReadStatus.NO_ACCESS.key(), star.get("status").getAsString());
+            assertFalse(star.has("chart"));
+        }
+    }
+
+    private static List<String> ids(com.inductiveautomation.ignition.common.gson.JsonArray items) {
+        List<String> out = new ArrayList<>();
+        items.forEach(e -> out.add(e.getAsJsonObject().get("id").getAsString()));
+        return out;
     }
 }
