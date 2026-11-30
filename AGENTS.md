@@ -221,8 +221,11 @@ good by sample, else the stored values, all its raw reads within one counted bud
   for exports, and `calc.penReads`, its split into history and bar reads), formats,
   time axis, axes and plot layouts, trace layout, the readings the x-trace and the
   phone readout both say (`readings.ts`, with the chart's facts handed in as a
-  `ReadingContext`, and the trace the readout shows), lanes, note flags (`flags.ts`), bars
-  per period in words and a refresh of the periods still open (`bars.ts`), export and its
+  `ReadingContext`, and the trace the readout shows), what the legend shows (`legend.ts`: its
+  pens with their tooltips and groups, a step lane's header, the comparisons its head has room
+  for and the earlier bars that failed, the phone readout's rows), lanes, note flags
+  (`flags.ts`), bars per period in words and a refresh of the periods still open, which
+  replaces every kept bar ending after where it starts (`bars.ts`), export and its
   size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
   `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
@@ -236,7 +239,7 @@ good by sample, else the stored values, all its raw reads within one counted bud
   `web/typescript/component/`: the React class component and its parts;
   `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
-  Back and a pasted link), with a host handed in; `SyncLink.ts`, the same for its sync
+  Back and a pasted link; a copied link holds only this chart's entry), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
   Range that wrote the From and To it follows now, worked out in that Time Range's zone);
@@ -260,7 +263,8 @@ good by sample, else the stored values, all its raw reads within one counted bud
   export's wait for its bound pens (`waitForBound`, behind a small host), its input
   (`exportRequest`), its reads (`readTags`, with its read and file budgets) and its file;
   `LegendHead.tsx`, the legend's head with the comparison and alarm lists, plain components
-  the chart hands what they show; and
+  the chart hands what they show (`Legend.tsx` with the phone readout, which glides to its cues
+  with its own animation so a new trace's reset to the top stops it); and
   `TimeRange.tsx`, a second component (`mustrysolutions.powerchartultra.timerange`,
   descriptor `TIME_RANGE` in `PowerChartUltraModule`, schema
   `powerchartultra.timerange.props.json`): the time picker on its own, whose `value` a

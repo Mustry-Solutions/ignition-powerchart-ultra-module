@@ -314,6 +314,59 @@ describe('bars per period', () => {
             expect(again.map((x) => [x.payload.stream, x.payload.start])).toEqual([['bars', T0 - H]]);
         });
 
+        test('hourly and 90-minute bars: a refresh replaces each pen\'s bars from where the gateway read it, never twice', async () => {
+            // (At 11:10 the 90-minute bar of 10:30 and the hourly bar of 11:00 are open: the refresh asks
+            // from 10:30, and the gateway reads the hourly pen from the start of its period, 10:00.)
+            const slow: BarPen = { id: 'p2', path: '[default]Line2/Flow', spec: '90 min sum', every: 90, unit: 'min', value: 'sum' };
+            const h = harness({ bars: [flow, slow], comparisons: [day] });
+            const N = T0 - 50 * MIN;
+            jest.setSystemTime(N);
+            const at = (hh: number, mm = 0) => Date.UTC(2026, 10, 29, hh, mm);
+            const per = (len: number) => (t: number[], v: number[]) => ({ mode: 'raw', t, v, ends: t.map((x) => x + len) });
+            const hourly = per(H);
+            const ninety = per(90 * MIN);
+            const back = (x: { t: number[]; v: number[]; ends: number[] }) => ({ ...x, t: x.t.map((y) => y - day.shift), ends: x.ends.map((y) => y - day.shift) });
+            const move = (ms: number) => {
+                jest.advanceTimersByTime(ms);
+                h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+                h.bars.schedule(true);
+                jest.advanceTimersByTime(0);
+                const all = h.ops('bars');
+                return [all[all.length - 2], all[all.length - 1]];
+            };
+            const answer = (own: Sent, cmp: Sent, p1: ReturnType<typeof hourly>, p2: ReturnType<typeof ninety>) => {
+                own.resolve({ pens: { p1, p2 } });
+                cmp.resolve({ pens: { p1: back(p1), p2: back(p2) } });
+            };
+            const [own0, cmp0] = move(0);
+            answer(own0, cmp0, hourly([at(8), at(9), at(10), at(11)], [1, 2, 3, 4]), ninety([at(7, 30), at(9), at(10, 30)], [5, 6, 7]));
+            await settle();
+
+            const [own1, cmp1] = move(10 * MIN);
+            expect(own1.payload.start).toBe(at(10, 30));
+            expect(cmp1.payload.start).toBe(at(10, 30) - day.shift);
+            answer(own1, cmp1, hourly([at(10), at(11)], [13, 14]), ninety([at(10, 30)], [17]));
+            await settle();
+            for (const d of [h.state.barData, h.state.compareBars.day]) {
+                expect(d.p1.data!.t).toEqual([at(8), at(9), at(10), at(11)]);
+                expect(d.p1.data!.v).toEqual([1, 2, 13, 14]);
+                expect(d.p2.data!.t).toEqual([at(7, 30), at(9), at(10, 30)]);
+                expect(d.p2.data!.v).toEqual([5, 6, 17]);
+            }
+
+            // The hourly period of 10:00 now has no value: its old bar goes too.
+            const [own2, cmp2] = move(10 * MIN);
+            expect(own2.payload.start).toBe(at(10, 30));
+            answer(own2, cmp2, hourly([at(11)], [24]), ninety([at(10, 30)], [27]));
+            await settle();
+            for (const d of [h.state.barData, h.state.compareBars.day]) {
+                expect(d.p1.data!.t).toEqual([at(8), at(9), at(11)]);
+                expect(d.p1.data!.v).toEqual([1, 2, 24]);
+                expect(d.p1.data!.ends).toEqual([at(9), at(10), at(12)]);
+                expect(d.p2.data!.v).toEqual([5, 6, 27]);
+            }
+        });
+
         test('another setting, a range further back or a failed read reads the whole range again', async () => {
             const h = harness({ bars: [flow], span: 3 * H });
             h.bars.schedule(true);

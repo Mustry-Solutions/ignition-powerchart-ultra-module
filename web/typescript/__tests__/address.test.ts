@@ -178,6 +178,22 @@ describe('writing the address', () => {
         expect(stateOf(new URL(h.address.link()).hash, 'pcu')).toBe(encodeState(h.shown.chart));
         h.address.release();
     });
+
+    test('a link carries only this chart\'s entry of the page\'s fragment, never another chart\'s', () => {
+        const page = {};
+        const first = harness({ urlKey: 'line2' }, page);
+        first.loc.hash = '#pcu=1.other&top';
+        first.shown.chart = withPen(defaultState(T0));
+        expect(first.address.link()).toBe(`http://gw${BASE}/trends#line2=${encodeState(first.shown.chart)}`);
+        // A chart behind another with its key (out of the URL): no entry at all, not the other chart's.
+        const keeper = harness({}, page);
+        const behind = harness({}, page);
+        behind.loc.hash = '#pcu=1.other';
+        behind.shown.chart = withPen(defaultState(T0));
+        expect(behind.address.urlShared()).toBe(true);
+        expect(behind.address.link()).toBe(`http://gw${BASE}/trends`);
+        for (const h of [first, keeper, behind]) h.address.release();
+    });
 });
 
 describe('the address changed', () => {

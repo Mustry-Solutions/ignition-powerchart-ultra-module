@@ -259,15 +259,19 @@ export function barsRefreshFrom(d: PenData | undefined, readEnd: number, readAt 
 }
 
 /**
- * The bars kept before `from` followed by the bars a refresh read from there; kept bars whose
- * period ended by `keepFrom` (out of view on the left, a live chart moved on) are left out. What
- * the refresh says of the whole (its value, mode) is taken from it; a flag either part has stays.
+ * The bars kept that ended by `from` followed by the bars a refresh read from there; kept bars
+ * whose period ended by `keepFrom` (out of view on the left, a live chart moved on) are left out.
+ * The gateway answers a read from the start of the period that holds `from`, which for a pen with
+ * longer or other periods than the one the refresh starts for lies before `from`: every kept bar
+ * that ends after `from` lies in what was read again, so the refresh's word on it counts (a bar of
+ * its own, or none when that period now has no value). What the refresh says of the whole (its
+ * value, mode) is taken from it; a flag either part has stays.
  */
 export function mergeBars(kept: PenData, fresh: PenData, from: number, keepFrom = -Infinity): PenData {
     let lo = 0;
     while (kept.ends && lo < kept.t.length && kept.ends[lo] <= keepFrom) lo++;
     let hi = lo;
-    while (hi < kept.t.length && kept.t[hi] < from) hi++;
+    while (hi < kept.t.length && (kept.ends ? kept.ends[hi] <= from : kept.t[hi] < from)) hi++;
     const n = hi - lo;
     const m = fresh.t.length;
     const part = <T>(a: T[]) => a.slice(lo, hi);

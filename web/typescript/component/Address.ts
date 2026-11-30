@@ -292,7 +292,8 @@ export class Address {
 
     /**
      * The link to what is on screen: the saved chart's page, with the view in the fragment
-     * when it differs from the saved one (or always, for an unsaved chart).
+     * when it differs from the saved one (or always, for an unsaved chart). The fragment holds
+     * this chart's entry only, not the other charts' on the page.
      */
     link(): string {
         const { chart, saved } = this.host.shown();
@@ -300,9 +301,8 @@ export class Address {
         const changed = !saved || !sameChart(chart, saved.state);
         const encoded = changed && (chart.pens.length || saved) && this.urlOn() ? encodeState(chart) : null;
         const path = (saved ? this.chartPath(saved.id) : null) ?? loc.pathname;
-        // (To another page, such as the saved chart's own, only this chart's entry goes along; a chart
-        // that stays out of the address leaves the entry of the chart that keeps its key.)
-        return loc.origin + path + loc.search + linkHash(loc.hash, encoded, this.host.props().urlKey, path === loc.pathname, this.urlOn());
+        // (Only this chart's entry goes along, also to the same page: never another chart's state.)
+        return loc.origin + path + loc.search + linkHash(encoded, this.host.props().urlKey, this.urlOn());
     }
 
     // ----- the address changed -----

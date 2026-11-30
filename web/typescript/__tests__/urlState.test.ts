@@ -84,22 +84,15 @@ describe('URL state', () => {
 });
 
 describe('a link\'s fragment', () => {
-    const page = '#pcu=1.first&line2=1.other';
-
-    test('to this page: the page\'s fragment with this chart\'s entry', () => {
-        expect(linkHash(page, '1.mine', 'pcu', true, true)).toBe('#pcu=1.mine&line2=1.other');
-        expect(linkHash(page, null, 'pcu', true, true)).toBe('#line2=1.other');
+    test('holds only this chart\'s entry, never another chart\'s on the page', () => {
+        expect(linkHash('1.mine', 'pcu', true)).toBe('#pcu=1.mine');
+        expect(linkHash('1.mine', 'line2', true)).toBe('#line2=1.mine');
+        // (A saved chart as saved: no entry at all.)
+        expect(linkHash(null, 'line2', true)).toBe('');
     });
 
-    test('to a saved chart\'s own page: only this chart\'s entry', () => {
-        expect(linkHash(page, '1.mine', 'line2', false, true)).toBe('#line2=1.mine');
-        expect(linkHash(page, null, 'line2', false, true)).toBe('');
-    });
-
-    test('from a chart out of the URL: never another chart\'s state on another page', () => {
-        // (Its key is kept by the first chart: the link opens the saved chart as saved.)
-        expect(linkHash(page, '1.mine', 'pcu', false, false)).toBe('');
-        // To this page it is the page as it is.
-        expect(linkHash(page, '1.mine', 'pcu', true, false)).toBe(page);
+    test('from a chart out of the URL: nothing, so the link opens the page as the view sets it', () => {
+        // (Its key is kept by another chart, whose state is in the page's fragment.)
+        expect(linkHash('1.mine', 'pcu', false)).toBe('');
     });
 });

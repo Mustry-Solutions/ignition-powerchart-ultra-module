@@ -2,20 +2,18 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, lostChart, openRefused, UserInfo } from '../chart/actions';
+import { chartActions, DeleteTarget, deleteTarget, deleteStillAsked, lostChart, openRefused, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, parseBoundPens, parseTime } from '../chart/boundPens';
 import { parse, penDependencies, penReads, references } from '../chart/calc';
 import {
     compareChip, CompareCurve, compareEmphasis, Comparison, comparisonsOf, emphasisedCompare,
-    foldComparisons, parseCompareTimes, shiftTo
+    parseCompareTimes, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, formatValue, validTimeZone } from '../chart/format';
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
-import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
-import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barQualifier, barValueChoice, periodWords } from '../chart/bars';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -44,8 +42,9 @@ import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeR
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
-import { gapText, ReadingContext, readoutReading, readoutTrace, TraceView, traceView } from '../chart/readings';
-import { Legend, LegendMode, LegendPen, Readout, ReadoutRow } from './Legend';
+import { gapText, ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
+import { Legend, LegendMode, Readout } from './Legend';
+import { compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog, NotePen, SaveDialog, SaveMode, SaveValues } from './Dialogs';
 import { exportRequest, ExportTooLarge, runExport, waitForBound } from './exporter';
@@ -106,7 +105,8 @@ type Editor =
 type Dialog =
     | Editor
     | { kind: 'save'; mode: SaveMode }
-    | { kind: 'delete' }
+    // (The saved chart as it was when the dialog opened: only that is deleted.)
+    | { kind: 'delete'; chart: DeleteTarget }
     | { kind: 'revert' }
     | { kind: 'note'; t: number; edit?: HistorianNote; penId?: string };
 
@@ -398,7 +398,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.chartId !== p.chartId && this.state.phase === 'ready') {
             const id = this.address.requestedChartId();
             if (id) this.openChart(id, false);
-            else if (this.state.saved) this.newChart(false);
+            // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
+            else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
         }
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its
@@ -411,6 +412,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.display === 'clean' && p.display !== 'clean' && this.state.phase === 'ready' && this.listsCharts()) {
             void this.savedCharts.load();
             this.savedCharts.replay();
+        }
+        // (A Delete confirmation asked about the saved chart as it was: once another chart is on
+        // screen or it was saved again, it closes, so a newer revision is never deleted unasked.)
+        const del = this.state.dialog;
+        if (del && del.kind === 'delete' && !deleteStillAsked(del.chart, this.state.saved)) {
+            this.setState({ dialog: null, dialogBusy: false, dialogError: null });
         }
         // (A tag pen's settings opened: its Limits section says what the tag's alarms give, so they are read.)
         const pd = this.state.dialog;
@@ -1543,10 +1550,15 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return s.expr ? this.withExpr(s, now) : s.live ? goToNow(s, now) : s;
     }
 
+    /** The chart generation of a saved chart being opened (its answer on its way), else null. */
+    private opening: number | null = null;
+
     private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
         const now = Date.now();
-        ++this.chartGen;
+        const gen = ++this.chartGen;
+        this.opening = gen;
         const r = await this.savedCharts.open(id);
+        if (this.opening === gen) this.opening = null;
         if (!r) return;
         if (!('chart' in r)) {
             // Nothing of a chart the user may not read stays on screen, not even a state carried
@@ -1720,28 +1732,41 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         else this.toast(`Not done: ${errorText(r.error)}`);
     };
 
+    /** Opens the Delete confirmation about the saved chart on screen as it is now (its id, title and revision). */
+    private openDelete = () => {
+        const chart = deleteTarget(this.state.saved);
+        if (chart) this.setState({ dialog: { kind: 'delete', chart }, dialogError: null });
+    };
+
+    /**
+     * Deletes the saved chart the confirmation was about, at the revision it showed (see
+     * openDelete). The dialog closes as soon as the chart on screen is another or was saved again
+     * (componentDidUpdate): what it asked about is then no longer what is there.
+     */
     private submitDelete = async () => {
-        const saved = this.state.saved;
-        if (!saved) return;
+        const d = this.state.dialog;
+        if (!d || d.kind !== 'delete' || !deleteStillAsked(d.chart, this.state.saved)) return;
+        const target = d.chart;
         this.setState({ dialogBusy: true, dialogError: null });
-        const gen = this.chartGen;
-        const r = await this.savedCharts.remove(saved);
+        const r = await this.savedCharts.remove(target);
         if (!this.mounted) return;
+        // (Whether this dialog is still open: it closes when the chart on screen changed meanwhile.)
+        const open = this.state.dialog === d;
         if (r.ok && !r.current) {
-            this.setState({ dialog: null, dialogBusy: false });
+            if (open) this.setState({ dialog: null, dialogBusy: false });
             void this.savedCharts.load();
         } else if (r.ok) {
-            this.setState({ saved: null, dialog: null, dialogBusy: false });
+            this.setState({ saved: null, dialog: open ? null : this.state.dialog, dialogBusy: open ? false : this.state.dialogBusy });
             this.address.navigate(null, false);
             this.address.scheduleUrl();
             this.toast('Chart deleted. What is on screen is kept as an unsaved chart.');
-            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: saved.id });
+            this.props.componentEvents.fireComponentEvent('onChartDeleted', { chartId: target.id });
             void this.savedCharts.load();
-        } else if (gen === this.chartGen) {
+        } else if (open) {
             // The dialog shows the error only while it still belongs to the chart on screen.
             this.setState({ dialogBusy: false, dialogError: errorText(r.error) });
         } else {
-            this.toast(`Not done: ${errorText(r.error)}`);
+            this.toast(`Not deleted: ${errorText(r.error)}`);
         }
     };
 
@@ -1876,7 +1901,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // (Each step lane's header: its label and the colour key of its states, fitted to the lane.)
         const headed = pens.map((p) => {
             const lane = layout.lanes.indexOf(p.id);
-            return lane >= 0 && g.lanes[lane] ? { ...p, laneHead: this.laneHead(p, g.lanes[lane].width) } : p;
+            return lane >= 0 && g.lanes[lane] ? { ...p, laneHead: laneHead(p, this.labelOf(p.id), g.lanes[lane].width, this.measureLane) } : p;
         });
         const option = buildOption({
             // (Drawn up to the time the data was read, the same cutoff the readings use, not the
@@ -1889,23 +1914,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return this.optionCache;
     }
 
-    private measureLane = textMeasurer('10px sans-serif');
-    private measureLaneBold = textMeasurer('600 10px sans-serif');
-
-    /**
-     * A step lane's header: the pen's label and the colour key of the states in its data (up to
-     * five, then "+2"), fitted to the lane's width; the key gives way before the label does.
-     */
-    private laneHead(p: RenderPen, width: number): NonNullable<RenderPen['laneHead']> {
-        const states = p.data ? distinctStates(p.data).filter((v) => v !== null) : [];
-        let key = states.slice(0, 5).map((v) => ({ text: formatValue(v, p.format, undefined, p.states),
-            color: stateColor(v, p.color, p.states, STATE_PALETTE, p.stateColors) }));
-        const keyWidth = (list: typeof key) => list.reduce((n, k) => n + 8 + 3 + 8 + this.measureLane(k.text), 0) + (states.length > list.length ? 30 : 0);
-        const label = this.labelOf(p.id);
-        const want = Math.min(this.measureLaneBold(fullLabel(label)), 140);
-        while (key.length && width - keyWidth(key) < want) key = key.slice(0, -1);
-        return { label: fitLabel(label, width - keyWidth(key) - 4, this.measureLaneBold).text, key, more: states.length - key.length };
-    }
+    /** A step lane header's text widths: its key and its label (bold), 10 px. */
+    private measureLane = { text: textMeasurer('10px sans-serif'), bold: textMeasurer('600 10px sans-serif') };
 
     /**
      * A pen's bars in its Pens tab row: how many, whether the last one is still filling, and its
@@ -1976,52 +1986,18 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return loading > 0 && loaded.aggregated && (chart.end - chart.start) * 4 < loaded.end - loaded.start;
     }
 
-    /** The legend's pens, in the Pens tab's order (step lanes last; a hidden pen keeps its place). */
+    /** The legend's pens, in the Pens tab's order (step lanes last; a hidden pen keeps its place): chart/legend.ts. */
     private legendPens(pens: RenderPen[], data: Record<string, PenResult>, clean: boolean): LegendPen[] {
-        const chart = this.state.chart;
-        const ordered = [...pens.filter((x) => !x.discrete), ...pens.filter((x) => x.discrete)];
-        // The phone's Pens sheet heads its pens as the Pens tab does: by plot, step lanes, hidden.
-        const plotOf = new Map<string, number>();
-        const plotUnits = new Map<number, string[]>();
-        this.optionCache.layout?.axes.forEach((a) => {
-            a.penIds.forEach((id) => plotOf.set(id, a.plot + 1));
-            if (a.unit) plotUnits.set(a.plot + 1, [...(plotUnits.get(a.plot + 1) ?? []), a.unit]);
-        });
-        const groupOf = (pen: RenderPen) => penGroup({ discrete: pen.discrete, plot: pen.visible ? plotOf.get(pen.id) ?? 0 : 0,
-            plotUnits: (plotUnits.get(plotOf.get(pen.id) ?? 0) ?? []).join(', ') });
-        const grouped = showGroups(this.optionCache.layout?.plots ?? 1, new Set(ordered.map((x) => groupOf(x).key)).size);
-        return ordered.filter((x) => !(clean && x.discrete)).map((pen) => {
-            const st = chart.pens.find((x) => x.id === pen.id)!;
-            const r = data[pen.id];
-            const d = r?.data;
-            const label = this.labelOf(pen.id);
-            const info = this.facts().info(st);
-            const infoError = st.kind === 'tag' && st.path ? this.state.tagInfo[st.path.toLowerCase()] : undefined;
-            const error = r?.error?.message ?? (infoError && 'error' in infoError ? infoError.error : undefined);
-            const noData = pen.visible && !!d && !this.pendingRead() && !hasDataIn(d, chart.start, chart.end);
-            const bars = st.bars && this.facts().barsKey(st) ? st.bars : undefined;
-            const laneColors = pen.discrete && d
-                ? [...new Set(distinctStates(d).slice(0, 4).filter((v) => v !== null).map((v) => stateColor(v, pen.color, pen.states, STATE_PALETTE, pen.stateColors)))]
-                : undefined;
-            const source = label.kind === 'path' ? label.full
-                : label.kind === 'named' ? `${label.text}\nName set on this chart. Tag: ${st.path ?? ''}`
-                    : label.kind === 'bound' ? `Bound pen "${label.text}" (binding ${st.ref ?? ''})`
-                        : st.name ? `${st.name}\n${this.penSource(st)}` : `Calculated: ${label.text}`;
-            const tip = [source,
-                info?.friendlyName && info.friendlyName !== label.text ? `Tag tooltip: ${info.friendlyName}` : '',
-                pen.unit && !pen.discrete ? `Unit: ${pen.unit}` : '',
-                bars ? `One bar per ${periodWords(bars)}: ${barValueChoice(bars.value)} of its values` : '',
-                bars && d?.qualityMixed ? BARS_QUALITY_MIXED : '',
-                bars && d?.incomplete ? BARS_INCOMPLETE : '',
-                error ? `Error: ${error}` : '',
-                noData ? 'No data in this range' : '',
-                d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : ''].filter(Boolean).join('\n');
-            return {
-                id: pen.id, label, color: pen.color, dash: pen.dash, style: pen.discrete ? 'lane' as const : pen.style ?? 'line',
-                laneColors, unit: pen.discrete ? '' : pen.unit, visible: pen.visible, error, noData, flash: this.state.flashPen === pen.id, tip,
-                qualifier: bars ? { long: barQualifier(bars), short: barQualifier(bars, true) } : undefined,
-                ...(grouped ? { group: groupOf(pen).title, groupUnits: groupOf(pen).units, groupOrder: groupOf(pen).order } : {})
-            };
+        return legendPens({
+            pens, chart: this.state.chart, data, clean, layout: this.optionCache.layout, pending: this.pendingRead(), flashPen: this.state.flashPen,
+            label: (id) => this.labelOf(id),
+            friendlyName: (st) => this.facts().info(st)?.friendlyName,
+            infoError: (st) => {
+                const info = st.kind === 'tag' && st.path ? this.state.tagInfo[st.path.toLowerCase()] : undefined;
+                return info && 'error' in info ? info.error : undefined;
+            },
+            barsShown: (st) => this.facts().barsKey(st) !== null,
+            source: (st) => this.penSource(st)
         });
     }
 
@@ -2042,14 +2018,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // count); the rest in "+N", whose tooltip names them. The head never runs off the legend.
         const width = (s.areaSize.w || s.size.w) - (clean ? 12 : 16);
         const prefix = clean ? '' : this.penLabels().prefix;
-        const room = width - (prefix ? this.measureHead(prefix) * 0.92 + 14 : 0) - (chart.alarms && s.config?.alarms ? 130 : 0) - 8;
-        const shown = visible ? foldComparisons(comparisons.map((c) => 20 + 6 + this.measureHead(c.label) + 14), room, 44) : 0;
+        const shown = visible ? headComparisons(comparisons, width, prefix ? this.measureHead(prefix) : 0, !!(chart.alarms && s.config?.alarms), this.measureHead) : 0;
         // A comparison whose earlier bars could not be read for some pens says so beside it.
-        const compareErrors = (visible ? comparisons : []).flatMap((c) => {
-            const failed = chart.pens.filter((p) => p.visible && this.facts().barsKey(p) !== null).map((p) => ({ p, b: s.compareBars[c.key]?.[p.id] }))
-                .filter(({ p, b }) => b && b.error && b.spec === this.facts().barsKey(p) && b.shift === c.shift);
-            return failed.length ? [{ key: c.key, label: c.label, names: failed.map(({ p }) => this.shortLabel(p)).join(', '), why: failed[0].b!.error!.message }] : [];
-        });
+        const failed = compareErrors(visible ? comparisons : [], chart.pens, s.compareBars, (p) => this.facts().barsKey(p), (p) => this.shortLabel(p));
         const alarms = s.alarmError && chart.alarms ? { error: s.alarmError }
             : chart.alarms && s.config?.alarms ? {
                 list: s.alarms, truncated: s.alarmsTruncated, open: s.alarmList, toggle: () => this.setState({ alarmList: !this.state.alarmList }),
@@ -2060,7 +2031,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 show: (a: number, b: number, active: boolean) => this.showPeriod(a, b, active)
             } : null;
         const notes = s.notesError && s.showNotes && !clean ? { error: s.notesError } : s.notesTruncated && s.showNotes && !clean ? 'truncated' as const : null;
-        const head = { comparisons: visible ? comparisons : [], compareErrors, alarms, notes };
+        const head = { comparisons: visible ? comparisons : [], compareErrors: failed, alarms, notes };
         if (!headShows(head)) return null;
         return <LegendHead {...head} shown={shown} what={what} tz={this.tz} focusRef={this.focusOnOpen}
             focus={{ on: emphasisedCompare(this.emphasis(comparisons)), pinned: s.cmpPinned, point: (i) => this.pointCompare(i),
@@ -2117,9 +2088,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const chart = this.state.chart;
         const at = readoutTrace(chart.traces, chart.start, chart.end, this.state.readoutPin);
         if (!at) return null;
-        const ctx = this.readingContext();
-        const rows: ReadoutRow[] = this.legendPens(pens, this.penData(), false).filter((x) => x.visible)
-            .map((lp) => ({ pen: lp, ...readoutReading(pens.find((x) => x.id === lp.id)!, at.t, ctx, lp.label.full) }));
+        const rows = readoutRows(this.legendPens(pens, this.penData(), false), pens, at.t, this.readingContext());
         return (
             // (The same words for the time as the x-trace's badge on a desktop: "Fri 27 Nov 2026 18:14:43".)
             <Readout time={formatLong(at.t, this.tz)}
@@ -2306,7 +2275,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     onSaveCopy={() => this.openSave('copy')}
                     onRename={() => this.openSave('rename')}
                     onShare={() => this.openSave('share')}
-                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={() => this.setState({ dialog: { kind: 'delete' }, dialogError: null })} /></div>}
+                    onRevert={() => this.setState({ dialog: { kind: 'revert' }, dialogError: null })} onDelete={this.openDelete} /></div>}
                 {editor && box.placement === 'takeover' && editor}
                 {s.notice && !clean && (
                     <div className={`pcu-notice pcu-notice--${s.notice.kind}`} role={s.notice.kind === 'error' ? 'alert' : 'status'} data-testid="pcu-notice">
@@ -2545,7 +2514,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 roleSuggestions={[...new Set([...(s.shareRoles?.roles ?? []), ...s.user.roles])]} rolesProblem={s.shareRoles?.problem} busy={s.dialogBusy} error={s.dialogError} onSubmit={this.submitSave} onClose={close} />;
         }
         if (d.kind === 'delete') {
-            return <ConfirmDialog title="Delete chart" text={`Delete "${s.saved?.title}"? Links to it will say it was deleted.`}
+            return <ConfirmDialog title="Delete chart" text={`Delete "${d.chart.title}"? Links to it will say it was deleted.`}
                 ok="Delete" busy={s.dialogBusy} error={s.dialogError} onOk={this.submitDelete} onClose={close} />;
         }
         if (d.kind === 'revert') {

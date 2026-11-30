@@ -116,3 +116,24 @@ export function openChartGone(id: string, items: Array<{ id: string }>, favourit
     if (fav) return LOST_STATUSES.has(fav.status) ? fav.status : null;
     return 'ask';
 }
+
+/** The saved chart a Delete confirmation is about, as it was when the dialog opened. */
+export interface DeleteTarget {
+    id: string;
+    title: string;
+    revision: number;
+}
+
+/** What a Delete confirmation asks about: the saved chart on screen now, null without one. */
+export function deleteTarget(saved: DeleteTarget | null): DeleteTarget | null {
+    return saved ? { id: saved.id, title: saved.title, revision: saved.revision } : null;
+}
+
+/**
+ * Whether a Delete confirmation still asks about the saved chart on screen: the same chart at the
+ * same revision. Once another chart is on screen, or the chart was saved again (a Save on its way
+ * when the dialog opened), the user never confirmed deleting what is there now: the dialog closes.
+ */
+export function deleteStillAsked(target: DeleteTarget, saved: { id: string; revision: number } | null): boolean {
+    return !!saved && saved.id === target.id && saved.revision === target.revision;
+}

@@ -59,6 +59,18 @@ describe('a refresh of bars that still grow', () => {
         expect(m.exact).toEqual({ 1: '9007199254740993' });
     });
 
+    it('replaces every kept bar ending after the refresh start: the gateway read its whole period, which may now have no value', () => {
+        // (A refresh from 12:30 for another pen's 90-minute bar: this hourly pen was read from 12:00.)
+        const kept = hours(T - 2 * H, 3, [1, 2, 3]);
+        const half = T + H / 2;
+        expect(mergeBars(kept, hours(T, 1, [5]), half).t).toEqual([T - 2 * H, T - H, T]);
+        expect(mergeBars(kept, hours(T, 1, [5]), half).v).toEqual([1, 2, 5]);
+        // The period of 11:00 now has no value: its bar goes.
+        const m = mergeBars(kept, hours(T, 1, [5]), T - H / 2);
+        expect(m.t).toEqual([T - 2 * H, T]);
+        expect(m.ends).toEqual([T - H, T + H]);
+    });
+
     it('leaves out kept bars that ended before the view (a live chart moved on), and keeps a flag either part has', () => {
         const kept: PenData = { ...hours(T - 3 * H, 4, [1, 2, 3, 4]), truncated: true };
         const m = mergeBars(kept, hours(T, 1, [7]), T, T - 2 * H + 1);

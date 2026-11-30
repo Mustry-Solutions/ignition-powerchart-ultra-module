@@ -1,3 +1,4 @@
+import { deleteStillAsked, deleteTarget } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
 import { SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
@@ -186,6 +187,23 @@ describe('the saved chart on screen', () => {
         const e = Object.assign(new Error('The gateway is busy.'), { code: 'busy' });
         h.ops('charts.open')[2].reject(e);
         expect(await busy).toEqual({ error: e });
+    });
+
+    test('a delete is sent for the chart as the dialog showed it, even after a save moved the chart on screen on', async () => {
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        // (The dialog opened at revision 1; the save on its way came back as revision 2.)
+        const asked = deleteTarget(h.state.saved)!;
+        h.state.saved = { ...h.state.saved, revision: 2 };
+        expect(deleteStillAsked(asked, h.state.saved)).toBe(false);
+        void h.charts.remove(asked);
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1 });
+        // Still the same chart at the same revision: still asked; another chart: not.
+        expect(deleteStillAsked(asked, { id: 'a', revision: 1 })).toBe(true);
+        expect(deleteStillAsked(asked, { id: 'b', revision: 1 })).toBe(false);
+        expect(deleteStillAsked(asked, null)).toBe(false);
+        expect(asked).toEqual({ id: 'a', title: h.state.saved.title, revision: 1 });
+        expect(deleteTarget(null)).toBeNull();
     });
 
     test('a save answered after another chart was put on screen says it is not current', async () => {

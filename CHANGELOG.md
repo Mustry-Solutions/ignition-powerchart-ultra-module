@@ -11,6 +11,26 @@ All notable changes to PowerChart Ultra. The format follows
   limits; empty is the default. With Maximum Pens empty the gateway still allows at most 200 pens,
   and with Maximum Export Points empty an export holds at most 20,000,000 points.
 
+### Browser: links, Delete, bar refreshes and the phone readout
+
+- A copied link holds only its own chart's state (its `urlKey`), never another chart's on the
+  same page or anything else in the page's fragment. A link carries the chart as shown (its pens,
+  range and chart notes), so sharing a link shares that; the README says so.
+- The Delete dialog takes the chart's id, title and revision when it opens and deletes only that
+  revision. Opened while a Save was on its way, it closes once that Save comes back with a new
+  revision (or another chart is on screen), so newer work is never deleted unasked.
+- A refresh of bars still growing replaces every kept bar that ends after where it reads from:
+  with hourly and 90-minute bars on one chart, the hourly bar of 10:00 no longer showed twice after
+  a refresh from 10:30, and a period that now has no value loses its old bar. The same for
+  comparison bars.
+- A chart whose `chartId` is cleared while the saved chart it named is still on its way no
+  longer opens that chart when the answer comes.
+- On a phone, a new trace opens its readout at the first reading also when the tap comes while
+  the readout still glides to a cue: the readout's own glide stops, where the browser's smooth
+  scroll went on a few pixels after the reset.
+- The legend's model (its pens, a step lane's header, its head's comparisons and the readout's
+  rows) is made in `chart/legend.ts`, outside the React component, with its own tests.
+
 ### Gateway: writes checked where they write, bounded notes and bars
 
 - A note write takes its place on the query threads first, by the historian its tag was allowed

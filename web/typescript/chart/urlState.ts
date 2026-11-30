@@ -194,12 +194,11 @@ export function withStateInHash(hash: string, encoded: string | null, key = HASH
 }
 
 /**
- * The fragment of a link to a chart. To this page: the page's fragment with this chart's entry
- * (the other charts' entries stay, they are on this page too). To another page, such as a saved
- * chart's own: only this chart's entry, never another component's. A chart that stays out of
- * the URL (`inUrl` false) adds no entry of its own.
+ * The fragment of a link to a chart: only this chart's entry, never another chart's on the same
+ * page (nor anything else in the page's fragment), so a link shares the chart it was copied from
+ * and nothing more. A chart that stays out of the URL (`inUrl` false) adds no entry: its link
+ * opens the page as the view sets it.
  */
-export function linkHash(hash: string, encoded: string | null, key: string, samePage: boolean, inUrl: boolean): string {
-    if (!samePage) return inUrl && encoded ? withStateInHash('', encoded, key) : '';
-    return inUrl ? withStateInHash(hash, encoded, key) : hash;
+export function linkHash(encoded: string | null, key: string, inUrl: boolean): string {
+    return inUrl && encoded ? withStateInHash('', encoded, key) : '';
 }
