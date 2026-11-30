@@ -220,7 +220,7 @@ public final class TableOwnership {
         } catch (Exception e) {
             return Optional.of("Not renamed: the chart table of '" + name + "' (" + c.databaseConnection()
                 + ", table prefix " + c.tablePrefix() + ") could not be brought up to date to keep its saved charts "
-                + "through a rename: " + stripped(Errors.messageOf(e)) + ". Try again once its database answers.");
+                + "through a rename: " + stripped(Errors.messageOf(e)) + ". Try again once its database answers, or clear its Database Connection first.");
         }
     }
 }
