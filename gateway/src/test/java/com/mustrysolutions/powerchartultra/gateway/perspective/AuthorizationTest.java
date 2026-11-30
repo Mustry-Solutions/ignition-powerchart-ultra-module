@@ -22,6 +22,7 @@ import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /**
  * The one authorization step: every call resolves the component's selection, the configuration
@@ -35,7 +36,8 @@ class AuthorizationTest {
     private final AtomicReference<Configurations.Active> active = new AtomicReference<>();
     private final AtomicReference<ChartUser> user = new AtomicReference<>(CAROL);
     private final Authorization auth = new Authorization(selection,
-        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), user::get, a -> { });
+        name -> Optional.ofNullable(active.get()).filter(a -> a.name().equalsIgnoreCase(name)), user::get,
+        () -> Clearance.NONE, a -> { });
 
     private static Configurations.Active config(String admin, List<String> roots, List<String> historians, String journal,
             String db) {
@@ -46,6 +48,11 @@ class AuthorizationTest {
     }
 
     private final Authorization.Tags tags = new Authorization.Tags() {
+        @Override
+        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+            return java.util.Set.of();
+        }
+
         @Override
         public String historian(TagRef tag, long deadline) {
             return "Core";

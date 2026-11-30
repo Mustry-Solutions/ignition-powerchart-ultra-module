@@ -33,6 +33,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** Notes and alarms are read on the session's queue, answered at the latest at their deadline. */
 class OverlayRequestsTest {
@@ -88,7 +89,17 @@ class OverlayRequestsTest {
     private final AtomicReference<String> journal = new AtomicReference<>("Journal");
     private final AtomicReference<String> historian = new AtomicReference<>("Core");
 
+    /** Tags the session may not read, by lower-case path. */
+    private final java.util.Set<String> denied = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private final OverlayRequests.Access access = new OverlayRequests.Access() {
+        @Override
+        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+            java.util.Set<String> out = new java.util.HashSet<>();
+            tags.stream().map(t -> t.full().toLowerCase(java.util.Locale.ROOT)).filter(denied::contains).forEach(out::add);
+            return out;
+        }
+
         @Override
         public Rules rules() {
             Rules r = rules.get();
@@ -502,5 +513,32 @@ class OverlayRequestsTest {
         }
         assertEquals(List.of("write null", "left"), entered);
         assertEquals(0, store.stored.size());
+    }
+
+    @Test
+    void notesAndAlarmsLeaveOutTagsTheSessionMayNotRead() throws Exception {
+        denied.add("[default]line1/flow");
+        hold.countDown();
+        JsonObject notes = overlays(new ReadQueue(pool, 1), 10_000).notes(access, List.of("[default]Line1/Flow"),
+            NOW - 3_600_000, NOW).get(5, TimeUnit.SECONDS);
+        assertEquals(0, notes.getAsJsonArray("items").size());
+        // (Its notes were never read.)
+        assertEquals(0, queried.get());
+        AtomicReference<List<TagRef>> asked = new AtomicReference<>();
+        HistoryRequests h = new HistoryRequests((c, d) -> null, new ReadQueue(pool, 1), timer, () -> false,
+            (l, s, k, j) -> { }, 10_000);
+        new OverlayRequests(h, new OverlayRequests.Readers() {
+            @Override
+            public HistorianNotes notes(long deadline) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public JsonObject alarms(String j, List<TagRef> tags, long start, long end, long deadline) {
+                asked.set(tags);
+                return new JsonObject();
+            }
+        }).alarms(access, List.of("[default]Line1/Flow"), NOW - 3_600_000, NOW).get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), asked.get());
     }
 }

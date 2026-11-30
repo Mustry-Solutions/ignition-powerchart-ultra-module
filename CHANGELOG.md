@@ -13,6 +13,15 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Gateway: tag read permissions
+
+- A tag's own read permissions in Ignition now apply to a chart: a session whose security levels
+  do not meet them gets no history, bars, export, notes, alarms, live values or tag info of the
+  tag, and browse and search leave it out. Before, history and bars of such a tag were read
+  through the historian, which does not check them. The pen says why, nothing more.
+- A tag's settings (unit, format, historian, limits) are read as the gateway, so a user who may
+  read a tag gets its info and live values also when it has read permissions.
+
 ### Browser: final bars after a slow read, Back on a page with two charts, paths with spaces
 
 - The final read of a fixed range's bars, once its end has settled, is no longer swallowed by a

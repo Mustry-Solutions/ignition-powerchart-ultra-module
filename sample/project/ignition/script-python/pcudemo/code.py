@@ -7,7 +7,8 @@ It does all that only on a gateway started with the environment variable
 PCU_DEMO=1 (the dev stack in this repository): the demo users have a published
 password, so a gateway that merely imports the sample project gets none of them.
 
-setupExtras() then gives demo tags limits (engineering ranges and alarms with setpoints, which
+setupExtras() then adds a tag only the Operator role may read ([default]PowerChartDemo/Secure/Dose,
+by its Ignition read permissions: alice may, bob and carol may not), gives demo tags limits (engineering ranges and alarms with setpoints, which
 the chart shows as a pen's HiHi, Hi, Lo and LoLo), writes a few notes through
 system.historian.storeAnnotations and, on a gateway with the Mustry TimescaleDB historian, the same
 demo tags with history there.
@@ -228,6 +229,10 @@ TS_MODULE = "com.mustrysolutions.timescaledb"
 NOTES_DONE = "[default]_PowerChartDemoNotes"
 TS_DONE = "[default]_PowerChartDemoTimescale"
 LIMITS_DONE = "[default]_PowerChartDemoLimits"
+SECURE_DONE = "[default]_PowerChartDemoSecure"
+# Read permissions: the Operator role only (alice), as Ignition's tag editor stores them.
+OPERATORS_ONLY = {"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [
+	{"name": "Roles", "children": [{"name": "Operator", "children": []}]}]}]}
 
 
 def _limit_tags():
@@ -246,6 +251,30 @@ def _limit_tags():
 		{"name": "Out of band", "mode": "OutsideValues", "setpointA": 58.0, "setpointB": 66.0, "priority": "Medium",
 			"label": "Product temperature out of band"}]}
 	return [("Tank", level), ("Line1", temperature)]
+
+
+def dose(t):
+	return 4.0 + 0.6*math.sin(2*math.pi*(t/3600000.0/3.1))
+
+
+def _secure(end):
+	"""A tag whose read permissions only the Operator role meets, with two days of history and a note."""
+	tag = dict(PER_MINUTE, name="Dose", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="4.0 + 0.6*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/3.1))", engUnit="mg/l",
+		formatString="0.00", tooltip="Dosing rate (operators only)", historyEnabled=True, historyProvider="Core",
+		historicalDeadbandStyle="Discrete", historicalDeadband=0.0, readPermissions=OPERATORS_ONLY)
+	system.tag.configure(ROOT, [{"name": "Secure", "tagType": "Folder", "tags": [tag]}], "o")
+	good = QualityCode.Good.getCode()
+	values, qualities, stamps = [], [], []
+	t = end - 2 * 86400000
+	while t <= end:
+		values.append(dose(t))
+		qualities.append(good)
+		stamps.append(system.date.fromMillis(t))
+		t += 60000
+	_store("Secure/Dose", values, stamps, qualities)
+	system.historian.storeAnnotations([ROOT + "/Secure/Dose"], [system.date.fromMillis(end - 3 * 3600000)], [None],
+		["note"], ["Dosing pump recalibrated"])
 
 
 def _has_module(module_id):
@@ -340,6 +369,10 @@ def setupExtras():
 			for folder, tag in _limit_tags():
 				system.tag.configure("%s/%s" % (ROOT, folder), [tag], "m")
 			LOG.info("PowerChart demo limits ready")
+		if not _done(SECURE_DONE):
+			_mark(SECURE_DONE)
+			_secure(now)
+			LOG.info("PowerChart demo restricted tag ready")
 		if not _done(NOTES_DONE):
 			_mark(NOTES_DONE)
 			_notes(ROOT, now)

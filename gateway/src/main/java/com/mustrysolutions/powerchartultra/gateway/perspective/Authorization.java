@@ -3,6 +3,7 @@ package com.mustrysolutions.powerchartultra.gateway.perspective;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -17,13 +18,17 @@ import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests;
 import com.mustrysolutions.powerchartultra.gateway.overlays.OverlayRequests;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
 
 /**
  * The one authorization step of a chart's requests: what a request may do at this moment. A
  * request carries the selection it arrived under; {@link #now} resolves, every time it is asked,
  * whether the component still selects it (its generation), the configuration of that name as it
- * is now (its rules, permissions and chart table) and the session's user now. Nothing of it is
+ * is now (its rules, permissions and chart table), the session's user now and the security levels
+ * the session holds now, which decide by each tag's own read permissions which tags it may read
+ * ({@link TagAccess}). Nothing of it is
  * kept: every reply that carries protected data and every write asks again right before it goes
  * out or writes, and the operation then checks its own object against what it got (the chart the
  * user may read or change, each tag and the historian its data came from, the range actually
@@ -38,6 +43,9 @@ final class Authorization {
 
     /** What the chart's tags say, for the checks of history reads; each read waits until {@code deadline} at most. */
     interface Tags {
+        /** Of these tags, those {@code clearance} may not read (see {@link TagAccess#unreadable}). */
+        Set<String> unreadable(List<TagRef> tags, Clearance clearance, long deadline) throws Exception;
+
         String historian(TagRef tag, long deadline) throws Exception;
 
         Map<String, String> historians(List<TagRef> tags, long deadline) throws Exception;
@@ -56,27 +64,38 @@ final class Authorization {
     private final Function<String, Optional<Configurations.Active>> configurations;
     private final Function<String, String> notRunning;
     private final Supplier<ChartUser> user;
+    private final Supplier<Clearance> clearance;
     private final Consumer<Configurations.Active> noticed;
 
     /**
      * @param configurations the configuration of a name as it is now
      * @param user           the session's user now
+     * @param clearance      the session's security levels now
      * @param noticed        told of every configuration used (to forget what was read under another)
      */
     Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
-            Supplier<ChartUser> user, Consumer<Configurations.Active> noticed) {
+            Supplier<ChartUser> user, Supplier<Clearance> clearance, Consumer<Configurations.Active> noticed) {
         this(selection, configurations, name -> "No PowerChart Ultra configuration named '" + name + "'. Create it on "
-            + "the gateway under Services > PowerChart Ultra, or set the component's configuration prop.", user, noticed);
+            + "the gateway under Services > PowerChart Ultra, or set the component's configuration prop.", user,
+            clearance, noticed);
     }
 
     /** @param notRunning why no configuration of a name runs (none has it, or its name is shared but for case) */
     Authorization(ConfigSelection selection, Function<String, Optional<Configurations.Active>> configurations,
-            Function<String, String> notRunning, Supplier<ChartUser> user, Consumer<Configurations.Active> noticed) {
+            Function<String, String> notRunning, Supplier<ChartUser> user, Supplier<Clearance> clearance,
+            Consumer<Configurations.Active> noticed) {
         this.selection = selection;
         this.configurations = configurations;
         this.notRunning = notRunning;
         this.user = user;
+        this.clearance = clearance;
         this.noticed = noticed;
+    }
+
+    /** The session's security levels now (none when they cannot be told). */
+    Clearance clearance() {
+        Clearance c = clearance.get();
+        return c == null ? Clearance.NONE : c;
     }
 
     /**
@@ -112,7 +131,12 @@ final class Authorization {
         return new OverlayRequests.Access() {
             @Override
             public HistoryRequests.Rules rules() {
-                return reading(sel).active().readRules();
+                return reading(sel).active().readRules().under(clearance());
+            }
+
+            @Override
+            public Set<String> unreadable(List<TagRef> list, Clearance c, long deadline) throws Exception {
+                return tags.unreadable(list, c, deadline);
             }
 
             @Override
@@ -167,8 +191,18 @@ final class Authorization {
         };
     }
 
-    /** The tag rules for browse, search and tag info under {@code sel}, asked afresh each time. */
+    /** The tag rules for browse, search and tag info under {@code sel}, and the session's security levels, asked afresh each time. */
     TagRequests.Rules tags(Selection sel) {
-        return () -> now(sel).active().pathRules();
+        return new TagRequests.Rules() {
+            @Override
+            public com.mustrysolutions.powerchartultra.gateway.tags.PathRules now() throws Exception {
+                return Authorization.this.now(sel).active().pathRules();
+            }
+
+            @Override
+            public Clearance clearance() {
+                return Authorization.this.clearance();
+            }
+        };
     }
 }

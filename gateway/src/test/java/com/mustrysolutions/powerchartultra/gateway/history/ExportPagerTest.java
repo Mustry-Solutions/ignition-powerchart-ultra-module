@@ -18,6 +18,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Acces
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** An export page by page: every point once, in order, within the budget, checked on every page. */
 class ExportPagerTest {
@@ -35,6 +36,11 @@ class ExportPagerTest {
     private final AtomicReference<String> historian = new AtomicReference<>("Core");
 
     private final Access access = new Access() {
+        @Override
+        public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+            return java.util.Set.of();
+        }
+
         @Override
         public Rules rules() {
             return rules.get();
@@ -266,6 +272,11 @@ class ExportPagerTest {
         rules.set(core);
         Access batched = new Access() {
             @Override
+            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+                return java.util.Set.of();
+            }
+
+            @Override
             public Rules rules() {
                 return rules.get();
             }
@@ -299,6 +310,11 @@ class ExportPagerTest {
         assertEquals(1, batches.get());
         // (The allowed historians change while the tags are read: no export starts.)
         Access changing = new Access() {
+            @Override
+            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+                return java.util.Set.of();
+            }
+
             @Override
             public Rules rules() {
                 return rules.get();

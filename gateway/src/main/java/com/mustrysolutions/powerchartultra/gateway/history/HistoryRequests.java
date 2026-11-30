@@ -4,6 +4,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
@@ -21,6 +22,8 @@ import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /**
  * The history and bars requests of one chart, from the moment they arrive until every pen is
@@ -68,8 +71,23 @@ public final class HistoryRequests {
      */
     public static final int MAX_ANSWER_BARS = 200_000;
 
-    /** What a configuration lets a chart read; {@code maxRangeDays} null: no limit. */
-    public record Rules(PathRules paths, long maxRangeMillis, Integer maxRangeDays, int maxPens, long exportLimit) {}
+    /**
+     * What a configuration lets a chart read; {@code maxRangeDays} null: no limit. With the session's
+     * security levels at the moment the rules were resolved ({@code clearance}): each tag read is
+     * also one those levels may read (see {@link TagAccess}).
+     */
+    public record Rules(PathRules paths, long maxRangeMillis, Integer maxRangeDays, int maxPens, long exportLimit,
+            Clearance clearance) {
+        /** The configuration's rules alone, under no security levels until {@link #under} names the session's. */
+        public Rules(PathRules paths, long maxRangeMillis, Integer maxRangeDays, int maxPens, long exportLimit) {
+            this(paths, maxRangeMillis, maxRangeDays, maxPens, exportLimit, Clearance.NONE);
+        }
+
+        /** These rules for a session holding {@code clearance} now. */
+        public Rules under(Clearance clearance) {
+            return new Rules(paths, maxRangeMillis, maxRangeDays, maxPens, exportLimit, clearance);
+        }
+    }
 
     /** What the chart may read now, and what its tags say. */
     public interface Access {
@@ -100,6 +118,12 @@ public final class HistoryRequests {
             }
             return out;
         }
+
+        /**
+         * Of these tags, the ones {@code clearance} may not read by their own read permissions, by
+         * lower-case full path, read from the tags now by {@code deadline} (see {@link TagAccess#unreadable}).
+         */
+        Set<String> unreadable(List<TagRef> tags, Clearance clearance, long deadline) throws Exception;
 
         /** Whether the tag's own data type is discrete (never averaged); false when not read by {@code deadline}. */
         boolean discrete(TagRef tag, long deadline);
@@ -238,18 +262,20 @@ public final class HistoryRequests {
 
     /**
      * A tag the rules allowed, with the historian it was found on when that was read (null when the
-     * rules named no historians, so it was not read): what {@link #stillAllowed} checks again.
+     * rules named no historians, so it was not read) and the session's security levels it was found
+     * readable under: what {@link #stillAllowed} checks again.
      */
-    public record Allowed(TagRef tag, String historian) {}
+    public record Allowed(TagRef tag, String historian, Clearance clearance) {}
 
     /**
-     * A pen path the rules allow, with the historian found (read by {@code deadline}), or a
-     * {@link SecurityException} saying why not.
+     * A pen path the rules allow, readable under the session's security levels, with the historian
+     * found (each read by {@code deadline}), or a {@link SecurityException} saying why not.
      */
     public static Allowed allowedTag(Access access, Rules rules, String path, long deadline) throws Exception {
         TagRef tag = inside(rules, path);
+        readable(access, rules, List.of(tag), deadline);
         if (rules.paths().historians().isEmpty()) {
-            return new Allowed(tag, null);
+            return new Allowed(tag, null, rules.clearance());
         }
         // Read from the tag now, not a cache: the history read resolves the tag's historian
         // afresh, so the check must see what it uses.
@@ -257,7 +283,17 @@ public final class HistoryRequests {
         if (!rules.paths().allowsHistorian(historian)) {
             throw new SecurityException("This tag's historian is not allowed here: " + path);
         }
-        return new Allowed(tag, historian);
+        return new Allowed(tag, historian, rules.clearance());
+    }
+
+    /** Every one of these tags may be read under the rules' security levels (one tag read), else the first refused says so. */
+    private static void readable(Access access, Rules rules, List<TagRef> tags, long deadline) throws Exception {
+        Set<String> refused = access.unreadable(tags, rules.clearance(), deadline);
+        for (TagRef t : tags) {
+            if (refused.contains(key(t))) {
+                throw new SecurityException(TagAccess.refusal(t.full()));
+            }
+        }
     }
 
     /**
@@ -270,9 +306,10 @@ public final class HistoryRequests {
         for (String p : paths) {
             tags.add(inside(rules, p));
         }
+        readable(access, rules, tags, deadline);
         List<Allowed> out = new ArrayList<>();
         if (rules.paths().historians().isEmpty()) {
-            tags.forEach(t -> out.add(new Allowed(t, null)));
+            tags.forEach(t -> out.add(new Allowed(t, null, rules.clearance())));
             return out;
         }
         Map<String, String> historians = access.historians(tags, deadline);
@@ -281,7 +318,7 @@ public final class HistoryRequests {
             if (!rules.paths().allowsHistorian(h)) {
                 throw new SecurityException("This tag's historian is not allowed here: " + t.full());
             }
-            out.add(new Allowed(t, h));
+            out.add(new Allowed(t, h, rules.clearance()));
         }
         return out;
     }
@@ -296,13 +333,17 @@ public final class HistoryRequests {
     }
 
     /**
-     * The last check, against the rules resolved just now: the tag is still inside the roots, and
-     * the historian its data came from is still allowed. Reads nothing, so nothing waits between it
-     * and the send or write it guards. A tag whose historian was not read (none were named when it
-     * was checked) is refused once historians are named.
+     * The last check, against the rules resolved just now: the tag is still inside the roots, the
+     * historian its data came from is still allowed, and the session holds the security levels the
+     * tag was found readable under. Reads nothing, so nothing waits between it and the send or
+     * write it guards. A tag whose historian was not read (none were named when it was checked) is
+     * refused once historians are named.
      */
     public static void stillAllowed(Rules now, Allowed a) {
         String path = a.tag().full();
+        if (!now.clearance().equals(a.clearance())) {
+            throw new SecurityException("Your security levels changed while this was read, so it is not shown: " + path);
+        }
         if (!now.paths().allowsTag(a.tag())) {
             throw new SecurityException("This tag is outside the tags this chart may use: " + path);
         }

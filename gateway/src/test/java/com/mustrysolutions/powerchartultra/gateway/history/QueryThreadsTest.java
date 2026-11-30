@@ -20,6 +20,7 @@ import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Acces
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Rules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
 /** A historian that stops answering cannot take every query thread, and says so. */
 class QueryThreadsTest {
@@ -80,6 +81,11 @@ class QueryThreadsTest {
         }
         Rules rules = new Rules(new PathRules(List.of(), List.of()), 7 * 86_400_000L, 7, 20, 1_000_000);
         Access access = new Access() {
+            @Override
+            public java.util.Set<String> unreadable(java.util.List<TagRef> tags, Clearance clearance, long deadline) {
+                return java.util.Set.of();
+            }
+
             @Override
             public Rules rules() {
                 return rules;

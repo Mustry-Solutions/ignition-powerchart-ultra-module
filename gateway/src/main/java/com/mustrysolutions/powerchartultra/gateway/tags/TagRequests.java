@@ -18,12 +18,15 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * The tag requests of one chart: browse, search and tag info, under the configuration's rules
- * and through the session's tag manager (so tag security applies). A search ends at its
- * deadline with what it found, and a newer search of the chart stops the one before.
+ * and the session's security levels (a tag they may not read by its own read permissions is not
+ * shown and gets no info, {@link TagAccess}). A search ends at its deadline with what it found,
+ * and a newer search of the chart stops the one before.
  *
  * <p>The rules are asked for ({@link Rules#now}) when a request starts, to decide what to read,
  * and again once the tags have been read, right before the answer is put together: what the
- * configuration in force at that moment no longer shows is left out, or refused.
+ * configuration in force at that moment no longer shows is left out, or refused. The session's
+ * security levels are taken when a request starts and must be the same right before its answer
+ * is put together, else it is refused.
  */
 public final class TagRequests {
 
@@ -35,6 +38,7 @@ public final class TagRequests {
     private final TagManager tags;
     private final Supplier<List<String>> providers;
     private final TagInfoReader infos;
+    private final TagAccess access;
     /** Searches of the chart in the order they arrived: only the newest goes on. */
     private final AtomicLong searches = new AtomicLong();
 
@@ -42,25 +46,40 @@ public final class TagRequests {
         this.tags = tags;
         this.providers = providers;
         this.infos = infos;
+        this.access = new TagAccess(tags);
     }
 
     /** The rules in force, resolved afresh on every call; throws when the request may no longer go on. */
     public interface Rules {
         PathRules now() throws Exception;
+
+        /** The session's security levels now: none unless said. */
+        default TagAccess.Clearance clearance() {
+            return TagAccess.Clearance.NONE;
+        }
     }
 
-    private TagBrowser browser(PathRules rules) {
-        return new TagBrowser(tags, providers, rules, infos);
+    private TagBrowser browser(PathRules rules, TagAccess.Clearance clearance) {
+        return new TagBrowser(tags, providers, rules, infos, clearance);
+    }
+
+    /** The session still holds the security levels a request read under, right before its answer: else it is refused. */
+    private static void sameClearance(Rules rules, TagAccess.Clearance read) {
+        if (!read.equals(rules.clearance())) {
+            throw new SecurityException("Your security levels changed while the tags were read. Try again.");
+        }
     }
 
     public JsonObject browse(Rules rules, String path) throws Exception {
         JsonObject out = new JsonObject();
         if (path == null || path.isBlank()) {
             // (Nothing to wait for: the roots of the rules now.)
-            out.add("items", TagBrowser.toJson(browser(rules.now()).roots()));
+            out.add("items", TagBrowser.toJson(browser(rules.now(), rules.clearance()).roots()));
         } else {
-            TagBrowser.Listing l = browser(rules.now()).children(path);
+            TagAccess.Clearance c = rules.clearance();
+            TagBrowser.Listing l = browser(rules.now(), c).children(path);
             PathRules now = rules.now();
+            sameClearance(rules, c);
             TagRef folder = PathRules.parse(path).orElseThrow();
             if (!now.allowsBrowse(folder) || !now.allowsProvider(folder.provider())) {
                 throw new SecurityException("This folder is outside the tags this chart may use.");
@@ -94,14 +113,17 @@ public final class TagRequests {
             throw new Errors.Invalid("Search text is too long.");
         }
         TagBrowser.Found found;
+        TagAccess.Clearance c = rules.clearance();
         try {
-            found = browser(rules.now()).find(query, () -> searchReplaced(number),
+            found = browser(rules.now(), c).find(query, () -> searchReplaced(number),
                 System.currentTimeMillis() + TagBrowser.SEARCH_TIMEOUT_MS);
         } finally {
             // (A search reads many tags once: what it read is not kept past its time.)
             infos.pruneExpired();
         }
-        return found.shownBy(rules.now()).toJson();
+        PathRules now = rules.now();
+        sameClearance(rules, c);
+        return found.shownBy(now).toJson();
     }
 
     /** Longest wait for the history settings a tag info answer checks, each time they are read. */
@@ -126,6 +148,7 @@ public final class TagRequests {
     public JsonObject tagInfo(Rules rulesNow, int maxPens, List<String> paths, List<String> limitPaths, boolean fresh)
             throws Exception {
         PathRules rules = rulesNow.now();
+        TagAccess.Clearance clearance = rulesNow.clearance();
         if (paths.size() > (long) maxPens * 2 + 10 || limitPaths.size() > (long) maxPens + 10) {
             throw new Errors.Invalid("Too many tags.");
         }
@@ -144,14 +167,17 @@ public final class TagRequests {
                 asked.computeIfAbsent(key(t.get()), k -> new ArrayList<>()).add(p);
             }
         }
-        Map<String, TagInfo> info = infos.readAll(ok);
+        // (A tag the session's security levels may not read is refused before anything of it is read.)
+        Set<String> refused = new HashSet<>(access.unreadable(ok, clearance, System.currentTimeMillis() + HISTORY_WAIT_MS));
+        List<TagRef> readable = ok.stream().filter(t -> !refused.contains(key(t))).toList();
+        Map<String, TagInfo> info = infos.readAll(readable);
         // (Limits only of tags that exist and may be shown here, each once.)
         Set<String> wanted = new HashSet<>();
         for (String p : limitPaths) {
             rules.allowedTag(p).ifPresent(t -> wanted.add(key(t)));
         }
         List<TagRef> candidates = new ArrayList<>();
-        for (TagRef t : ok) {
+        for (TagRef t : readable) {
             TagInfo i = info.get(key(t));
             if (i != null && i.exists() && wanted.remove(key(t))) {
                 candidates.add(t);
@@ -175,20 +201,25 @@ public final class TagRequests {
         }
         // (What was read, against the tags' historians and the rules in force now.)
         List<TagRef> existing = new ArrayList<>();
-        for (TagRef t : ok) {
+        for (TagRef t : readable) {
             TagInfo i = info.get(key(t));
             if (i != null && i.exists()) {
                 existing.add(t);
             }
         }
         Map<String, TagInfoReader.History> after = infos.histories(existing, System.currentTimeMillis() + HISTORY_WAIT_MS);
+        // (Read permissions again once everything was read, then the same security levels right before the answer.)
+        refused.addAll(access.unreadable(readable, clearance, System.currentTimeMillis() + HISTORY_WAIT_MS));
         PathRules now = rulesNow.now();
+        sameClearance(rulesNow, clearance);
         for (TagRef t : ok) {
             String k = key(t);
             TagInfo i = info.get(k);
             TagInfoReader.History h = after.get(k);
             JsonObject item;
-            if (!now.allowsTag(t)) {
+            if (refused.contains(k)) {
+                item = Errors.error("forbidden", TagAccess.refusal(t.full()));
+            } else if (!now.allowsTag(t)) {
                 item = Errors.error("forbidden", "This tag is outside the tags this chart may use.");
             } else if (i == null || !i.exists()) {
                 item = Errors.error("notFound", "This tag does not exist.");

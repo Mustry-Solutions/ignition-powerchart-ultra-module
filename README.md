@@ -272,6 +272,19 @@ When it changes, the chart reads everything again under the new configuration; a
 saved chart on screen goes (the chart stays as an unsaved one) unless the view asks for
 it through `chartId` or the page's path, and then opens again under the new one.
 
+### Tag read permissions
+
+A tag's own read permissions in Ignition (the security levels of its Read Permissions) apply to
+everything a chart shows of it, on top of the configuration's browse roots and historians. A
+session whose security levels do not meet them (Perspective's: Public, Authenticated, the user's
+roles, the security zones) gets no history, bars, export, notes, alarms, live values or tag info
+of the tag, and the tag browser and search do not list it. Its pen says "Your security levels do
+not allow reading this tag", nothing more. The historians do not check read permissions, so the
+gateway does: it reads the tag under the session's security levels before each read and again
+before the answer goes out, and an answer read while the session's levels changed (a sign-in or
+sign-out) is refused. A tag that no longer exists has no permissions left to check: its stored
+history stays readable within the roots.
+
 ### Tables
 
 `<prefix>chart` holds one row per saved chart: id, owner (identity provider and user
