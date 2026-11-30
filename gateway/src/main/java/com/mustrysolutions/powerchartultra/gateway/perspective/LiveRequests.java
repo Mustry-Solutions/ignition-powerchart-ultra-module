@@ -15,7 +15,6 @@ import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.LiveFeed;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization;
-import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
 
@@ -57,14 +56,14 @@ final class LiveRequests {
      * the session's levels). A pen refused here never appears in a batch: this answer is the only
      * place that says so.
      */
-    CompletableFuture<JsonObject> subscribe(Selection sel, Map<String, String> pens, long gen, long intervalMs,
+    CompletableFuture<JsonObject> subscribe(ChartRequest request, Map<String, String> pens, long gen, long intervalMs,
             String loadId, long deadline) throws Exception {
-        Configurations.Active act = authorization.now(sel).active();
+        Configurations.Active act = authorization.now(request).active();
         limit(pens, act);
-        return checked(sel, pens, act, gen, intervalMs, loadId, deadline);
+        return checked(request, pens, act, gen, intervalMs, loadId, deadline);
     }
 
-    private CompletableFuture<JsonObject> checked(Selection sel, Map<String, String> pens, Configurations.Active act,
+    private CompletableFuture<JsonObject> checked(ChartRequest request, Map<String, String> pens, Configurations.Active act,
             long gen, long intervalMs, String loadId, long deadline) {
         Map<String, TagRef> inside = inside(pens, act, null);
         // (One permission pass, paired with the levels it was read under: ReadAuthorization.)
@@ -72,9 +71,9 @@ final class LiveRequests {
             .thenComposeAsync(pass -> {
                 try {
                     // (Asked again now: the read took its time.)
-                    Configurations.Active now = authorization.now(sel).active();
+                    Configurations.Active now = authorization.now(request).active();
                     if (!pass.clearance().equals(authorization.clearance())) {
-                        return checked(sel, pens, now, gen, intervalMs, loadId, deadline);
+                        return checked(request, pens, now, gen, intervalMs, loadId, deadline);
                     }
                     limit(pens, now);
                     JsonArray refused = new JsonArray();

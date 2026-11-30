@@ -39,8 +39,12 @@ public final class OverlayRequests {
 
     /** What the chart may do with overlays now: every call resolves it afresh. */
     public interface Access extends ReadAuthorization.Access {
-        /** The session's user now, and what the configuration in force now lets them do. */
-        Writer writer();
+        /**
+         * The session's user now, and what the configuration in force now lets them do; refused as
+         * stale ({@link ChartException.Code#STALE}) once that user is no longer the one the request
+         * was sent by (a sign-in or sign-out meanwhile), so a note is never written for anyone else.
+         */
+        Writer writer() throws ChartException;
 
         /** The alarm journal of the configuration in force now; empty when it has none. */
         String alarmJournal();

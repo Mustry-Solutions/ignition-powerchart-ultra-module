@@ -26,7 +26,6 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryService;
-import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
 
@@ -62,10 +61,10 @@ class LiveRequestsTest {
             List.of(), roots, maxPens, 7, "", null, List.of()), null, null);
     }
 
-    private Selection start() {
+    private ChartRequest start() {
         selection.select("default");
         active.set(config(List.of(), 20));
-        return selection.current();
+        return new ChartRequest(selection.current(), ChartUser.of("default", "alice", List.of("Operator")), Long.MAX_VALUE);
     }
 
     private static Map<String, String> pens() {
@@ -83,7 +82,7 @@ class LiveRequestsTest {
 
     @Test
     void theRequestReturnsAtOnceAndSubscribesWhatTheReadAllowsOnceItAnswers() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         // (No thread waits for the tags: the request is under way, nothing subscribed yet.)
         assertFalse(f.isDone());
@@ -97,7 +96,7 @@ class LiveRequestsTest {
 
     @Test
     void aRootNarrowedWhileTheReadWaitedRefusesThePen() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         active.set(config(List.of("[default]Line1"), 20));
         reads.get(0).answer().complete(Set.of());
@@ -107,7 +106,7 @@ class LiveRequestsTest {
 
     @Test
     void aPenLimitLoweredWhileTheReadWaitedRefusesTheRequest() {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f;
         try {
             f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
@@ -123,7 +122,7 @@ class LiveRequestsTest {
 
     @Test
     void aSelectionSwitchedWhileTheReadWaitedSubscribesNothing() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         selection.select("other");
         reads.get(0).answer().complete(Set.of());
@@ -134,7 +133,7 @@ class LiveRequestsTest {
 
     @Test
     void levelsThatChangedWhileTheReadWaitedAreReadUnderAgain() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 10_000);
         // (The user signed out meanwhile: what Operator may read says nothing of the levels now.)
         levels.set(Clearance.NONE);
@@ -149,7 +148,7 @@ class LiveRequestsTest {
 
     @Test
     void aReadUnansweredByTheDeadlineTimesOut() throws Exception {
-        Selection sel = start();
+        ChartRequest sel = start();
         CompletableFuture<JsonObject> f = live.subscribe(sel, pens(), 1, 500, "load", System.currentTimeMillis() + 200);
         ExecutionException e = assertThrows(ExecutionException.class, () -> f.get(5, TimeUnit.SECONDS));
         assertInstanceOf(HistoryService.TimedOut.class, e.getCause());

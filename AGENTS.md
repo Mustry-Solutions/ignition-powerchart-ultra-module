@@ -310,6 +310,7 @@ Perspective session.
       by no thread, then the selection, configuration and levels asked again).
     - `PlatformResources`: the platform's historian and identity provider resources as the chart
       reads them (a historian's type kept while its resource is unchanged).
+    - `ChartRequest`: what a request keeps across a wait (its selection, identity and deadline).
     - `Authorization`: what a request may do now (see the protocol below), with the checks of each
       object in the classes above (`ReadAuthorization.Access`, `OverlayRequests.Access`,
       `SavedChartRequests.Authority`, `TagRequests.Rules`, `ChartService`, `PathRules`).
@@ -510,14 +511,18 @@ Protocol:
   appears in a batch, so this answer is the only place that says so.
 - **Authorization.** Every request is checked on the gateway: the user comes from the
   session, the configuration from the component's props (read on the session queue), every
-  tag path against the configuration's roots and historians. A request carries the
-  configuration selection it arrived under; what it may do is never kept across a wait.
+  tag path against the configuration's roots and historians. A request keeps one context
+  across every wait, `perspective/ChartRequest`: the configuration selection it arrived under,
+  its identity (the session's identity provider and username as the session had them when its
+  event was handled) and its deadline; what it may do is never kept across a wait.
   `perspective/Authorization` is the one step that says what it may do now: the selection
   still the component's (its generation), the configuration of that name as it is now
   (rules, permissions, chart table, alarm journal; one whose settings did not validate is
-  refused with why, `Configurations.Active.invalid`), the session's user now and its security
-  levels now (`tags/TagAccess.Clearance`, carried in the read rules). It is asked
-  when a request starts, again after each read (a tag's historian and its read permissions read
+  refused with why, `Configurations.Active.invalid`), the session's user now, which must still
+  be the request's identity (else `stale`: a sign-in or sign-out meanwhile; for a moved note's
+  removal the `incomplete` answer), and its security
+  levels now (`tags/TagAccess.Clearance`, carried in the read rules). Its identity is asked at
+  dispatch (`Authorization.sameUser`), the whole step when a request starts, again after each read (a tag's historian and its read permissions read
   again), right before
   every write (a saved chart, a star, a note), and right before every answer that carries
   protected data goes out (each history pen, each pen of a bars answer as the answer is put
