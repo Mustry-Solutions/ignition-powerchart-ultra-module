@@ -363,6 +363,26 @@ def late_page():
     return view("PowerChart Ultra: a chartId binding that comes late", c, {"chartId": ""})
 
 
+def long_text_page():
+    """A bound pen of text values far longer than a chart keeps (two that differ only at their end):
+    the chart shows them cut as the gateway cuts a tag's, an export writes them whole, and an Excel
+    file of a value longer than a cell holds is refused."""
+    c = chart({"configuration": "default", "chartUrl": "", "newChartUrl": "", "urlState": False,
+               "panel": {"open": False, "width": 320}, "boundPens": [],
+               "initial": {"pens": [], "span": "8h", "live": True, "stacked": False}}, chart_id=False)
+    c["propConfig"]["props.boundPens"] = {"binding": {
+        "type": "property", "config": {"path": "this.props.output"},
+        "transforms": [{"type": "script", "code": (
+            "\timport time\n"
+            "\thour = int(time.time() / 3600) * 3600000\n"
+            "\thead = u'Line stopped: ' * 3000\n"
+            "\treturn [{'id': 'report', 'name': 'Shift report', 'discrete': True, 'data': [\n"
+            "\t\t{'t': hour - 6 * 3600000, 'v': head + u'jam'},\n"
+            "\t\t{'t': hour - 4 * 3600000, 'v': head + u'door'},\n"
+            "\t\t{'t': hour - 2 * 3600000, 'v': u'Running'}]}]")}]}}
+    return view("PowerChart Ultra: long text values", c)
+
+
 def view(title, chart_component, params=None):
     return {"custom": {}, "params": params or {},
             "propConfig": {"params.chartId": {"paramDirection": "input", "persistent": True}} if params else {},
@@ -488,6 +508,7 @@ views = {
     "Switch": switch_page(),
     "Pair": pair_page(),
     "Late": late_page(),
+    "LongText": long_text_page(),
     "Overview": view("PowerChart Ultra: fixed overview trend", chart({
         "configuration": "default",
         "chartUrl": "",
@@ -528,6 +549,7 @@ pages = {"pages": {
     "/pair": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/pair/:chartId": {"title": "Two charts, two keys", "viewPath": "Pair"},
     "/late": {"title": "Late chartId", "viewPath": "Late"},
+    "/longtext": {"title": "Long text values", "viewPath": "LongText"},
     "/late/:chartId": {"title": "Late chartId", "viewPath": "Late"},
 }, "sharedDocks": {}}
 write(os.path.join(ROOT, 'page-config', 'config.json'), pages)
