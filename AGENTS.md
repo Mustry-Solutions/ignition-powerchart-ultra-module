@@ -386,7 +386,8 @@ Perspective session.
     hour, minute or second starts its wall time's own remainder before the instant, where that
     wall time happens twice too; an
     absolute edge kept with a relative one is kept as typed only in the form a link keeps,
-    `KEPT_ABSOLUTE`, else as the instant it read as).
+    `KEPT_ABSOLUTE`, else as the instant it read as; what a Time Range writes for its bindings,
+    `valueText`: a live span to the second, fixed edges to the millisecond in the form a link keeps).
   - `aggregation.ts`: aggregation sizing.
   - `series.ts`: series and live appends, and a text value cut for the chart by the gateway's
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
@@ -394,8 +395,10 @@ Perspective session.
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
     start nor end, else a range or why it is none, `coverProblem`, which covers nothing; rows an
-    export takes only when that range is exactly the one asked, `boundAnswers`) and a binding's
-    annotations (`parseAnnotations`).
+    export takes only when that range is exactly the one asked, `boundAnswers`; a dataset as
+    Perspective hands it, one object per row keyed by its column names, columns of other names
+    taken in their order, `columnsOf`; a quality as text read as its code or boolean) and a
+    binding's annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
   - `format.ts`: formats (at most 20 decimals, `MAX_DECIMALS`; without a format, four significant
@@ -426,6 +429,8 @@ Perspective session.
     allow) and its size checks (points, cells, and the text values over the whole export,
     `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`).
   - `zip.ts`: zip.
+  - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
+    too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
   - `penFacts.ts`: what a chart knows of each pen beyond its settings (name, unit, format,
@@ -479,7 +484,9 @@ Perspective session.
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
   - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
-    live values merged with them, with the request function and the chart's view and state handed in (its races
+    live values merged with them (each comparison read beside the chart's own read, on its own
+    earlier range, whether or not that read succeeds; a range, or a comparison's earlier range,
+    wholly after now empty until it starts, nothing read), with the request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
     are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
@@ -497,7 +504,8 @@ Perspective session.
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
     is read again, `heard`), and subscribing again after a silence or a failure (10 s, then up to
     a minute; a refusal is said and not retried).
-  - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a bar read names
+  - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a stream's range
+    wholly after now empty until it starts, nothing read; a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
     reads only the periods still open and adds them to the finished bars it keeps; its own
     clock, `tick` with the time handed in, reads every 30 s while the latest period the chart
@@ -538,7 +546,8 @@ Perspective session.
     (`outputRange`, from as far back as a comparison needs), sampled while live (`liveStep`), held
     at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
     that same range), and the end a range-bound pen should cover (`coverWanted`).
-  - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render.
+  - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render
+    (what it draws kept while its inputs are the same, `chart/chartModel.ts`).
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
@@ -557,7 +566,8 @@ Perspective session.
   - `PenEditor.tsx`: a pen's settings in the editor sheet.
   - `LimitsEditor.tsx`: a pen's limits section in it.
   - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
-    through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`).
+    through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`),
+    and a chart's start made again after it when it did not come through (`startAgain`).
   - `measure.ts`: text widths from a canvas for the label fitting in `chart/names.ts`.
   - `pageCover.ts`: how far an element of the page floating over the component's bottom edge
     (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep
