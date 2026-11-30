@@ -52,6 +52,24 @@ export function historianNotes(notes: HistorianNote[], pens: PenState[]): Note[]
     });
 }
 
+/**
+ * The notes the chart shows, the one set its plot, note flags and notes list are made from: the
+ * historians' notes, the chart's own and a binding's annotations, as they are kept.
+ */
+export interface ShownNotes {
+    historian: HistorianNote[];
+    own: Note[];
+    bound: Note[];
+    /** All of them as the plot and the flags draw them: the chart's own, a binding's, then the historians' on their pens. */
+    drawn: Note[];
+}
+
+/** The notes shown: all of them, or none while notes are hidden (the notes themselves are kept). */
+export function shownNotes(show: boolean, notes: Omit<ShownNotes, 'drawn'>, pens: PenState[]): ShownNotes {
+    if (!show) return { historian: [], own: [], bound: [], drawn: [] };
+    return { ...notes, drawn: [...notes.own, ...notes.bound, ...historianNotes(notes.historian, pens)] };
+}
+
 /** What the chart shows now, as the overlay loader reads it. */
 export interface OverlayView {
     chart: { start: number; end: number; live: boolean; alarms: boolean };

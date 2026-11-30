@@ -161,6 +161,20 @@ test('an anonymous note stays with the chart', async ({ page }) => {
     await page.getByTestId('pcu-dialog-ok').click();
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Visitor remark' })).toContainText('This chart');
+    const flags = page.getByTestId('pcu-note-flag');
+    await expect(flags.first()).toBeVisible();
+    const shown = await flags.count();
+    // Notes off hides the chart's own notes from the plot, its flags and the list; on again, they are back.
+    const notes = async () => {
+        await page.getByTestId('pcu-view').click();
+        await page.getByTestId('pcu-notes-toggle').click();
+    };
+    await notes();
+    await expect(flags).toHaveCount(0);
+    await expect(page.getByTestId('pcu-note-item')).toHaveCount(0);
+    await notes();
+    await expect(flags).toHaveCount(shown);
+    await expect(page.getByTestId('pcu-note-item').filter({ hasText: 'Visitor remark' })).toBeVisible();
 });
 
 test('a note on a calculated pen whose tag pens are all hidden goes on the pen its dialog shows, in the historian', async ({ page }) => {

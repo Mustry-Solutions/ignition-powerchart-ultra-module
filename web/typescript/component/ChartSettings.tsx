@@ -103,7 +103,7 @@ export class ChartSettings extends React.Component<ChartSettingsProps> {
                 <SheetSection title="Show">
                     <div className="pcu-choices">
                         {check(p.band, p.onBand, 'Min/max band', { help: 'Where a long range is aggregated', testId: 'pcu-settings-band' })}
-                        {check(p.notes, p.onNotes, 'Notes', { help: 'The pens\' historian annotations and the chart\'s own', testId: 'pcu-settings-notes' })}
+                        {check(p.notes, p.onNotes, 'Notes', { help: 'The pens\' historian annotations, the chart\'s own and the view\'s', testId: 'pcu-settings-notes' })}
                         {check(p.alarms, p.onAlarms, 'Alarms', { help: p.alarmsAvailable ? 'Alarm periods of the pens\' tags'
                             : 'No alarm journal is set in this configuration', disabled: !p.alarmsAvailable, testId: 'pcu-settings-alarms' })}
                     </div>
