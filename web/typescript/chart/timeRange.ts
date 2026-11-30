@@ -353,10 +353,11 @@ export function exprFits(expr: RangeExpr, start: number, end: number, live: bool
  * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
  */
 export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, given?: RangeExpr,
-    list: QuickRange[] = QUICK_RANGES): string {
+    list: QuickRange[] = QUICK_RANGES, exprTz = tz): string {
     // (Built from the range shown and its Live flag: an expression it no longer is, such as
     // "now-8h" kept by a range panned off it, says nothing.)
-    const expr = given && exprFits(given, start, end, live, tz, now) ? given : undefined;
+    // (The expression is checked in the zone it is worked out in, `exprTz`: a sync group's or a bound Time Range's.)
+    const expr = given && exprFits(given, start, end, live, exprTz, now) ? given : undefined;
     if (expr) {
         // (A quick range's own label, from the component's list, else the built-in one.)
         const q = list.find((x) => x.label && x.from === expr.from && x.to === expr.to)

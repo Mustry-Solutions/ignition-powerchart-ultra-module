@@ -68,3 +68,15 @@ describe('a fixed range on two lines where one is too narrow', () => {
         expect(splitRangeLabel('Today so far')).toBeNull();
     });
 });
+
+describe('a range kept as an expression from another zone', () => {
+    test('is named by its expression when checked in the zone it is worked out in', () => {
+        const now = Date.UTC(2026, 10, 30, 12);
+        const start = Date.UTC(2026, 10, 29, 23);
+        const expr = { from: 'now/d', to: 'now' };
+        // Brussels' Today so far on a chart in UTC: not UTC's today, so said in times there...
+        expect(rangeLabel(start, now, true, 'UTC', now, expr)).not.toBe('Today so far');
+        // ...and by its name when the expression's own zone is given.
+        expect(rangeLabel(start, now, true, 'UTC', now, expr, undefined, 'Europe/Brussels')).toBe('Today so far');
+    });
+});
