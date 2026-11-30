@@ -1,4 +1,4 @@
-import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart,
+import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
     tagPath, withinPenLimit } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -58,9 +58,29 @@ describe('chart state', () => {
     });
 
     test('duplicate and unsafe pen ids are replaced', () => {
-        const s = normalizeState({ pens: [{ id: 'a', path: '[x]1' }, { id: 'a', path: '[x]2' }, { id: 'b c', path: '[x]3' }] }, NOW);
+        const s = normalizeState({ pens: [{ id: 'p4', path: '[x]1' }, { id: 'p4', path: '[x]2' }, { id: 'b c', path: '[x]3' }] }, NOW);
         expect(new Set(s.pens.map((p) => p.id)).size).toBe(3);
-        expect(s.pens[0].id).toBe('a');
+        expect(s.pens[0].id).toBe('p4');
+        expect(s.pens.every((p) => PEN_ID.test(p.id))).toBe(true);
+    });
+
+    test('only ids of newPenId\'s form: "__proto__" and the like never key a record, and a calculation follows a renamed pen', () => {
+        const s = normalizeState({ pens: [
+            { id: '__proto__', path: '[x]A' }, { id: 'data', path: '[x]B' }, { id: 'constructor', path: '[x]C' },
+            { id: 'prototype', path: '[x]D' }, { id: 'p2', path: '[x]E' },
+            { id: 'c1', kind: 'calc', expr: '{#__proto__} + {data} + {#p2}' }
+        ] }, NOW);
+        const ids = s.pens.map((p) => p.id);
+        expect(ids.every((id) => PEN_ID.test(id))).toBe(true);
+        expect(new Set(ids).size).toBe(6);
+        expect(ids[4]).toBe('p2');
+        expect(ids.slice(0, 4)).not.toContain('p2');
+        // (The probe: data per pen id, as penData keeps it. Each pen reads its own series, none another's.)
+        const rec: Record<string, { path: string }> = {};
+        s.pens.forEach((p) => { rec[p.id] = { path: p.path ?? p.expr! }; });
+        expect(Object.getPrototypeOf(rec)).toBe(Object.prototype);
+        s.pens.forEach((p) => expect(rec[p.id].path).toBe(p.path ?? p.expr));
+        expect(s.pens[5].expr).toBe(`{#${ids[0]}} + {#${ids[1]}} + {#p2}`);
     });
 
     test('bad colours fall back to the palette', () => {
