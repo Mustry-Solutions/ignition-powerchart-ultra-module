@@ -30,6 +30,24 @@ describe('the layout for the room in the window', () => {
 });
 
 describe('From and To as a date and a 24-hour time', () => {
+    it('a day that starts after a skipped midnight shows as its 00:00, and ends the day before as 24:00', () => {
+        // America/Santiago: 7 September 2025 starts at 01:00 (UTC-3), 04:00 UTC.
+        const SCL = 'America/Santiago';
+        const sep7 = Date.UTC(2025, 8, 7, 4);
+        const sep6 = Date.UTC(2025, 8, 6, 4);
+        expect(edgeText(sep7, SCL)).toEqual({ date: '2025-09-07', time: '00:00' });
+        expect(edgeText(sep7, SCL, sep6)).toEqual({ date: '2025-09-06', time: '24:00' });
+        expect(rangeDays(sep6, sep7, SCL)).toEqual({ first: '2025-09-06', last: '2025-09-06' });
+        // (Picked in the calendar and read back: the same instants.)
+        const day = pickDay('2025-09-07', { anchor: null, spanLock: false, span: DAY, fromTime: '00:00', tz: SCL });
+        expect(resolveEdges({ from: day.from, to: day.to, toNow: false }, SCL, sep7))
+            .toMatchObject({ ok: true, start: sep7, end: Date.UTC(2025, 8, 8, 3) });
+        // (With the span locked, from that day's start.)
+        const locked = pickDay('2025-09-07', { anchor: null, spanLock: true, span: HOUR, fromTime: '00:00', tz: SCL });
+        expect(locked.from).toEqual({ date: '2025-09-07', time: '00:00' });
+        expect(resolveEdges({ from: locked.from, to: locked.to, toNow: false }, SCL, sep7)).toMatchObject({ ok: true, start: sep7, end: sep7 + HOUR });
+    });
+
     it('shows seconds only when there are some', () => {
         expect(edgeText(t('2026-11-27 06:04'), TZ)).toEqual({ date: '2026-11-27', time: '06:04' });
         expect(edgeText(t('2026-11-27 06:04:30'), TZ)).toEqual({ date: '2026-11-27', time: '06:04:30' });
