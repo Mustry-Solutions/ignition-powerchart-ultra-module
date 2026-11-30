@@ -21,17 +21,19 @@ export type Node =
 
 export class CalcError extends Error {}
 
-const FUNCTIONS: Record<string, [number, number]> = {
-    derivative: [1, 2],
-    delta: [1, 1],
-    offset: [2, 2],
-    scale: [2, 2],
-    sum: [1, 50],
-    avg: [1, 50],
-    min: [1, 50],
-    max: [1, 50],
-    abs: [1, 1]
-};
+/** The functions an expression may call with their least and most arguments: a Map, so a name an
+ * object has of its own (`constructor`, `__proto__`) is no function. */
+const FUNCTIONS = new Map<string, [number, number]>([
+    ['derivative', [1, 2]],
+    ['delta', [1, 1]],
+    ['offset', [2, 2]],
+    ['scale', [2, 2]],
+    ['sum', [1, 50]],
+    ['avg', [1, 50]],
+    ['min', [1, 50]],
+    ['max', [1, 50]],
+    ['abs', [1, 1]]
+]);
 
 /**
  * The ready-made calculations. `unit`: the result's unit from its first pen's unit (a rate adds
@@ -133,7 +135,7 @@ export function parse(src: string): Node {
         }
         if (t.k === 'id') {
             p++;
-            const arity = FUNCTIONS[t.v];
+            const arity = FUNCTIONS.get(t.v);
             if (!arity) {
                 throw new CalcError(`Unknown function "${t.v}".`);
             }

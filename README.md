@@ -87,7 +87,7 @@ activation, no fee per gateway.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
-  place. A text value of more than 256 characters reaches the chart cut, with its
+  place. A text value of more than 256 characters (a tag's or a binding's) reaches the chart cut, with its
   length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
   long values that differ only further on stay two states; an export writes it whole.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
@@ -156,7 +156,9 @@ activation, no fee per gateway.
   text values in the browser (text pens, bound and calculated ones too; every bound
   pen the file needs, a hidden input of a calculated pen too, counts before anything
   is read). In the CSV a number is a number and a text value is quoted text, also
-  one that looks like a number (`"001"`). The gateway
+  one that looks like a number (`"001"`). An Excel file with a text value longer
+  than the 32,767 characters an Excel cell holds is refused before it is written,
+  naming the pen and the time; the CSV keeps the whole value. The gateway
   sends the points in pages of at most 20,000 points and about 8 MiB of value text,
   and refuses an export past 512 MiB of value text (a text value counts its length,
   any other value 16 bytes), naming the range. It works out only the
@@ -417,7 +419,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   keeps that page in its link and its own saved chart in its own entry
   (`#side=...`), also when its `chartId` binding asks for that chart; the
   recipient's chart opens it, with its access checked, whatever their own
-  binding asks for.
+  binding asks for, also when that binding comes after the link opened: the
+  link's chart stays while its entry is the chart's, until the user shows
+  another chart there.
 
 ### Favourites
 
@@ -664,7 +668,9 @@ A pen shown as bars per period is compared with the bars of the earlier period, 
 with the same period and value (a sum per hour a day earlier) and drawn as outlines in
 the comparison's dash over the pen's own bars. The x-trace says the earlier bar that
 holds the time, its tooltip that bar's own period ("1 day earlier, Sat 28 Nov 19:00 to
-20:00").
+20:00"). A pen whose bars, or earlier bars, did not come through this time (the gateway
+busy, no answer in time) is read again on its own after 10 s, then up to a minute, also
+on a fixed range whose bars have all settled; the other pens' bars stay as they came.
 
 `compareTo` does the same from a binding, for example the starts of earlier
 batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):

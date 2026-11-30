@@ -149,6 +149,28 @@ export function exportRefusal(size: ExportSize, maxPoints: number | null): strin
     return null;
 }
 
+/** Most characters an Excel cell holds: a longer text value makes a file Excel repairs or refuses. */
+export const MAX_XLSX_CELL_TEXT = 32_767;
+
+/**
+ * Why an xlsx file of these pens is refused, or null: a text value in the range longer than an
+ * Excel cell holds (the first one met, by pen then time), named by its pen and time in the zone.
+ * A CSV file keeps it whole.
+ */
+export function xlsxRefusal(pens: ExportPen[], start: number, end: number, tz: string): string | null {
+    for (const p of pens) {
+        const { t, v } = p.data;
+        for (let i = 0; i < t.length; i++) {
+            const x = v[i];
+            if (t[i] >= start && t[i] <= end && typeof x === 'string' && x.length > MAX_XLSX_CELL_TEXT) {
+                return `${p.name} has a value of ${x.length.toLocaleString('en')} characters at ${formatIso(t[i], tz)}, `
+                    + `more than the ${MAX_XLSX_CELL_TEXT.toLocaleString('en')} an Excel cell holds: export CSV to keep the whole value.`;
+            }
+        }
+    }
+    return null;
+}
+
 /**
  * Points of every pen on the union of their timestamps, within [start, end]. When a pen
  * has several points at one timestamp, that timestamp gets as many rows, so no stored

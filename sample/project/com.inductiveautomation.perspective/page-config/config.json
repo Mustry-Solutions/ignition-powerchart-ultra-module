@@ -80,6 +80,10 @@
       "title": "Late chartId",
       "viewPath": "Late"
     },
+    "/longtext": {
+      "title": "Long text values",
+      "viewPath": "LongText"
+    },
     "/late/:chartId": {
       "title": "Late chartId",
       "viewPath": "Late"

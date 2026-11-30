@@ -1,4 +1,4 @@
-import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries } from '../chart/exportData';
+import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, MAX_XLSX_CELL_TEXT, readTooLarge, safeText, textSize, textTooLarge, xlsxEntries, xlsxRefusal } from '../chart/exportData';
 import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, runExport, waitForBound } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, zip } from '../chart/zip';
@@ -559,6 +559,34 @@ describe('an export\'s text budget', () => {
         await expect(runExport(r, () => undefined)).rejects.toThrow(new ExportTooLarge(textTooLarge()));
         expect(asked).toEqual([]);
         expect(calculated).toBe(0);
+    });
+
+    test('an xlsx file with a text value longer than an Excel cell holds is refused before download, naming the pen and time; CSV keeps it', async () => {
+        const long = 'x'.repeat(40_000);
+        const at = T0 + 1000;
+        const flow: PenState = { id: 'p1', kind: 'tag', path: '[default]Events', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const run = async (kind: 'csv' | 'xlsx') => {
+            const saved: Blob[] = [];
+            const r = exportRequest({
+                kind, pens: [flow], visible: [flow], needed: new Set(['p1']), tags: [{ id: 'p1', path: flow.path! }], bound: [],
+                column: () => ({ name: 'Events', unit: '', source: flow.path! }), calculate: () => ({}),
+                info: { title: 'T', start: T0, end: T0 + 2000, timeZone: 'UTC', exportedAt: T0, exportedBy: '' }, maxPoints: null,
+                request: async <T>(op: string): Promise<T> => (op === 'export.start' ? { token: 'x' }
+                    : { t: [T0, at], v: ['Running', long], done: true }) as unknown as T,
+                progress: () => undefined
+            });
+            await runExport(r, (file) => saved.push(file));
+            return saved;
+        };
+        await expect(run('xlsx')).rejects.toThrow(new ExportTooLarge('Events has a value of 40,000 characters at 2026-11-25T09:00:01.000+00:00, '
+            + 'more than the 32,767 an Excel cell holds: export CSV to keep the whole value.'));
+        const csv = await (await run('csv'))[0].text();
+        expect(csv).toContain(`"${long}"`);
+        // (Exactly as many characters as a cell holds is written; a value outside the range is no matter.)
+        const pen = (v: string, t = at) => ({ name: 'Lab', unit: '', source: '', data: { mode: 'raw' as const, t: [t], v: [v] } });
+        expect(xlsxRefusal([pen('y'.repeat(MAX_XLSX_CELL_TEXT))], T0, T0 + 2000, 'UTC')).toBeNull();
+        expect(xlsxRefusal([pen(long, T0 + 5000)], T0, T0 + 2000, 'UTC')).toBeNull();
+        expect(xlsxRefusal([pen(long)], T0, T0 + 2000, 'Europe/Brussels')).toMatch(/^Lab has a value of 40,000 characters at 2026-11-25T10:00:01.000\+01:00/);
     });
 
     test('the gateway\'s refusal of a page\'s size says so as one too', async () => {

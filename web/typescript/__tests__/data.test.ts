@@ -1,6 +1,6 @@
 import { formatValue } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, BAD, badPeriods, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
+import { appendLive, BAD, badPeriods, chartText, MAX_CHART_TEXT, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
 import { boundAnswers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
 
 describe('aggregation sizing', () => {
@@ -384,6 +384,31 @@ describe('bound pens that follow the range', () => {
 });
 
 describe('bound pens, discrete text', () => {
+    test('a long text value is cut on the chart as the gateway cuts a tag\'s, and an export keeps it whole', () => {
+        // (The gateway's Series.chartText: the first 256 characters, the count of characters and
+        // the CRC-32 of the whole value's UTF-8 bytes.)
+        expect(MAX_CHART_TEXT).toBe(256);
+        expect(chartText('x'.repeat(256))).toBe('x'.repeat(256));
+        expect(chartText('a'.repeat(4096))).toBe(`${'a'.repeat(256)}\u2026 (4096 characters, #9c99dc73)`);
+        // (A character of two units across the cut is left out whole, and counted as one.)
+        expect(chartText(`${'x'.repeat(255)}\u{1F600}${'y'.repeat(10)}`)).toBe(`${'x'.repeat(255)}\u2026 (266 characters, #750b9868)`);
+        const jam = `${'Line stopped: '.repeat(100)}jam`;
+        const door = `${'Line stopped: '.repeat(100)}door`;
+        const [p] = parseBoundPens([{ id: 'events', data: [{ t: 1, v: jam }, { t: 2, v: door }, { t: 3, v: 'Running' }, { t: 4, v: jam }] }]);
+        expect(p.data.v[0]).toBe(`${jam.slice(0, 256)}\u2026 (1403 characters, #cf517c29)`);
+        // Two values that differ only past the cut stay two states; the same value is one.
+        expect(p.data.v[1]).not.toBe(p.data.v[0]);
+        expect(p.data.v[3]).toBe(p.data.v[0]);
+        expect(p.data.v[2]).toBe('Running');
+        expect(p.rows.v).toEqual([jam, door, 'Running', jam]);
+        // (Also with gap points, and a code the states map names keeps its label.)
+        const [g] = parseBoundPens([{ id: 'g', gapAfter: 1000, states: { [door]: 'Door open' },
+            data: [{ t: 0, v: jam }, { t: 5000, v: door }] }]);
+        expect(g.data.v).toEqual([chartText(jam), null, door]);
+        expect(formatValue(g.data.v[2], undefined, undefined, g.states)).toBe('Door open');
+        expect(g.rows.v).toEqual([jam, door]);
+    });
+
     test('an explicitly discrete pen keeps numeric-looking text as distinct states', () => {
         const [p] = parseBoundPens([{ id: 'x', discrete: true, data: [{ t: 1, v: '001' }, { t: 2, v: '1' }, { t: 3, v: '01' }] }]);
         expect(p.data.v).toEqual(['001', '1', '01']);

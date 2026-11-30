@@ -389,8 +389,9 @@ Perspective session.
     absolute edge kept with a relative one is kept as typed only in the form a link keeps,
     `KEPT_ABSOLUTE`, else as the instant it read as).
   - `aggregation.ts`: aggregation sizing.
-  - `series.ts`: series and live appends.
-  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points for the chart;
+  - `series.ts`: series and live appends, and a text value cut for the chart by the gateway's
+    rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
+  - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
     guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
     start nor end, else a range or why it is none, `coverProblem`, which covers nothing; rows an
@@ -424,7 +425,7 @@ Perspective session.
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
-    `MAX_EXPORT_TEXT`).
+    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`).
   - `zip.ts`: zip.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
     limit series in `limitSeries.ts` and shared drawing helpers in `draw.ts`.
@@ -465,9 +466,13 @@ Perspective session.
     address goes on screen through the component's one path for it (`showLinked`: within the
     limits now, reads reset, the notice), at the start, for a pasted link and for browser Back
     and Forward alike (an address write the browser refuses leaves the address as it is, and
-    the chart change goes on, `setAddress`); for the chart that owns the path, the saved chart
-    its route names counts first, also while its `chartId` binding has not come yet
-    (`requestedChartId`).
+    the chart change goes on, `setAddress`); the one owner of which saved chart the chart is
+    asked for, at the start, on a change of its `chartId` (`reroute`), a switch of configuration
+    and a pasted link (`requestedChartId`): for the chart that owns the path, the saved chart
+    its route names counts first, also while its `chartId` binding has not come yet; for any
+    other, the saved chart a link's entry named as it read it, while its entry in the address
+    still names it and no other chart was shown (`linkedId`), also over a `chartId` binding
+    that comes after it opened).
   - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
     hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
@@ -499,7 +504,10 @@ Perspective session.
     clock, `tick` with the time handed in, reads every 30 s while the latest period the chart
     shows part of is open, past a fixed range's end too, and once more when that period's end
     has settled, owed until a read starts after it was asked, also past a read on its way; line
-    history stays on the range's end).
+    history stays on the range's end; a stream's pens that said `busy` or `timeout`, or a read
+    of it that failed so, are not counted as read and are read again alone over the same range
+    after the backoff while the chart shows that range for the same inputs, else the bars anew,
+    the other pens' bars kept, `Owed`; a read of every pen of the stream stands for it).
   - `LoadCount.ts`: the one count both loaders number their reads in (the load's `loadId` and
     `seq`).
   - `OverlayLoader.ts`: the same for alarm periods and historian notes (with the notes range
@@ -549,7 +557,8 @@ Perspective session.
   - `Dialogs.tsx`: the modal dialogs (save, confirm, calculated pen, note, comparison).
   - `PenEditor.tsx`: a pen's settings in the editor sheet.
   - `LimitsEditor.tsx`: a pen's limits section in it.
-  - `errors.ts`: a failed request's text and code.
+  - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
+    through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`).
   - `measure.ts`: text widths from a canvas for the label fitting in `chart/names.ts`.
   - `pageCover.ts`: how far an element of the page floating over the component's bottom edge
     (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep
