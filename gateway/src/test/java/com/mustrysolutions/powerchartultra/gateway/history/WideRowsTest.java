@@ -39,6 +39,38 @@ class WideRowsTest {
         assertEquals(Series.GOOD, out.quality(1));
     }
 
+    @Test
+    void aSliceWithAnyGoodSampleIsDrawnUncertainAndOnlyAZeroShareIsAGap() {
+        // (One good reading among 4,000 on the TimescaleDB historian's percentage: 0.025 %.)
+        Series out = new Series(Series.Mode.AGGREGATED);
+        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.TIMESCALEDB, 10,
+            Long.MAX_VALUE);
+        w.write(row(0, 4.0, 4000, 0.025), new QualityCode[] {G, G, G, G, G, G});
+        // (On the Core historian's time-weighted fraction: a good value held for a moment.)
+        HistoryService.WideWriter core = new HistoryService.WideWriter(out, Long.MAX_VALUE, HistorianType.CORE, 10,
+            Long.MAX_VALUE);
+        core.write(row(10, 5.0, 4000, 0.0002), new QualityCode[] {G, G, G, G, G, G});
+        // (A share of exactly 0: no good sample, a gap.)
+        core.write(row(20, 6.0, 4000, 0.0), new QualityCode[] {G, G, G, G, G, G});
+        assertEquals(3, out.size());
+        assertEquals(4.0, ((Number) out.value(0)).doubleValue(), 1e-9);
+        assertEquals(Series.UNCERTAIN, out.quality(0));
+        assertEquals(5.0, ((Number) out.value(1)).doubleValue(), 1e-9);
+        assertEquals(Series.UNCERTAIN, out.quality(1));
+        assertEquals(null, out.value(2));
+        assertEquals(Series.BAD, out.quality(2));
+    }
+
+    @Test
+    void aShareTheHistorianMarksBadSaysNothingOfTheSlice() {
+        Series out = new Series(Series.Mode.AGGREGATED);
+        HistoryService.WideWriter w = new HistoryService.WideWriter(out, Long.MAX_VALUE);
+        w.write(row(0, 4.0, 5, 0.0), new QualityCode[] {G, G, G, G, G, QualityCode.Bad_Stale});
+        assertEquals(1, out.size());
+        assertEquals(4.0, ((Number) out.value(0)).doubleValue(), 1e-9);
+        assertEquals(Series.GOOD, out.quality(0));
+    }
+
     // ----- bars from slices -----
 
     /** A slice row: start, sum, count, minimum, maximum, share of good. */

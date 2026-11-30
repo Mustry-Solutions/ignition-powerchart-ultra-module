@@ -916,11 +916,14 @@ public final class HistoryService {
             // A slice with bad data has no trustworthy minimum or maximum either.
             Double lo = number(row, 2, qualities);
             Double hi = number(row, 3, qualities);
-            // The share of good samples (a fraction; some historians give a percentage):
-            // none good is a gap, some bad makes the slice uncertain.
-            if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
+            // The share of good samples (a fraction; some historians give a percentage): only a
+            // share of exactly 0 (one the historian does not mark bad itself) is a slice of no
+            // good sample, a gap. Any share above it holds good data (one good reading among
+            // thousands is still one): drawn, and uncertain while some samples are bad.
+            if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())
+                    && column(qualities, 5) != Series.BAD) {
                 double good = type.fraction(pg.doubleValue());
-                if (good <= 0.0005) {
+                if (good <= 0.0) {
                     avg = null;
                 } else if (good < 0.9995 && q == Series.GOOD && t < lastSliceFrom) {
                     // (Not for the last slice: the share is weighted by time over the whole
