@@ -30,7 +30,7 @@ import { ChartSummary, SavedChart, SavedCharts, SavedState } from './SavedCharts
 import { hasDataIn, PenData, PenResult, sliceBracketed, sliceData, windowOf } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
-    PenState, PenStyle, sameChart
+    penLimit, PenState, PenStyle, sameChart
 } from '../chart/state';
 import {
     emptyHistory, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
@@ -64,8 +64,10 @@ interface ConfigInfo {
     exists: boolean;
     savesCharts: boolean;
     problem?: string;
-    /** The configuration's limits; null: no limit. */
+    /** The configuration's limits; null: no limit (pens: the gateway's limit, see penLimit). */
     maxPens: number | null;
+    /** The most pens a chart may have here, as the gateway counts (an older gateway does not say). */
+    penLimit?: number;
     maxRangeMs: number | null;
     maxExportPoints: number | null;
     alarms: boolean;
@@ -585,12 +587,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /** The chart from props.initial: tag pens and span. */
-    private initialChart(now: number, maxPens = this.state?.config?.maxPens ?? Infinity): ChartState {
+    private initialChart(now: number, maxPens = penLimit(this.state?.config)): ChartState {
         const init = this.props.props.initial;
         const spanMs = parseSpan(init.span);
         const base = defaultState(now, Number.isFinite(spanMs) ? spanMs : 8 * HOUR);
         const pens: PenState[] = [];
         for (const ip of init.pens) {
+            // (Within the pen limit, as every pen added later: the gateway reads no more.)
+            if (pens.length >= maxPens) break;
             if (!ip || typeof ip.path !== 'string' || !ip.path) continue;
             const limits = limitsOf(ip.limits);
             pens.push({ id: newPenId(pens), kind: 'tag', path: ip.path, name: ip.name || undefined, unit: ip.unit || undefined,
@@ -599,10 +603,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         // Bound pens marked visible start on the chart, within the pen limit (and ones whose
         // binding answers later join it then, see componentDidUpdate).
-        const max = maxPens;
         for (const b of this.boundPens()) {
             this.knownBound.add(b.id);
-            if (b.visible && pens.length < max) {
+            if (b.visible && pens.length < maxPens) {
                 pens.push({ id: newPenId(pens), kind: 'bound', ref: b.id, color: b.color || nextColor(pens), visible: true,
                     axis: 'auto', line: b.discrete ? 'step' : 'linear' });
             }
@@ -611,12 +614,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private async start(): Promise<void> {
-        let maxPens = Infinity;
+        let maxPens = penLimit(null);
         try {
-            const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
+            const init = await this.request<{ user: Me; configuration: ConfigInfo; penLimit?: number }>('init');
             if (!this.mounted) return;
-            const config = init.configuration;
-            maxPens = config.maxPens ?? Infinity;
+            // (The gateway's pen limit, with the configuration or beside it; an older gateway sends none.)
+            const config = { ...init.configuration, penLimit: init.configuration.penLimit ?? init.penLimit };
+            maxPens = penLimit(config);
             const notice: Notice | null = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
             this.setState({ user: init.user, config, notice });
@@ -1489,7 +1493,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Whether the chart has as many pens as the configuration allows (and says so). */
     private atPenLimit(): boolean {
-        const max = this.state.config?.maxPens ?? Infinity;
+        const max = penLimit(this.state.config);
         if (this.state.chart.pens.length < max) {
             // (A pen is on its way: a layout the chart then picks by itself is announced, see announceAutoStack.)
             this.penAddedAt = Date.now();
@@ -1539,7 +1543,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const fresh = this.boundPens().filter((b) => !this.knownBound.has(b.id));
         fresh.forEach((b) => this.knownBound.add(b.id));
         if (this.state.saved || this.routeId || this.fromLink) return;
-        const room = Math.max(0, (this.state.config?.maxPens ?? Infinity) - this.state.chart.pens.length);
+        const room = Math.max(0, penLimit(this.state.config) - this.state.chart.pens.length);
         // Within the pen limit; the rest stay in the side panel to add by hand.
         const add = fresh.filter((b) => b.visible && !this.state.chart.pens.some((p) => p.kind === 'bound' && p.ref === b.id))
             .slice(0, room);
