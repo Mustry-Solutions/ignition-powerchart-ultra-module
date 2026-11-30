@@ -218,7 +218,7 @@ are renamed or deleted; the gateway page says so. Each has:
 | Setting | Meaning |
 |---|---|
 | Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
-| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to (also while it is disabled), and one that is renamed or deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
+| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -275,9 +275,13 @@ gateway log: one whose settings break a rule still loads, and a chart that uses 
 why and shows nothing until it is corrected; one whose `config.json` cannot be read at all (a limit that is no
 whole number, say) does not run, and keeps the chart table it owns until it can be read again
 (also when another configuration has its name but for case). A renamed configuration keeps its chart table,
-also when its old name is given to a new configuration on another table.
+enabled or disabled, also when its old name is given to a new configuration and when another
+configuration reaches the same database through a second connection. Two records with one key (a
+configuration folder copied by hand) do not run, and the gateway page says why: delete the copy,
+or remove the `uuid` from its `resource.json` so it gets a key of its own.
 An upgrade keeps every configuration; a description that the earlier page
-kept as an attribute moves to the resource's own description on start.
+kept as an attribute moves to the resource's own description on start, and a configuration
+without a key (written by hand) is given one, its chart table kept.
 
 The component's `configuration` prop names the configuration it uses. The gateway
 ignores writes to it from the browser, but it trusts bindings: bind it only to

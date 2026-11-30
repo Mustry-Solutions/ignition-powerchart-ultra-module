@@ -10,12 +10,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
 import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
+
+import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
 
 /**
  * Which configurations run, the names shared but for case and who owns which chart table are all
@@ -24,6 +27,11 @@ import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 class InventoryTest {
 
     private static final Configurations.Claims NO_CLAIMS = c -> Optional.empty();
+
+    /** Whether the configuration that {@code owner} names (by name, a claim from before keys) keeps its table from {@code self}. */
+    private static boolean keeps(String owner, String self, ChartConfiguration mine, Inventory inv) {
+        return Configurations.keepsTable(new ChartStore.Claim(owner, "c1"), self, null, mine, inv.owners(), NO_CLAIMS);
+    }
 
     private static Resource stored(String name, boolean enabled, String json) {
         return Resource.newBuilder()
@@ -56,11 +64,8 @@ class InventoryTest {
         Resource twin = on("plant", "pcx_");
         Resource third = on("Third", "pcu_");
         Inventory inv = Inventory.of(List.of(plant, twin, third), List.of(decoded(twin), decoded(third)));
-        Map<String, ChartConfiguration> owners = inv.owners();
-        assertTrue(owners.containsKey("plant"));
-        assertNull(owners.get("plant"), "its owner cannot be told for sure");
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Third", decoded(third).config(), owners, NO_CLAIMS),
-            "Third does not take Plant's charts");
+        assertEquals(2, inv.owners().named("plant").size(), "its owner cannot be told for sure");
+        assertTrue(keeps("Plant", "Third", decoded(third).config(), inv), "Third does not take Plant's charts");
         // (Both Plants are faulted with why; Third runs.)
         assertEquals(Set.of("plant"), inv.ambiguous().keySet());
         assertEquals(List.of("Third"), inv.runnable().stream().map(DecodedResource::name).toList());
@@ -71,7 +76,7 @@ class InventoryTest {
     void anUnreadableOwnerAloneKeepsItsTable() throws Exception {
         Resource third = on("Third", "pcu_");
         Inventory inv = Inventory.of(List.of(unreadable("Plant"), third), List.of(decoded(third)));
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Third", decoded(third).config(), inv.owners(), NO_CLAIMS));
+        assertTrue(keeps("Plant", "Third", decoded(third).config(), inv));
         assertTrue(inv.unreadable().get("plant").contains("twelve"), inv.unreadable().toString());
         assertTrue(inv.ambiguous().isEmpty());
     }
@@ -82,8 +87,8 @@ class InventoryTest {
         Resource lower = on("plant", "pcx_");
         Resource third = on("Third", "pcu_");
         Inventory inv = Inventory.of(List.of(plant, lower, third), List.of(decoded(plant), decoded(lower), decoded(third)));
-        assertNull(inv.owners().get("plant"));
-        assertTrue(Configurations.keepsTable("plant", "c1", "Third", decoded(third).config(), inv.owners(), NO_CLAIMS));
+        assertEquals(2, inv.owners().named("plant").size());
+        assertTrue(keeps("plant", "Third", decoded(third).config(), inv));
         assertEquals(List.of("Third"), inv.runnable().stream().map(DecodedResource::name).toList());
         assertEquals("The configurations 'Plant', 'plant' differ only in case, so none of them runs: a chart finds its "
             + "configuration by name whatever the case. Rename or delete all but one.", inv.ambiguous().get("plant"));
@@ -95,16 +100,15 @@ class InventoryTest {
         Resource site = on("Site", "pcs_");
         Resource renamed = on("Site", "pcn_");
         Inventory inv = Inventory.of(List.of(plant, site), List.of(decoded(renamed)));
-        assertEquals("pcu_", inv.owners().get("plant").tablePrefix(), "disabled, still the owner");
-        assertEquals("pcn_", inv.owners().get("site").tablePrefix(), "the update applied is newer");
+        assertEquals("pcu_", inv.owners().named("plant").get(0).config().tablePrefix(), "disabled, still the owner");
+        assertEquals("pcn_", inv.owners().named("site").get(0).config().tablePrefix(), "the update applied is newer");
         // (Disabled: it does not run, and keeps its table.)
         assertEquals(List.of("Site"), inv.runnable().stream().map(DecodedResource::name).toList());
-        assertTrue(Configurations.keepsTable("Plant", "c1", "Site", decoded(on("Site", "pcu_")).config(), inv.owners(),
-            NO_CLAIMS));
+        assertTrue(keeps("Plant", "Site", decoded(on("Site", "pcu_")).config(), inv));
         // (A record the update reads again is readable, however the stored copy read.)
         Resource fixed = on("Plant", "pcu_");
         Inventory later = Inventory.of(List.of(unreadable("Plant")), List.of(decoded(fixed)));
-        assertEquals("pcu_", later.owners().get("plant").tablePrefix());
+        assertEquals("pcu_", later.owners().named("plant").get(0).config().tablePrefix());
         assertTrue(later.unreadable().isEmpty());
     }
 
@@ -112,7 +116,80 @@ class InventoryTest {
     void anOwnerWhoseRecordIsGoneOrNamesAnotherTableHandsItOn() throws Exception {
         Resource third = on("Third", "pcu_");
         Inventory inv = Inventory.of(List.of(on("Plant", "pcx_"), third), List.of(decoded(third)));
-        assertFalse(Configurations.keepsTable("Plant", "c1", "Third", decoded(third).config(), inv.owners(), NO_CLAIMS));
-        assertFalse(Configurations.keepsTable("Gone", "c1", "Third", decoded(third).config(), inv.owners(), NO_CLAIMS));
+        assertFalse(keeps("Plant", "Third", decoded(third).config(), inv));
+        assertFalse(keeps("Gone", "Third", decoded(third).config(), inv));
+    }
+
+    // ----- a configuration's key: its resource's uuid, kept through a rename -----
+
+    private static final String KEY = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
+
+    private static Resource keyed(Resource r, String key) {
+        return r.toBuilder().putAttribute("uuid", key).build();
+    }
+
+    private static Resource onConnection(String name, String connection, String prefix, boolean enabled) {
+        return stored(name, enabled, "{\"databaseConnection\": \"" + connection + "\", \"tablePrefix\": \"" + prefix
+            + "\"}");
+    }
+
+    @Test
+    void aDisabledConfigurationRenamedKeepsItsTableFromAnotherOnASecondConnectionToTheSameDatabase() throws Exception {
+        // (Plant claimed pcu_ through plantDb under its key; disabled, it was renamed Site. Maintenance
+        // reaches the same database through maintDb, with the same prefix.)
+        Resource site = keyed(onConnection("Site", "plantDb", "pcu_", false), KEY);
+        Resource maintenance = keyed(onConnection("Maintenance", "maintDb", "pcu_", true), UUID.randomUUID().toString());
+        Inventory inv = Inventory.of(List.of(site, maintenance), List.of(decoded(maintenance)));
+        assertEquals(KEY, inv.owners().named("site").get(0).key());
+        ChartStore.Claim plants = new ChartStore.Claim("Plant", "c1", KEY);
+        // (The same claim read through Site's own connection: one table.)
+        Configurations.Claims same = c -> Optional.of(plants);
+        ChartConfiguration mine = decoded(maintenance).config();
+        String maintenanceKey = Inventory.key(maintenance);
+        assertTrue(Configurations.keepsTable(plants, "Maintenance", maintenanceKey, mine, inv.owners(), same));
+        assertTrue(Configurations.keepsTable(plants, "Maintenance", maintenanceKey, mine, inv.owners(), NO_CLAIMS),
+            "cannot be read: kept");
+        // (By name alone, as before keys, Plant would be gone and its table handed on.)
+        assertFalse(Configurations.keepsTable(new ChartStore.Claim("Plant", "c1"), "Maintenance", maintenanceKey, mine,
+            inv.owners(), same));
+        // (Its own claim under any name.)
+        assertFalse(Configurations.keepsTable(plants, "Site", KEY, decoded(site).config(), inv.owners(), same));
+        // (Deleted: handed on, also to a new configuration that took the old name.)
+        Resource newPlant = keyed(onConnection("Plant", "maintDb", "pcz_", true), UUID.randomUUID().toString());
+        Inventory gone = Inventory.of(List.of(newPlant, maintenance), List.of(decoded(newPlant), decoded(maintenance)));
+        assertFalse(Configurations.keepsTable(plants, "Maintenance", maintenanceKey, mine, gone.owners(), same));
+        // (A record of its name without a key yet may be it: kept.)
+        Inventory unkeyed = Inventory.of(List.of(onConnection("Plant", "plantDb", "pcu_", false), maintenance),
+            List.of(decoded(maintenance)));
+        assertTrue(Configurations.keepsTable(plants, "Maintenance", maintenanceKey, mine, unkeyed.owners(), same));
+    }
+
+    @Test
+    void copiesOfOneConfigurationNeitherRunNorTakeEachOthersTableAndSayWhy() throws Exception {
+        // (A resource folder copied on disk keeps the uuid; the platform's own copy makes a new one.)
+        Resource plant = keyed(onConnection("Plant", "plantDb", "pcu_", true), KEY);
+        Resource copy = keyed(onConnection("Plant2", "maintDb", "pcu_", true), KEY);
+        Resource third = keyed(onConnection("Third", "db", "pcx_", true), UUID.randomUUID().toString());
+        Inventory inv = Inventory.of(List.of(plant, copy, third), List.of(decoded(plant), decoded(copy), decoded(third)));
+        assertEquals(List.of("Third"), inv.runnable().stream().map(DecodedResource::name).toList());
+        assertEquals(Set.of("plant", "plant2"), inv.ambiguous().keySet());
+        assertTrue(inv.ambiguous().get("plant2").contains("are copies of one configuration"), inv.ambiguous().get("plant2"));
+        assertTrue(inv.ambiguous().get("plant2").contains("'Plant', 'Plant2'"), inv.ambiguous().get("plant2"));
+        // (Neither can be told for the other: the table stays where it is.)
+        ChartStore.Claim claim = new ChartStore.Claim("Plant", "c1", KEY);
+        assertTrue(Configurations.keepsTable(claim, "Third", Inventory.key(third), decoded(third).config(), inv.owners(),
+            NO_CLAIMS));
+    }
+
+    @Test
+    void aRecordWithoutAKeyIsGivenOneAndOneWithAKeyKeepsIt() throws Exception {
+        Resource bare = on("Plant", "pcu_");
+        assertNull(Inventory.key(bare));
+        Resource given = Configurations.keyGiven(bare).orElseThrow();
+        assertEquals(UUID.fromString(Inventory.key(given)).toString(), Inventory.key(given));
+        assertEquals(decoded(bare).config(), decoded(given).config(), "its settings as they were");
+        assertTrue(Configurations.keyGiven(given).isEmpty());
+        // (A uuid that is no uuid counts as none.)
+        assertNull(Inventory.key(keyed(bare, "not-a-uuid")));
     }
 }

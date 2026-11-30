@@ -11,24 +11,31 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import com.inductiveautomation.ignition.common.resourcecollection.Resource;
+import com.inductiveautomation.ignition.common.util.ResourceUtil;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 
 /**
  * Every configuration record at one moment, and what follows from them together: which run,
- * which names are shared but for case, which records cannot be read, and who owns which chart
- * table. All of it is decided from this one snapshot, so no decision sees a record another one
- * left out.
+ * which names are shared but for case, which records are copies of one, which records cannot be
+ * read, and who owns which chart table. All of it is decided from this one snapshot, so no
+ * decision sees a record another one left out.
  *
  * <p>The snapshot is every record the platform keeps (enabled or not: a disabled configuration
  * still owns its chart table), with the update being applied over them by name (it can be newer).
- * A name whose owner cannot be told for sure (a record that cannot be read, or two records whose
- * names differ only in case) keeps every chart table claimed under it, until the gateway can tell
- * where that configuration stores charts.
+ * A chart table's claim names its configuration by its key ({@link #key}: the resource's
+ * {@code uuid}, which the platform's rename keeps and its copy makes new), and from before keys
+ * by its name. An owner that cannot be told for sure (a record that cannot be read, two records
+ * whose names differ only in case, two records of one key) keeps every chart table claimed under
+ * it, until the gateway can tell where that configuration stores charts.
  */
 final class Inventory {
 
-    /** One record: its name as stored, its settings when they could be read (else why not), whether it is enabled. */
-    record Entry(String name, DecodedResource<ChartConfiguration> decoded, String unreadable, boolean enabled) {
+    /**
+     * One record: its name as stored, its settings when they could be read (else why not), whether
+     * it is enabled, its key (null when it has none yet).
+     */
+    record Entry(String name, DecodedResource<ChartConfiguration> decoded, String unreadable, boolean enabled,
+            String key) {
         ChartConfiguration config() {
             return decoded == null ? null : decoded.config();
         }
@@ -43,7 +50,24 @@ final class Inventory {
     private Inventory(Map<String, Entry> entries, List<DecodedResource<ChartConfiguration>> update) {
         this.entries = entries;
         this.update = update;
-        this.ambiguous = ambiguous(entries.keySet());
+        Map<String, String> twice = new HashMap<>(copies(entries.values()));
+        // (A name shared but for case says so first.)
+        twice.putAll(ambiguous(entries.keySet()));
+        this.ambiguous = Collections.unmodifiableMap(twice);
+    }
+
+    /**
+     * A configuration's key: its resource's {@code uuid}, which the platform gives a configuration
+     * made through the gateway page or its API, keeps through a rename and an edit, and makes new
+     * for a copy. Null when it has none (a record written by hand before the module gave it one).
+     */
+    static String key(Resource r) {
+        return r == null ? null : ResourceUtil.getUuid(r).map(java.util.UUID::toString).orElse(null);
+    }
+
+    /** Every record, with its key. */
+    List<Entry> entries() {
+        return List.copyOf(entries.values());
     }
 
     /**
@@ -56,14 +80,13 @@ final class Inventory {
             String name = r.getResourceName();
             try {
                 DecodedResource<ChartConfiguration> d = ChartConfiguration.META.getCodec().decode(r);
-                entries.put(name, new Entry(name, d, null, d.enabled()));
+                entries.put(name, new Entry(name, d, null, d.enabled(), key(r)));
             } catch (Exception e) {
-                entries.put(name, new Entry(name, null, Configurations.unreadableWhy(e),
-                    com.inductiveautomation.ignition.common.util.ResourceUtil.isEnabled(r)));
+                entries.put(name, new Entry(name, null, Configurations.unreadableWhy(e), ResourceUtil.isEnabled(r), key(r)));
             }
         }
         for (DecodedResource<ChartConfiguration> d : update) {
-            entries.put(d.name(), new Entry(d.name(), d, null, d.enabled()));
+            entries.put(d.name(), new Entry(d.name(), d, null, d.enabled(), key(d.resource())));
         }
         return new Inventory(entries, List.copyOf(update));
     }
@@ -85,28 +108,30 @@ final class Inventory {
         return out;
     }
 
-    /** Names two or more records share but for case, in lower case, with why none of them runs. */
+    /**
+     * Names two or more records share but for case, and names of records that share a key (copies of
+     * one configuration), in lower case, with why none of them runs.
+     */
     Map<String, String> ambiguous() {
         return ambiguous;
     }
 
-    /** The configurations that run: those of the update that are enabled, and whose name no other record shares but for case. */
+    /**
+     * The configurations that run: those of the update that are enabled, whose name no other record
+     * shares but for case and whose key no other record has.
+     */
     List<DecodedResource<ChartConfiguration>> runnable() {
         return update.stream().filter(DecodedResource::enabled)
             .filter(d -> !ambiguous.containsKey(d.name().toLowerCase(Locale.ROOT))).toList();
     }
 
     /**
-     * Every record by name in lower case with its settings, for chart table ownership
-     * ({@link Configurations#keepsTable}): null where the owner of that name cannot be told for
-     * sure (a record that cannot be read, or a name shared but for case), so it keeps what it owns.
+     * Every record with its name, key and settings (null when they cannot be read), for chart table
+     * ownership ({@link Configurations#keepsTable}).
      */
-    Map<String, ChartConfiguration> owners() {
-        Map<String, List<Entry>> byLower = new HashMap<>();
-        entries.values().forEach(e -> byLower.computeIfAbsent(e.name().toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(e));
-        Map<String, ChartConfiguration> out = new HashMap<>();
-        byLower.forEach((lower, same) -> out.put(lower, same.size() == 1 ? same.get(0).config() : null));
-        return Collections.unmodifiableMap(out);
+    Configurations.TableOwners owners() {
+        return new Configurations.TableOwners(entries.values().stream()
+            .map(e -> new Configurations.TableOwners.Owner(e.name(), e.key(), e.config())).toList());
     }
 
     /** The names that two or more of {@code names} share but for case, in lower case, with why they do not run. */
@@ -121,6 +146,32 @@ final class Inventory {
                 out.put(lower, "The configurations " + same.stream().map(n -> "'" + n + "'")
                     .collect(Collectors.joining(", ")) + " differ only in case, so none of them runs: "
                     + "a chart finds its configuration by name whatever the case. Rename or delete all but one.");
+            }
+        });
+        return out;
+    }
+
+    /**
+     * The names of records that share a key, in lower case, with why none of them runs: a copy made
+     * outside the platform's own copy (a resource folder copied on disk, a backup restored beside
+     * the original) keeps the key, and both would take one chart table and its private charts.
+     */
+    static Map<String, String> copies(java.util.Collection<Entry> entries) {
+        Map<String, TreeSet<String>> byKey = new HashMap<>();
+        for (Entry e : entries) {
+            if (e.key() != null) {
+                byKey.computeIfAbsent(e.key(), k -> new TreeSet<>()).add(e.name());
+            }
+        }
+        Map<String, String> out = new HashMap<>();
+        byKey.forEach((key, same) -> {
+            if (same.size() > 1) {
+                String why = "The configurations " + same.stream().map(n -> "'" + n + "'")
+                    .collect(Collectors.joining(", ")) + " are copies of one configuration (the same uuid "
+                    + key + " in their resource.json), so none of them runs: each would take the other's chart "
+                    + "table and its private charts. Delete the copy, or remove the uuid from the copy's "
+                    + "resource.json so it gets one of its own.";
+                same.forEach(n -> out.put(n.toLowerCase(Locale.ROOT), why));
             }
         });
         return out;

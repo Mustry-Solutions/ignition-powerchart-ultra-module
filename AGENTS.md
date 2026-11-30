@@ -185,15 +185,19 @@ Perspective session.
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once) and
       DBTableSchema setup; the database checks of the status and Test Connection (`Probes`), each
       kept only for the very configuration it checked while that one still runs; chart table ownership from every configuration record, disabled ones
-      too, a table passed on only once its owner verifiably left it (`keepsTable`).
+      too, by the owner's key, a table passed on only once its owner verifiably left it
+      (`keepsTable`); a key given once to a record without one (`giveKeys`, written onto the latest
+      revision only) and recorded on a disabled one's claim from before keys (`recordKeys`).
     - `Inventory`: one snapshot of every record, with the update over it, from which the running
-      configurations, the names shared but for case and the owners are decided (an owner that
-      cannot be read or whose name is shared but for case keeps its table).
+      configurations, the names shared but for case, the copies (records of one key) and the
+      owners are decided (an owner that cannot be read, whose name is shared but for case or whose
+      key two records have keeps its table); a configuration's key is its resource's `uuid` (`key`).
     - The resource type with its route delegate, status delegate and validating actions; text
       lists; the description move on upgrade, written onto the latest revision only.
   - `charts/`:
     - `ChartStore`: the saved-chart store, with favourites, and the owner row with an id new for
-      every claim (`claimOf`).
+      every claim and the owner's key (`claimOf`, `ownClaim`: its key, else from before keys its
+      name).
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
@@ -602,6 +606,11 @@ Protocol:
   logs "Error deserializing resource" at warn) but still listed by the resource API, which asks the
   status delegate for it by name. `POST /data/api/v1/scan/config` reads files changed on disk;
   `POST /data/api/v1/resources/rename/<module>/<type>/<name>` with `{name}` renames (8.3.6).
+- A configuration resource's stable identity is its `uuid` attribute (`ResourceUtil.getUuid`): the
+  platform's create (resource API, `NamedResourceHandler.create`) writes a random one, its rename
+  (a delete and a create from `toBuilder()`) and modify keep it, its copy writes a new one. A
+  resource written by hand has none, and a folder copied by hand keeps it (8.3.6, read in the
+  jars and checked). The copy endpoint is `POST /data/api/v1/resources/copy?resourceType=&signature=&fromName=&toName=&toCollection=`.
 - `NamedResourceHandler.getResources()` hands over only enabled resources;
   `context.getConfigurationManager().getResources(type)` lists them all.
 - The platform keeps a resource's description in `resource.json`'s own

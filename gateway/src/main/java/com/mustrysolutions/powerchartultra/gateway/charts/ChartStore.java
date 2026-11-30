@@ -61,6 +61,7 @@ public final class ChartStore {
     private final String ownerTable;
     private final String favouriteTable;
     private final String owner;
+    private final String ownerKey;
     private final Owners otherExists;
     private volatile boolean schemaReady;
     /**
@@ -77,19 +78,26 @@ public final class ChartStore {
         this(tablePrefix, connections, installer, null, Owners.NONE);
     }
 
-    /** The claim recorded in a chart table: the configuration it belongs to and the claim's id (null from before ids). */
-    public record Claim(String config, String id) {}
+    /**
+     * The claim recorded in a chart table: the configuration it belongs to by its name as it was
+     * when it last used the table, the claim's id (null from before ids) and the configuration's
+     * key (its resource's {@code uuid}, which a rename keeps; null from before keys).
+     */
+    public record Claim(String config, String id, String key) {
+        public Claim(String config, String id) {
+            this(config, id, null);
+        }
+    }
 
     /**
      * Whether the configuration recorded as a chart table's owner keeps it from the one asking:
-     * {@code owner} as recorded, {@code claimId} the id of that claim in this table (null when it
-     * has none yet). It may read the owner's own table to tell.
+     * {@code claim} as recorded in this table. It may read the owner's own table to tell.
      */
     @FunctionalInterface
     public interface Owners {
-        Owners NONE = (owner, claimId) -> false;
+        Owners NONE = claim -> false;
 
-        boolean keeps(String owner, String claimId);
+        boolean keeps(Claim claim);
     }
 
     /**
@@ -97,11 +105,31 @@ public final class ChartStore {
      * there is none (no owner table, no row).
      */
     public static Optional<Claim> claimOf(Connection c, String tablePrefix) throws SQLException {
-        try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id FROM " + StoreSchema.ownerTable(tablePrefix)
-                + " WHERE owner_slot = 1");
+        try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id, config_key FROM "
+                + StoreSchema.ownerTable(tablePrefix) + " WHERE owner_slot = 1");
              ResultSet rs = ps.executeQuery()) {
-            return rs.next() && rs.getString(1) != null ? Optional.of(new Claim(rs.getString(1), rs.getString(2)))
-                : Optional.empty();
+            return rs.next() && rs.getString(1) != null
+                ? Optional.of(new Claim(rs.getString(1), rs.getString(2), rs.getString(3))) : Optional.empty();
+        }
+    }
+
+    /**
+     * Records {@code key} on the claim of a configuration from before keys in the chart table of
+     * {@code tablePrefix} on this connection, when it names {@code configName} (whatever the case):
+     * so a configuration that does not run (disabled) keeps its table once it is renamed. True
+     * when it was recorded.
+     */
+    public static boolean recordKey(Connection c, String tablePrefix, String configName, String key) throws SQLException {
+        Optional<Claim> claim = claimOf(c, tablePrefix);
+        if (key == null || claim.isEmpty() || claim.get().key() != null
+                || !claim.get().config().equalsIgnoreCase(configName)) {
+            return false;
+        }
+        try (PreparedStatement ps = prepare(c, "UPDATE " + StoreSchema.ownerTable(tablePrefix)
+                + " SET config_key = ? WHERE owner_slot = 1 AND config_name = ? AND config_key IS NULL")) {
+            ps.setString(1, key);
+            ps.setString(2, claim.get().config());
+            return ps.executeUpdate() == 1;
         }
     }
 
@@ -111,7 +139,18 @@ public final class ChartStore {
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
             Owners otherExists) {
+        this(tablePrefix, connections, installer, owner, null, otherExists);
+    }
+
+    /**
+     * A store for the configuration {@code owner} whose key is {@code ownerKey} (its resource's
+     * {@code uuid}; null when it has none yet): its table is claimed for it under that key, so the
+     * claim stays its own when it is renamed.
+     */
+    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
+            String ownerKey, Owners otherExists) {
         this.owner = owner;
+        this.ownerKey = ownerKey;
         this.otherExists = otherExists;
         this.table = StoreSchema.chartTable(tablePrefix);
         this.ownerTable = StoreSchema.ownerTable(tablePrefix);
@@ -142,7 +181,7 @@ public final class ChartStore {
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
                 // a database outage claims it then, not never.
-                claim(c, owner, otherExists);
+                claim(c, owner, ownerKey, otherExists);
             }
             schemaReady = true;
         }
@@ -213,7 +252,7 @@ public final class ChartStore {
             // On the connection this operation uses: an Ignition connection can be pointed
             // at another database, where the table may belong to someone else.
             try {
-                claim(c, owner, otherExists);
+                claim(c, owner, ownerKey, otherExists);
             } catch (Exception e) {
                 try {
                     c.close();
@@ -230,69 +269,95 @@ public final class ChartStore {
     }
 
     /**
-     * Claims the chart table for a configuration. The table keeps the name of the
+     * Claims the chart table for a configuration. The table keeps the name and the key of the
      * configuration that stores in it, with an id new for every claim; another configuration
      * that keeps it ({@link Owners}) may not use it (CONFLICT). Otherwise the claim passes to
-     * this one, only from the claim that was judged (a change meanwhile is read again). A claim
-     * from before ids gets one at its owner's next use. (The store claims on every use; tests
-     * claim directly.)
+     * this one, only from the claim that was judged (a change meanwhile is read again).
+     *
+     * <p>A claim is this configuration's own when it records its key, or, from before keys, its
+     * name (whatever the case); a claim of another key is never its own, whatever name it
+     * records. Its own claim is brought up to date on use (its name after a rename, its key, an
+     * id for a claim from before ids). (The store claims on every use; tests claim directly.)
      */
     void claim(String configName, Owners otherExists) throws Exception {
+        claim(configName, null, otherExists);
+    }
+
+    void claim(String configName, String configKey, Owners otherExists) throws Exception {
         try (Connection c = open()) {
-            claim(c, configName, otherExists);
+            claim(c, configName, configKey, otherExists);
         }
     }
 
-    private void claim(Connection c, String configName, Owners otherExists) throws Exception {
+    /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
+    public static boolean ownClaim(Claim current, String name, String key) {
+        if (current.key() != null) {
+            return current.key().equals(key);
+        }
+        return current.config().equalsIgnoreCase(name);
+    }
+
+    private void claim(Connection c, String configName, String configKey, Owners otherExists) throws Exception {
         for (int attempt = 0; attempt < 2; attempt++) {
-            String current = null;
-            String currentId = null;
-            try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id FROM " + ownerTable + " WHERE owner_slot = 1");
+            Claim current = null;
+            try (PreparedStatement ps = prepare(c, "SELECT config_name, claim_id, config_key FROM " + ownerTable
+                    + " WHERE owner_slot = 1");
                  ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    current = rs.getString(1);
-                    currentId = rs.getString(2);
+                if (rs.next() && rs.getString(1) != null) {
+                    current = new Claim(rs.getString(1), rs.getString(2), rs.getString(3));
                 }
             }
-            if (current != null && current.equalsIgnoreCase(configName)) {
-                if (currentId == null) {
+            if (current != null && ownClaim(current, configName, configKey)) {
+                boolean stale = current.id() == null || !current.config().equals(configName)
+                    || (configKey != null && current.key() == null);
+                if (stale) {
+                    // (Renamed, or a claim from before ids or keys: brought up to date, the claim
+                    // itself unchanged.)
                     try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
-                            + " SET claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND claim_id IS NULL")) {
-                        ps.setString(1, newClaimId());
-                        ps.setString(2, current);
+                            + " SET config_name = ?, config_key = ?, claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND "
+                            + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                        ps.setString(1, configName);
+                        ps.setString(2, configKey != null ? configKey : current.key());
+                        ps.setString(3, current.id() == null ? newClaimId() : current.id());
+                        ps.setString(4, current.config());
+                        if (current.id() != null) {
+                            ps.setString(5, current.id());
+                        }
                         ps.executeUpdate();
                     } catch (SQLException e) {
                         // (Tried again at the next use; the claim itself stands.)
-                        log.debugf("The chart table's claim id could not be recorded: %s", e.getMessage());
+                        log.debugf("The chart table's claim could not be brought up to date: %s", e.getMessage());
                     }
                 }
                 return;
             }
-            if (current != null && otherExists.keeps(current, currentId)) {
+            if (current != null && otherExists.keeps(current)) {
                 throw new Owned("This chart table (" + table + ") belongs to "
-                    + "configuration '" + current + "', which may reach the same database. It is handed on once that "
-                    + "configuration is deleted, renamed or uses a table prefix of its own; or give this configuration "
+                    + "configuration '" + current.config() + "', which may reach the same database. It is handed on once "
+                    + "that configuration is deleted or uses a table prefix of its own; or give this configuration "
                     + "its own table prefix.");
             }
             try {
                 if (current == null) {
                     try (PreparedStatement ps = prepare(c, "INSERT INTO " + ownerTable
-                            + " (owner_slot, config_name, claimed_at, claim_id) VALUES (1, ?, ?, ?)")) {
+                            + " (owner_slot, config_name, claimed_at, claim_id, config_key) VALUES (1, ?, ?, ?, ?)")) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
                         ps.setString(3, newClaimId());
+                        ps.setString(4, configKey);
                         ps.executeUpdate();
                     }
                 } else {
                     try (PreparedStatement ps = prepare(c, "UPDATE " + ownerTable
-                            + " SET config_name = ?, claimed_at = ?, claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND "
-                            + (currentId == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                            + " SET config_name = ?, claimed_at = ?, claim_id = ?, config_key = ? WHERE owner_slot = 1 "
+                            + "AND config_name = ? AND " + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
                         ps.setString(1, configName);
                         ps.setLong(2, System.currentTimeMillis());
                         ps.setString(3, newClaimId());
-                        ps.setString(4, current);
-                        if (currentId != null) {
-                            ps.setString(5, currentId);
+                        ps.setString(4, configKey);
+                        ps.setString(5, current.config());
+                        if (current.id() != null) {
+                            ps.setString(6, current.id());
                         }
                         if (ps.executeUpdate() == 0) {
                             continue; // changed meanwhile: read again
