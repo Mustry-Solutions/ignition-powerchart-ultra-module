@@ -16,6 +16,8 @@ All notable changes to PowerChart Ultra. The format follows
 - A chart saved while the Charts list is read (by anyone) is no longer left out of that list
   when the list reads more than one page of 500: it moved ahead of where the list was, so the
   list now reads the charts saved since two minutes before it started once more.
+- The roles a chart is shared with go in the chart list and an opened chart only to who may
+  change it (its owner, an admin). Before, every reader was told them.
 
 ### Gateway: review round 24
 

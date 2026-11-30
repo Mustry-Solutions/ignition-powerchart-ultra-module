@@ -235,6 +235,7 @@ Perspective session.
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
+      the roles a chart is shared with only to who may change it, `summary`;
       a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more).
     - `ShareRoles`: the roles to share with, looked up on the lookup threads and waited for
       `LOOKUP_MS` (10 s) at most (`within`).

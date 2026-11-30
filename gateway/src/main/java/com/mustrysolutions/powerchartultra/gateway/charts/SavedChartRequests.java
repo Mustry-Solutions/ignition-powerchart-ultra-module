@@ -368,13 +368,19 @@ public final class SavedChartRequests {
         }
     }
 
+    /**
+     * A chart as the list and its open tell it. The roles it is shared with go only to who may change
+     * it (its owner, an admin): another reader learns that it is shared with roles, not which.
+     */
     static JsonObject summary(ChartRecord r, ChartService.Access a) {
         JsonObject o = new JsonObject();
         o.addProperty("id", r.id());
         o.addProperty("title", r.title());
         o.addProperty("folder", r.folder());
         o.addProperty("visibility", r.visibility().key());
-        o.add("roles", Json.array(r.shareRoles()));
+        if (a.canEdit() || a.mine()) {
+            o.add("roles", Json.array(r.shareRoles()));
+        }
         o.addProperty("owner", r.ownerName());
         o.addProperty("mine", a.mine());
         o.addProperty("canEdit", a.canEdit());

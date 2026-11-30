@@ -395,7 +395,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   roles. Owners edit, rename, share and delete their charts; the admin role
   manages every chart. Roles match by name, whatever user source the session
   signed in through, so give roles from different user sources different names
-  when they must not see each other's charts.
+  when they must not see each other's charts. Which roles a chart is shared with
+  is told only to who may change it (its owner, the admin role); anyone else who
+  opens it sees that it is shared with roles.
 - A title or folder path has at most 200 characters, and at most 255 bytes as
   stored (so fewer with accented letters or symbols). A chart's state is at most
   60 kB as stored: many chart notes or many long tag paths make it grow.
