@@ -157,6 +157,43 @@ describe('notes', () => {
         expect(h.state.hnotes).toEqual([]);
     });
 
+    test('a note saved or deleted before a switch of configuration is not shown when its answer comes after', async () => {
+        const h = harness();
+        const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Old config', time: T0 - MIN, endTime: null });
+        h.loader.reset();
+        h.ops('notes.save')[0].resolve({ id: 'n1' });
+        await saved;
+        expect(h.state.hnotes).toEqual([]);
+        // (Nor laid over a read under the new configuration.)
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n2', T0 - 3 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
+        // A delete of a note read before the switch: the note of that id read now stays.
+        const removed = h.loader.deleteNote(note('n2', T0 - 3 * MIN));
+        h.loader.reset();
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n2', T0 - 3 * MIN)], failed: [] });
+        await settle();
+        h.ops('notes.delete')[0].resolve({});
+        await removed;
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n2', T0 - 3 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
+    });
+
+    test('a note saved for the chart that was on screen before is not shown on the next one', async () => {
+        const h = harness();
+        const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Other chart', time: T0 - MIN, endTime: null });
+        h.nextChart();
+        h.ops('notes.save')[0].resolve({ id: 'n1' });
+        await saved;
+        expect(h.state.hnotes).toEqual([]);
+        expect(h.ops('notes')).toHaveLength(0);
+    });
+
     test('historian notes are drawn on their tag\'s pen, in its colour', () => {
         const pen = (id: string, path: string, color: string): PenState => ({ id, kind: 'tag', path, color, visible: true, axis: 'auto', line: 'linear' });
         const pens = [pen('p1', '[default]Tank/Level', '#111'), pen('p2', '[default]TANK/LEVEL', '#222')];
