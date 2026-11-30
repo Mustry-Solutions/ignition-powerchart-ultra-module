@@ -188,7 +188,7 @@ describe('the saved chart on screen', () => {
         h.state.saved = { ...savedOf(h, 'a'), revision: 4 };
         const p = h.charts.remove(h.state.saved);
         expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 4 });
-        const conflict = Object.assign(new Error('Someone else saved this chart since you asked to delete it.'), { code: 'conflict' });
+        const conflict = Object.assign(new Error('This chart was saved again since you asked to delete it: nothing was deleted.'), { code: 'conflict' });
         h.ops('charts.delete')[0].reject(conflict);
         expect(await p).toEqual({ ok: false, error: conflict, current: true });
         expect(h.said.lost).toEqual([]);
