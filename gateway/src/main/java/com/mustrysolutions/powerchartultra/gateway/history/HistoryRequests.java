@@ -123,9 +123,14 @@ public final class HistoryRequests {
         return requested != null && requested.matches("compare[0-3]?") ? requested : "chart";
     }
 
-    /** The stream of a bars request: its own, beside the history streams of the same name. */
+    /**
+     * The stream of a bars request, beside the history streams: the browser names the chart's own
+     * bars "bars" and a comparison's "compare0bars" to "compare3bars" (the history stream's name
+     * is also taken), so a comparison's bars never replace the chart's.
+     */
     static String barStream(String requested) {
-        return "bars:" + stream(requested);
+        String s = requested != null && requested.endsWith("bars") ? requested.substring(0, requested.length() - 4) : requested;
+        return "bars:" + stream(s);
     }
 
     /**
