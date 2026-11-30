@@ -399,13 +399,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.announceAutoStack();
         const p = this.props.props;
         if (prev.props.chartId !== p.chartId) {
-            const was = this.address.routeId;
-            const id = this.address.requestedChartId() || null;
-            this.address.routeId = id;
             // (While starting, start() opens the chart asked for once it is ready, see there. A
-            // chartId that asks for the saved chart the address names already, a binding that came
-            // late, opens nothing again: a link's state on that chart stays on screen.)
-            if (this.state.phase === 'ready' && id !== was) {
+            // chartId beside the saved chart the address names already (its path, or a link's
+            // entry), a binding that came late, opens nothing again: a link's state on that chart
+            // stays on screen. The address decides, Address.reroute.)
+            const { id, changed } = this.address.reroute();
+            if (this.state.phase === 'ready' && changed) {
                 if (id) this.openChart(id, false);
                 // (Also while a chart asked for is still on its way: it no longer is asked for, so it does not open.)
                 else if (this.state.saved || this.opening === this.chartGen) this.newChart(false);
@@ -634,10 +633,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const link = this.address.linkedEntry(now);
         const linked = link?.ok ? link.entry : null;
         const refused: Notice | null = link && !link.ok ? { kind: 'error', text: linkRefused(link.reason) } : null;
-        // (A chart that does not own the path may name its saved chart in its entry.)
-        const entryId = linked?.chartId ?? null;
-        const chartId = this.address.requestedChartId(entryId);
-        this.address.routeId = chartId || null;
+        // (A chart that does not own the path may name its saved chart in its entry: read above, it
+        // counts first while that entry is the chart's, Address.requestedChartId.)
+        const chartId = this.address.reroute().id ?? '';
+        const prop = this.props.props.chartId;
         if (chartId) {
             // A saved chart's page shows nothing of the link's state until access is confirmed.
             // (openChart cuts the link's state to the pen limit and says so.)
@@ -659,9 +658,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.afterChartChange(first.chart, again);
         }
         // The page asked for another chart while this one started (its chartId changed then,
-        // which componentDidUpdate leaves to here): that one opens instead.
-        const asked = this.address.requestedChartId(entryId);
-        if (asked !== chartId) {
+        // which componentDidUpdate leaves to here): that one opens instead. (Only then: a link
+        // refused as it opened stays refused, its notice on screen.)
+        const asked = this.address.requestedChartId();
+        if (this.props.props.chartId !== prop && asked !== chartId) {
             if (asked) this.openChart(asked, false);
             else this.newChart(false);
         }

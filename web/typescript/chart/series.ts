@@ -4,6 +4,8 @@
  * start, nothing in between is touched. Pure.
  */
 
+import { crc32 } from './zip';
+
 export type Value = number | string | null;
 
 export const GOOD = 0;
@@ -505,6 +507,47 @@ function withoutGapsFrom(d: PenData, from: number): PenData {
  * where two rows are further apart, a point of quality GAP `gapAfter` after the first, so the line
  * breaks there. Rows that are bad or no value already break it.
  */
+/**
+ * Most characters of a text value a chart keeps, as the gateway's `Series.MAX_CHART_TEXT`: a
+ * longer one is cut as it enters a chart's series (`chartText`), an export keeps it whole.
+ */
+export const MAX_CHART_TEXT = 256;
+
+/**
+ * A text value as a chart shows it, by the gateway's rule (`Series.chartText`): itself up to
+ * MAX_CHART_TEXT characters (UTF-16 code units, a pair never split), else its first ones, then
+ * `… (n characters, #crc)` with its count of code points and the CRC-32 of its UTF-8 bytes, so a
+ * bound pen's long value reads as the same value would from the gateway, and two values that
+ * differ only past the cut stay two states.
+ */
+export function chartText(text: string): string {
+    if (text.length <= MAX_CHART_TEXT) return text;
+    let end = MAX_CHART_TEXT;
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+    const crc = crc32([new TextEncoder().encode(text)]).toString(16).padStart(8, '0');
+    let points = text.length;
+    for (let i = 0; i + 1 < text.length; i++) {
+        const c = text.charCodeAt(i);
+        const next = text.charCodeAt(i + 1);
+        if (c >= 0xd800 && c <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+            points--;
+            i++;
+        }
+    }
+    return `${text.slice(0, end)}\u2026 (${points} characters, #${crc})`;
+}
+
+/**
+ * The data with every text value cut as a chart keeps it (`chartText`) but those `whole` keeps;
+ * the same data when none is cut.
+ */
+export function chartTexts(d: PenData, whole: (text: string) => boolean = () => false): PenData {
+    const cut = (v: Value) => typeof v === 'string' && v.length > MAX_CHART_TEXT && !whole(v);
+    if (!d.v.some(cut)) return d;
+    return { ...d, v: d.v.map((v) => (cut(v) ? chartText(v as string) : v)) };
+}
+
 export function markGaps(d: PenData, gapAfter: number): PenData {
     if (!(gapAfter > 0)) return d;
     const at: number[] = [];

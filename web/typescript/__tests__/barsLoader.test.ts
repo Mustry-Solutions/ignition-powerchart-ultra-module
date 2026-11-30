@@ -351,6 +351,156 @@ describe('bars per period', () => {
         expect(h.said.toasts[0]).toMatch(/comparison \(previous day\) of the bars could not be loaded/);
     });
 
+    describe('pens whose bars did not come through', () => {
+        const level: BarPen = { ...flow, id: 'p2', path: '[default]Line1/Level' };
+        const busy = { error: 'busy', message: 'The gateway is busy. Try again in a moment.' };
+        const late = { error: 'timeout', message: 'The historian did not answer in time.' };
+        /** A settled fixed range of three hourly bars, its clock ticking every 5 s for `ms`. */
+        const ticks = (h: ReturnType<typeof harness>, ms: number) => {
+            for (let t = 0; t < ms; t += 5_000) {
+                jest.advanceTimersByTime(5_000);
+                h.bars.tick();
+            }
+        };
+
+        test('on a settled fixed range a pen that was busy is read again alone with backoff, its comparison\'s too; the rest stays', async () => {
+            const h = harness({ bars: [flow, level], comparisons: [day], span: 3 * H });
+            h.state.chart = { start: T0 - 4 * H, end: T0 - H, live: false };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            const [own, earlier] = h.ops('bars');
+            own.resolve({ pens: { p1: bars([T0 - 4 * H], [5]), p2: busy } });
+            earlier.resolve({ pens: { p1: late, p2: bars([T0 - 4 * H - day.shift], [3]) } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([5]);
+            expect(h.state.barData.p2.error?.code).toBe('busy');
+            expect(h.state.compareBars.day.p1.error?.code).toBe('timeout');
+            expect(h.state.compareBars.day.p2.data!.v).toEqual([3]);
+            // Nothing for 10 s, then each stream reads the pen that did not come through, alone, over the same range.
+            ticks(h, 5_000);
+            expect(h.ops('bars')).toHaveLength(2);
+            ticks(h, 5_000);
+            const again = h.ops('bars').slice(2);
+            expect(again.map((r) => [r.payload.stream, r.payload.pens.map((p: { key: string }) => p.key), r.payload.start, r.payload.end]))
+                .toEqual([['bars', ['p2'], T0 - 4 * H, T0 - H], ['compare0bars', ['p1'], T0 - 4 * H - day.shift, T0 - H - day.shift]]);
+            // Busy again: the wait doubles (20 s); the comparison came through.
+            again[0].resolve({ pens: { p2: busy } });
+            again[1].resolve({ pens: { p1: bars([T0 - 4 * H - day.shift], [2]) } });
+            await settle();
+            expect(h.state.compareBars.day.p1.data!.v).toEqual([2]);
+            expect(h.state.compareBars.day.p2.data!.v).toEqual([3]);
+            ticks(h, 15_000);
+            expect(h.ops('bars')).toHaveLength(4);
+            ticks(h, 5_000);
+            expect(h.ops('bars')).toHaveLength(5);
+            h.ops('bars')[4].resolve({ pens: { p2: bars([T0 - 4 * H], [9]) } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([5]);
+            expect(h.state.barData.p2.data!.v).toEqual([9]);
+            // All came through: nothing is read again, and the range counts as read.
+            ticks(h, 150_000);
+            h.bars.schedule(false);
+            jest.advanceTimersByTime(1_000);
+            expect(h.ops('bars')).toHaveLength(5);
+            // (A pen's own answer says why on the pen: no toast.)
+            expect(h.said.toasts).toEqual([]);
+        });
+
+        test('a whole read that timed out is tried again (10 s, 20 s, 40 s, then each minute); a refusal is not', async () => {
+            const h = harness({ bars: [flow], comparisons: [day], span: 3 * H });
+            h.state.chart = { start: T0 - 4 * H, end: T0 - H, live: false };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            const timeout = Object.assign(new Error('The gateway did not answer in time.'), { code: 'timeout' });
+            h.ops('bars').forEach((r) => r.reject(timeout));
+            await settle();
+            expect(h.state.barData.p1.error?.message).toBe('The gateway did not answer in time.');
+            expect(h.said.toasts).toEqual(['The comparison (previous day) of the bars could not be loaded: The gateway did not answer in time. Trying again.']);
+            const at: number[] = [];
+            for (let i = 0; i < 5; i++) {
+                const n = h.ops('bars').length;
+                while (h.ops('bars').length === n) ticks(h, 5_000);
+                at.push(Date.now() - T0);
+                h.ops('bars').slice(n).forEach((r) => r.reject(timeout));
+                await settle();
+            }
+            expect(at).toEqual([10_000, 30_000, 70_000, 130_000, 190_000]);
+            expect(h.said.toasts).toHaveLength(1);
+            // A refusal is said and not read again.
+            const n = h.ops('bars').length;
+            while (h.ops('bars').length === n) ticks(h, 5_000);
+            h.ops('bars').slice(n).forEach((r) => r.reject(Object.assign(new Error('Not allowed.'), { code: 'denied' })));
+            await settle();
+            expect(h.state.barData.p1.error?.message).toBe('Not allowed.');
+            ticks(h, 300_000);
+            expect(h.ops('bars')).toHaveLength(n + 2);
+        });
+
+        test('a refresh of the open periods that was busy keeps the pen\'s finished bars and reads its open ones again', async () => {
+            const h = harness({ bars: [flow], span: 3 * H });
+            jest.advanceTimersByTime(2 * MIN);
+            h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 3 * H, T0 - 2 * H, T0 - H, T0], [1, 2, 3, 4]) } });
+            await settle();
+            jest.advanceTimersByTime(30_000);
+            h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            expect(h.ops('bars')[1].payload.start).toBe(T0);
+            h.ops('bars')[1].resolve({ pens: { p1: busy } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([1, 2, 3, 4]);
+            // Read again after 10 s, from the period that was open.
+            jest.advanceTimersByTime(10_000);
+            expect(h.ops('bars')).toHaveLength(3);
+            expect(h.ops('bars')[2].payload.start).toBe(T0);
+            // The next refresh, before that answered, takes its place, and still reads from the period
+            // that was open: what the bars were read for did not move on.
+            jest.advanceTimersByTime(20_000);
+            h.state.chart = { start: Date.now() - 3 * H, end: Date.now(), live: true };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            expect(h.ops('bars')).toHaveLength(4);
+            expect(h.ops('bars')[3].payload.start).toBe(T0);
+            h.ops('bars')[2].resolve({ pens: { p1: bars([T0], [5]) } });
+            h.ops('bars')[3].resolve({ pens: { p1: bars([T0], [6]) } });
+            await settle();
+            expect(h.state.barData.p1.data!.v).toEqual([1, 2, 3, 6]);
+        });
+
+        test('a read again for a range the chart no longer shows reads the bars anew; a newer read of the pens stands for it', async () => {
+            const h = harness({ bars: [flow, level], span: 3 * H });
+            h.state.chart = { start: T0 - 4 * H, end: T0 - H, live: false };
+            h.bars.schedule(true);
+            jest.advanceTimersByTime(0);
+            h.ops('bars')[0].resolve({ pens: { p1: bars([T0 - 4 * H, T0 - 3 * H], [5, 6]), p2: busy } });
+            await settle();
+            // The chart zooms in within what was read: no read of its own, so the read again is of every pen.
+            h.state.chart = { start: T0 - 3 * H, end: T0 - H, live: false };
+            h.bars.schedule(false);
+            jest.advanceTimersByTime(1_000);
+            expect(h.ops('bars')).toHaveLength(1);
+            ticks(h, 10_000);
+            expect(h.ops('bars')).toHaveLength(2);
+            expect(h.ops('bars')[1].payload.pens.map((p: { key: string }) => p.key)).toEqual(['p1', 'p2']);
+            expect(h.ops('bars')[1].payload.start).toBe(T0 - 3 * H);
+            // A read of every pen that starts before the read again is due takes its place.
+            h.ops('bars')[1].resolve({ pens: { p1: bars([T0 - 3 * H], [6]), p2: late } });
+            await settle();
+            h.state.chart = { start: T0 - 5 * H, end: T0 - H, live: false };
+            h.bars.schedule(false);
+            jest.advanceTimersByTime(200);
+            expect(h.ops('bars')).toHaveLength(3);
+            h.ops('bars')[2].resolve({ pens: { p1: bars([T0 - 5 * H], [4]), p2: bars([T0 - 5 * H], [1]) } });
+            await settle();
+            ticks(h, 120_000);
+            expect(h.ops('bars')).toHaveLength(3);
+            expect(h.state.barData.p2.data!.v).toEqual([1]);
+        });
+    });
+
     describe('while the newest period grows', () => {
         // Hourly bars of the last 3 hours, live: the bar of 12:00 is open.
         const read = (from: number, to: number, v: number[]) => bars([...Array(Math.round((to - from) / H))].map((_, i) => from + i * H), v);

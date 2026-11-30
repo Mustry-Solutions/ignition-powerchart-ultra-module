@@ -5,7 +5,7 @@
  * on screen, merged with the history, is HistoryLoader's; it gives this class the pens to
  * subscribe and is told what happened. No React and no browser APIs beyond timers.
  */
-import { codeOf, errorText } from './errors';
+import { backoff, codeOf, errorText } from './errors';
 import { LoadCount } from './LoadCount';
 
 /**
@@ -165,7 +165,7 @@ export class LiveSubscription {
         if (!this.host.mounted()) return;
         this.host.failed(keys);
         if (this.retry) return;
-        const wait = Math.min(60_000, 10_000 * 2 ** Math.min(this.retries, 3));
+        const wait = backoff(this.retries);
         this.retries++;
         this.retry = setTimeout(() => {
             this.retry = null;

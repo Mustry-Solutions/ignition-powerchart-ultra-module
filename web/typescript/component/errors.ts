@@ -13,3 +13,12 @@ export function codeOf(e: unknown): string {
     const c = (e as { code?: unknown } | null)?.code;
     return typeof c === 'string' ? c : '';
 }
+
+/**
+ * The codes of a read that did not come through this time (the gateway busy, the historian or the
+ * gateway not answering in time): read again after the backoff, unlike a refusal.
+ */
+export const TRANSIENT = ['busy', 'timeout'];
+
+/** The wait before a read that did not come through is made again: 10 s, then twice as long each time, up to a minute. */
+export const backoff = (failures: number): number => Math.min(60_000, 10_000 * 2 ** Math.min(failures, 3));

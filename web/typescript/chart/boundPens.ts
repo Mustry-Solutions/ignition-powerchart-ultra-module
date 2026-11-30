@@ -16,7 +16,7 @@
  * apart than that have a gap between them, where the line breaks.
  */
 import { boundLimitsOf, LimitSource } from './limits';
-import { BAD, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
+import { BAD, chartTexts, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
 import { Note } from './state';
 
 export interface BoundPenDef {
@@ -32,7 +32,7 @@ export interface BoundPenDef {
     /** How the binding asks for it to be drawn: "line", "area", "bar" or "points". */
     style?: 'line' | 'area' | 'bar' | 'points';
     visible: boolean;
-    /** What the chart draws: the rows, with a gap point where `gapAfter` breaks the line. */
+    /** What the chart draws: the rows, with a gap point where `gapAfter` breaks the line, a long text value cut (`chartText`). */
     data: PenData;
     /**
      * The rows as the binding gives them, without the chart's gap points: what an export
@@ -364,7 +364,10 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
         // (Row times in seconds only when the pen says so; its start and end are milliseconds whatever it says.)
         const rows = parseRows(o.data, o.discrete === true || keepCode, o.timeUnit === 's' ? 's' : 'ms');
         const gapAfter = parseDuration(o.gapAfter);
-        const data = gapAfter ? markGaps(rows.data, gapAfter) : rows.data;
+        // The chart's own copy has its long text values cut as the gateway cuts a tag's (a code
+        // the states map names stays as written, so it keeps its label); an export writes the rows.
+        const shown = chartTexts(rows.data, (x) => Object.prototype.hasOwnProperty.call(states, x));
+        const data = gapAfter ? markGaps(shown, gapAfter) : shown;
         const skipped = rows.skipped;
         const textValues = data.v.some((v) => typeof v === 'string');
         out.push({

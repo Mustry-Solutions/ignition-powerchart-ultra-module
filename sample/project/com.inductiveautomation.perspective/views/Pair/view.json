@@ -422,6 +422,36 @@
                 }
               }
             }
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "sideLabel"
+            },
+            "props": {
+              "style": {
+                "fontSize": "13px"
+              },
+              "text": "Side chart:"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.input.text-field",
+            "version": 0,
+            "meta": {
+              "name": "sideId"
+            },
+            "position": {
+              "basis": "240px"
+            },
+            "props": {
+              "text": "",
+              "placeholder": "Saved chart id for the side chart"
+            }
           }
         ]
       },
@@ -515,7 +545,16 @@
             "stacked": false
           }
         },
-        "propConfig": {}
+        "propConfig": {
+          "props.chartId": {
+            "binding": {
+              "type": "property",
+              "config": {
+                "path": "/root/bar/sideId.props.text"
+              }
+            }
+          }
+        }
       }
     ]
   }
