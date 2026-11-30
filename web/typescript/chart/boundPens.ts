@@ -300,9 +300,10 @@ export function coverOf(start: unknown, end: unknown): { covers?: { start: numbe
     return { covers: { start: a, end: b } };
 }
 
-/** What a bound pen whose range is not one says, for the chart and an export alike. */
-export function coverWords(b: Pick<BoundPenDef, 'id' | 'coverProblem'>): string {
-    return `Bound pen '${b.id}': ${b.coverProblem}, so the range its rows cover is not known. Give both start and end, or neither.`;
+/** What a bound pen whose range is not one says, for the chart and an export alike (`named` false: after the pen's name). */
+export function coverWords(b: Pick<BoundPenDef, 'id' | 'coverProblem'>, named = true): string {
+    const why = `${b.coverProblem}, so the range its rows cover is not known. Give both start and end, or neither.`;
+    return named ? `Bound pen '${b.id}': ${why}` : why;
 }
 
 /**

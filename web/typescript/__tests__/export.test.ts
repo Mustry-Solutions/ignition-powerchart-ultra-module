@@ -338,7 +338,7 @@ describe('an export waits for its bound pens', () => {
         const given = (o: object) => ({ ...host(Infinity), bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 1 }], ...o }]) });
         // (A start with a null end, and the rows of an earlier query: not "no range".)
         const open = given({ start: START, end: null });
-        await expect(waitForBound([lab], new Set(['p1']), R, open)).rejects.toThrow(/lab: Bound pen 'lab': it gives a start but no end for its rows/);
+        await expect(waitForBound([lab], new Set(['p1']), R, open)).rejects.toThrow(/^lab: it gives a start but no end for its rows, so the range its rows cover is not known\. Give both start and end, or neither\.$/);
         expect(open.waited()).toBe(BOUND_WAIT_MS);
         await expect(waitForBound([lab], new Set(['p1']), R, given({ end: T0 }))).rejects.toThrow(/an end but no start/);
         await expect(waitForBound([lab], new Set(['p1']), R, given({ start: T0, end: START }))).rejects.toThrow(/its end is before its start/);
