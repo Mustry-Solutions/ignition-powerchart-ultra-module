@@ -374,7 +374,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   not exist) and never shows its title.
 - The Charts list reads every chart the user may see at once. Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
-  0.4 to 2 s (an answer of about 1.7 MB) on the dev stack.
+  0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
+  most: a user who may see more gets the 5,000 saved last, and the list says that
+  some were left out.
 - A copied link carries the chart as shown: its pens (tag paths), range and chart
   notes travel in the link itself, so sharing a link shares that, also for a
   private chart. The recipient's every read is still checked against their own

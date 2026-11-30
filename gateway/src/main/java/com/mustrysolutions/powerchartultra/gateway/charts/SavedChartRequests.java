@@ -6,6 +6,11 @@ import static com.mustrysolutions.powerchartultra.gateway.Json.obj;
 import static com.mustrysolutions.powerchartultra.gateway.Json.str;
 import static com.mustrysolutions.powerchartultra.gateway.Json.strings;
 
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
@@ -56,10 +61,18 @@ public final class SavedChartRequests {
         Grant now() throws ChartException;
     }
 
+    /**
+     * The most charts one {@code charts.list} answer lists (the README's test: a user who sees 4,000
+     * of 5,000 charts gets the list in 2 s at most). Past it the newest are listed and the answer
+     * says {@code truncated}.
+     */
+    public static final int MAX_LISTED = 5_000;
+
     private final Authority authority;
     /** The request's deadline (ms since the epoch): no write after it. */
     private final long deadline;
     private final java.util.function.LongSupplier clock;
+    private final int maxListed;
 
     /** For one request, under what {@code authority} grants each time it is asked. */
     public SavedChartRequests(Authority authority) {
@@ -72,9 +85,14 @@ public final class SavedChartRequests {
     }
 
     SavedChartRequests(Authority authority, long deadline, java.util.function.LongSupplier clock) {
+        this(authority, deadline, clock, MAX_LISTED);
+    }
+
+    SavedChartRequests(Authority authority, long deadline, java.util.function.LongSupplier clock, int maxListed) {
         this.authority = authority;
         this.deadline = deadline;
         this.clock = clock;
+        this.maxListed = maxListed;
     }
 
     /** Whether the request is one of these. */
@@ -125,7 +143,10 @@ public final class SavedChartRequests {
         };
     }
 
-    /** The charts the user may open, and their favourites. */
+    /**
+     * The charts the user may open (at most {@link #MAX_LISTED}, the newest, {@code truncated} when
+     * there are more), and their favourites.
+     */
     JsonObject list() throws Exception {
         Grant g = authority.now();
         // (The stars and counts first, then the chart rows in one read: one row says what the
@@ -137,7 +158,9 @@ public final class SavedChartRequests {
         l.stars().forEach(st -> starred.add(st.chartId()));
         boolean counted = l.favouritesProblem() == null;
         JsonArray items = new JsonArray();
-        for (ChartRecord r : ChartService.readable(n.permissions(), n.user(), l.rows())) {
+        List<ChartRecord> readable = ChartService.readable(n.permissions(), n.user(), l.rows());
+        boolean truncated = readable.size() > maxListed;
+        for (ChartRecord r : truncated ? newest(readable, maxListed) : readable) {
             items.add(stars(summary(r, ChartService.access(n.permissions(), n.user(), r)), r, starred.contains(r.id()),
                 counted ? l.counts().getOrDefault(r.id(), 0) : null));
         }
@@ -161,6 +184,9 @@ public final class SavedChartRequests {
         out.add("items", items);
         out.add("favourites", favourites);
         out.addProperty("canStar", n.user().authenticated());
+        if (truncated) {
+            out.addProperty("truncated", true);
+        }
         if (!counted) {
             out.addProperty("favouritesProblem", l.favouritesProblem());
         }
@@ -274,6 +300,14 @@ public final class SavedChartRequests {
             out.addProperty("countProblem", countProblem);
         }
         return out;
+    }
+
+    /** The {@code max} charts saved last (by id when saved at once), in the order {@code charts} has them. */
+    static List<ChartRecord> newest(List<ChartRecord> charts, int max) {
+        Set<String> kept = new HashSet<>(charts.stream()
+            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
+            .limit(max).map(ChartRecord::id).toList());
+        return charts.stream().filter(r -> kept.contains(r.id())).toList();
     }
 
     /**

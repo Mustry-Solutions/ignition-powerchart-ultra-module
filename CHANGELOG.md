@@ -17,6 +17,11 @@ All notable changes to PowerChart Ultra. The format follows
   a note and both writes of a note move are refused as stale once another user signed in on the
   session (or the user signed out) while the request waited: a delayed Save on a shared station is
   never stored for the next operator.
+- The chart list lists 5,000 charts at most, the ones saved last, and says so (`truncated` in the
+  `charts.list` answer) when the user may see more.
+- A user of no identity provider name lists their own private charts also where the database
+  stores an empty owner source as NULL (Oracle).
+- A note's time and end lie within the times a chart shows (1 February 1970 to 31 December 9999).
 
 ### Gateway: owner table upgrades, moved notes, range bounds, queues, chart list
 
