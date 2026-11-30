@@ -183,6 +183,12 @@ Perspective session.
     `IllegalArgumentException` too, in the gateway log under a reference).
   - `Json`: lenient readers of request payloads (a field missing or of another type reads as the
     default).
+  - `PowerChartUltraGatewayHook`: registers the configuration resource type (`setup`), the gateway
+    page and its routes, the components and the delegate; the thread pools (`requests` 8 threads,
+    `work` 8, each with a queue of 2,000; `queries` 8 plus `QueryThreads.MAX_SPARE` spare, a queue
+    of 10,000), the one `scheduler` (live batches, history reads answered at their deadline, and every 5 s
+    `QueryThreads.check` and the read queues' `tick`) and the two `ReadQueue.Sessions` (reads on `queries`, work on `work`), handed
+    to each chart in `Services`; `shutdown` lets the query threads drain 5 s before it stops them.
   - `config/`:
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
       runs for each (`apply`, `Active`), the database checks of the status and Test Connection
@@ -234,9 +240,12 @@ Perspective session.
       (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
       budget (`settle`).
     - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
-      uncertain, bad, gap).
+      uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut for a chart with its length
+      and CRC-32 (`chartText`), whole for an export (`Text.WHOLE`).
     - `TallRows`: the tall-row decoding the quiet writers share. `WideWriter`: a line's aggregate
       rows. `SettleWriter`: an unsure slice's stored values. `CountWriter`: a range's Count.
+      `SliceCount`: the one reading of a slice's Count (known, empty, unusable: one marked bad or
+      uncertain) for all three and `BarReader`.
     - `BarReader`: bar reads over it: the stored values on every historian within one counted
       budget per pen, kept by the rows read too, no historian's count or share of good trusted;
       above it the aggregates marked `qualityMixed`, a period lacking an aggregate, with a zero
@@ -268,7 +277,8 @@ Perspective session.
       the queue (`queued`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
       work threads for saved charts, browse, search and tag info (a chart that shuts down purges
-      what it left waiting, `Sessions.release`).
+      what it left waiting, `Sessions.release`; the queue stays the session's while any of its
+      places is taken, so a new chart of the session shares that allowance).
     - `QueryThreads`: the platform reads on the query threads by historian, with spare threads for
       reads held past their deadline.
     - `ExportPager`: export paging, with what only an export reads: a page's end by counts and by
@@ -279,7 +289,7 @@ Perspective session.
       by no thread; once its values are put together, the request that set the pens asked again,
       reading nothing (`Grant`: its selection, configuration and user).
   - `tags/`:
-    - `PathRules`: path rules.
+    - `PathRules`: path rules (no `*`, `?` or `%` in a folder or tag name, `BAD_PART`).
     - `TagRequests`: browse, search with its deadline and tag info with the limits merge (a tag's
       historian there read from the tag now, `TagInfoReader.histories`, never the cache; the final
       permission pass of what browse and search collected, `stillReadable`).
@@ -618,7 +628,9 @@ Protocol:
   cannot be read count as not allowed (`TagInfoReader.History.known`), never as no history.
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: a list reads
   the user's stars, then the candidates newest first in pages of 500 (`ChartService.LIST_PAGE`)
-  until one more chart the user may open than it lists, or none are left, then the starred
+  until one more chart the user may open than it lists, or none are left, keeping only those
+  (`ChartService.Scan` asked before every statement after the first page: the deadline, and the
+  grant, stale once the configuration's permissions or the user's roles changed), then the starred
   charts' rows in one statement (the row it uses for a chart both have), then the star counts of
   the charts in its answer only (`ChartService.listing`), so it never says two things of one
   chart; a write asks its

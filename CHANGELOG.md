@@ -5,6 +5,27 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 21
+
+- A historian's Count is read one way for the count before a raw read, a line's slices and bars
+  (`SliceCount`): a count marked bad or uncertain, positive or not, is no count. A bar period with
+  one has no bar and the answer says `incomplete` (before, a positive one made a Count bar or an
+  average's denominator); a line slice with one beside a mean is drawn uncertain until its stored
+  values tell.
+- A session's read queue stays the session's while reads a closed chart left on the query threads
+  still hold its places (until they end or their deadline gives the places back): a chart the
+  session opens meanwhile shares those three places instead of getting three more.
+- The chart list keeps only the charts the user may open, the newest it lists and one more, and
+  the starred rows, never every candidate it scanned; it checks the request's deadline between
+  pages and answers `stale` when the configuration's permissions or the user's roles change while
+  it reads.
+- A text value of more than 256 characters goes to a chart (history and live) cut, followed by its
+  length and the CRC-32 of the whole value, so an answer of many long texts stays small and two
+  values that differ past the cut stay two states in a step lane. Exports keep every value whole.
+- A tag path with `*`, `?` or `%` in a folder or tag name is refused (no Ignition tag name holds
+  one; the alarm journal reads a path as a `LIKE` pattern). A provider name may still hold `%`.
+- Internal: `TableClaims.claim` reads the claim through `claimOf`.
+
 ### Gateway: review round 20
 
 - A live batch is checked once more right before it is sent, once its values are put together,

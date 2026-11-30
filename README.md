@@ -87,7 +87,9 @@ activation, no fee per gateway.
 - **Boolean, string and state pens** as step lanes with the state's text, in
   colours per state set on the gateway, per chart or in a binding. Unset, a
   boolean's True is a deep teal and False grey on every chart, whatever the pen's
-  place.
+  place. A text value of more than 256 characters reaches the chart cut, with its
+  length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
+  long values that differ only further on stay two states; an export writes it whole.
 - **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
 - **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
   setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
@@ -203,7 +205,9 @@ activation, no fee per gateway.
   trace whose values take the legend's place.
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
   range and export size come from the gateway configuration and are checked on
-  the gateway for every request. A typed or edited link cannot reach other tags.
+  the gateway for every request. A typed or edited link cannot reach other tags,
+  and a path with `*`, `?` or `%` in a folder or tag name (no Ignition name holds
+  one) is refused.
 
 ## Install
 
@@ -390,7 +394,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   filter looks in the charts listed only, and a chart's link opens another (its
   star then keeps it under Favourites).
 - The Charts list reads the charts the user may see newest first, 500 at a time,
-  and stops once it has more than it lists. Tested with 5,000
+  keeps only those it may list, and stops once it has more than it lists (or at the
+  request's deadline; a change of the user's roles or of the configuration meanwhile
+  makes it ask again). Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
   most: a user who may see more gets the 5,000 saved last, and the list says that
@@ -711,8 +717,8 @@ read in half hours, a day's bars in 45 minutes. On any other historian the slice
 whole multiple of their own length since 1970 (UTC), as the Core historian takes an analog tag's
 Sum, Minimum and Maximum in such windows whatever the read's start: a day's bars in Brussels are
 read in hours (a day there starts at 23:00 or 22:00 UTC), in Kolkata in half hours. A period with values in a slice the historian
-gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality, or
-a count of 0 beside a sum, values its Count left out), or a slice the historian gave no row for at
+gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality, a
+count marked bad or uncertain, or a count of 0 beside a sum, values its Count left out), or a slice the historian gave no row for at
 all (except on the TimescaleDB historian, which leaves a slice with nothing stored out), then has
 no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
 have no bar". At most
