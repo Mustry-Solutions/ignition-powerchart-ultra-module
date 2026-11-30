@@ -116,7 +116,7 @@ final class Charts {
 
     /** Every chart that is not deleted, without its state. */
     static List<ChartRecord> listLive(ChartStore store) throws Exception {
-        return store.listing(List.of());
+        return store.listing(List.of(), null);
     }
 
     /** Saved-chart requests that never change what they may do. */

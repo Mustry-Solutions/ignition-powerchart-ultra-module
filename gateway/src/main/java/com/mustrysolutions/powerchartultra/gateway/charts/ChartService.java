@@ -136,7 +136,9 @@ public final class ChartService {
     }
 
     /**
-     * The user's stars and the star counts, then the chart rows in one read after them. When
+     * The user's stars and the star counts, then the chart rows in one read after them: every chart
+     * for an admin, else only those the user may be able to open (not private, or their own) and
+     * the starred ones, which {@link #readable} and {@link #favourites} then check exactly. When
      * favourites are unavailable (their table could not be created) the charts are read without
      * them and the listing says why.
      */
@@ -159,7 +161,8 @@ public final class ChartService {
         }
         try {
             return new Listing(stars, counts, problem,
-                store.listing(stars.stream().map(ChartStore.Star::chartId).toList()));
+                store.listing(stars.stream().map(ChartStore.Star::chartId).toList(),
+                    permissions.isAdmin(user) ? null : user));
         } catch (ChartException e) {
             throw e;
         } catch (Exception e) {
