@@ -37,7 +37,8 @@ class ConfigSelectionTest {
         assertEquals("default", ConfigSelection.nameOf(JsonNull.INSTANCE));
         assertEquals("default", ConfigSelection.nameOf(new JsonPrimitive("  ")));
         assertEquals("Lab", ConfigSelection.nameOf(new JsonPrimitive(" Lab ")));
-        assertTrue(ConfigSelection.nameOf(new JsonArray()).startsWith("\u0000"));
+        assertTrue(ConfigSelection.notText(ConfigSelection.nameOf(new JsonArray())));
+        assertFalse(ConfigSelection.notText(ConfigSelection.nameOf(new JsonPrimitive("Lab"))));
     }
 
     @Test

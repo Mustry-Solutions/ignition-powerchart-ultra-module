@@ -50,7 +50,15 @@ final class ConfigSelection {
         }
     }
 
-    /** A configuration name from a prop value; anything but text names nothing usable. */
+    /** What a chart is told when its configuration prop is not text (see {@link #nameOf}). */
+    static final String NOT_TEXT = "The chart's configuration prop must be text.";
+
+    /** Whether a name from {@link #nameOf} came from a prop that is not text. */
+    static boolean notText(String name) {
+        return name != null && name.startsWith("\u0000");
+    }
+
+    /** A configuration name from a prop value; anything but text names nothing usable ({@link #notText}). */
     static String nameOf(Object o) {
         String name;
         if (o == null) {

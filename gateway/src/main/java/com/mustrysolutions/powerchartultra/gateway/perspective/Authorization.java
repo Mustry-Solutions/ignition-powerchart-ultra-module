@@ -77,8 +77,8 @@ final class Authorization {
     Grant now(Selection sel) throws ChartException {
         selection.check(sel);
         String name = sel.name();
-        if (name.startsWith("\u0000")) {
-            throw new ChartException(Code.NOT_CONFIGURED, "The chart's configuration prop must be text.");
+        if (ConfigSelection.notText(name)) {
+            throw new ChartException(Code.NOT_CONFIGURED, ConfigSelection.NOT_TEXT);
         }
         Configurations.Active act = configurations.apply(name).orElseThrow(() -> new ChartException(Code.NOT_CONFIGURED,
             "No PowerChart Ultra configuration named '" + name + "'. Create it on the gateway under "
