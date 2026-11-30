@@ -160,7 +160,10 @@ export function compareData(input: CompareInput): Record<string, CompareCurve[]>
 export interface CalcOptions {
     /** Only the calculated pens of these ids (absent: all of them); references still find every pen. */
     only?: ReadonlySet<string>;
-    /** Most values of all results together (absent: no limit), checked before each result is made. */
+    /**
+     * Most values of all results together (absent: no limit), checked before each result is made;
+     * also the most a series aligned within one may hold (absent: calc.MAX_POINTS, the chart's).
+     */
     maxValues?: number;
 }
 
@@ -203,6 +206,9 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
             const most = made + [...new Set(refsOf(id))].reduce((n, r) => n + ((result[r] ?? inputs[r])?.data?.t.length ?? 0), 0);
             if (most > opts.maxValues) throw new CalcTooLarge(id, most);
         }
+        // With a limit, what is left of it bounds every series the expression aligns too: no longer
+        // than its inputs together, checked above, so only the limit refuses, never the chart's own.
+        const aligned = opts.maxValues !== undefined ? opts.maxValues - made : undefined;
         try {
             // A result is only as long as its inputs reach: the earliest time an input's
             // values are held to ends it too.
@@ -219,7 +225,7 @@ export function evaluateCalcs(pens: PenState[], inputs: Record<string, PenResult
                 if (!r || !r.data) throw new CalcError(r?.error ? `{${ref}}: ${r.error.message}` : `{${ref}} has no data yet.`);
                 if (r.data.heldUntil !== undefined) cut = Math.min(cut, r.data.heldUntil);
                 return r.data;
-            });
+            }, aligned);
             // (The row after the cut stays, for the value up to it; reading and drawing
             // stop at the cut.)
             const data = Number.isFinite(cut) ? { ...sliceBracketed(raw, -Infinity, cut), heldUntil: cut } : raw;
