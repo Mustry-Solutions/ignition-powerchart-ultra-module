@@ -109,15 +109,18 @@ public final class BarReader {
     /** Most slices of one bar read through the historian's aggregates. */
     static final int MAX_BAR_SLICES = 200_000;
 
-    /** Most stretches of slices with bad samples read raw again; with more, the whole range is read raw. */
+    /**
+     * Most stretches of slices with bad samples read raw again; with more, the whole range is read
+     * raw (when its values fit {@link #RAW_LIMIT}).
+     */
     static final int MAX_MIXED_READS = 100;
 
     /**
-     * Most stored values one bar pen reads one by one: above it (or when the historian cannot
-     * count them) its bars come from the historian's aggregates instead, which may include bad
-     * values. The Core historian reads about 600,000 values a second on the dev stack (2,000,000 in
-     * about 3.1 s, 8.3.6, measured), so this many stay well inside one platform read
-     * ({@code HistoryService.TIMEOUT_S}) and the bars' 30-second refresh.
+     * Most stored values one bar pen reads one by one, of every raw read it makes together: above
+     * it (or when what it would read cannot be counted) its bars come from the historian's
+     * aggregates instead, which may include bad values. The Core historian reads about 600,000
+     * values a second on the dev stack (2,000,000 in about 3.1 s, 8.3.6, measured), so this many stay
+     * well inside one platform read ({@code HistoryService.TIMEOUT_S}) and the bars' 30-second refresh.
      */
     static final long RAW_LIMIT = 2_000_000;
 
@@ -135,34 +138,49 @@ public final class BarReader {
      * read raw, its bad values left out. A share weighed by time never decides: a bad sample held
      * for a millisecond hardly moves it.
      *
-     * <p>Reading raw is bounded: the stored values are counted first, and a pen with more than
-     * {@link #RAW_LIMIT} (or whose historian cannot count them) has its bars made from the
-     * historian's aggregates as they are, bad values maybe in them: the answer says so
-     * ({@code qualityMixed}). A median has no such aggregate: it is refused above
-     * {@link PeriodBars#MEDIAN_LIMIT}.
+     * <p>Reading raw is bounded, one budget per pen ({@link #RAW_LIMIT}) for every raw read it makes:
+     * the values are counted before they are read (the slices with bad samples by their count and
+     * share of good, see {@link SliceWriter#mixedValues}; any other range by the historian's Count).
+     * A pen with more, or whose values cannot be counted, has its bars made from the historian's
+     * aggregates as they are, bad values maybe in them: the answer says so ({@code qualityMixed}).
+     * A period with stored values in a slice the historian gives no usable aggregate for is left
+     * out, never a part of it summed: the answer says so ({@code incomplete}). A median has no
+     * such aggregate: it is refused above {@link PeriodBars#MEDIAN_LIMIT}.
      */
     public JsonObject bars(TagRef tag, long[] edges, PeriodBars.Value value) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
+        long until = Math.min(to, System.currentTimeMillis() + 1);
         if (value != PeriodBars.Value.MEDIAN && bySample) {
+            PeriodBars out = new PeriodBars(edges, value);
+            SliceWriter w;
             try {
-                PeriodBars out = new PeriodBars(edges, value);
-                if (barsFromSlices(tag, edges, out)) {
-                    return out.toJson();
-                }
+                w = sliceRead(tag, edges, out, false);
             } catch (HistoryService.Stop e) {
                 throw e;
             } catch (Exception e) {
                 // Not every historian sums: the stored values below.
+                w = null;
+            }
+            if (w != null && w.rows > 0) {
+                long mixed = w.mixedValues();
+                if (mixed >= 0 && mixed <= rawLimit && w.mixed().size() <= MAX_MIXED_READS) {
+                    // (The stretches with bad samples, read raw: only their good and uncertain values count.)
+                    for (long[] r : w.mixed()) {
+                        history.run(tag, HistoryService.rawParams(tag, r[0], r[1], false), new BarWriter(out, r[0], r[1]));
+                    }
+                    return out.toJson();
+                }
+                // Too many stretches, too many values in them, or values that cannot be counted:
+                // every value read raw when all of them fit the budget, else the aggregates as they are.
+                long all = mixed < 0 ? -1 : plus(w.clean, mixed);
+                return all >= 0 && all <= rawLimit ? raw(tag, edges, value, until) : fromAggregates(tag, edges, value, all);
             }
         }
-        long until = Math.min(to, System.currentTimeMillis() + 1);
         long count = history.countPoints(tag, from, until);
         if (value != PeriodBars.Value.MEDIAN) {
             if (count >= 0 && count <= rawLimit) {
-                PeriodBars out = new PeriodBars(edges, value);
-                history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
-                return out.toJson();
+                return raw(tag, edges, value, until);
             }
             return fromAggregates(tag, edges, value, count);
         }
@@ -188,10 +206,24 @@ public final class BarReader {
         }
     }
 
+    /** Every stored value of the range read one by one into bars (counted first, within the budget). */
+    private JsonObject raw(TagRef tag, long[] edges, PeriodBars.Value value, long until) throws Exception {
+        PeriodBars out = new PeriodBars(edges, value);
+        history.run(tag, HistoryService.rawParams(tag, edges[0], until, false), new BarWriter(out));
+        return out.toJson();
+    }
+
+    /** a + b, at most {@code Long.MAX_VALUE}. */
+    static long plus(long a, long b) {
+        long s = a + b;
+        return s < 0 ? Long.MAX_VALUE : s;
+    }
+
     /**
      * Bars of a pen with too many stored values to read one by one ({@code count}, -1: not
      * counted), from the historian's aggregates per slice as they are: marked {@code qualityMixed},
-     * as they may include bad values. Refused, with why, when the historian gives none for them.
+     * as they may include bad values; a period with a slice that has none to use is left out
+     * ({@code incomplete}). Refused, with why, when the historian gives none for them.
      */
     private JsonObject fromAggregates(TagRef tag, long[] edges, PeriodBars.Value value, long count) throws Exception {
         PeriodBars out = new PeriodBars(edges, value);
@@ -213,29 +245,13 @@ public final class BarReader {
         return json;
     }
 
-    /** The historian's aggregates per slice into bars, bad values maybe in them; false when it gave none to use. */
+    /**
+     * The historian's aggregates per slice into bars, bad values maybe in them; false when it gave
+     * none to use (no bar, and not because nothing was stored).
+     */
     private boolean aggregated(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         SliceWriter w = sliceRead(tag, edges, out, true);
-        return w != null && w.rows > 0 && (out.any() || w.empty == w.rows);
-    }
-
-    /** False when the historian answered with nothing usable (then the stored values are read). */
-    private boolean barsFromSlices(TagRef tag, long[] edges, PeriodBars out) throws Exception {
-        long from = edges[0];
-        long to = edges[edges.length - 1];
-        SliceWriter w = sliceRead(tag, edges, out, false);
-        if (w == null || w.rows == 0) {
-            return false;
-        }
-        List<long[]> mixed = w.mixed();
-        if (mixed.size() > MAX_MIXED_READS) {
-            return false;
-        }
-        // (The stretches with bad samples, read raw: only their good and uncertain values count.)
-        for (long[] r : mixed) {
-            history.run(tag, HistoryService.rawParams(tag, r[0], r[1], false), new BarWriter(out, r[0], r[1]));
-        }
-        return out.any() || history.countPoints(tag, from, Math.min(to, System.currentTimeMillis() + 1)) == 0;
+        return w != null && w.rows > 0 && (out.shown() > 0 || w.empty == w.rows);
     }
 
     /**
@@ -311,21 +327,26 @@ public final class BarReader {
      * that cannot be read otherwise (none, text that is no number, another bad quality) may stand
      * for stored values, so that slice is read raw. A slice whose share of good samples is not
      * whole (or not known), or that lacks a good aggregate the bar's value needs, is not added
-     * either: its time is kept in {@link #mixed()}, to be read raw. (Only for a historian whose
-     * share counts samples, see {@link BarReader#goodBySample}: whole is all of them, exactly.)
+     * either: its time is kept in {@link #mixed()}, to be read raw, with the values that read goes
+     * through ({@link #mixedValues}). (Only for a historian whose share counts samples, see
+     * {@link BarReader#goodBySample}: whole is all of them, exactly.)
      *
      * <p>{@code asTheyAre}: every slice with stored values and the aggregate the bar's value needs
      * is added whatever its share of good (bad values maybe in it), and no slice is kept to be read
-     * raw; one whose count or aggregate cannot be read is left out.
+     * raw; one whose count or aggregate cannot be read leaves its period out
+     * ({@link PeriodBars#leaveOut}).
      */
     static final class SliceWriter extends HistoryService.Writer {
         private final PeriodBars bars;
         private final long slice;
         private final boolean asTheyAre;
+        /** Stretches to read raw: from, to and the values in them (-1: not known). */
         private final List<long[]> mixed = new java.util.ArrayList<>();
         int rows;
         /** Slices known to hold nothing. */
         int empty;
+        /** The values of the slices taken from their aggregates (no bad one among them, so their count is all). */
+        long clean;
 
         SliceWriter(PeriodBars bars, long slice) {
             this(bars, slice, false);
@@ -337,9 +358,21 @@ public final class BarReader {
             this.asTheyAre = asTheyAre;
         }
 
-        /** The stretches of slices to read raw, neighbours joined, in time order. */
+        /** The stretches of slices to read raw, neighbours joined, in time order: [from, to, values]. */
         List<long[]> mixed() {
             return mixed;
+        }
+
+        /** The values the raw reads of {@link #mixed()} go through, together; -1 when one is not known. */
+        long mixedValues() {
+            long n = 0;
+            for (long[] r : mixed) {
+                if (r[2] < 0) {
+                    return -1;
+                }
+                n = plus(n, r[2]);
+            }
+            return n;
         }
 
         @Override
@@ -358,32 +391,46 @@ public final class BarReader {
             if (asTheyAre) {
                 if (c > 0 && usable(sum, lo, hi)) {
                     bars.addSlice(t, sum, c, lo, hi);
+                } else {
+                    // (Values stored, or maybe, and nothing to count them by: no part of the period summed.)
+                    bars.leaveOut(t);
                 }
                 return;
             }
-            if (c < 0) {
-                mixed(t);
-                return;
-            }
-            double good = number(row, 5, qualities);
+            boolean countBad = HistoryService.column(qualities, 2) == Series.BAD;
+            double good = HistoryService.fraction(number(row, 5, qualities));
             // Bad samples in it (or no share to tell): its aggregates count them too. A count marked
             // bad, or no usable aggregate for the value the bar shows (a minimum of 0 at bad quality,
             // no maximum at all): the slice is read raw as well.
-            if (!(HistoryService.fraction(good) >= 1.0) || HistoryService.column(qualities, 2) == Series.BAD
-                    || !usable(sum, lo, hi)) {
-                mixed(t);
+            if (c < 0 || !(good >= 1.0) || countBad || !usable(sum, lo, hi)) {
+                mixed(t, c < 0 || countBad ? -1 : stored(c, good));
                 return;
             }
             bars.addSlice(t, sum, c, lo, hi);
+            clean = plus(clean, c);
         }
 
-        /** The slice from {@code t} is read raw: joined to the stretch before when they touch. */
-        private void mixed(long t) {
+        /**
+         * The values a raw read of a slice goes through: its count is of the good and uncertain ones,
+         * its share of good says how many they are of all (by sample), so all of them are the count
+         * over the share. -1 when the share does not say ({@code good} not above 0).
+         */
+        static long stored(long count, double good) {
+            if (!(good > 0)) {
+                return -1;
+            }
+            double all = Math.ceil(count / Math.min(1.0, good));
+            return all >= Long.MAX_VALUE ? Long.MAX_VALUE : (long) all;
+        }
+
+        /** The slice from {@code t} is read raw, with its values ({@code n}, -1: not known): joined to the stretch before when they touch. */
+        private void mixed(long t, long n) {
             long[] last = mixed.isEmpty() ? null : mixed.get(mixed.size() - 1);
             if (last != null && last[1] == t) {
                 last[1] = t + slice;
+                last[2] = last[2] < 0 || n < 0 ? -1 : plus(last[2], n);
             } else {
-                mixed.add(new long[] {t, t + slice});
+                mixed.add(new long[] {t, t + slice, n});
             }
         }
 

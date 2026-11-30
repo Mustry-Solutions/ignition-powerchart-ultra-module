@@ -56,6 +56,11 @@ export interface PenData {
      * values (the pen holds too many values to read one by one; see BARS_QUALITY_MIXED).
      */
     qualityMixed?: boolean;
+    /**
+     * Bars per period: some periods have no bar because part of them holds values the historian
+     * gives no usable aggregate for (see BARS_INCOMPLETE), rather than a bar of the rest.
+     */
+    incomplete?: boolean;
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
@@ -192,6 +197,7 @@ export function readSeries(raw: unknown): PenResult {
         if (Array.isArray(o.counts) && o.counts.length === o.t.length) data.counts = o.counts as number[];
         if (typeof o.barValue === 'string') data.barValue = o.barValue;
         if (o.qualityMixed === true) data.qualityMixed = true;
+        if (o.incomplete === true) data.incomplete = true;
     }
     if (typeof o.exact === 'object' && o.exact !== null) {
         const exact: Record<number, string> = {};

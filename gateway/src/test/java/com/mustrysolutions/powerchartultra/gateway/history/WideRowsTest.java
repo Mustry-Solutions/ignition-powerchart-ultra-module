@@ -61,10 +61,13 @@ class WideRowsTest {
         w.write(slice(h, 113, 3, 3, 60, 66.67), ALL_GOOD);
         w.write(slice(2 * h, 103, 2, 1, 100, 0.999999722), ALL_GOOD);
         w.write(slice(3 * h, 20, 2, 10, 10, 100.0), ALL_GOOD);
-        assertEquals(2, w.rows == 4 ? w.mixed().get(0).length : -1);
+        assertEquals(4, w.rows);
         assertEquals(1, w.mixed().size());
         assertEquals(h, w.mixed().get(0)[0]);
         assertEquals(3 * h, w.mixed().get(0)[1]);
+        // (The values a raw read of them goes through: each count over its share, 5 and 3.)
+        assertEquals(8, w.mixedValues());
+        assertEquals(4, w.clean);
         // Only the two whole slices so far: (12 + 20) / 4.
         assertEquals(8.0, bars.barValue(0), 1e-9);
     }
@@ -78,6 +81,8 @@ class WideRowsTest {
         assertEquals(1, w.mixed().size());
         assertEquals(0, w.mixed().get(0)[0]);
         assertEquals(20, w.mixed().get(0)[1]);
+        // (No share to say how many values the first holds: what the read goes through is not known.)
+        assertEquals(-1, w.mixedValues());
     }
 
     @Test

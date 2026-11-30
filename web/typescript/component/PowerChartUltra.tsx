@@ -15,7 +15,7 @@ import { browserTimeZone, formatInput, formatLong, formatValue, validTimeZone } 
 import { distinctStates, STATE_PALETTE, stateColor } from '../chart/discrete';
 import { penGroup, showGroups } from '../chart/penGroups';
 import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
-import { BARS_QUALITY_MIXED, barQualifier, barValueChoice, periodWords } from '../chart/bars';
+import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barQualifier, barValueChoice, periodWords } from '../chart/bars';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
@@ -2012,6 +2012,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                 pen.unit && !pen.discrete ? `Unit: ${pen.unit}` : '',
                 bars ? `One bar per ${periodWords(bars)}: ${barValueChoice(bars.value)} of its values` : '',
                 bars && d?.qualityMixed ? BARS_QUALITY_MIXED : '',
+                bars && d?.incomplete ? BARS_INCOMPLETE : '',
                 error ? `Error: ${error}` : '',
                 noData ? 'No data in this range' : '',
                 d?.truncated ? 'More data than the chart reads at once: zoom in for every point' : ''].filter(Boolean).join('\n');
