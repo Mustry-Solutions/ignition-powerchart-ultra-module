@@ -7,7 +7,8 @@
 import * as React from 'react';
 import { Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d } from '@inductiveautomation/perspective-client';
 import { browserTimeZone, validTimeZone } from '../chart/format';
-import { FromTo, newSourceId, RangeSource, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
+import { FromTo, newSourceId, PickerTime, pickerZone, RangeSource, rangeSources, reflectedTime, SharedTime, sharedTime, tickTime, timeKey }
+    from '../chart/sync';
 import { parseQuickRanges, QuickRange, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
 import { TimePicker } from './TimePicker';
 
@@ -39,11 +40,8 @@ export interface RangeValue {
     source: string;
 }
 
-interface State {
-    start: number;
-    end: number;
-    live: boolean;
-    expr?: RangeExpr;
+/** What it shows (with the zone of an expression a chart wrote back, see PickerTime), and its span lock. */
+interface State extends PickerTime {
     spanLock: boolean;
 }
 
@@ -99,9 +97,13 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     private source: RangeSource = {
         id: newSourceId(),
         reflect: (t: SharedTime) => {
-            const next = { start: t.start, end: t.end, live: t.live, expr: t.expr ? { ...t.expr } : undefined };
-            if (timeKey(t) === timeKey(sharedTime(this.state, this.tz))) return this.written ?? this.fromTo();
-            const out = this.fromTo(next);
+            // (An expression keeps the zone it means on the chart: Today in Brussels stays that on
+            // a picker in UTC, as it moves on with the clock and in the value written.)
+            const next = { expr: undefined, zone: undefined, ...reflectedTime(t, this.tz) };
+            if (timeKey(t) === timeKey(sharedTime(this.state, this.zone()))) {
+                return { ...(this.written ?? this.fromTo()), timeZone: this.zone() };
+            }
+            const out = { ...this.fromTo(next), timeZone: pickerZone(next, this.tz) };
             if (this.mounted) this.setState(next);
             return out;
         }
@@ -123,12 +125,20 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         return this.props.props.maxRangeDays * DAY;
     }
 
-    /** From and To as text, resolved now; text that does not read as a range keeps the last 8 hours. */
+    /** The zone its expression is worked out in and its value is written with (see pickerZone). */
+    private zone(s: PickerTime = this.state): string {
+        return pickerZone(s, this.tz);
+    }
+
+    /**
+     * From and To as text, resolved now in its own zone; text that does not read as a range keeps
+     * the last 8 hours.
+     */
     private resolved(from: string, to: string): Omit<State, 'spanLock'> {
         const now = Date.now();
         const r = resolveRange(from, to, this.tz, now, this.maxRange);
-        if (r.ok) return { start: r.start, end: r.end, live: r.live, expr: r.expr };
-        return { start: now - 8 * 3_600_000, end: now, live: true, expr: { from: 'now-8h', to: 'now' } };
+        if (r.ok) return { start: r.start, end: r.end, live: r.live, expr: r.expr, zone: undefined };
+        return { start: now - 8 * 3_600_000, end: now, live: true, expr: { from: 'now-8h', to: 'now' }, zone: undefined };
     }
 
     componentDidMount(): void {
@@ -151,7 +161,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
             }
         }
         if (prevState.start !== this.state.start || prevState.end !== this.state.end || prevState.live !== this.state.live
-            || prevState.expr !== this.state.expr) {
+            || prevState.expr !== this.state.expr || prevState.zone !== this.state.zone) {
             this.write();
         }
         if (prev.props.refreshSeconds !== p.refreshSeconds || prevState.live !== this.state.live) this.syncTicker();
@@ -170,9 +180,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         if (!this.state.live) return;
         this.ticker = window.setInterval(() => {
             if (!this.mounted || !this.state.live) return;
-            const span = this.state.end - this.state.start;
-            if (this.state.expr) this.setState(this.resolved(this.state.expr.from, this.state.expr.to));
-            else this.setState({ end: Date.now(), start: Date.now() - span });
+            this.setState({ expr: undefined, zone: undefined, ...tickTime(this.state, this.tz, Date.now(), this.maxRange) });
         }, this.props.props.refreshSeconds * 1000);
     }
 
@@ -192,8 +200,8 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         this.written = { from, to };
         this.recent = [...this.recent.filter((x) => x !== `${from}\u0000${to}`), `${from}\u0000${to}`].slice(-6);
         this.wroteAt = Date.now();
-        const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges);
-        const value: RangeValue = { from, to, timeZone: this.tz, start: s.start, end: s.end, live: s.live, label, source: this.source.id };
+        const label = rangeLabel(s.start, s.end, s.live, this.tz, Date.now(), s.expr, this.props.props.quickRanges, this.zone());
+        const value: RangeValue = { from, to, timeZone: this.zone(), start: s.start, end: s.end, live: s.live, label, source: this.source.id };
         const w = this.props.store.props;
         w.write('from', from);
         w.write('to', to);
@@ -205,7 +213,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
     }
 
     private apply = (start: number, end: number, live: boolean, expr?: RangeExpr) => {
-        this.setState({ start, end, live, expr });
+        this.setState({ start, end, live, expr, zone: undefined });
     };
 
     /** Back or forward by half the range; a range moved off now stops following it. */
@@ -236,7 +244,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         const s = this.state;
         return (
             <div {...this.props.emit({ classes: ['pcu', 'pcu-timerange'] })} data-testid="pcu-timerange">
-                <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} maxRange={this.maxRange}
+                <TimePicker start={s.start} end={s.end} live={s.live} expr={s.expr} tz={this.tz} exprTz={this.zone()} maxRange={this.maxRange}
                     ranges={this.props.props.quickRanges}
                     spanLock={s.spanLock} onApply={this.apply} onShift={this.shift} onZoomOut={this.zoomOut} onLive={this.live}
                     onSpanLock={(on) => this.setState({ spanLock: on })} />

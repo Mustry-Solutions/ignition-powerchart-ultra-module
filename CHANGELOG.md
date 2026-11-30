@@ -36,6 +36,20 @@ All notable changes to PowerChart Ultra. The format follows
 - An alarm overlay with more than 2,000 periods keeps the newest, as notes do, not the oldest: the
   end of the range (now, on a live chart) is never the part cut off.
 
+### Browser: bars past a fixed range's end, a Time Range in another zone, notes on hidden pens
+
+- A fixed range whose end falls inside a bar's period (12:30 with hourly bars) reads that bar
+  again every 30 seconds until the period ends (13:00), and once more when its end has settled,
+  so it shows the period's final value; the chart's lines still follow the range's own end.
+- A Time Range that reflects an expression from a chart in another zone (Today so far from a
+  Brussels chart on a picker in UTC) keeps working it out in that zone as it moves on, and writes
+  that zone in its value, so a query bound to it reads the same hours as the chart.
+- A new note on a chart whose tag pens are all hidden goes on the pen its dialog shows (the first
+  tag pen) and into its historian, instead of being kept with the chart while the dialog showed a pen.
+- An address write the browser refuses (too many in a short time, an address too long) leaves
+  the address as it is; the chart opens or changes as asked.
+- README: a bound pen without `visible` is on the chart when it opens.
+
 ### Browser: final bars after a slow read, Back on a page with two charts, paths with spaces
 
 - The final read of a fixed range's bars, once its end has settled, is no longer swallowed by a

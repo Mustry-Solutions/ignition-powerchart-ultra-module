@@ -334,4 +334,50 @@ test.describe('a group whose Time Range is in another zone than its charts', () 
         await expect(tank).toHaveAttribute('data-start', start ?? '');
         expect(await tank.getAttribute('data-start')).toBe(await line1.getAttribute('data-start'));
     });
+
+    test('an expression from a UTC chart keeps its zone on a Time Range in India: as reflected, as it ticks and in its value', async ({ page }) => {
+        const { line1, tank } = await charts(page);
+        // The Time Range in Kolkata (UTC+5:30), whose hours start at half past in UTC; the charts in UTC.
+        const timeRange = (zone?: string) => page.evaluate((z) => {
+            const client = (window as any).__client;
+            const find = (x: any): any => {
+                if (!x) return null;
+                if (String(x.def?.type ?? '') === 'mustrysolutions.powerchartultra.timerange') return x;
+                for (const k of x.childComponents ? [...x.childComponents] : []) {
+                    const f = find(k);
+                    if (f) return f;
+                }
+                return null;
+            };
+            const tr = [...client.page.views.values()].map((v: any) => find(v.root)).find((x: any) => !!x);
+            if (z) tr.props.write('timeZone', z);
+            const v = JSON.parse(JSON.stringify(tr.props.read('value') ?? {}));
+            return { from: v.from as string, timeZone: v.timeZone as string, start: v.start as number };
+        }, zone);
+        await timeRange('Asia/Kolkata');
+        await expect.poll(async () => (await timeRange()).timeZone).toBe('Asia/Kolkata');
+        // "This hour so far" picked in the unbound chart: UTC's hour, on the hour.
+        await tank.getByTestId('pcu-range').click();
+        if (!(await page.getByTestId('pcu-tp-from').isVisible())) await page.getByTestId('pcu-tp-mode').click();
+        await page.getByTestId('pcu-tp-from').fill('now/h');
+        await page.getByTestId('pcu-tp-to').fill('now');
+        await page.getByTestId('pcu-tp-apply').click();
+        await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+        await expect(tank).toHaveAttribute('data-start', /:00:00$/);
+        await expect(line1).toHaveAttribute('data-start', await tank.getAttribute('data-start') ?? '');
+        // The Time Range takes it on in UTC, and keeps UTC's hour after its next ticks (every 10 s),
+        // not Kolkata's, which starts at half past.
+        await expect.poll(async () => (await timeRange()).timeZone, { timeout: 15_000 }).toBe('UTC');
+        const first = await timeRange();
+        expect(first.from).toBe('now/h');
+        expect(new Date(first.start).getUTCMinutes()).toBe(0);
+        await page.waitForTimeout(21_000);
+        const later = await timeRange();
+        expect(later.timeZone).toBe('UTC');
+        // (The same hour; the reflected start may carry the chart's milliseconds.)
+        expect(Math.abs(later.start - first.start)).toBeLessThan(1000);
+        await expect(line1).toHaveAttribute('data-start', /:00:00$/);
+        await expect(page.getByTestId('pcu-timerange').getByTestId('pcu-range-label')).toHaveText(
+            await line1.getByTestId('pcu-range-label').innerText());
+    });
 });

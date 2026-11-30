@@ -1,5 +1,5 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
-import { formatBoxDate, wallTime } from './format';
+import { formatBoxDate, fromWallTime, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
 import { GOOD, PenData } from './series';
 import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
@@ -242,6 +242,62 @@ export function capTraceY(plotTop: number, plotHeight: number, above: boolean, b
  * forward): a bar that ended less than this before a read is read again with the open ones.
  */
 export const BAR_SETTLE_MS = 60_000;
+
+const DAY_MS = 86_400_000;
+/** The first Monday of 1970 (its epoch day), which weeks are counted from, as the gateway does. */
+const FIRST_MONDAY = 4;
+
+/**
+ * The end of the bar period that holds t, on the gateway's rule of periods (its `Periods`): minutes
+ * and hours from every midnight in the zone (a period that does not divide the day ends at the next
+ * midnight), days, weeks (from Monday) and months counted on the calendar since 1970. Null for a
+ * unit it does not know.
+ */
+export function barPeriodEnd(t: number, every: number, unit: string, tz: string): number | null {
+    const w = wallTime(t, tz);
+    // (A calendar day as days since 1970, and the midnight in the zone that starts it.)
+    const epochDay = Date.UTC(w.year, w.month - 1, w.day) / DAY_MS;
+    const midnight = (d: number) => {
+        const u = new Date(d * DAY_MS);
+        return fromWallTime({ year: u.getUTCFullYear(), month: u.getUTCMonth() + 1, day: u.getUTCDate(), hour: 0, minute: 0,
+            second: 0, ms: 0 }, tz);
+    };
+    const n = Math.max(1, Math.round(every));
+    const mod = (a: number, b: number) => ((a % b) + b) % b;
+    switch (unit) {
+        case 'minute':
+        case 'hour': {
+            const start = midnight(epochDay);
+            const p = n * (unit === 'minute' ? 60_000 : 3_600_000);
+            return Math.min(start + (Math.floor((t - start) / p) + 1) * p, midnight(epochDay + 1));
+        }
+        case 'day':
+            return midnight(epochDay - mod(epochDay, n) + n);
+        case 'week': {
+            const monday = epochDay - mod(epochDay - FIRST_MONDAY, 7);
+            const weeks = (monday - FIRST_MONDAY) / 7;
+            return midnight(monday + 7 * (n - mod(weeks, n)));
+        }
+        case 'month': {
+            const m = (w.year - 1970) * 12 + w.month - 1;
+            const next = m - mod(m, n) + n;
+            return midnight(Date.UTC(1970 + Math.floor(next / 12), mod(next, 12), 1) / DAY_MS);
+        }
+        default:
+            return null;
+    }
+}
+
+/**
+ * Where the bars of a range ending at `end` end: the end of the latest period of any of these
+ * pens that the range shows part of (an hourly bar of a range ending 12:30 runs to 13:00, and the
+ * gateway reads all of it). `end` itself when there is none.
+ */
+export function barsEnd(end: number, pens: Array<{ every: number; unit: string }>, tz: string): number {
+    let out = end;
+    for (const p of pens) out = Math.max(out, barPeriodEnd(end - 1, p.every, p.unit, tz) ?? end);
+    return out;
+}
 
 /**
  * Where a refresh of bars read up to `readEnd` at `readAt` starts: the first bar that was not

@@ -250,7 +250,8 @@ Perspective session.
   for and the earlier bars that failed, the phone readout's rows, the pen an alarm is on by its
   whole path, `alarmPen`), the Pens tab's rows and the notes list (`penRows.ts`: plot groups,
   points without gap points, state colours, bar summaries), lanes, note flags
-  (`flags.ts`), bars per period in words and a refresh of the periods still open, which
+  (`flags.ts`), bars per period in words, where the latest period of a range ends on the
+  gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still open, which
   replaces every kept bar ending after where it starts (`bars.ts`), export (a CSV in parts of
   50,000 rows, `csvParts`) and its size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
@@ -261,7 +262,9 @@ Perspective session.
   per comparison with calculated pens and the cache that keeps them (`penData.ts`; a
   comparison's history and bars kept with the shift they were read for), plus
   small browser registries shared by the charts on a page (sync
-  groups in `sync.ts`, URL keys and the page path's owner in `urlKeys.ts`).
+  groups in `sync.ts`, with a Time Range's range and the zone of an expression a chart wrote
+  back to it, kept as it ticks and in its value (`PickerTime`, `reflectedTime`, `tickTime`,
+  `pickerZone`), URL keys and the page path's owner in `urlKeys.ts`).
   `web/typescript/component/`: the React class component and its parts;
   `Address.ts`, a plain class for the chart's place in the address bar (its claims on the
   path and its URL key, the state in the fragment, navigation, the link to copy, browser
@@ -270,7 +273,8 @@ Perspective session.
   such a chart, an entry it applied or wrote that browser Back takes away brings back its own
   `chartId` or the view's chart), with a host handed in; a state it reads from the address goes on screen through the component's one
   path for it (`showLinked`: within the limits now, reads reset, the notice), at the start, for a
-  pasted link and for browser Back and Forward alike; `SyncLink.ts`, the same for its sync
+  pasted link and for browser Back and Forward alike (an address write the browser refuses leaves
+  the address as it is, and the chart change goes on, `setAddress`); `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
   Range whose id its value names (`source`), worked out in that Time Range's zone; an
@@ -282,8 +286,10 @@ Perspective session.
   up to a minute before it reads the same again); `BarsLoader.ts`, the same for bars per
   period and each comparison's bars (a bar read names its stream, `bars` or `compare0bars` to
   `compare3bars`; while the newest period grows it reads only the periods still open and adds
-  them to the finished bars it keeps; a fixed range's final read is owed until a read starts
-  after it was asked, also past a read on its way); both number their reads in one `LoadCount.ts` (the
+  them to the finished bars it keeps; its own clock, `tick` with the time handed in, reads every
+  30 s while the latest period the chart shows part of is open, past a fixed range's end too, and
+  once more when that period's end has settled, owed until a read starts after it was asked,
+  also past a read on its way; line history stays on the range's end); both number their reads in one `LoadCount.ts` (the
   load's `loadId` and `seq`); `OverlayLoader.ts`, the same for
   alarm periods and historian notes (with the notes range rule, `notesRange`; a note stored
   or removed, shown only on the chart and configuration it was asked for, and the notes as the
@@ -295,7 +301,9 @@ Perspective session.
   (the chart's `configGen`) resets each of them: nothing asked under the old one lands, the
   saved chart on screen and its list go (a chart the view asks for opens again), and
   `SidePanel` starts its tag tree and search again on the same generation; `errors.ts`, a failed request's text and code; `measure.ts`, text
-  widths from a canvas for the label fitting in `chart/names.ts`; `exporter.ts`, an
+  widths from a canvas for the label fitting in `chart/names.ts`; `pageCover.ts`, how far an element
+  of the page floating over the component's bottom edge (the app bar toggle, a chat button) reaches
+  up into a panel or sheet, so its last rows keep that room free; `exporter.ts`, an
   export's wait for its bound pens (`waitForBound`, behind a small host), its input
   (`exportRequest`), its reads (`readTags`, with its read and file budgets) and its file;
   `LegendHead.tsx`, the legend's head with the comparison and alarm lists, plain components

@@ -25,7 +25,7 @@ import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
-import { HistorianNote, historianNotes, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
+import { HistorianNote, historianNotes, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
@@ -253,17 +253,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // A range that ends later than now (Today, This week) is read again every 30 seconds, so
         // its latest values grow with the day without following the clock as Live does. Once its
         // end has passed and settled, it is read once more (finalReadDue): the read before may
-        // have started just before the end.
+        // have started just before the end. Bars per period keep their own clock, on the end of
+        // the latest period the chart shows part of (BarsLoader.tick).
         this.futureTicker = window.setInterval(() => {
             if (!this.mounted) return;
             const c = this.state.chart;
             const now = Date.now();
-            // Bars per period: the newest period grows, read again every 30 seconds while it does.
-            if ((c.live || c.end > now) && now - this.bars.at >= 30_000) this.scheduleBars(true);
-            else if (finalReadDue(c, this.bars.at || null, now, this.finalBars)) {
-                this.finalBars = { start: c.start, end: c.end };
-                this.bars.schedule(true, true);
-            }
+            this.bars.tick();
             if (c.live || this.state.loading > 0) return;
             const loaded = this.state.loaded;
             if (c.end > now) {
@@ -863,6 +859,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Bars per period and each comparison's bars: read and kept by the bars loader, written into this state. */
     private bars = new BarsLoader({
         request: (op, payload) => this.request(op, payload),
+        now: () => Date.now(),
         view: () => this.loaderView(),
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof BarsState> | null),
@@ -952,9 +949,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** The chart has reported its size once. */
     private sized = false;
     private futureTicker = 0;
-    /** The fixed ranges whose history and bars were read once more after their end (finalReadDue). */
+    /** The fixed range whose history was read once more after its end (finalReadDue). */
     private finalHistory: { start: number; end: number } | null = null;
-    private finalBars: { start: number; end: number } | null = null;
     private limitsTicker = 0;
 
     private pathName(path: string): string {
@@ -2510,7 +2506,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return <NoteDialog t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
             hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}
-            pens={notePens} penId={editPen?.id ?? d.penId ?? notePens.find((x) => this.state.chart.pens.find((q) => q.id === x.id)?.visible)?.id ?? null}
+            pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)}
             editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={this.saveNote}
             onDelete={d.edit ? () => this.deleteNote(d.edit!) : undefined} />;
     }

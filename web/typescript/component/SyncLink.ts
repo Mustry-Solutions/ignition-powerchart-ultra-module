@@ -215,8 +215,9 @@ export class SyncLink {
         if (!this.rangeSource) return;
         this.reflectedKey = key;
         const w = this.rangeSource.reflect(t);
-        // (Its zone does not change by this: the value comes back with the zone it has now.)
-        const next = this.keyOf({ from: w.from, to: w.to, timeZone: r.timeZone, source: r.source });
+        // (The value comes back with the zone the Time Range wrote: an expression's own, so Today
+        // in Brussels stays that on a picker in UTC.)
+        const next = this.keyOf({ from: w.from, to: w.to, timeZone: w.timeZone ?? r.timeZone, source: r.source });
         // (A value the Time Range wrote before, still on its way through the binding, is no new pick:
         // it is left alone until the one written now comes back.)
         if (next !== this.followed) this.staleRanges.push(this.followed);
