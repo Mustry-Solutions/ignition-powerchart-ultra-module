@@ -25,6 +25,20 @@ class PeriodBarsTest {
     }
 
     @Test
+    void aPeriodWithAPartLeftOutHasNoBarAndTheAnswerSaysSo() {
+        PeriodBars b = new PeriodBars(new long[] {0, H, 2 * H}, PeriodBars.Value.SUM);
+        b.addSlice(0, 10, 2, 4, 6);
+        b.addSlice(H, 4, 1, 4, 4);
+        assertFalse(b.toJson().has("incomplete"));
+        b.leaveOut(H / 2);
+        assertEquals(1, b.shown());
+        JsonObject o = b.toJson();
+        assertEquals(1, o.getAsJsonArray("t").size());
+        assertEquals(H, o.getAsJsonArray("t").get(0).getAsLong());
+        assertTrue(o.get("incomplete").getAsBoolean());
+    }
+
+    @Test
     void hoursCoverTheRangeFromTheFullHour() {
         long[] e = Periods.edges(at("2026-11-20T08:20"), at("2026-11-20T11:05"), BRUSSELS, 1, Periods.Unit.HOUR, 100);
         assertArrayEquals(new long[] {at("2026-11-20T08:00"), at("2026-11-20T09:00"), at("2026-11-20T10:00"),

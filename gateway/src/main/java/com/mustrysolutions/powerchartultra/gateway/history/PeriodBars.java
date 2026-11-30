@@ -12,7 +12,8 @@ import com.mustrysolutions.powerchartultra.gateway.Errors;
  * One bar per period, from the values stored in it: their sum, mean, median, minimum, maximum
  * or count. Fed either value by value (a raw read) or slice by slice (the historian's sum,
  * count, minimum and maximum per slice, each slice inside one period). Only good and
- * uncertain values count; a period with none has no bar. Pure.
+ * uncertain values count; a period with none has no bar, and neither has one with a part left
+ * out ({@link #leaveOut}). Pure.
  */
 public final class PeriodBars {
 
@@ -43,6 +44,8 @@ public final class PeriodBars {
     private final double[] hi;
     private final double[][] values;
     private final int[] filled;
+    /** Periods with a part whose values could not be added: no bar for them, not a part of one. */
+    private final boolean[] partial;
     private long kept;
     /** Most values a median keeps (see {@link #MEDIAN_LIMIT}). */
     private final long medianLimit;
@@ -68,6 +71,7 @@ public final class PeriodBars {
         Arrays.fill(hi, Double.NEGATIVE_INFINITY);
         this.values = value == Value.MEDIAN ? new double[n][] : null;
         this.filled = value == Value.MEDIAN ? new int[n] : null;
+        this.partial = new boolean[n];
     }
 
     public Value value() {
@@ -141,9 +145,20 @@ public final class PeriodBars {
         }
     }
 
-    /** The bar's value, or null when nothing was stored in its period. */
+    /**
+     * The period that holds {@code t} has values that cannot be added (a slice the historian gives
+     * no usable aggregate for): it gets no bar, rather than the sum of the rest of it.
+     */
+    public void leaveOut(long t) {
+        int k = barOf(t);
+        if (k >= 0) {
+            partial[k] = true;
+        }
+    }
+
+    /** The bar's value, or null when nothing was stored in its period (or a part of it was left out). */
     Double barValue(int k) {
-        if (count[k] == 0) {
+        if (count[k] == 0 || partial[k]) {
             return null;
         }
         double v = switch (value) {
@@ -164,19 +179,22 @@ public final class PeriodBars {
         return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
     }
 
-    /** Whether any period holds a value. */
-    public boolean any() {
-        for (long c : count) {
-            if (c > 0) {
-                return true;
+    /** How many periods have a bar. */
+    public int shown() {
+        int n = 0;
+        for (int k = 0; k < count.length; k++) {
+            if (barValue(k) != null) {
+                n++;
             }
         }
-        return false;
+        return n;
     }
 
     /**
      * As the browser reads a series: a point at each bar's start, with the end of its period
-     * ({@code ends}) and how many values made it ({@code counts}). Periods without values are left out.
+     * ({@code ends}) and how many values made it ({@code counts}). Periods without values are left
+     * out; when some were left out for a part that could not be added, the answer says so
+     * ({@code incomplete}).
      */
     public JsonObject toJson() {
         JsonArray ts = new JsonArray();
@@ -200,6 +218,12 @@ public final class PeriodBars {
         o.add("ends", ends);
         o.add("counts", counts);
         o.addProperty("barValue", value.name().toLowerCase(Locale.ROOT));
+        for (boolean p : partial) {
+            if (p) {
+                o.addProperty("incomplete", true);
+                break;
+            }
+        }
         return o;
     }
 }

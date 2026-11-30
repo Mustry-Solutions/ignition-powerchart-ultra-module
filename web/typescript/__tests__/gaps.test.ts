@@ -126,4 +126,8 @@ test('bars read from the historian\'s own aggregates keep saying so', () => {
     expect(r.data?.qualityMixed).toBe(true);
     const exact = readSeries({ mode: 'raw', t: [0], v: [1], ends: [10], counts: [4], barValue: 'sum' });
     expect(exact.data?.qualityMixed).toBeFalsy();
+    expect(exact.data?.incomplete).toBeFalsy();
+    // (Periods left out for a part the historian gives no aggregate for: said, not a bar of the rest.)
+    expect(readSeries({ mode: 'raw', t: [0], v: [1], ends: [10], counts: [4], barValue: 'sum', incomplete: true }).data?.incomplete)
+        .toBe(true);
 });

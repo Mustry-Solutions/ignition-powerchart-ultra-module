@@ -184,7 +184,8 @@ Perspective session.
   stars); `ShareRoles` the roles to share with; `history/` history reads through
   `TagHistoryManager` (`HistoryService`, with its
   quiet writers and the tall-row decoding they share, `TallRows`), bar reads over it (`BarReader`: a historian's aggregates only where it counts its share of
-good by sample, else the stored values up to a counted limit, above it the aggregates marked `qualityMixed`), the bucket
+good by sample, else the stored values, all its raw reads within one counted budget per pen, above it the aggregates marked
+`qualityMixed`, a period lacking an aggregate left out as `incomplete`), the bucket
   fallback (`Buckets`), gap points (`Gaps`), bar periods and values (`Periods`, `PeriodBars`),
   a history or bars request from arrival to answer with its deadline and checks, and any
   other read on the queue (`HistoryRequests`, `queued`), each session's share of the query threads with its bounded
@@ -341,9 +342,11 @@ Protocol:
   and a historian holding 2 of them has its new reads refused as `busy` with why, until one
   ends (`QueryThreads`, logged once). Notes reads and writes take their place there by their
   tag's historian, alarms reads by their journal. A bar pen reads at most 2,000,000 stored
-  values one by one (counted first): above that, or on a historian that cannot count, its
-  bars are the historian's own aggregates, marked `qualityMixed` (they may include bad
-  values).
+  values one by one, over all its raw reads (counted first: a slice with bad samples by its
+  count over its share of good, any other range by the historian's Count): above that, or
+  when they cannot be counted, its bars are the historian's own aggregates, marked
+  `qualityMixed` (they may include bad values), and a period with a slice the historian gives
+  no usable aggregate for has no bar, the answer marked `incomplete`.
 - **Failures.** A storage or unknown failure is answered with a plain message and a
   reference; its own text is in the gateway log.
 

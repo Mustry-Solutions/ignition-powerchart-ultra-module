@@ -31,6 +31,14 @@ All notable changes to PowerChart Ultra. The format follows
   counts, minimums and maximums per period, and the pen's legend tooltip and the bar's x-trace say
   "These bars may include bad-quality values". Before, such bars read every stored value of the
   range, without a bound.
+- One budget of 2,000,000 values read one by one per bar pen covers every raw read it makes: on
+  the TimescaleDB historian the slices with bad samples are counted (their count over their share
+  of good) before they are read raw, so one long stretch of them no longer reads millions of values
+  unbounded. Above the budget, or when those values cannot be counted, the bars are the historian's
+  own aggregates, said as above.
+- A period with a slice the historian gives no usable sum, count, minimum or maximum for (the bar's
+  value needs it) has no bar, rather than the total of the rest of it: a daily sum no longer leaves
+  out an hour without saying so. The pen's legend tooltip says "Some periods have no bar" and why.
 - A historian's type (which decides how bars are read) is parsed once and kept while its settings
   stay the same, instead of for every bar pen.
 
