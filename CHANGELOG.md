@@ -5,6 +5,24 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: aggregate bars without a slice, notes in windows, tag info deadline, status checks
+
+- Bars made from the historian's aggregates (above the 2,000,000 stored values read one by one)
+  leave out a period with a slice the historian gave no row for, and say some periods have no bar,
+  instead of showing the total of the slices it did give. A slice still to come is not missed, and
+  on the TimescaleDB historian, which leaves out a slice with nothing stored, no row is an empty
+  slice.
+- Notes are read newest first, per pen, in windows sized to how many notes they hold, a note in two
+  windows (a range note, or one on their edge) kept once: a range with a note every minute over a
+  year no longer has the historian hand over all its 525,600 notes to show the newest 1,000. A read
+  stops once the historians handed over 50,000 notes, and says some were left out.
+- Tag info ends by its request's deadline: the permission, info, history and limits reads all wait
+  only until then, a limits read cut short keeps nothing in the cache, and nothing is answered
+  past it. A tag provider that does not answer is told as a timeout (browse and search too).
+- The gateway page's status no longer shows the result of a database check made before the
+  configuration was changed (another database while the check ran): a check's result is kept only
+  for the configuration it checked, while that one still runs.
+
 ### Upgrade notes
 
 - A configuration without limit fields (Maximum Pens, Maximum Range, Maximum Export Points) has no

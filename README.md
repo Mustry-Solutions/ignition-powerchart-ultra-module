@@ -164,7 +164,13 @@ activation, no fee per gateway.
   reads: notes written by scripts show on the chart, and notes made on the chart
   are seen by every chart and script. Any historian that keeps annotations works
   (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
-  from the Pens tab. Annotations you bind (batches, shifts, ...) show too.
+  from the Pens tab. Annotations you bind (batches, shifts, ...) show too. A chart
+  shows the newest 1,000 notes of its range over all its pens; since the historian
+  hands over a range's notes as one list, the gateway reads each pen's notes back
+  from the range's end in windows sized to how many they hold, and stops once it
+  has the newest (or once the historians handed over 50,000 notes in one read): a
+  year of notes every minute is not loaded whole. The legend says when some were
+  left out.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
   legend and the hover values; no buttons, no time selection, no zoom, and the
@@ -660,8 +666,9 @@ whole multiple of their own length since 1970 (UTC), as the Core historian takes
 Sum, Minimum and Maximum in such windows whatever the read's start: a day's bars in Brussels are
 read in hours (a day there starts at 23:00 or 22:00 UTC), in Kolkata in half hours. A period with values in a slice the historian
 gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality, or
-a count of 0 beside a sum, values its Count left out) then has no bar, rather than the total of the
-rest of it; the legend tooltip says "Some periods
+a count of 0 beside a sum, values its Count left out), or a slice the historian gave no row for at
+all (except on the TimescaleDB historian, which leaves a slice with nothing stored out), then has
+no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
 have no bar". At most
 5,000 bars per pen, and 200,000 bars in one answer over all the chart's bar pens (40 pens of 5,000):
 a pen past that is refused with why, unread. The periods at both ends are read whole, so a read reaches up to one period
