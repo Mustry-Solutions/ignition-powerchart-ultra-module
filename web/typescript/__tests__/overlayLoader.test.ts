@@ -1,4 +1,7 @@
-import { HistorianNote, historianNotes, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
+import * as React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { NoteDialog } from '../component/Dialogs';
+import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView } from '../component/OverlayLoader';
 import { PenState } from '../chart/state';
 
 const MIN = 60_000;
@@ -51,6 +54,39 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.useRealTimers();
+});
+
+describe('the pen a new note goes on', () => {
+    const tag = (id: string, visible: boolean): PenState => ({ id, kind: 'tag', path: `[default]Line1/${id}`, color: '#2a78d6', visible,
+        axis: 'auto', line: 'linear' });
+    const notePens = (pens: PenState[]) => pens.filter((p) => p.kind === 'tag')
+        .map((p) => ({ id: p.id, name: p.id, color: p.color, path: p.path! }));
+
+    test('the plot it was placed on, else the first visible tag pen', () => {
+        const pens = [tag('Flow', false), tag('Level', true)];
+        expect(newNotePen(notePens(pens), pens, 'Flow')).toBe('Flow');
+        expect(newNotePen(notePens(pens), pens)).toBe('Level');
+        // (A pen asked for that cannot take notes is passed over.)
+        expect(newNotePen(notePens(pens), pens, 'calc1')).toBe('Level');
+    });
+
+    test('with every tag pen hidden (a visible calculated pen over them), the first tag pen: stored in its historian', () => {
+        const calc: PenState = { id: 'calc1', kind: 'calc', expr: 'derivative(A)', color: '#ff0000', visible: true, axis: 'auto',
+            line: 'linear' } as PenState;
+        const pens = [tag('Flow', false), tag('Level', false), calc];
+        expect(newNotePen(notePens(pens), pens)).toBe('Flow');
+        expect(newNotePen([], [calc])).toBeNull();
+    });
+
+    test('the dialog shows the pen the note is stored on, never one it does not hold', () => {
+        const pens = [tag('Flow', false), tag('Level', false)];
+        const dialog = new NoteDialog({ t: T0, endTime: null, text: 'Pump swap', tz: 'UTC', pens: notePens(pens), penId: null,
+            editing: false, onSubmit: () => undefined, onClose: () => undefined });
+        expect(dialog.state.penId).toBe('Flow');
+        const html = renderToStaticMarkup(React.createElement(NoteDialog, { ...dialog.props }));
+        expect(html).toContain('<option selected="" value="Flow">');
+        expect(html).toContain('Stored in the historian of [default]Line1/Flow');
+    });
 });
 
 describe('the range a notes read asks for', () => {
