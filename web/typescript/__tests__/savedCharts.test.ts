@@ -159,6 +159,27 @@ describe('the saved chart on screen', () => {
         expect(h.ops('charts.update')[0].payload).toMatchObject({ id: 'a', revision: 1 });
     });
 
+    test('a second Save while the first is on its way is not sent (no false conflict); after the answer it is', async () => {
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        const state = defaultState(T0, 3_600_000);
+        const first = h.charts.save(h.state.saved, state);
+        expect(await h.charts.save(h.state.saved, state)).toBeNull();
+        expect(h.ops('charts.update')).toHaveLength(1);
+        h.ops('charts.update')[0].resolve({ chart: record('a', 2) });
+        expect(await first).toMatchObject({ ok: true, current: true, value: { revision: 2 } });
+        // The next Save goes out, at the revision the first one's answer gave.
+        h.state.saved = (await first)!.ok ? { ...h.state.saved, revision: 2 } : h.state.saved;
+        const again = h.charts.save(h.state.saved, state);
+        expect(h.ops('charts.update')).toHaveLength(2);
+        expect(h.ops('charts.update')[1].payload).toMatchObject({ id: 'a', revision: 2, patch: { state } });
+        h.ops('charts.update')[1].reject(Object.assign(new Error('busy'), { code: 'busy' }));
+        expect(await again).toMatchObject({ ok: false });
+        // (A failed save lets the next one go too.)
+        void h.charts.save(h.state.saved, state);
+        expect(h.ops('charts.update')).toHaveLength(3);
+    });
+
     test('a refusal because the chart is gone says so once', async () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');

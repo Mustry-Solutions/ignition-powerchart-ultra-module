@@ -206,6 +206,23 @@ export class SavedCharts {
         }
     }
 
+    /** Saved charts whose state is being saved (see save). */
+    private saving = new Set<string>();
+
+    /**
+     * Saves the state on screen onto the saved chart (Save). Null: a save of that chart is on its way
+     * already, so this one is not sent (it would carry the same revision, refused as a conflict).
+     */
+    async save(saved: SavedChart, state: ChartState): Promise<Outcome<SavedChart> | null> {
+        if (this.saving.has(saved.id)) return null;
+        this.saving.add(saved.id);
+        try {
+            return await this.update(saved, { state });
+        } finally {
+            this.saving.delete(saved.id);
+        }
+    }
+
     /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
     update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<SavedChart>> {
         return this.about(saved.id, async () => {
