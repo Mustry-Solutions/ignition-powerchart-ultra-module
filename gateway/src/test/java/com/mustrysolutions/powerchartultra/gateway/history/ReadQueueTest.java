@@ -307,4 +307,34 @@ class ReadQueueTest {
         assertEquals(List.of("dropped late", "dropped gone", "read"), out);
         assertEquals(0, q.load()[0], "every place given back");
     }
+
+    @Test
+    void aPlaceGivenBackByItsDeadlineWhileTheThreadsRefuseTheReadIsGivenBackOnce() {
+        // (The threads are asked, the read's deadline comes and a tick gives its place back, then
+        // the threads refuse it: the place was passed on once, by the tick.)
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(0);
+        java.util.concurrent.atomic.AtomicReference<ReadQueue> queue = new java.util.concurrent.atomic.AtomicReference<>();
+        List<Runnable> given = new ArrayList<>();
+        Executor pool = r -> {
+            if (now.get() == 0) {
+                now.set(200);
+                queue.get().tick();
+                throw new RejectedExecutionException("full");
+            }
+            given.add(r);
+        };
+        ReadQueue q = new ReadQueue(pool, 1, ReadQueue.WAITING, new java.util.concurrent.atomic.AtomicInteger(),
+            ReadQueue.WAITING_ALL, now::get);
+        queue.set(q);
+        List<String> out = new ArrayList<>();
+        q.submit(() -> out.add("ran"), () -> out.add("refused"), () -> false, () -> out.add("dropped"), 100);
+        assertEquals(List.of("refused"), out);
+        assertEquals(0, q.load()[0], "no place taken, none given back twice");
+        // (The session still has one place: of the next two reads one runs, one waits.)
+        q.submit(() -> out.add("a"), () -> out.add("refused a"));
+        q.submit(() -> out.add("b"), () -> out.add("refused b"));
+        assertEquals(1, given.size());
+        assertEquals(1, q.load()[0]);
+        assertEquals(1, q.load()[1]);
+    }
 }
