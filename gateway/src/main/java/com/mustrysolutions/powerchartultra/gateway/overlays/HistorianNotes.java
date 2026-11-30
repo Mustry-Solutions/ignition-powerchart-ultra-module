@@ -354,10 +354,17 @@ public final class HistorianNotes {
      * {@code OverlayRequests}) and the deadline before the removal. Should the removal be refused,
      * fail or come back with a bad quality, the note is there twice, never lost: the note stored at
      * its new time is kept with its id, and the answer says the move is not complete
-     * ({@link Saved#incomplete}), the reason logged under a reference.
+     * ({@link Saved#incomplete}), the reason logged under a reference. {@code stored} is told the
+     * new note's id once it is stored, before the removal, so the request can answer with it
+     * whatever the removal comes to.
+     *
+     * <p>A move asked again while its note is still at its old time (the first answer lost, or its
+     * removal not done) stores no third note: a note on the tag at the new times with the same type
+     * and text, other than the one moved, is taken as the one stored before ({@link #replacement}),
+     * and only the removal is made.
      */
     public Saved save(Allowed target, Annotation was, String type, long time, Long endTime, String text, Guard guard,
-            Guard removal) throws Exception {
+            Guard removal, java.util.function.Consumer<String> stored) throws Exception {
         TagRef tag = target.tag();
         String clean = text == null ? "" : text.strip();
         if (clean.isEmpty()) {
@@ -392,9 +399,14 @@ public final class HistorianNotes {
             return new Saved(storageId.toString(), null);
         }
         Annotation old = removal(tag, was.getStorageId(), was.getRangeStart().getTime());
+        Annotation before = replacement(tag, was, note);
+        String id = (before != null ? before.getStorageId() : storageId).toString();
         String[] incomplete = {null};
         written(target, guard, () -> {
-            check(store.store(List.of(note)));
+            if (before == null) {
+                check(store.store(List.of(note)));
+            }
+            stored.accept(id);
             // (The new note is stored; the removal is a write of its own, so the tag is read again and
             // the grant and the deadline asked again right before it. Refused, the note stays at its
             // old time too.)
@@ -414,7 +426,28 @@ public final class HistorianNotes {
             }
             return List.of();
         });
-        return new Saved(storageId.toString(), incomplete[0]);
+        return new Saved(id, incomplete[0]);
+    }
+
+    /**
+     * A note the historian keeps on the tag where {@code note} is to go (its start, its end or none,
+     * its type and its text), other than {@code was}, the note moved: the replacement a move asked
+     * before stored already. Null when there is none.
+     */
+    private Annotation replacement(TagRef tag, Annotation was, Annotation note) {
+        long time = note.getRangeStart().getTime();
+        Long end = note.getRangeEnd() == null ? null : note.getRangeEnd().getTime();
+        List<Annotation> found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(time - 1),
+            new Date(time + 1)));
+        for (Annotation a : found == null ? List.<Annotation>of() : found) {
+            if (a != null && !a.isDeleted() && a.hasStorageId() && !a.getStorageId().equals(was.getStorageId())
+                    && a.getRangeStart() != null && sameTimes(a, time, end)
+                    && note.getType().equalsIgnoreCase(a.getType() == null ? "" : a.getType().strip())
+                    && note.getData().equals(a.getData() == null ? "" : a.getData().strip())) {
+                return a;
+            }
+        }
+        return null;
     }
 
     /**
@@ -422,6 +455,13 @@ public final class HistorianNotes {
      * happen, why ({@code incomplete}, null when the note is where it was asked to be and only there).
      */
     public record Saved(String id, String incomplete) {}
+
+    /**
+     * A move whose note is stored at its new time while whether the note at its old time was removed
+     * is not known: the request ran out of time, or failed, before the removal ended.
+     */
+    public static final String MOVE_UNKNOWN = "The note was stored at its new time, but the move may not be complete: "
+        + "the note at its old time was not yet removed when the request ended. Read the notes again to see.";
 
     private static final String NOT_MOVED = "The note was stored at its new time, but the move is not complete: "
         + "the note at its old time ";

@@ -132,7 +132,7 @@ public final class OverlayRequests {
         if (change && noteTime <= 0) {
             throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
         }
-        return requests.queued(access, until, (cancelled, deadline) -> {
+        return requests.queued(access, until, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             NoteTag found = noteTag(access, notes, path, change ? id : null, noteTime, deadline);
             Allowed tag = found.tag();
@@ -140,20 +140,28 @@ public final class OverlayRequests {
             String type = HistorianNotes.typeKept(found.note() == null ? null : found.note().getType(), endTime > 0);
             HistorianNotes.Saved saved;
             try {
+                // (A moved note stored at its new time: from then on the answer is its id, the move
+                // incomplete until its old one is removed, also should the request run out of time.)
                 saved = notes.save(tag, found.note(), type, time, endTime > 0 ? endTime : null, text,
-                    () -> mayWrite(access, tag), () -> mayRemove(access, tag, deadline));
+                    () -> mayWrite(access, tag), () -> mayRemove(access, tag, deadline),
+                    stored -> done.accept(noteSaved(stored, type, HistorianNotes.MOVE_UNKNOWN)));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
-            JsonObject out = new JsonObject();
-            out.addProperty("id", saved.id());
-            out.addProperty("type", type);
-            if (saved.incomplete() != null) {
-                // (Moved, but the note at its old time is still there: the answer says why.)
-                out.addProperty("incomplete", saved.incomplete());
-            }
-            return out;
+            return noteSaved(saved.id(), type, saved.incomplete());
         });
+    }
+
+    /** A note's save as the browser reads it: its id and type, and for a move not complete, why. */
+    private static JsonObject noteSaved(String id, String type, String incomplete) {
+        JsonObject out = new JsonObject();
+        out.addProperty("id", id);
+        out.addProperty("type", type);
+        if (incomplete != null) {
+            // (Moved, but the note at its old time may still be there: the answer says why.)
+            out.addProperty("incomplete", incomplete);
+        }
+        return out;
     }
 
     /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that id at that time on that tag. */
