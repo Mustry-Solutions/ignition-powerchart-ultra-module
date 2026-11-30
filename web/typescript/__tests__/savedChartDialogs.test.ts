@@ -1,0 +1,259 @@
+import { ChartState, defaultState } from '../chart/state';
+import { emptyHistory } from '../chart/timeModel';
+import { DialogState, SavedChartDialogs, SavedDialog } from '../component/SavedChartDialogs';
+import { SavedChart, SavedCharts, SavedState } from '../component/SavedCharts';
+
+const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
+
+interface Sent {
+    op: string;
+    payload: Record<string, any>;
+    resolve(data?: unknown): void;
+    reject(e: unknown): void;
+}
+
+const record = (id: string, revision = 1, title = id) => ({ id, title, folder: 'Line 1', visibility: 'private', roles: [], owner: 'bob',
+    mine: true, canEdit: true, canShare: true, revision, starred: false, stars: null, state: {} });
+
+/**
+ * The dialogs as a chart drives them: its state, the requests made, what was said, and a chart
+ * generation moved on by `show` (another chart on screen), as the component counts it. Every
+ * state change is followed by `changed`, as the component's componentDidUpdate does.
+ */
+function harness() {
+    const state: DialogState & SavedState = {
+        user: { authenticated: true, canStar: true, canShare: true, userName: 'bob', source: 'default' },
+        chart: defaultState(T0, 3_600_000), saved: null, dialog: null, dialogBusy: false, dialogError: null, notice: null,
+        history: emptyHistory(), shareRoles: null,
+        charts: [], chartsError: null, favourites: [], favouritesProblem: null, starStatus: {}
+    };
+    const sent: Sent[] = [];
+    const said = { toasts: [] as string[], nav: [] as Array<string | null>, events: [] as string[] };
+    let gen = 0;
+    const request = <T>(op: string, payload: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
+        sent.push({ op, payload: payload as Record<string, any>, resolve: resolve as (d?: unknown) => void, reject });
+    });
+    const savedCharts = new SavedCharts({
+        request, state: () => state, update: (fn) => { const p = fn(state); if (p) Object.assign(state, p); },
+        generation: () => gen, mounted: () => true, configName: () => 'default',
+        chartState: (_raw, now): ChartState => defaultState(now, 3_600_000), toast: (t) => said.toasts.push(t),
+        lost: (id, status, reload) => dialogs.lost(id, status, reload), storage: () => null
+    });
+    const dialogs: SavedChartDialogs = new SavedChartDialogs({
+        state: () => state,
+        update: (patch) => { Object.assign(state, patch); dialogs.changed(); },
+        generation: () => gen,
+        mounted: () => true,
+        savedCharts,
+        adapted: (chart) => ({ chart, notice: null }),
+        suggestedTitle: () => 'Flow',
+        navigate: (id) => said.nav.push(id),
+        scheduleUrl: () => undefined,
+        toast: (t) => said.toasts.push(t),
+        fire: (event) => said.events.push(event),
+        focusIntent: () => undefined,
+        listsCharts: () => true
+    });
+    const savedOf = (id: string, revision = 1): SavedChart => savedCharts.toSaved(record(id, revision), T0);
+    return {
+        state, sent, said, dialogs, savedOf,
+        ops: (op: string) => sent.filter((s) => s.op === op),
+        /** Another chart put on screen (opened, new, browser Back or Forward): a new chart generation. */
+        show: (saved: SavedChart | null) => { gen++; Object.assign(state, { saved }); dialogs.changed(); },
+        /** The saved chart on screen saved again (a Save that was on its way). */
+        savedAgain: () => { Object.assign(state, { saved: { ...state.saved!, revision: state.saved!.revision + 1 } }); dialogs.changed(); }
+    };
+}
+
+const settle = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+};
+
+const VALUES = { title: 'Renamed', folder: 'Line 2', visibility: 'everyone' as const, roles: [] };
+
+beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(T0);
+});
+
+afterEach(() => {
+    jest.useRealTimers();
+});
+
+describe('a dialog keeps the chart it was opened on', () => {
+    test.each(['share', 'rename', 'copy'] as const)('%s: browser Back to another saved chart closes it, and its submit changes nothing', async (mode) => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave(mode);
+        const d = h.state.dialog as SavedDialog;
+        expect(d).toMatchObject({ kind: 'save', mode, asked: { gen: 0, chart: { id: 'a', revision: 1 } } });
+        h.show(h.savedOf('b', 7));
+        expect(h.state.dialog).toBeNull();
+        // (Submitted before the chart could close it: refused all the same.)
+        h.state.dialog = d;
+        await h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.update')).toHaveLength(0);
+        expect(h.ops('charts.create')).toHaveLength(0);
+        expect(h.state.saved!.id).toBe('b');
+    });
+
+    test.each(['share', 'rename', 'copy'] as const)('%s: a newer revision of the same chart closes it', async (mode) => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave(mode);
+        const d = h.state.dialog as SavedDialog;
+        h.savedAgain();
+        expect(h.state.dialog).toBeNull();
+        h.state.dialog = d;
+        await h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.update')).toHaveLength(0);
+        expect(h.ops('charts.create')).toHaveLength(0);
+    });
+
+    test('Save as on a new chart closes once a link or browser Back puts another chart on screen', async () => {
+        const h = harness();
+        h.dialogs.openSave('save');
+        const d = h.state.dialog as SavedDialog;
+        expect(d).toMatchObject({ asked: { gen: 0, chart: null }, initial: { title: 'Flow' } });
+        h.show(null);
+        expect(h.state.dialog).toBeNull();
+        h.state.dialog = d;
+        await h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.create')).toHaveLength(0);
+    });
+
+    test('Delete: another chart opened or a newer revision closes it, and nothing is deleted', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDelete();
+        const d = h.state.dialog as SavedDialog;
+        expect(d).toMatchObject({ kind: 'delete', asked: { chart: { id: 'a', title: 'a', revision: 1 } } });
+        h.show(h.savedOf('b'));
+        expect(h.state.dialog).toBeNull();
+        h.state.dialog = d;
+        await h.dialogs.submitDelete();
+        expect(h.ops('charts.delete')).toHaveLength(0);
+
+        h.show(h.savedOf('a'));
+        h.dialogs.openDelete();
+        h.savedAgain();
+        expect(h.state.dialog).toBeNull();
+    });
+
+    test('Revert after another chart opened puts nothing back', () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openRevert();
+        const d = h.state.dialog as SavedDialog;
+        const chart = h.state.chart;
+        h.show({ ...h.savedOf('b'), state: defaultState(T0 - 1, 60_000) });
+        h.state.dialog = d;
+        h.dialogs.revert();
+        expect(h.state.chart).toBe(chart);
+    });
+
+    test('the chart found gone closes a dialog about it; one on a new chart stays', () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave('share');
+        h.dialogs.lost('a', 'deleted');
+        expect(h.state.dialog).toBeNull();
+        expect(h.state.notice?.kind).toBe('error');
+        h.dialogs.openSave('save');
+        h.dialogs.lost('a', 'deleted');
+        expect(h.state.dialog).toMatchObject({ mode: 'save' });
+    });
+
+    test('Rename and Share need a saved chart: without one they do not open', () => {
+        const h = harness();
+        h.dialogs.openSave('rename');
+        h.dialogs.openSave('share');
+        expect(h.state.dialog).toBeNull();
+    });
+});
+
+describe('answers', () => {
+    test('a rename is sent for the chart and revision the dialog opened on, and lands on it', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a', 3);
+        h.dialogs.openSave('rename');
+        const p = h.dialogs.submitSave(VALUES);
+        expect(h.ops('charts.update')[0].payload).toEqual({ id: 'a', revision: 3, patch: { title: 'Renamed', folder: 'Line 2' } });
+        expect(h.state.dialogBusy).toBe(true);
+        h.ops('charts.update')[0].resolve({ chart: record('a', 4, 'Renamed') });
+        await p;
+        expect(h.state.saved).toMatchObject({ id: 'a', revision: 4, title: 'Renamed' });
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.toasts).toEqual(['Renamed.']);
+    });
+
+    test('a share answered after browser Back to another chart: that chart is left alone, the dialog is gone, a toast says it was done', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave('share');
+        const p = h.dialogs.submitSave(VALUES);
+        h.show(h.savedOf('b'));
+        expect(h.state.dialog).toBeNull();
+        expect(h.state.dialogBusy).toBe(false);
+        h.ops('charts.update')[0].resolve({ chart: { ...record('a', 2), visibility: 'everyone' } });
+        await p;
+        expect(h.state.saved).toMatchObject({ id: 'b', revision: 1, visibility: 'private' });
+        expect(h.said.toasts).toEqual(['Sharing updated.']);
+        // (Another chart's dialog opened meanwhile is not touched by that answer.)
+    });
+
+    test('a failed rename after the chart changed is a toast, not an error in another dialog', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave('rename');
+        const p = h.dialogs.submitSave(VALUES);
+        h.show(h.savedOf('b'));
+        h.dialogs.openSave('share');
+        const other = h.state.dialog;
+        h.ops('charts.update')[0].reject(new Error('The chart database is not reachable'));
+        await p;
+        expect(h.state.dialog).toBe(other);
+        expect(h.state.dialogError).toBeNull();
+        expect(h.said.toasts).toEqual(['Not done: The chart database is not reachable']);
+    });
+
+    test('a delete answered after another chart opened leaves that chart on screen', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openDelete();
+        const p = h.dialogs.submitDelete();
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 1 });
+        h.show(h.savedOf('b'));
+        h.ops('charts.delete')[0].resolve({});
+        await p;
+        expect(h.state.saved!.id).toBe('b');
+        expect(h.said.nav).toEqual([]);
+        expect(h.said.events).toEqual([]);
+    });
+
+    test('the roles to share with are shown only while the dialog that asked is open', async () => {
+        const h = harness();
+        h.state.saved = h.savedOf('a');
+        h.dialogs.openSave('share');
+        h.show(h.savedOf('b'));
+        h.ops('charts.shareRoles')[0].resolve({ roles: ['Operator'] });
+        await settle();
+        expect(h.state.shareRoles).toBeNull();
+        h.dialogs.openSave('share');
+        h.ops('charts.shareRoles')[1].resolve({ roles: ['Operator'] });
+        await settle();
+        expect(h.state.shareRoles).toEqual({ roles: ['Operator'] });
+    });
+
+    test('Save as of a new chart opens the saved chart; the dialog closes', async () => {
+        const h = harness();
+        h.dialogs.openSave('save');
+        const p = h.dialogs.submitSave({ ...VALUES, title: 'Flow' });
+        h.ops('charts.create')[0].resolve({ chart: record('n', 1, 'Flow') });
+        await p;
+        expect(h.state.saved).toMatchObject({ id: 'n', title: 'Flow' });
+        expect(h.state.dialog).toBeNull();
+        expect(h.said.nav).toEqual(['n']);
+        expect(h.said.events).toEqual(['onChartSaved']);
+    });
+});

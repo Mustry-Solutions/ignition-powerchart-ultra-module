@@ -287,3 +287,38 @@ test('a Delete opened while a Save is on its way closes once the chart is saved 
     await expect(page.getByTestId('pcu-toast')).toContainText('Chart deleted.');
     await context.close();
 });
+
+test('a Share dialog open at browser Back closes: the chart Back shows is not shared', async ({ browser }) => {
+    const alice = await sessionAs(browser, 'alice');
+    const save = async (title: string) => {
+        await alice.page.getByTestId('pcu-save').click();
+        await alice.page.getByTestId('pcu-dialog-title').fill(title);
+        await alice.page.getByTestId('pcu-vis-private').check();
+        await alice.page.getByTestId('pcu-dialog-ok').click();
+        await expect(alice.page.getByTestId('pcu-title')).toContainText(title);
+        return alice.page.url().split('#')[0].split('/').pop()!;
+    };
+    const first = unique('E2E back first');
+    const firstId = await save(first);
+    await chartAction(alice.page, 'pcu-new');
+    await preset(alice.page, '1d');
+    const second = unique('E2E back second');
+    await save(second);
+    // The first chart opened from the list: a page of its own in the tab's history.
+    await openTab(alice.page, 'charts');
+    await alice.page.getByTestId('pcu-charts-mine').locator(`[data-testid=pcu-chart-item][data-id="${firstId}"]`).click();
+    await expect(alice.page.getByTestId('pcu-title')).toContainText(first);
+
+    // Share opened on the first chart, with everyone chosen, then browser Back to the second.
+    await alice.page.getByTestId('pcu-share').click();
+    await alice.page.getByTestId('pcu-vis-everyone').check();
+    await alice.page.goBack();
+    await expect(alice.page.getByTestId('pcu-title')).toContainText(second);
+    await expect(alice.page.getByTestId('pcu-save-dialog')).toHaveCount(0);
+    await expect(alice.page.getByTestId('pcu-title')).not.toContainText('Shared');
+    // Forward again: the first chart is still private.
+    await alice.page.goForward();
+    await expect(alice.page.getByTestId('pcu-title')).toContainText(first);
+    await expect(alice.page.getByTestId('pcu-title')).not.toContainText('Shared');
+    await alice.context.close();
+});

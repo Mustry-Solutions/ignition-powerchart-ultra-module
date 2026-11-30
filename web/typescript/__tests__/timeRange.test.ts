@@ -27,6 +27,48 @@ describe('time expressions', () => {
         expect(at('now/y')).toBe('2026-01-01 00:00:00');
     });
 
+    it('starts a day where the gateway does: on a skipped midnight after the skip, on a repeated one at the first', () => {
+        // America/Santiago skips midnight on Sunday 7 September 2025: 23:59:59 (UTC-4) is followed by 01:00 (UTC-3).
+        const SCL = 'America/Santiago';
+        const sep7 = Date.UTC(2025, 8, 7, 4);
+        const sep8 = Date.UTC(2025, 8, 8, 3);
+        const onSep7 = Date.UTC(2025, 8, 7, 15); // 12:00 there
+        const onSep6 = Date.UTC(2025, 8, 6, 16); // 12:00 there
+        expect(parseTime('now/d', SCL, onSep7)).toBe(sep7);
+        expect(parseTime('now/d', SCL, onSep7, true)).toBe(sep8);
+        // (As To, the calendar date moves on first, then its start is found: not 23:00 the day before.)
+        expect(parseTime('now/d', SCL, onSep6, true)).toBe(sep7);
+        expect(parseTime('now-1d/d', SCL, Date.UTC(2025, 8, 8, 15))).toBe(sep7);
+        // (A day's start moved by days stays a day's start.)
+        expect(parseTime('now/d-1d', SCL, Date.UTC(2025, 8, 8, 15))).toBe(sep7);
+        expect(parseTime('now/d+1d', SCL, onSep6)).toBe(sep7);
+        // The week, month and year boundaries the same way (Monday 8 September, 1 October, 1 January).
+        expect(parseTime('now/w', SCL, onSep7, true)).toBe(sep8);
+        expect(parseTime('now/M', SCL, onSep7, true)).toBe(Date.UTC(2025, 9, 1, 3));
+        expect(parseTime('now/y', SCL, onSep7)).toBe(Date.UTC(2025, 0, 1, 3));
+        expect(parseTime('now/y', SCL, onSep7, true)).toBe(Date.UTC(2026, 0, 1, 3));
+        // Calendar picks: the day as From (a bare date or its 00:00, which the clock never shows), the day before as To.
+        expect(parseTime('2025-09-07', SCL, onSep7)).toBe(sep7);
+        expect(parseTime('2025-09-07 00:00', SCL, onSep7)).toBe(sep7);
+        expect(parseTime('2025-09-06 24:00', SCL, onSep7, true)).toBe(sep7);
+        expect(parseTime('2025-09-06', SCL, onSep7, true)).toBe(sep7);
+        expect(parseTime('2025-09-07', SCL, onSep7, true)).toBe(sep8);
+        expect(resolveRange('2025-09-07 00:00', '2025-09-07 24:00', SCL, onSep7)).toMatchObject({ ok: true, start: sep7, end: sep8 });
+        // (Another time inside the skip is still no time; nor a day the month does not have.)
+        expect(parseTime('2025-09-07 00:30', SCL, onSep7)).toBeNull();
+        expect(parseTime('2025-02-30', SCL, onSep7)).toBeNull();
+        expect(parseTime('2025-02-30 24:00', SCL, onSep7, true)).toBeNull();
+
+        // America/Havana has midnight twice on Sunday 2 November 2025 (01:00 UTC-4 goes back to 00:00 UTC-5): the first.
+        const HAV = 'America/Havana';
+        const nov2 = Date.UTC(2025, 10, 2, 4);
+        expect(parseTime('now/d', HAV, Date.UTC(2025, 10, 2, 17))).toBe(nov2);
+        expect(parseTime('now/d', HAV, Date.UTC(2025, 10, 1, 16), true)).toBe(nov2);
+        expect(parseTime('2025-11-02 00:00', HAV, nov2)).toBe(nov2);
+        expect(parseTime('2025-11-01 24:00', HAV, nov2, true)).toBe(nov2);
+        expect(parseTime('now/d', HAV, Date.UTC(2025, 10, 2, 5, 30), true)).toBe(Date.UTC(2025, 10, 3, 5));
+    });
+
     it('takes calendar days across a clock change', () => {
         // 29 March 2026: the clocks in Brussels go forward; a day back from the 30th 12:00 is the 29th 12:00.
         const t = Date.UTC(2026, 2, 30, 10, 0, 0);

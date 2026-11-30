@@ -4,7 +4,7 @@
  * first day and the second the last (the end of that day, shown as 24:00), with a preview band
  * in between, and what Apply will do in words. Pure: every function takes the time zone and now.
  */
-import { DAYS, MONTHS, wallTime } from './format';
+import { DAYS, MONTHS, startOfDay, wallTime } from './format';
 import { AlsoWrong, KNOWN_RANGES, parseTime, QuickRange, RangeExpr, resolveRange, Resolved, spanWords } from './timeRange';
 
 export type PickerLayout = 'two' | 'one' | 'sheet';
@@ -58,12 +58,19 @@ export function dayOf(t: number, tz: string): DayKey {
     return dayKey(w.year, w.month, w.day);
 }
 
-/** A range's first and last day: an end at midnight ends the day before. */
+/**
+ * Whether t is the start of its day in the zone (`startOfDay`): its midnight, or where the clocks
+ * skip midnight the first instant after the skip (01:00).
+ */
+export function isDayStart(t: number, tz: string): boolean {
+    const w = wallTime(t, tz);
+    return t === startOfDay(w.year, w.month, w.day, tz);
+}
+
+/** A range's first and last day: an end at the start of a day ends the day before. */
 export function rangeDays(start: number, end: number, tz: string): { first: DayKey; last: DayKey } {
     const first = dayOf(start, tz);
-    const w = wallTime(end, tz);
-    const midnight = w.hour === 0 && w.minute === 0 && w.second === 0 && w.ms === 0;
-    const last = midnight && end > start ? shiftDay(dayOf(end, tz), -1) : dayOf(end, tz);
+    const last = isDayStart(end, tz) && end > start ? shiftDay(dayOf(end, tz), -1) : dayOf(end, tz);
     return { first, last: last < first ? first : last };
 }
 
@@ -74,13 +81,15 @@ export interface EdgeText {
 }
 
 /**
- * An instant as a date and a time of day (seconds only when it has them). As the end of a range
- * (after start), midnight is 24:00 of the day before: a range of whole days ends on its last day.
+ * An instant as a date and a time of day (seconds only when it has them). The start of a day is
+ * its 00:00 (also where the clocks skip midnight); as the end of a range (after start), it is 24:00
+ * of the day before: a range of whole days ends on its last day.
  */
 export function edgeText(t: number, tz: string, endAfter?: number): EdgeText {
     const w = wallTime(t, tz);
-    if (endAfter !== undefined && t > endAfter && w.hour === 0 && w.minute === 0 && w.second === 0 && w.ms === 0) {
-        return { date: shiftDay(dayKey(w.year, w.month, w.day), -1), time: '24:00' };
+    if (isDayStart(t, tz)) {
+        const day = dayKey(w.year, w.month, w.day);
+        return endAfter !== undefined && t > endAfter ? { date: shiftDay(day, -1), time: '24:00' } : { date: day, time: '00:00' };
     }
     return { date: dayKey(w.year, w.month, w.day), time: `${pad(w.hour)}:${pad(w.minute)}${w.second ? `:${pad(w.second)}` : ''}` };
 }
