@@ -268,10 +268,13 @@ export class SavedCharts {
         });
     }
 
-    /** Deletes the saved chart. */
+    /**
+     * Deletes the saved chart at the revision the confirmation was about (`saved` as it was shown):
+     * the gateway refuses it as a conflict when someone saved the chart since.
+     */
     remove(saved: SavedChart): Promise<Outcome<void>> {
         return this.about(saved.id, async () => {
-            await this.host.request('charts.delete', { id: saved.id });
+            await this.host.request('charts.delete', { id: saved.id, revision: saved.revision });
         });
     }
 

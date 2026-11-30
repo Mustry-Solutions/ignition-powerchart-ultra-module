@@ -44,7 +44,7 @@ class ChartServiceTest {
     @MethodSource("databases")
     void saveOpenRenameShareAndDelete(TestDb db) throws Exception {
         ChartService s = open(db);
-        ChartRecord c = s.create(ALICE, "  Line 1   flows ", " Plant / Line 1 /", Visibility.PRIVATE, List.of(),
+        ChartRecord c = Charts.create(s, ALICE, "  Line 1   flows ", " Plant / Line 1 /", Visibility.PRIVATE, List.of(),
             "{\"v\":1,\"pens\":[]}");
         assertEquals("Line 1 flows", c.title());
         assertEquals("Plant/Line 1", c.folder());
@@ -59,29 +59,29 @@ class ChartServiceTest {
         ChartService.Opened denied = s.open(BOB, c.id());
         assertEquals(ReadStatus.NO_ACCESS, denied.status());
         assertNull(denied.chart());
-        assertTrue(s.list(BOB).isEmpty());
+        assertTrue(Charts.list(s, BOB).isEmpty());
 
-        ChartRecord renamed = s.update(ALICE, c.id(), new ChartService.Patch("Renamed", null, null, null, null), 0);
+        ChartRecord renamed = Charts.update(s, ALICE, c.id(), new ChartService.Patch("Renamed", null, null, null, null), 0);
         assertEquals("Renamed", renamed.title());
         assertEquals(2, renamed.revision());
 
-        s.update(ALICE, c.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0);
         assertEquals(ReadStatus.OK, s.open(BOB, c.id()).status());
         assertFalse(s.open(BOB, c.id()).access().canEdit());
-        assertEquals(1, s.list(BOB).size());
+        assertEquals(1, Charts.list(s, BOB).size());
         assertEquals(ReadStatus.NO_ACCESS, s.open(ChartUser.ANONYMOUS, c.id()).status());
 
         ChartException notOwner = assertThrows(ChartException.class,
-            () -> s.update(BOB, c.id(), new ChartService.Patch("Hijack", null, null, null, null), 0));
+            () -> Charts.update(s, BOB, c.id(), new ChartService.Patch("Hijack", null, null, null, null), 0));
         assertEquals(Code.FORBIDDEN, notOwner.code());
 
-        s.delete(ALICE, c.id());
+        Charts.delete(s, ALICE, c.id());
         assertEquals(ReadStatus.REMOVED, s.open(ALICE, c.id()).status());
         assertEquals(ReadStatus.REMOVED, s.open(BOB, c.id()).status());
         assertNull(s.open(BOB, c.id()).chart());
         assertEquals(ReadStatus.NOT_FOUND, s.open(ALICE, "nope").status());
-        assertTrue(s.list(ALICE).isEmpty());
-        assertEquals(Code.REMOVED, assertThrows(ChartException.class, () -> s.delete(ALICE, c.id())).code());
+        assertTrue(Charts.list(s, ALICE).isEmpty());
+        assertEquals(Code.REMOVED, assertThrows(ChartException.class, () -> Charts.delete(s, ALICE, c.id())).code());
     }
 
     @ParameterizedTest
@@ -89,23 +89,23 @@ class ChartServiceTest {
     void anonymousSessionsCannotSaveButOpenSharedCharts(TestDb db) throws Exception {
         ChartService s = open(db);
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.create(ChartUser.ANONYMOUS, "x", "", Visibility.PRIVATE, List.of(), "{}")).code());
-        ChartRecord c = s.create(ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
+            () -> Charts.create(s, ChartUser.ANONYMOUS, "x", "", Visibility.PRIVATE, List.of(), "{}")).code());
+        ChartRecord c = Charts.create(s, ALICE, "Shared", "", Visibility.EVERYONE, List.of(), "{}");
         assertEquals(ReadStatus.OK, s.open(ChartUser.ANONYMOUS, c.id()).status());
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.delete(ChartUser.ANONYMOUS, c.id())).code());
+            () -> Charts.delete(s, ChartUser.ANONYMOUS, c.id())).code());
     }
 
     @ParameterizedTest
     @MethodSource("databases")
     void adminManagesOtherPeoplesCharts(TestDb db) throws Exception {
         ChartService s = open(db);
-        ChartRecord c = s.create(ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
-        assertEquals(1, s.list(ADMIN).size());
-        ChartRecord r = s.update(ADMIN, c.id(), new ChartService.Patch("Fixed by admin", null, null, null, null), 0);
+        ChartRecord c = Charts.create(s, ALICE, "Mine", "", Visibility.PRIVATE, List.of(), "{}");
+        assertEquals(1, Charts.list(s, ADMIN).size());
+        ChartRecord r = Charts.update(s, ADMIN, c.id(), new ChartService.Patch("Fixed by admin", null, null, null, null), 0);
         assertEquals("alice", r.ownerUser());
         assertEquals("root", r.updatedBy());
-        s.delete(ADMIN, c.id());
+        Charts.delete(s, ADMIN, c.id());
         assertEquals(ReadStatus.REMOVED, s.open(ALICE, c.id()).status());
     }
 
@@ -114,12 +114,12 @@ class ChartServiceTest {
     void sharingNeedsAShareRole(TestDb db) throws Exception {
         ChartService s = service(db, new ChartPermissions("Administrator", List.of(), List.of("Lead")));
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.EVERYONE, List.of(), "{}")).code());
-        ChartRecord c = s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
-        assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class, () -> s.update(ALICE, c.id(),
+            () -> Charts.create(s, ALICE, "x", "", Visibility.EVERYONE, List.of(), "{}")).code());
+        ChartRecord c = Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
+        assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class, () -> Charts.update(s, ALICE, c.id(),
             new ChartService.Patch(null, null, Visibility.ROLES, List.of("Engineer"), null), 0)).code());
         // Saving the state of a private chart is fine.
-        s.update(ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":1}"), 0);
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"v\":1}"), 0);
     }
 
     @ParameterizedTest
@@ -127,18 +127,18 @@ class ChartServiceTest {
     void saveRolesLimitWhoSaves(TestDb db) throws Exception {
         ChartService s = service(db, new ChartPermissions("Administrator", List.of("Engineer"), List.of()));
         assertEquals(Code.FORBIDDEN, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}")).code());
-        s.create(BOB, "x", "", Visibility.PRIVATE, List.of(), "{}");
+            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}")).code());
+        Charts.create(s, BOB, "x", "", Visibility.PRIVATE, List.of(), "{}");
     }
 
     @ParameterizedTest
     @MethodSource("databases")
     void staleRevisionIsAConflict(TestDb db) throws Exception {
         ChartService s = open(db);
-        ChartRecord c = s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
-        s.update(ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"a\":1}"), c.revision());
+        ChartRecord c = Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "{}");
+        Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"a\":1}"), c.revision());
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class,
-            () -> s.update(ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"a\":2}"), c.revision()))
+            () -> Charts.update(s, ALICE, c.id(), new ChartService.Patch(null, null, null, null, "{\"a\":2}"), c.revision()))
             .code());
     }
 
@@ -147,21 +147,21 @@ class ChartServiceTest {
     void rejectsBadInput(TestDb db) throws Exception {
         ChartService s = open(db);
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "   ", "", Visibility.PRIVATE, List.of(), "{}")).code());
+            () -> Charts.create(s, ALICE, "   ", "", Visibility.PRIVATE, List.of(), "{}")).code());
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x".repeat(201), "", Visibility.PRIVATE, List.of(), "{}")).code());
+            () -> Charts.create(s, ALICE, "x".repeat(201), "", Visibility.PRIVATE, List.of(), "{}")).code());
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "not json")).code());
+            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "not json")).code());
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), "[1,2]")).code());
+            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), "[1,2]")).code());
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.ROLES, List.of(" "), "{}")).code());
+            () -> Charts.create(s, ALICE, "x", "", Visibility.ROLES, List.of(" "), "{}")).code());
         // The cap is in UTF-8 bytes, so a state of multi-byte text cannot overflow a column.
         String wide = "{\"n\":\"" + "\u00e9".repeat(ChartService.MAX_STATE / 2) + "\"}";
         assertEquals(Code.INVALID, assertThrows(ChartException.class,
-            () -> s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), wide)).code());
+            () -> Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), wide)).code());
         String fits = "{\"n\":\"" + "x".repeat(ChartService.MAX_STATE - 20) + "\"}";
-        assertEquals(fits, s.open(ALICE, s.create(ALICE, "x", "", Visibility.PRIVATE, List.of(), fits).id())
+        assertEquals(fits, s.open(ALICE, Charts.create(s, ALICE, "x", "", Visibility.PRIVATE, List.of(), fits).id())
             .chart().state());
     }
 
@@ -170,20 +170,20 @@ class ChartServiceTest {
     void titlesWithQuotesAndSqlAreStoredAsText(TestDb db) throws Exception {
         ChartService s = open(db);
         String title = "Robert'); DROP TABLE pcu_chart; --";
-        ChartRecord c = s.create(ALICE, title, "a'b", Visibility.PRIVATE, List.of(), "{\"t\":\"'\"}");
+        ChartRecord c = Charts.create(s, ALICE, title, "a'b", Visibility.PRIVATE, List.of(), "{\"t\":\"'\"}");
         assertEquals(title, s.open(ALICE, c.id()).chart().title());
-        assertEquals(1, s.list(ALICE).size());
+        assertEquals(1, Charts.list(s, ALICE).size());
     }
 
     @ParameterizedTest
     @MethodSource("databases")
     void listPutsOwnChartsFirstSortedByFolderAndTitle(TestDb db) throws Exception {
         ChartService s = open(db);
-        s.create(BOB, "Shared B", "", Visibility.EVERYONE, List.of(), "{}");
-        s.create(ALICE, "b", "Z", Visibility.PRIVATE, List.of(), "{}");
-        s.create(ALICE, "a", "Z", Visibility.PRIVATE, List.of(), "{}");
-        s.create(ALICE, "c", "", Visibility.PRIVATE, List.of(), "{}");
-        List<String> titles = s.list(ALICE).stream().map(ChartRecord::title).toList();
+        Charts.create(s, BOB, "Shared B", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.create(s, ALICE, "b", "Z", Visibility.PRIVATE, List.of(), "{}");
+        Charts.create(s, ALICE, "a", "Z", Visibility.PRIVATE, List.of(), "{}");
+        Charts.create(s, ALICE, "c", "", Visibility.PRIVATE, List.of(), "{}");
+        List<String> titles = Charts.list(s, ALICE).stream().map(ChartRecord::title).toList();
         assertEquals(List.of("c", "a", "b", "Shared B"), titles);
     }
 
@@ -200,8 +200,8 @@ class ChartServiceTest {
         ChartService.Opened o = s.open(ALICE, "old1");
         assertEquals(ReadStatus.OK, o.status());
         assertEquals("Old chart", o.chart().title());
-        assertEquals(1, s.list(ALICE).size());
-        ChartRecord r = s.update(ALICE, "old1", new ChartService.Patch("Kept", null, null, null, null), 0);
+        assertEquals(1, Charts.list(s, ALICE).size());
+        ChartRecord r = Charts.update(s, ALICE, "old1", new ChartService.Patch("Kept", null, null, null, null), 0);
         assertEquals(1, r.revision());
         assertEquals("Kept", s.open(ALICE, "old1").chart().title());
     }
@@ -221,7 +221,7 @@ class ChartServiceTest {
         // A configuration's store claims on first use (after a database outage at start, say):
         // while "lab" exists, "plant" cannot use the table at all.
         ChartStore late = new ChartStore("pcu_", db::open, db, "plant", n -> n.equals("lab"));
-        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> late.listLive()).code());
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(late)).code());
     }
 
     @ParameterizedTest
@@ -230,9 +230,9 @@ class ChartServiceTest {
         // "lab" uses the table first; then the owner row says "plant" (another database the
         // connection now points at, say): lab's next operation is refused, not served.
         ChartStore lab = new ChartStore("pcu_", db::open, db, "lab", n -> n.equals("plant"));
-        lab.listLive();
+        Charts.listLive(lab);
         db.exec("UPDATE pcu_owner SET config_name = 'plant' WHERE owner_slot = 1");
-        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> lab.listLive()).code());
+        assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(lab)).code());
     }
 
     @ParameterizedTest
@@ -271,11 +271,11 @@ class ChartServiceTest {
         };
         ChartService s = new ChartService(new ChartStore("pcu_", source, db, "default", n -> false),
             new ChartPermissions("Administrator", List.of(), List.of()));
-        ChartRecord c = s.create(ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
-        s.list(ALICE);
-        s.star(BOB, c.id(), true);
+        ChartRecord c = Charts.create(s, ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.list(s, ALICE);
+        Charts.star(s, BOB, c.id(), true);
         s.open(BOB, c.id());
-        s.delete(ALICE, c.id());
+        Charts.delete(s, ALICE, c.id());
         assertTrue(statements.get() > 5);
         assertEquals(statements.get(), timeouts.size());
         assertTrue(timeouts.stream().allMatch(t -> t == ChartStore.QUERY_TIMEOUT_S), timeouts.toString());
@@ -286,11 +286,11 @@ class ChartServiceTest {
     void theDatabaseCountsTheChartsThatAreNotDeleted(TestDb db) throws Exception {
         ChartService s = open(db);
         assertEquals(0, s.countLive());
-        ChartRecord a = s.create(ALICE, "A", "", Visibility.PRIVATE, List.of(), "{}");
-        s.create(BOB, "B", "", Visibility.EVERYONE, List.of(), "{}");
-        s.create(BOB, "C", "", Visibility.PRIVATE, List.of(), "{}");
+        ChartRecord a = Charts.create(s, ALICE, "A", "", Visibility.PRIVATE, List.of(), "{}");
+        Charts.create(s, BOB, "B", "", Visibility.EVERYONE, List.of(), "{}");
+        Charts.create(s, BOB, "C", "", Visibility.PRIVATE, List.of(), "{}");
         assertEquals(3, s.countLive());
-        s.delete(ALICE, a.id());
+        Charts.delete(s, ALICE, a.id());
         assertEquals(2, s.countLive());
     }
 }

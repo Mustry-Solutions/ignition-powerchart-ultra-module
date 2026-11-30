@@ -183,6 +183,17 @@ describe('the saved chart on screen', () => {
         expect(h.ops('charts.update')).toHaveLength(3);
     });
 
+    test('a delete names the revision the confirmation was about; a conflict comes back as it is', async () => {
+        const h = harness();
+        h.state.saved = { ...savedOf(h, 'a'), revision: 4 };
+        const p = h.charts.remove(h.state.saved);
+        expect(h.ops('charts.delete')[0].payload).toEqual({ id: 'a', revision: 4 });
+        const conflict = Object.assign(new Error('Someone else saved this chart since you asked to delete it.'), { code: 'conflict' });
+        h.ops('charts.delete')[0].reject(conflict);
+        expect(await p).toEqual({ ok: false, error: conflict, current: true });
+        expect(h.said.lost).toEqual([]);
+    });
+
     test('a refusal because the chart is gone says so once', async () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');
