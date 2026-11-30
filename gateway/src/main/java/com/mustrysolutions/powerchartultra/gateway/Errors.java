@@ -59,6 +59,16 @@ public final class Errors {
         return what + ". The gateway log has the details (reference " + ref + ").";
     }
 
+    /**
+     * Logs a failure whose message may go out as it is (a refusal of the module's own) under a short
+     * reference, and gives that reference, for an answer that says both.
+     */
+    public static String noted(LoggerEx log, String what, Throwable e) {
+        String ref = reference();
+        log.warnf("%s (reference %s): %s", what, ref, messageOf(e));
+        return ref;
+    }
+
     /** Eight letters and digits, enough to find one entry in the gateway log. */
     static String reference() {
         String chars = "abcdefghijkmnpqrstuvwxyz23456789";
