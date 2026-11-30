@@ -37,6 +37,12 @@ public final class ChartService {
 
     public static final int MAX_TITLE = 200;
     public static final int MAX_FOLDER = 200;
+    /**
+     * Most UTF-8 bytes in a title or folder path: what a String column holds on a database that
+     * counts its length in bytes (Oracle's VARCHAR2(255) by default), so a title of 200 characters
+     * with many accented letters or symbols is refused rather than cut short.
+     */
+    public static final int MAX_TEXT_BYTES = StoreSchema.MAX_STRING;
     public static final int MAX_ROLES = 50;
     public static final int MAX_ROLE = 100;
     /**
@@ -529,8 +535,9 @@ public final class ChartService {
         if (t.isEmpty()) {
             throw new ChartException(Code.INVALID, "Give the chart a title.");
         }
-        if (t.length() > MAX_TITLE) {
-            throw new ChartException(Code.INVALID, "A title has at most " + MAX_TITLE + " characters.");
+        if (t.length() > MAX_TITLE || bytes(t) > MAX_TEXT_BYTES) {
+            throw new ChartException(Code.INVALID, "This title is too long: a title has at most " + MAX_TITLE
+                + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES + " bytes as stored).");
         }
         return t;
     }
@@ -548,10 +555,16 @@ public final class ChartService {
             }
         }
         String f = String.join("/", parts);
-        if (f.length() > MAX_FOLDER) {
-            throw new ChartException(Code.INVALID, "A folder path has at most " + MAX_FOLDER + " characters.");
+        if (f.length() > MAX_FOLDER || bytes(f) > MAX_TEXT_BYTES) {
+            throw new ChartException(Code.INVALID, "This folder path is too long: a folder path has at most "
+                + MAX_FOLDER + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES
+                + " bytes as stored).");
         }
         return f;
+    }
+
+    private static int bytes(String s) {
+        return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
     static List<String> cleanRoles(List<String> roles) throws ChartException {
@@ -577,7 +590,9 @@ public final class ChartService {
             return "{}";
         }
         if (state.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_STATE) {
-            throw new ChartException(Code.INVALID, "This chart is too large to save.");
+            throw new ChartException(Code.INVALID, "This chart is too large to save (at most " + MAX_STATE / 1000
+                + " kB as stored). Charts grow mostly with many chart notes or many long tag paths: remove chart "
+                + "notes or pens it no longer needs.");
         }
         try {
             if (!JsonParser.parseString(state).isJsonObject()) {
