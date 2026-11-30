@@ -1,0 +1,217 @@
+package com.mustrysolutions.powerchartultra.gateway.charts;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Optional;
+
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
+
+/**
+ * A chart table's claim: the owner row ({@link StoreSchema#OWNER_COLUMNS}) that says which
+ * configuration the table belongs to, its reads ({@link #claimOf}, {@link #upgradedClaim}), whether
+ * a claim is a configuration's own ({@link #ownClaim}) and the claim a store makes on every use
+ * ({@link #claim}). What a claim of another configuration means, whether that one keeps its table,
+ * is decided by the configurations ({@code TableOwnership}), handed in as {@link Owners}.
+ */
+public final class TableClaims {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
+
+    private TableClaims() {
+    }
+
+    /**
+     * The claim recorded in a chart table: the configuration it belongs to by its name as it was
+     * when it last used the table, the claim's id (null from before ids) and the configuration's
+     * key (its resource's {@code uuid}, which a rename keeps; null from before keys).
+     */
+    public record Claim(String config, String id, String key) {
+        public Claim(String config, String id) {
+            this(config, id, null);
+        }
+    }
+
+    /**
+     * Whether the configuration recorded as a chart table's owner keeps it from the one asking:
+     * {@code claim} as recorded in this table. It may read the owner's own table to tell.
+     */
+    @FunctionalInterface
+    public interface Owners {
+        Owners NONE = claim -> false;
+
+        boolean keeps(Claim claim);
+    }
+
+    /**
+     * The claim recorded in the chart table of {@code tablePrefix} on this connection; empty when
+     * there is none (no owner table, no row).
+     */
+    public static Optional<Claim> claimOf(Connection c, String tablePrefix) throws SQLException {
+        try (PreparedStatement ps = ChartStore.prepare(c, "SELECT config_name, claim_id, config_key FROM "
+                + StoreSchema.ownerTable(tablePrefix) + " WHERE owner_slot = 1");
+             ResultSet rs = ps.executeQuery()) {
+            return rs.next() && rs.getString(1) != null
+                ? Optional.of(new Claim(rs.getString(1), rs.getString(2), rs.getString(3))) : Optional.empty();
+        }
+    }
+
+    /**
+     * The one way to a chart table's claim, for a configuration that runs and one that does not
+     * alike, before any claim or key in it is read: the owner table brought up to the module's
+     * columns (by the installer, when the table is there already, or always with {@code create}),
+     * then a claim from before keys that names {@code configName} (whatever the case) given
+     * {@code key}, so the configuration keeps its table once it is renamed. Returns the claim as it
+     * is then; empty when there is none (no owner table, no row). A failure is thrown: nothing was
+     * read for sure.
+     */
+    public static Optional<Claim> upgradedClaim(Connection c, ChartStore.SchemaInstaller installer, String tablePrefix,
+            String configName, String key, boolean create) throws Exception {
+        String ownerTable = StoreSchema.ownerTable(tablePrefix);
+        boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
+        if (!create && !exists(c, StoreSchema.cased(ownerTable, upper))) {
+            return Optional.empty();
+        }
+        installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+        if (configName != null && key != null) {
+            Optional<Claim> claim = claimOf(c, tablePrefix);
+            if (claim.isPresent() && claim.get().key() == null && claim.get().config().equalsIgnoreCase(configName)) {
+                try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
+                        + " SET config_key = ? WHERE owner_slot = 1 AND config_name = ? AND config_key IS NULL")) {
+                    ps.setString(1, key);
+                    ps.setString(2, claim.get().config());
+                    ps.executeUpdate();
+                }
+            }
+        }
+        return claimOf(c, tablePrefix);
+    }
+
+    /** Whether the database has a table of this name (as the database keeps it), by its metadata. */
+    private static boolean exists(Connection c, String table) throws SQLException {
+        try (ResultSet rs = c.getMetaData().getTables(null, null, table, null)) {
+            return rs.next();
+        }
+    }
+
+    /** Whether {@code current} is the claim of the configuration {@code name} with the key {@code key}. */
+    public static boolean ownClaim(Claim current, String name, String key) {
+        if (current.key() != null) {
+            return current.key().equals(key);
+        }
+        return current.config().equalsIgnoreCase(name);
+    }
+
+    /**
+     * Claims the chart table for a configuration. The table keeps the name and the key of the
+     * configuration that stores in it, with an id new for every claim; another configuration
+     * that keeps it ({@link Owners}) may not use it (CONFLICT). Otherwise the claim passes to
+     * this one, only from the claim that was judged (a change meanwhile is read again).
+     *
+     * <p>A claim is this configuration's own when it records its key, or, from before keys, its
+     * name (whatever the case); a claim of another key is never its own, whatever name it
+     * records. Its own claim is brought up to date on use (its name after a rename, its key, an
+     * id for a claim from before ids). (The store claims on every use, {@link ChartStore}.)
+     */
+    static void claim(Connection c, String tablePrefix, String configName, String configKey, Owners otherExists)
+            throws Exception {
+        String ownerTable = StoreSchema.ownerTable(tablePrefix);
+        String table = StoreSchema.chartTable(tablePrefix);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Claim current = null;
+            try (PreparedStatement ps = ChartStore.prepare(c, "SELECT config_name, claim_id, config_key FROM " + ownerTable
+                    + " WHERE owner_slot = 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getString(1) != null) {
+                    current = new Claim(rs.getString(1), rs.getString(2), rs.getString(3));
+                }
+            }
+            if (current != null && ownClaim(current, configName, configKey)) {
+                boolean stale = current.id() == null || !current.config().equals(configName)
+                    || (configKey != null && current.key() == null);
+                if (stale) {
+                    // (Renamed, or a claim from before ids or keys: brought up to date, the claim
+                    // itself unchanged.)
+                    try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
+                            + " SET config_name = ?, config_key = ?, claim_id = ? WHERE owner_slot = 1 AND config_name = ? AND "
+                            + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                        ps.setString(1, configName);
+                        ps.setString(2, configKey != null ? configKey : current.key());
+                        ps.setString(3, current.id() == null ? newClaimId() : current.id());
+                        ps.setString(4, current.config());
+                        if (current.id() != null) {
+                            ps.setString(5, current.id());
+                        }
+                        ps.executeUpdate();
+                    } catch (SQLException e) {
+                        // (Tried again at the next use; the claim itself stands.)
+                        log.debugf("The chart table's claim could not be brought up to date: %s", e.getMessage());
+                    }
+                }
+                return;
+            }
+            if (current != null && otherExists.keeps(current)) {
+                throw new Owned("This chart table (" + table + ") belongs to "
+                    + "configuration '" + current.config() + "', which may reach the same database. It is handed on once "
+                    + "that configuration is deleted or uses a table prefix of its own; or give this configuration "
+                    + "its own table prefix.");
+            }
+            try {
+                if (current == null) {
+                    try (PreparedStatement ps = ChartStore.prepare(c, "INSERT INTO " + ownerTable
+                            + " (owner_slot, config_name, claimed_at, claim_id, config_key) VALUES (1, ?, ?, ?, ?)")) {
+                        ps.setString(1, configName);
+                        ps.setLong(2, System.currentTimeMillis());
+                        ps.setString(3, newClaimId());
+                        ps.setString(4, configKey);
+                        ps.executeUpdate();
+                    }
+                } else {
+                    try (PreparedStatement ps = ChartStore.prepare(c, "UPDATE " + ownerTable
+                            + " SET config_name = ?, claimed_at = ?, claim_id = ?, config_key = ? WHERE owner_slot = 1 "
+                            + "AND config_name = ? AND " + (current.id() == null ? "claim_id IS NULL" : "claim_id = ?"))) {
+                        ps.setString(1, configName);
+                        ps.setLong(2, System.currentTimeMillis());
+                        ps.setString(3, newClaimId());
+                        ps.setString(4, configKey);
+                        ps.setString(5, current.config());
+                        if (current.id() != null) {
+                            ps.setString(6, current.id());
+                        }
+                        if (ps.executeUpdate() == 0) {
+                            continue; // changed meanwhile: read again
+                        }
+                    }
+                }
+            } catch (java.sql.SQLException e) {
+                // Another configuration claimed it at the same moment: read again.
+                if (attempt == 1) {
+                    throw new ChartException(ChartException.Code.STORAGE,
+                        Errors.logged(log, "The chart table's owner could not be recorded", e));
+                }
+                continue;
+            }
+            return;
+        }
+        throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
+    }
+
+    /**
+     * The chart table belongs to another configuration that keeps it: this one may not store there
+     * until that changes. (Any other failure of a claim, such as its write, is the database's and
+     * passes: the claim is tried again at the next use.)
+     */
+    public static final class Owned extends ChartException {
+        public Owned(String message) {
+            super(ChartException.Code.CONFLICT, message);
+        }
+    }
+
+    private static String newClaimId() {
+        return java.util.UUID.randomUUID().toString();
+    }
+}

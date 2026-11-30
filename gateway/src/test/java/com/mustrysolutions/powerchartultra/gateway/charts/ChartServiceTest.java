@@ -272,7 +272,7 @@ class ChartServiceTest {
         return Charts.store(c.tablePrefix(), db, db, name, cl -> OwnershipFixtures.keepsTable(cl.config(), cl.id(),
             name, c, records, theirs -> {
                 try (java.sql.Connection conn = dbs.get(theirs.databaseConnection()).open()) {
-                    return ChartStore.claimOf(conn, theirs.tablePrefix());
+                    return TableClaims.claimOf(conn, theirs.tablePrefix());
                 } catch (Exception e) {
                     return java.util.Optional.empty();
                 }
@@ -307,7 +307,7 @@ class ChartServiceTest {
         return new ChartStore(c.tablePrefix(), db, db, name, key, cl -> TableOwnership.keepsTable(cl, name, key, c,
             new TableOwnership.TableOwners(records), theirs -> {
                 try (java.sql.Connection conn = dbs.get(theirs.databaseConnection()).open()) {
-                    return ChartStore.claimOf(conn, theirs.tablePrefix());
+                    return TableClaims.claimOf(conn, theirs.tablePrefix());
                 } catch (Exception e) {
                     return java.util.Optional.empty();
                 }
@@ -336,15 +336,15 @@ class ChartServiceTest {
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.list(maintenance, ADMIN)).code());
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> maintenance.open(ADMIN, c.id())).code());
         try (java.sql.Connection conn = db.open()) {
-            assertEquals(new ChartStore.Claim("Plant", ChartStore.claimOf(conn, "pcu_").orElseThrow().id(), plantKey),
-                ChartStore.claimOf(conn, "pcu_").orElseThrow());
+            assertEquals(new TableClaims.Claim("Plant", TableClaims.claimOf(conn, "pcu_").orElseThrow().id(), plantKey),
+                TableClaims.claimOf(conn, "pcu_").orElseThrow());
         }
         // Enabled again as Site, it uses its table, the claim brought up to its name.
         ChartService site = new ChartService(keyed("Site", plantKey, plantCfg, records, dbs), admins);
         assertEquals("Private", site.open(ALICE, c.id()).chart().title());
         try (java.sql.Connection conn = db.open()) {
-            assertEquals("Site", ChartStore.claimOf(conn, "pcu_").orElseThrow().config());
-            assertEquals(plantKey, ChartStore.claimOf(conn, "pcu_").orElseThrow().key());
+            assertEquals("Site", TableClaims.claimOf(conn, "pcu_").orElseThrow().config());
+            assertEquals(plantKey, TableClaims.claimOf(conn, "pcu_").orElseThrow().key());
         }
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.list(maintenance, ADMIN)).code());
         // A new Plant on that table is another configuration (another key): refused too.
@@ -367,7 +367,7 @@ class ChartServiceTest {
                 config("maintDb", "pcu_"))));
         Charts.listLive(keyed("Plant", null, plantCfg, records, dbs));
         try (java.sql.Connection conn = db.open()) {
-            assertEquals(null, ChartStore.claimOf(conn, "pcu_").orElseThrow().key());
+            assertEquals(null, TableClaims.claimOf(conn, "pcu_").orElseThrow().key());
         }
         // (Upgraded: Plant has a key now; its claim by name is still its own, and takes the key.)
         String key = "1d7f3c52-0b1e-4a8e-9b61-2f4c5d6e7a80";
@@ -377,15 +377,15 @@ class ChartServiceTest {
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(maintenance)).code());
         Charts.listLive(keyed("Plant", key, plantCfg, records, dbs));
         try (java.sql.Connection conn = db.open()) {
-            assertEquals(key, ChartStore.claimOf(conn, "pcu_").orElseThrow().key());
+            assertEquals(key, TableClaims.claimOf(conn, "pcu_").orElseThrow().key());
         }
         // (A configuration that does not run has its key recorded on its claim from before keys.)
         db.exec("UPDATE pcu_owner SET config_key = NULL WHERE owner_slot = 1");
         try (java.sql.Connection conn = db.open()) {
-            assertEquals(key, ChartStore.upgradedClaim(conn, db, "pcu_", "plant", key, false).orElseThrow().key());
-            assertEquals(key, ChartStore.claimOf(conn, "pcu_").orElseThrow().key());
+            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "plant", key, false).orElseThrow().key());
+            assertEquals(key, TableClaims.claimOf(conn, "pcu_").orElseThrow().key());
             // (Another configuration's key is never recorded on it.)
-            assertEquals(key, ChartStore.upgradedClaim(conn, db, "pcu_", "Plant", "other", false).orElseThrow().key());
+            assertEquals(key, TableClaims.upgradedClaim(conn, db, "pcu_", "Plant", "other", false).orElseThrow().key());
         }
     }
 
@@ -440,7 +440,7 @@ class ChartServiceTest {
         assertEquals(Code.CONFLICT, assertThrows(ChartException.class, () -> Charts.listLive(site)).code());
         Charts.listLive(plant);
         try (java.sql.Connection conn = db.open()) {
-            ChartStore.Claim claim = ChartStore.claimOf(conn, "pcu_").orElseThrow();
+            TableClaims.Claim claim = TableClaims.claimOf(conn, "pcu_").orElseThrow();
             assertEquals("Plant", claim.config());
             assertTrue(claim.id() != null);
         }
@@ -510,7 +510,7 @@ class ChartServiceTest {
                         });
                 });
         };
-        ChartService s = new ChartService(Charts.store("pcu_", source, db, "default", ChartStore.Owners.NONE),
+        ChartService s = new ChartService(Charts.store("pcu_", source, db, "default", TableClaims.Owners.NONE),
             new ChartPermissions("Administrator", List.of(), List.of(), List.of()));
         ChartRecord c = Charts.create(s, ALICE, "Flows", "", Visibility.EVERYONE, List.of(), "{}");
         Charts.list(s, ALICE);

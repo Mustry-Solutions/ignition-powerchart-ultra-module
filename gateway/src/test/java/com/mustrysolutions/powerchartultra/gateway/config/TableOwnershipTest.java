@@ -22,6 +22,7 @@ import com.inductiveautomation.ignition.common.resourcecollection.ResourcePath;
 import com.inductiveautomation.ignition.gateway.config.DecodedResource;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 import com.mustrysolutions.powerchartultra.gateway.charts.TestDb;
 
 /**
@@ -62,9 +63,9 @@ class TableOwnershipTest {
         db.exec("INSERT INTO pcu_owner (owner_slot, config_name, claimed_at) VALUES (1, 'Plant', 0)");
     }
 
-    private static Optional<ChartStore.Claim> claim(TestDb db) throws Exception {
+    private static Optional<TableClaims.Claim> claim(TestDb db) throws Exception {
         try (Connection c = db.open()) {
-            return ChartStore.claimOf(c, "pcu_");
+            return TableClaims.claimOf(c, "pcu_");
         }
     }
 
@@ -86,14 +87,14 @@ class TableOwnershipTest {
         Resource maint = record("Maintenance", MAINT_KEY, "maintDb", true);
         Inventory before = Inventory.of(List.of(plant, maint), List.of(decoded(maint)));
         ownership.recordKeys(before, Set.of("maintenance"));
-        ChartStore.Claim c = claim(db).orElseThrow();
+        TableClaims.Claim c = claim(db).orElseThrow();
         assertEquals("Plant", c.config());
         assertEquals(PLANT_KEY, c.key(), "the owner table brought up to date and the key recorded first");
         // Renamed Site (its key kept): Maintenance may not take the table, through either connection.
         assertEquals(Optional.empty(), ownership.renameProblem("Plant", PLANT_KEY, decoded(plant).config()));
         Resource site = record("Site", PLANT_KEY, "plantDb", false);
         Inventory after = Inventory.of(List.of(site, maint), List.of(decoded(maint)));
-        assertThrows(ChartStore.Owned.class, () -> maintenance(db, ownership, after).ensureSchema());
+        assertThrows(TableClaims.Owned.class, () -> maintenance(db, ownership, after).ensureSchema());
         assertEquals(PLANT_KEY, claim(db).orElseThrow().key());
     }
 

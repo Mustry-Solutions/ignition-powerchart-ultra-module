@@ -12,12 +12,13 @@ import com.inductiveautomation.ignition.common.util.LoggerEx;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 
 /**
  * Which configuration owns which chart table. A chart table's claim names its configuration by its
  * key (the resource's {@code uuid}, which a rename keeps), and from before keys by its name; a
  * table is handed on only once its owner has verifiably left it ({@link #keepsTable}). Every claim
- * is read through one entry point ({@link ChartStore#upgradedClaim}), which first brings the owner
+ * is read through one entry point ({@link TableClaims#upgradedClaim}), which first brings the owner
  * table up to the module's columns and records the owner's key on a claim from before keys: for a
  * configuration that runs (its store, as it checks its tables), one that does not
  * ({@link #recordKeys}) and one about to be renamed ({@link #renameProblem}) alike.
@@ -45,7 +46,7 @@ public final class TableOwnership {
     /** Reads the claim recorded in a configuration's own chart table; empty when it cannot be read. */
     @FunctionalInterface
     public interface Claims {
-        Optional<ChartStore.Claim> in(ChartConfiguration c);
+        Optional<TableClaims.Claim> in(ChartConfiguration c);
     }
 
     /** A connection to an Ignition database connection, by its name. */
@@ -78,9 +79,9 @@ public final class TableOwnership {
      * name, a record of the owner's name without a key yet, a database that does not answer, a
      * claim from before ids) keeps the table.
      */
-    public static boolean keepsTable(ChartStore.Claim claim, String self, String selfKey, ChartConfiguration mine,
+    public static boolean keepsTable(TableClaims.Claim claim, String self, String selfKey, ChartConfiguration mine,
             TableOwners records, Claims claims) {
-        if (ChartStore.ownClaim(claim, self, selfKey)) {
+        if (TableClaims.ownClaim(claim, self, selfKey)) {
             return false;
         }
         List<TableOwners.Owner> owner = claim.key() != null ? records.withKey(claim.key()) : List.of();
@@ -109,14 +110,14 @@ public final class TableOwnership {
         if (theirs.databaseConnection().equalsIgnoreCase(mine.databaseConnection())) {
             return true;
         }
-        Optional<ChartStore.Claim> there = claims.in(theirs);
+        Optional<TableClaims.Claim> there = claims.in(theirs);
         boolean elsewhere = there.isPresent() && sameOwner(there.get(), claim)
             && there.get().id() != null && !there.get().id().equals(claim.id());
         return !elsewhere;
     }
 
     /** Whether two claims name one configuration: by key where both have one, else by name. */
-    private static boolean sameOwner(ChartStore.Claim a, ChartStore.Claim b) {
+    private static boolean sameOwner(TableClaims.Claim a, TableClaims.Claim b) {
         if (a.key() != null && b.key() != null) {
             return a.key().equals(b.key());
         }
@@ -127,9 +128,9 @@ public final class TableOwnership {
      * The claim in a configuration's own chart table, read through its own database connection
      * after its owner table is brought up to date; empty when it cannot be read.
      */
-    Optional<ChartStore.Claim> claimIn(ChartConfiguration c) {
+    Optional<TableClaims.Claim> claimIn(ChartConfiguration c) {
         try (Connection conn = connections.open(c.databaseConnection())) {
-            return ChartStore.upgradedClaim(conn, installer, c.tablePrefix(), null, null, false);
+            return TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), null, null, false);
         } catch (Exception e) {
             return Optional.empty();
         }
@@ -148,7 +149,7 @@ public final class TableOwnership {
 
     /**
      * The claim of the configuration {@code name} (its key {@code key}, its settings {@code c}) on
-     * its chart table brought up to date through {@link ChartStore#upgradedClaim}: true once its
+     * its chart table brought up to date through {@link TableClaims#upgradedClaim}: true once its
      * claim holds its key, or the table has no claim of its by name (no claim, another's, or no
      * table), so a rename keeps whatever it owns. A failure is thrown.
      */
@@ -157,7 +158,7 @@ public final class TableOwnership {
             return true;
         }
         try (Connection conn = connections.open(c.databaseConnection())) {
-            Optional<ChartStore.Claim> claim = ChartStore.upgradedClaim(conn, installer, c.tablePrefix(), name, key, false);
+            Optional<TableClaims.Claim> claim = TableClaims.upgradedClaim(conn, installer, c.tablePrefix(), name, key, false);
             boolean byName = claim.isPresent() && claim.get().key() == null && claim.get().config().equalsIgnoreCase(name);
             if (claim.isPresent() && key != null && key.equals(claim.get().key())) {
                 keysRecorded.add(recordKey(key, c));

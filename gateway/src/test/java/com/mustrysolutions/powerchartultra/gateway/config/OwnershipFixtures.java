@@ -2,7 +2,7 @@ package com.mustrysolutions.powerchartultra.gateway.config;
 
 import java.util.Map;
 
-import com.mustrysolutions.powerchartultra.gateway.charts.ChartStore;
+import com.mustrysolutions.powerchartultra.gateway.charts.TableClaims;
 
 /** Test fixtures for chart table ownership: records and claims from before keys, by name. */
 public final class OwnershipFixtures {
@@ -19,6 +19,6 @@ public final class OwnershipFixtures {
     /** {@link TableOwnership#keepsTable} for a claim from before keys and records without keys. */
     public static boolean keepsTable(String owner, String claimId, String self, ChartConfiguration mine,
             Map<String, ChartConfiguration> records, TableOwnership.Claims claims) {
-        return TableOwnership.keepsTable(new ChartStore.Claim(owner, claimId), self, null, mine, byName(records), claims);
+        return TableOwnership.keepsTable(new TableClaims.Claim(owner, claimId), self, null, mine, byName(records), claims);
     }
 }
