@@ -397,8 +397,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "export.page" -> exportPage(req, r);
             case "notes" -> {
                 configuration(r);
-                yield overlays.notes(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
-                    deadline);
+                // (Without a focus, the whole range is in focus.)
+                long start = lng(req, "start", 0);
+                long end = lng(req, "end", 0);
+                yield overlays.notes(access(r), strings(req, "paths"), start, end, lng(req, "focusStart", start),
+                    lng(req, "focusEnd", end), deadline);
             }
             case "notes.save" -> {
                 configuration(r);

@@ -170,7 +170,7 @@ class OverlayRequestsTest {
 
         java.util.concurrent.CompletableFuture<JsonObject> notes(OverlayRequests.Access a, List<String> paths, long start,
                 long end) {
-            return o.notes(a, paths, start, end, due());
+            return o.notes(a, paths, start, end, start, end, due());
         }
 
         java.util.concurrent.CompletableFuture<JsonObject> alarms(OverlayRequests.Access a, List<String> paths, long start,

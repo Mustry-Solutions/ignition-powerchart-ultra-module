@@ -69,14 +69,19 @@ public final class OverlayRequests {
         this.readers = readers;
     }
 
-    /** The notes on the pens' tags over [start, end]; a tag not allowed has none. Answered by {@code until}, the request's deadline. */
-    public CompletableFuture<JsonObject> notes(Access access, List<String> paths, long start, long end, long until) {
+    /**
+     * The notes on the pens' tags over [start, end], those of [focusStart, focusEnd] (the range on
+     * screen) first ({@link HistorianNotes#query(List, long, long, long, long)}); a tag not allowed
+     * has none. Answered by {@code until}, the request's deadline.
+     */
+    public CompletableFuture<JsonObject> notes(Access access, List<String> paths, long start, long end,
+            long focusStart, long focusEnd, long until) {
         Rules rules = access.rules();
         ReadAuthorization.checkRange(rules, start, end);
         checkCount(rules, paths);
         return requests.queued(access, until, (cancelled, deadline) -> {
             List<Allowed> tags = allowed(access, paths, start, end, deadline);
-            JsonObject out = readers.notes(deadline).query(tags(tags), start, end);
+            JsonObject out = readers.notes(deadline).query(tags(tags), start, end, focusStart, focusEnd);
             stillAllowed(access, tags, start, end, deadline);
             return out;
         });

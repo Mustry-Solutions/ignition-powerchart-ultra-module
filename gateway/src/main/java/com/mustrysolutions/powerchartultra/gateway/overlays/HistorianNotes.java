@@ -172,13 +172,13 @@ public final class HistorianNotes {
         return t + "|" + e + "|" + a.getType() + "|" + a.getData();
     }
 
-    /** The newest notes, at most {@link #MAX_NOTES}: {@code n} offered, false when one went for it. */
-    private static boolean keep(PriorityQueue<Found> kept, Found n) {
-        if (kept.size() < MAX_NOTES) {
+    /** The newest notes, at most {@code cap}: {@code n} offered, false when one went for it. */
+    private static boolean keep(PriorityQueue<Found> kept, Found n, int cap) {
+        if (kept.size() < cap) {
             kept.add(n);
             return true;
         }
-        if (OLDEST_FIRST.compare(n, kept.peek()) > 0) {
+        if (!kept.isEmpty() && OLDEST_FIRST.compare(n, kept.peek()) > 0) {
             kept.poll();
             kept.add(n);
         }
@@ -190,115 +190,40 @@ public final class HistorianNotes {
      * overlaps it. Each tag is read on its own, so a note is always tied to the pen it belongs to.
      * A tag whose historian keeps no notes is reported in {@code failed}, the others still show.
      *
+     * <p>The notes that touch the focus, [focusStart, focusEnd] (the range on screen, within the
+     * range read; outside it or empty, the whole range), are read first and have the whole
+     * allowance, {@link #MAX_NOTES}; the rest of the range, the margin, only fills what they leave.
+     * So the notes on screen are never put out by the margin's.
+     *
      * <p>The platform's annotation read has no paging and no limit (8.3.6): it hands over every
      * note of the range at once. So each tag is read in windows newest first, from the range's
      * end, each window as long as its notes allow ({@link #nextWindow}), a note seen in two windows
-     * (a range note, or one on their edge) kept once. Only the newest {@link #MAX_NOTES} over every
-     * tag are kept; a tag's older windows are left unread once some are known to be left out and
-     * none of them could be among the kept ones. The read stops once the historians handed over
+     * (a range note, or one on their edge) kept once. Only the newest notes the allowance holds over
+     * every tag are kept; a tag's older windows are left unread once some are known to be left out
+     * and none of them could be among the kept ones. The read stops once the historians handed over
      * {@link #READ_BUDGET} notes, and no window's read starts past the deadline. {@code truncated}
      * says some of the range's notes are not in the answer.
      */
-    public JsonObject query(List<TagRef> tags, long start, long end) {
-        PriorityQueue<Found> kept = new PriorityQueue<>(OLDEST_FIRST);
-        boolean truncated = false;
-        long seq = 0;
-        int read = 0;
-        JsonArray failed = new JsonArray();
-        tags:
-        for (TagRef tag : tags) {
-            if (read >= READ_BUDGET) {
-                truncated = true;
-                break;
-            }
-            PriorityQueue<Found> own = new PriorityQueue<>(OLDEST_FIRST);
-            boolean cut = false;
-            // (The keys of the notes in own: a note in two windows is kept once.)
-            java.util.Set<String> seen = new java.util.HashSet<>();
-            long to = end;
-            long length = FIRST_WINDOW_MS;
-            while (true) {
-                if (pastDeadline()) {
-                    throw new HistoryService.TimedOut();
-                }
-                long from = to - start <= length ? start : to - length;
-                long windowStart = from;
-                long windowEnd = to;
-                List<Annotation> found;
-                try {
-                    found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(windowStart),
-                        new Date(windowEnd)));
-                } catch (HistoryService.Busy e) {
-                    failed.add(failure(tag, e.getMessage()));
-                    continue tags;
-                } catch (HistoryService.TimedOut e) {
-                    throw e;
-                } catch (RuntimeException e) {
-                    // (Its own text stays in the log: a historian's message can name hosts and tables.)
-                    log.debugf("Notes of %s could not be read: %s", tag.full(), e.toString());
-                    failed.add(failure(tag, "This tag's historian could not give its notes."));
-                    continue tags;
-                }
-                int got = found == null ? 0 : found.size();
-                read += got;
-                for (Annotation a : found == null ? List.<Annotation>of() : found) {
-                    if (a == null || a.isDeleted() || a.getRangeStart() == null) {
-                        continue;
-                    }
-                    long t = a.getRangeStart().getTime();
-                    Date endDate = a.getRangeEnd();
-                    long e = endDate == null ? t : endDate.getTime();
-                    String k = key(a, t, e);
-                    if (t > end || e < start || seen.contains(k)) {
-                        continue;
-                    }
-                    // (Only the notes this tag keeps are remembered, so a dense window holds no more
-                    // than those: one left out, or put out by a newer one, would be left out again.)
-                    Found n = new Found(t, seq++, tag, a, e);
-                    if (own.size() < MAX_NOTES) {
-                        own.add(n);
-                        seen.add(k);
-                    } else {
-                        cut = true;
-                        if (OLDEST_FIRST.compare(n, own.peek()) > 0) {
-                            Found out = own.poll();
-                            seen.remove(key(out.note(), out.time(), out.end()));
-                            own.add(n);
-                            seen.add(k);
-                        }
-                    }
-                }
-                if (from <= start) {
-                    break;
-                }
-                if (read >= READ_BUDGET) {
-                    // (Older notes of this tag, and every later tag's, left unread.)
-                    cut = true;
-                    break;
-                }
-                // (Once some are known to be left out, a window whose every note is older than
-                // the oldest kept is not read: none of its notes would be.)
-                boolean known = truncated || cut || kept.size() + own.size() > MAX_NOTES;
-                long floor = Long.MIN_VALUE;
-                if (kept.size() == MAX_NOTES) {
-                    floor = kept.peek().time();
-                }
-                if (own.size() == MAX_NOTES) {
-                    floor = Math.max(floor, own.peek().time());
-                }
-                if (known && from < floor) {
-                    cut = true;
-                    break;
-                }
-                to = from;
-                length = nextWindow(length, got);
-            }
-            truncated |= cut;
-            for (Found n : own) {
-                truncated |= !keep(kept, n);
-            }
+    public JsonObject query(List<TagRef> tags, long start, long end, long focusStart, long focusEnd) {
+        long fs = Math.max(start, focusStart);
+        long fe = Math.min(end, focusEnd);
+        if (fs > fe) {
+            fs = start;
+            fe = end;
         }
-        List<Found> items = new ArrayList<>(kept);
+        Reading reading = new Reading();
+        PriorityQueue<Found> focus = reading.pass(tags, List.of(new long[] {fs, fe}), MAX_NOTES, null);
+        List<long[]> margin = new ArrayList<>();
+        if (fe < end) {
+            margin.add(new long[] {fe, end});
+        }
+        if (start < fs) {
+            margin.add(new long[] {start, fs});
+        }
+        List<Found> items = new ArrayList<>(focus);
+        if (!margin.isEmpty()) {
+            items.addAll(reading.pass(tags, margin, MAX_NOTES - focus.size(), new long[] {fs, fe}));
+        }
         items.sort(OLDEST_FIRST);
         JsonArray out = new JsonArray();
         for (Found n : items) {
@@ -306,9 +231,140 @@ public final class HistorianNotes {
         }
         JsonObject result = new JsonObject();
         result.add("items", out);
-        result.add("failed", failed);
-        result.addProperty("truncated", truncated);
+        result.add("failed", reading.failed);
+        result.addProperty("truncated", reading.truncated);
         return result;
+    }
+
+    /** One notes read over its passes: what the historians handed over, the tags that failed, whether some were left out. */
+    private final class Reading {
+        long seq;
+        int read;
+        boolean truncated;
+        final JsonArray failed = new JsonArray();
+        /** The tags reported failed: not read again. */
+        final java.util.Set<TagRef> failing = new java.util.HashSet<>();
+
+        /**
+         * The newest notes of the tags, at most {@code cap} over all of them, that touch one of
+         * {@code ranges} (each [from, to], the newest first) and not {@code skip} (the focus, read
+         * in a pass of its own; null for none).
+         */
+        PriorityQueue<Found> pass(List<TagRef> tags, List<long[]> ranges, int cap, long[] skip) {
+            PriorityQueue<Found> kept = new PriorityQueue<>(OLDEST_FIRST);
+            tags:
+            for (TagRef tag : tags) {
+                if (failing.contains(tag)) {
+                    continue;
+                }
+                if (read >= READ_BUDGET) {
+                    truncated = true;
+                    break;
+                }
+                PriorityQueue<Found> own = new PriorityQueue<>(OLDEST_FIRST);
+                boolean cut = false;
+                // (The keys of the notes in own: a note in two windows is kept once.)
+                java.util.Set<String> seen = new java.util.HashSet<>();
+                ranges:
+                for (long[] range : ranges) {
+                    long start = range[0];
+                    long end = range[1];
+                    long to = end;
+                    long length = FIRST_WINDOW_MS;
+                    while (true) {
+                        if (pastDeadline()) {
+                            throw new HistoryService.TimedOut();
+                        }
+                        long from = to - start <= length ? start : to - length;
+                        long windowStart = from;
+                        long windowEnd = to;
+                        List<Annotation> found;
+                        try {
+                            found = placed(tag, () -> store.query(HistoryService.qualified(tag), new Date(windowStart),
+                                new Date(windowEnd)));
+                        } catch (HistoryService.Busy e) {
+                            fail(tag, e.getMessage());
+                            continue tags;
+                        } catch (HistoryService.TimedOut e) {
+                            throw e;
+                        } catch (RuntimeException e) {
+                            // (Its own text stays in the log: a historian's message can name hosts and tables.)
+                            log.debugf("Notes of %s could not be read: %s", tag.full(), e.toString());
+                            fail(tag, "This tag's historian could not give its notes.");
+                            continue tags;
+                        }
+                        int got = found == null ? 0 : found.size();
+                        read += got;
+                        for (Annotation a : found == null ? List.<Annotation>of() : found) {
+                            if (a == null || a.isDeleted() || a.getRangeStart() == null) {
+                                continue;
+                            }
+                            long t = a.getRangeStart().getTime();
+                            Date endDate = a.getRangeEnd();
+                            long e = endDate == null ? t : endDate.getTime();
+                            String k = key(a, t, e);
+                            if (t > end || e < start || seen.contains(k)
+                                    || (skip != null && t <= skip[1] && e >= skip[0])) {
+                                continue;
+                            }
+                            // (Only the notes this tag keeps are remembered, so a dense window holds no more
+                            // than those: one left out, or put out by a newer one, would be left out again.)
+                            Found n = new Found(t, seq++, tag, a, e);
+                            if (own.size() < cap) {
+                                own.add(n);
+                                seen.add(k);
+                            } else {
+                                cut = true;
+                                if (!own.isEmpty() && OLDEST_FIRST.compare(n, own.peek()) > 0) {
+                                    Found out = own.poll();
+                                    seen.remove(key(out.note(), out.time(), out.end()));
+                                    own.add(n);
+                                    seen.add(k);
+                                }
+                            }
+                        }
+                        if (cut && cap == 0) {
+                            // (Nothing of this pass can be kept: that some are left out is all there is to know.)
+                            break ranges;
+                        }
+                        if (from <= start) {
+                            break;
+                        }
+                        if (read >= READ_BUDGET) {
+                            // (Older notes of this tag, and every later tag's, left unread.)
+                            cut = true;
+                            break ranges;
+                        }
+                        // (Once some are known to be left out, a window whose every note is older than
+                        // the oldest kept is not read: none of its notes would be.)
+                        boolean known = truncated || cut || kept.size() + own.size() > cap;
+                        long floor = Long.MIN_VALUE;
+                        if (kept.size() == cap && !kept.isEmpty()) {
+                            floor = kept.peek().time();
+                        }
+                        if (own.size() == cap && !own.isEmpty()) {
+                            floor = Math.max(floor, own.peek().time());
+                        }
+                        if (known && from < floor) {
+                            cut = true;
+                            break ranges;
+                        }
+                        to = from;
+                        length = nextWindow(length, got);
+                    }
+                }
+                truncated |= cut;
+                for (Found n : own) {
+                    truncated |= !keep(kept, n, cap);
+                }
+            }
+            return kept;
+        }
+
+        private void fail(TagRef tag, String message) {
+            failing.add(tag);
+            failed.add(failure(tag, message));
+        }
     }
 
     private static JsonObject failure(TagRef tag, String message) {

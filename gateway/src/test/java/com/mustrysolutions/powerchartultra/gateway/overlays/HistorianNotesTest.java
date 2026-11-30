@@ -91,7 +91,7 @@ class HistorianNotesTest {
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
         notes.save(at(FLOW), null, null, 2000, null, " Pump swapped ", ANY, ANY, NO_ONE);
         notes.save(at(LEVEL), null, null, 1000, 1500L, "Cleaning", ANY, ANY, NO_ONE);
-        JsonObject r = notes.query(List.of(FLOW, LEVEL), 0, 10_000);
+        JsonObject r = notes.query(List.of(FLOW, LEVEL), 0, 10_000, 0, 10_000);
         assertEquals(2, r.getAsJsonArray("items").size());
         JsonObject first = r.getAsJsonArray("items").get(0).getAsJsonObject();
         assertEquals("[default]Line1/Level", first.get("path").getAsString());
@@ -108,7 +108,7 @@ class HistorianNotesTest {
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
         notes.save(at(FLOW), null, null, 100, 5000L, "Long run", ANY, ANY, NO_ONE);
         notes.save(at(FLOW), null, null, 9000, null, "Later", ANY, ANY, NO_ONE);
-        JsonObject r = notes.query(List.of(FLOW), 3000, 4000);
+        JsonObject r = notes.query(List.of(FLOW), 3000, 4000, 3000, 4000);
         assertEquals(1, r.getAsJsonArray("items").size());
         assertEquals("Long run", r.getAsJsonArray("items").get(0).getAsJsonObject().get("text").getAsString());
     }
@@ -124,7 +124,7 @@ class HistorianNotesTest {
             assertEquals(id, notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 2000, null, "Second", ANY, ANY, NO_ONE).id());
             assertEquals(1, store.stored.size(), "upsert " + upsert);
             assertEquals("Second", store.stored.get(0).getData());
-            assertEquals(1, notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").size());
+            assertEquals(1, notes.query(List.of(FLOW), 0, 10_000, 0, 10_000).getAsJsonArray("items").size());
             // (Moved, and made a range: one note, at its new time, under an id of its own.)
             String moved = notes.save(at(FLOW), notes.found(FLOW, id, 2000), null, 3000, 4000L, "Third", ANY, ANY, NO_ONE).id();
             assertFalse(moved.equals(id));
@@ -308,7 +308,7 @@ class HistorianNotesTest {
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
         notes.save(at(FLOW), null, null, 2000, null, "Kept", ANY, ANY, NO_ONE);
         store.failOn = new UnsupportedOperationException("no annotations here");
-        JsonObject r = notes.query(List.of(FLOW, LEVEL), 0, 10_000);
+        JsonObject r = notes.query(List.of(FLOW, LEVEL), 0, 10_000, 0, 10_000);
         assertEquals(1, r.getAsJsonArray("items").size());
         assertEquals(1, r.getAsJsonArray("failed").size());
     }
@@ -336,12 +336,12 @@ class HistorianNotesTest {
             return threads.enter("Core", deadline);
         }, System.currentTimeMillis() + 60_000);
         notes.save(at(FLOW), null, null, 1_000, null, "Filter changed", ANY, ANY, NO_ONE);
-        assertEquals(1, notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").size());
+        assertEquals(1, notes.query(List.of(FLOW), 0, 10_000, 0, 10_000).getAsJsonArray("items").size());
         assertEquals(List.of(FLOW.full(), FLOW.full()), entered);
         // (Two reads of Core hang past their deadline: its notes are refused at once, and say why.)
         threads.enter("Core", System.currentTimeMillis() - 1);
         threads.enter("Core", System.currentTimeMillis() - 1);
-        JsonObject out = notes.query(List.of(FLOW), 0, 10_000);
+        JsonObject out = notes.query(List.of(FLOW), 0, 10_000, 0, 10_000);
         assertEquals(0, out.getAsJsonArray("items").size());
         assertTrue(out.getAsJsonArray("failed").get(0).getAsJsonObject().get("message").getAsString()
             .contains("not answering"), out.toString());
@@ -371,7 +371,7 @@ class HistorianNotesTest {
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE);
         String id = notes.save(at(FLOW), null, "batch", 5_000, null, "Batch 41", ANY, ANY, NO_ONE).id();
         assertEquals("batch", notes.found(FLOW, id, 5_000).getType());
-        assertEquals("batch", notes.query(List.of(FLOW), 0, 10_000).getAsJsonArray("items").get(0).getAsJsonObject()
+        assertEquals("batch", notes.query(List.of(FLOW), 0, 10_000, 0, 10_000).getAsJsonArray("items").get(0).getAsJsonObject()
             .get("type").getAsString());
     }
 
@@ -391,7 +391,7 @@ class HistorianNotesTest {
         // (Flow's notes are the older ones, Level's the newer: 1,200 over both.)
         notesOn(store, FLOW, 700, 0, 10);
         notesOn(store, LEVEL, 500, 5_000, 10);
-        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW, LEVEL), 0, 1_000_000);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW, LEVEL), 0, 1_000_000, 0, 1_000_000);
         var items = r.getAsJsonArray("items");
         assertEquals(HistorianNotes.MAX_NOTES, items.size());
         assertTrue(r.get("truncated").getAsBoolean());
@@ -407,7 +407,7 @@ class HistorianNotesTest {
         // (Exactly as many as are kept: nothing cut.)
         FakeStore exact = new FakeStore();
         notesOn(exact, FLOW, HistorianNotes.MAX_NOTES, 0, 10);
-        JsonObject all = new HistorianNotes(exact, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, 1_000_000);
+        JsonObject all = new HistorianNotes(exact, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, 1_000_000, 0, 1_000_000);
         assertEquals(HistorianNotes.MAX_NOTES, all.getAsJsonArray("items").size());
         assertFalse(all.get("truncated").getAsBoolean());
     }
@@ -428,7 +428,7 @@ class HistorianNotesTest {
             }
         };
         HistorianNotes notes = new HistorianNotes(store, HistoryService.Threads.NONE, System.currentTimeMillis() + 100);
-        assertThrows(HistoryService.TimedOut.class, () -> notes.query(List.of(FLOW, LEVEL), 0, 10_000));
+        assertThrows(HistoryService.TimedOut.class, () -> notes.query(List.of(FLOW, LEVEL), 0, 10_000, 0, 10_000));
         assertEquals(1, asked.size(), "the second tag was never read");
     }
 
@@ -510,7 +510,7 @@ class HistorianNotesTest {
     @Test
     void aYearOfMinuteNotesIsReadNewestFirstInWindowsNotAsOneList() throws Exception {
         Dense store = new Dense(FLOW, MIN, YEAR);
-        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR, 0, YEAR);
         var items = r.getAsJsonArray("items");
         assertEquals(HistorianNotes.MAX_NOTES, items.size());
         assertTrue(r.get("truncated").getAsBoolean());
@@ -523,6 +523,88 @@ class HistorianNotesTest {
         for (int i = 1; i < store.windows.size(); i++) {
             assertEquals(store.windows.get(i - 1)[0], store.windows.get(i)[1], "each window ends where the newer one starts");
         }
+    }
+
+    private static List<Long> times(JsonObject r) {
+        List<Long> out = new ArrayList<>();
+        r.getAsJsonArray("items").forEach(e -> out.add(e.getAsJsonObject().get("time").getAsLong()));
+        return out;
+    }
+
+    @Test
+    void theNotesOfTheFocusHaveTheAllowanceFirstAndTheMarginOnlyFillsWhatTheyLeave() throws Exception {
+        // (A note a minute over a day: the focus is its third hour, 61 notes; the margin after it
+        // holds 1,260.)
+        long day = 24 * 60 * MIN;
+        long fs = 2 * 60 * MIN;
+        long fe = 3 * 60 * MIN;
+        JsonObject r = new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, day, fs, fe);
+        List<Long> t = times(r);
+        assertEquals(HistorianNotes.MAX_NOTES, t.size());
+        assertTrue(r.get("truncated").getAsBoolean());
+        for (long m = fs; m <= fe; m += MIN) {
+            assertTrue(t.contains(m), "the focus's note at " + m);
+        }
+        // (The rest the newest of the margin, from the range's end back.)
+        assertEquals(day, (long) t.get(t.size() - 1));
+        assertEquals(HistorianNotes.MAX_NOTES - 61, t.stream().filter(x -> x > fe).count());
+        assertEquals(0, t.stream().filter(x -> x < fs).count());
+        // Without a focus (the whole range), the newest as before: none of that hour.
+        JsonObject whole = new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, day, 0, day);
+        assertEquals(day - 999 * MIN, (long) times(whole).get(0));
+        // A focus outside the range, or empty, is the whole range.
+        assertEquals(times(whole), times(new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE,
+            Long.MAX_VALUE).query(List.of(FLOW), 0, day, day + MIN, day + 2 * MIN)));
+        assertEquals(times(whole), times(new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE,
+            Long.MAX_VALUE).query(List.of(FLOW), 0, day, fe, fs)));
+    }
+
+    @Test
+    void theMarginBeforeTheFocusFillsWhatTheMarginAfterItLeaves() throws Exception {
+        // (The focus is the 23rd hour, 61 notes; after it 60, before it 1,320.)
+        long day = 24 * 60 * MIN;
+        long fs = 22 * 60 * MIN;
+        long fe = 23 * 60 * MIN;
+        JsonObject r = new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, day, fs, fe);
+        List<Long> t = times(r);
+        assertEquals(HistorianNotes.MAX_NOTES, t.size());
+        assertTrue(r.get("truncated").getAsBoolean());
+        assertEquals(60, t.stream().filter(x -> x > fe).count());
+        assertEquals(61, t.stream().filter(x -> x >= fs && x <= fe).count());
+        assertEquals(fs - (HistorianNotes.MAX_NOTES - 121) * MIN, (long) t.get(0));
+    }
+
+    @Test
+    void aFocusWithMoreNotesThanTheAllowanceKeepsItsNewestAndNoneOfTheMargin() throws Exception {
+        long day = 24 * 60 * MIN;
+        // (The focus is the range's first 20 hours: 1,201 notes; the margin after it 239.)
+        long fe = 20 * 60 * MIN;
+        JsonObject r = new HistorianNotes(new Dense(FLOW, MIN, day), HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, day, 0, fe);
+        List<Long> t = times(r);
+        assertEquals(HistorianNotes.MAX_NOTES, t.size());
+        assertTrue(r.get("truncated").getAsBoolean());
+        assertEquals(fe, (long) t.get(t.size() - 1));
+        assertEquals(fe - 999 * MIN, (long) t.get(0));
+    }
+
+    @Test
+    void aRangeNoteOverTheFocusAndItsMarginIsTheFocussOnceAndAFewMarginNotesAllShow() throws Exception {
+        FakeStore store = new FakeStore();
+        long hour = 60 * MIN;
+        store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.RANGE)
+            .start(new Date(hour)).end(new Date(5 * hour)).data("batch").storageId(UUID.randomUUID()).build());
+        for (long h : new long[] {0, 2, 6}) {
+            store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.NOTE)
+                .start(new Date(h * hour)).data("n" + h).storageId(UUID.randomUUID()).build());
+        }
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE)
+            .query(List.of(FLOW), 0, 6 * hour, 2 * hour, 3 * hour);
+        assertEquals(List.of(0L, hour, 2 * hour, 6 * hour), times(r));
+        assertFalse(r.get("truncated").getAsBoolean());
     }
 
     @Test
@@ -538,7 +620,7 @@ class HistorianNotesTest {
         // (One without a storage id, as a script may store: known by what it holds.)
         store.stored.add(Annotation.newBuilder().path(HistoryService.qualified(FLOW)).type(AnnotationType.RANGE)
             .start(new Date(2 * hour)).end(new Date(end - hour)).data("no id").build());
-        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, end);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, end, 0, end);
         var items = r.getAsJsonArray("items");
         assertEquals(3, items.size(), r.toString());
         assertFalse(r.get("truncated").getAsBoolean());
@@ -549,7 +631,7 @@ class HistorianNotesTest {
         // (One every 8 hours and a bit: 1,000 over the year, the oldest at its start.)
         long step = YEAR / (HistorianNotes.MAX_NOTES - 1);
         Dense store = new Dense(FLOW, step, YEAR);
-        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR, 0, YEAR);
         assertEquals(HistorianNotes.MAX_NOTES, r.getAsJsonArray("items").size());
         assertFalse(r.get("truncated").getAsBoolean());
         assertEquals(0, store.windows.get(store.windows.size() - 1)[0], "read to the range's start");
@@ -559,7 +641,7 @@ class HistorianNotesTest {
     @Test
     void aSparseTagIsReadInFewWindowsThatGrow() throws Exception {
         Dense store = new Dense(FLOW, 30L * 24 * 60 * MIN, YEAR);
-        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR);
+        JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, YEAR, 0, YEAR);
         assertEquals(13, r.getAsJsonArray("items").size(), r.toString());
         assertTrue(store.windows.size() <= 8, store.windows.size() + " windows");
     }
@@ -569,12 +651,12 @@ class HistorianNotesTest {
         // (A note every 20 minutes: 30 in ten hours, 2,160 in a month.)
         Dense store = new Dense(FLOW, 20 * MIN, YEAR);
         JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE)
-            .query(List.of(FLOW), 0, 10 * 60 * MIN);
+            .query(List.of(FLOW), 0, 10 * 60 * MIN, 0, 10 * 60 * MIN);
         assertEquals(31, r.getAsJsonArray("items").size(), r.toString());
         assertEquals(1, store.windows.size(), "the whole range at once");
         assertEquals(0, store.windows.get(0)[0]);
         Dense sparse = new Dense(FLOW, 6 * 60 * MIN, YEAR);
-        r = new HistorianNotes(sparse, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, 30 * 24 * 60 * MIN);
+        r = new HistorianNotes(sparse, HistoryService.Threads.NONE, Long.MAX_VALUE).query(List.of(FLOW), 0, 30 * 24 * 60 * MIN, 0, 30 * 24 * 60 * MIN);
         assertEquals(121, r.getAsJsonArray("items").size());
         assertTrue(sparse.windows.size() <= 4, sparse.windows.size() + " windows");
         assertEquals(24 * 60 * MIN, sparse.windows.get(0)[1] - sparse.windows.get(0)[0], "a day first");
@@ -591,7 +673,7 @@ class HistorianNotesTest {
             }
         };
         JsonObject r = new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE)
-            .query(List.of(FLOW, LEVEL), 0, 24 * 60 * MIN);
+            .query(List.of(FLOW, LEVEL), 0, 24 * 60 * MIN, 0, 24 * 60 * MIN);
         assertEquals(1, store.windows.size());
         assertTrue(store.handed >= HistorianNotes.READ_BUDGET);
         assertEquals(HistorianNotes.MAX_NOTES, r.getAsJsonArray("items").size());
