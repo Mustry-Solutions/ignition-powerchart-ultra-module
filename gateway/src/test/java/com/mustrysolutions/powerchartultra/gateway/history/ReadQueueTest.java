@@ -77,6 +77,64 @@ class ReadQueueTest {
     }
 
     @Test
+    void aChartClosedWhileItsReadsHangLeavesTheirPlacesTakenForTheSessionsNextChart() {
+        // (Three reads of a historian that hangs hold the session's three places; the chart closes.)
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ReadQueue.Sessions s = new ReadQueue.Sessions(pool, 3, now::get);
+        ReadQueue first = s.acquire("s1");
+        for (int i = 0; i < 3; i++) {
+            first.submit(() -> { }, () -> { }, () -> false, () -> { }, 10_000);
+        }
+        s.release("s1");
+        assertEquals(1, s.size(), "kept while its places are taken");
+        // (Another chart of the session opens: the same queue, its reads behind the hung ones.)
+        ReadQueue second = s.acquire("s1");
+        assertSame(first, second);
+        List<String> out = new ArrayList<>();
+        second.submit(() -> out.add("next"), () -> out.add("busy"), () -> false, () -> out.add("dropped"), 20_000);
+        assertEquals(3, pool.given.size(), "no fourth place");
+        assertEquals(1, second.load()[1]);
+        // (One hung read ends: the waiting read takes its place.)
+        pool.runOne();
+        assertEquals(3, pool.given.size());
+        assertEquals(0, second.load()[1]);
+        s.release("s1");
+        assertEquals(1, s.size());
+        // (The other two reach their deadline and give their places back; the last one returns.)
+        now.set(10_000);
+        s.tick();
+        assertEquals(1, s.size(), "one place still taken");
+        while (!pool.given.isEmpty()) {
+            pool.runOne();
+        }
+        assertEquals(List.of("next"), out);
+        assertEquals(0, s.size(), "gone once nothing holds a place");
+        // (A chart opened now gets a fresh queue.)
+        org.junit.jupiter.api.Assertions.assertNotSame(first, s.acquire("s1"));
+    }
+
+    @Test
+    void aClosedSessionsQueueGoesOnceItsHungReadsPassTheirDeadline() {
+        ManualPool pool = new ManualPool();
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000);
+        ReadQueue.Sessions s = new ReadQueue.Sessions(pool, 3, now::get);
+        ReadQueue q = s.acquire("s1");
+        for (int i = 0; i < 3; i++) {
+            q.submit(() -> { }, () -> { }, () -> false, () -> { }, 5_000);
+        }
+        s.release("s1");
+        assertEquals(1, s.size());
+        now.set(5_000);
+        s.tick();
+        // (The reads still hold their threads, counted by QueryThreads; the session's allowance is back.)
+        assertEquals(0, s.size());
+        pool.runOne();
+        assertEquals(0, s.size());
+        assertEquals(0, s.acquire("s1").load()[0], "a fresh queue, its three places free");
+    }
+
+    @Test
     void aChartThatShutsDownTakesItsWaitingReadsOutOfTheQueueAtOnce() {
         // (Two charts of one session: one read running, the stopped chart's two waiting behind it
         // and one of the other chart's.)
