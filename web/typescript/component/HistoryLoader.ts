@@ -222,7 +222,7 @@ export class HistoryLoader {
         this.nextCompareSeq();
         this.inFlight = null;
         this.queryKey = '';
-        this.dropCompareSlots(0);
+        this.forgetCompareSlots(0);
         this.liveBuffer = {};
         this.received = new Set();
         this.drawn = new Set();
@@ -240,7 +240,7 @@ export class HistoryLoader {
     dispose(): void {
         clearTimeout(this.queryTimer);
         this.clearRetry();
-        this.dropCompareSlots(0);
+        this.forgetCompareSlots(0);
         if (this.skippedTimer) clearTimeout(this.skippedTimer);
         this.skippedTimer = null;
         this.live.dispose();
@@ -476,14 +476,19 @@ export class HistoryLoader {
         this.dropCompareSlots(list.length);
     }
 
-    /** Forgets comparison slots no longer used: their replies on the way are dropped, their reads again owed too. */
+    /** Forgets comparison slots no longer used, and their earlier data once none is. */
     private dropCompareSlots(used: number) {
+        this.forgetCompareSlots(used);
+        if (!used && Object.keys(this.host.state().compare).length) this.host.update(() => ({ compare: {} }));
+    }
+
+    /** The slots from `used` on: their replies on the way are dropped, their reads again owed too. */
+    private forgetCompareSlots(used: number) {
         for (const [slot, s] of Object.entries(this.compareSlots)) {
             if (Number(slot) < used) continue;
             if (s.retry) clearTimeout(s.retry);
             delete this.compareSlots[Number(slot)];
         }
-        if (!used && Object.keys(this.host.state().compare).length) this.host.update(() => ({ compare: {} }));
     }
 
     /**
