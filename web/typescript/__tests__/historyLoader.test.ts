@@ -127,6 +127,73 @@ describe('history reads', () => {
         expect(h.state.data.p1.error?.code).toBe('timeout');
     });
 
+    test('pens that streamed busy or timeout are not loaded: read again after the backoff, live or not; the others are', async () => {
+        for (const live of [true, false]) {
+            const h = harness({ pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false },
+                { id: 'p3', path: '[default]C', discrete: false }] });
+            h.state.chart = { ...h.state.chart, live };
+            h.loader.schedule(true);
+            jest.advanceTimersByTime(0);
+            const first = h.ops('history')[0];
+            h.loader.onSeries(first.payload.seq, 'p1', raw([T0 - MIN], [1]));
+            h.loader.onSeries(first.payload.seq, 'p2', { error: 'busy', message: 'The gateway is busy. Try again in a moment.' });
+            h.loader.onSeries(first.payload.seq, 'p3', { error: 'timeout', message: 'The historian did not answer in time.' });
+            first.resolve({});
+            await settle();
+            expect(h.state.data.p1.data!.v).toEqual([1]);
+            expect(h.state.data.p2.error?.code).toBe('busy');
+            // Live ticks and schedules within the wait read nothing.
+            for (let i = 0; i < 9; i++) {
+                jest.advanceTimersByTime(1000);
+                h.loader.schedule(false);
+            }
+            jest.advanceTimersByTime(500);
+            expect(h.ops('history')).toHaveLength(1);
+            // (A timer set while timers run starts a millisecond later on the fake clock.)
+            jest.advanceTimersByTime(501);
+            expect(h.ops('history')).toHaveLength(2);
+            // Still busy: the next wait is twice as long (20 s).
+            const second = h.ops('history')[1];
+            h.loader.onSeries(second.payload.seq, 'p1', raw([T0 - MIN], [1]));
+            h.loader.onSeries(second.payload.seq, 'p2', { error: 'busy', message: 'busy' });
+            h.loader.onSeries(second.payload.seq, 'p3', raw([T0 - MIN], [3]));
+            second.resolve({});
+            await settle();
+            jest.advanceTimersByTime(19_999);
+            expect(h.ops('history')).toHaveLength(2);
+            jest.advanceTimersByTime(2);
+            expect(h.ops('history')).toHaveLength(3);
+            // Once every pen came through, nothing more is read.
+            const third = h.ops('history')[2];
+            for (const k of ['p1', 'p2', 'p3']) h.loader.onSeries(third.payload.seq, k, raw([T0 - MIN], [1]));
+            third.resolve({});
+            await settle();
+            jest.advanceTimersByTime(120_000);
+            expect(h.ops('history')).toHaveLength(3);
+            expect(h.state.data.p2.data!.v).toEqual([1]);
+            h.loader.dispose();
+        }
+    });
+
+    test('a pen refused (not a passing failure) is not read again; another chart drops the read again owed', async () => {
+        const h = harness();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[0].payload.seq, 'p1', { error: 'forbidden', message: 'Not allowed.' });
+        h.ops('history')[0].resolve({});
+        await settle();
+        jest.advanceTimersByTime(120_000);
+        expect(h.ops('history')).toHaveLength(1);
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        h.loader.onSeries(h.ops('history')[1].payload.seq, 'p1', { error: 'busy', message: 'busy' });
+        h.ops('history')[1].resolve({});
+        await settle();
+        h.nextChart();
+        jest.advanceTimersByTime(120_000);
+        expect(h.ops('history')).toHaveLength(2);
+    });
+
     test('a loaded range is not read again; a range beyond it is, after a short wait', () => {
         const h = harness();
         h.state.loaded = { start: T0 - 10 * MIN, end: T0, aggregated: false, width: 800, live: true };
@@ -219,6 +286,7 @@ describe('history reads', () => {
         jest.advanceTimersByTime(0);
         expect(h.ops('history')).toHaveLength(5);
         // A read that comes through starts the count again: 10 seconds after the next failure.
+        h.loader.onSeries(h.ops('history')[4].payload.seq, 'p1', raw([Date.now() - MIN], [1]));
         h.ops('history')[4].resolve({});
         await settle();
         expect(h.said.failed).toHaveLength(3);
@@ -552,13 +620,41 @@ describe('live values that may have been lost', () => {
         await settle();
         expect(h.state.data.p1.data!.overrun).toBe(true);
         expect(h.said.toasts).toEqual(['Live values of p1 came faster than the chart can take: some were skipped, '
-            + 'and the history read again does not hold them.']);
+            + 'and the history read again does not show that all of them were stored.']);
         // Said once: a later read says nothing more.
         h.loader.schedule(true);
         jest.advanceTimersByTime(0);
         h.ops('history')[2].resolve({});
         await settle();
         expect(h.said.toasts).toHaveLength(1);
+    });
+
+    test('the mark goes only when a raw read again verifiably reaches across the skipped time', async () => {
+        /** Skipped values from T0 + 1000 to T0 + 3000, then the read again answering `series`. */
+        const after = async (series: object) => {
+            const h = await ready();
+            h.loader.onLive({ p1: { ...raw([T0 + 1000], [1]), truncated: true } }, h.gen, [], [], 1);
+            h.loader.onLive({ p1: raw([T0 + 3000], [5]) }, h.gen, [], [], 2);
+            jest.advanceTimersByTime(LIVE_SKIPPED_READ_MS + 1);
+            const again = h.ops('history')[1];
+            h.loader.onSeries(again.payload.seq, 'p1', series);
+            again.resolve({});
+            await settle();
+            return h;
+        };
+        // The historian says it stored past the gap, but no value of the read reaches it (a
+        // deadband stores a later change only): not verified.
+        const said = await after({ ...raw([T0 - MIN, T0 + 1000], [1, 1]), stored: T0 + 4000 });
+        expect(said.state.data.p1.data!.overrun).toBe(true);
+        expect(said.said.toasts).toHaveLength(1);
+        // An aggregated read reaching across it proves nothing either.
+        const agg = await after({ mode: 'agg', t: [T0 - MIN, T0 + 1000, T0 + 3000], v: [1, 1, 5], min: [1, 1, 5], max: [1, 1, 5] });
+        expect(agg.state.data.p1.data!.overrun).toBe(true);
+        expect(agg.said.toasts).toHaveLength(1);
+        // A raw read with stored values from before the gap to its end: verified.
+        const ok = await after(raw([T0 - MIN, T0 + 1000, T0 + 2000, T0 + 3000], [1, 1, 3, 5]));
+        expect(ok.state.data.p1.data!.overrun).toBeUndefined();
+        expect(ok.said.toasts).toEqual([]);
     });
 
     test('a truncated batch of an older subscription, or after live was switched off, reads nothing again', async () => {

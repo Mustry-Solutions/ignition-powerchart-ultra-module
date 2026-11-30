@@ -444,7 +444,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 </div>
                 {r.error && <div className="pcu-error">{r.error}</div>}
                 {!r.error && <div className="pcu-pen__stat">{penStat(r)}</div>}
-                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take; some were skipped and the history does not hold them yet.</div>}
+                {!r.error && r.overrun && <div className="pcu-error">Live values came faster than the chart can take: some were skipped, and no history read since shows that all of them were stored.</div>}
             </li>
         );
     }
