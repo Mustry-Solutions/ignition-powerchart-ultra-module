@@ -264,9 +264,12 @@ export function tickTime(t: PickerTime, tz: string, now: number, maxRange: numbe
     return { start: r.start, end: r.end, live: r.live, ...(r.expr ? { expr: r.expr, ...(t.zone ? { zone: t.zone } : {}) } : {}) };
 }
 
-/** An id for a Time Range component, new on each mount (an older page's value never names a new one). */
-export function newSourceId(): string {
-    return `pcu-tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+/**
+ * An id for a Time Range component, new on each mount (an older page's value never names a new
+ * one): the time `now` and a random number from 0 to 1 (`random`).
+ */
+export function newSourceId(now: number, random: number): string {
+    return `pcu-tr-${now.toString(36)}-${random.toString(36).slice(2, 10)}`;
 }
 
 /**
