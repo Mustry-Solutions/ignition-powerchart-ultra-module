@@ -75,6 +75,14 @@
     "/pair/:chartId": {
       "title": "Two charts, two keys",
       "viewPath": "Pair"
+    },
+    "/late": {
+      "title": "Late chartId",
+      "viewPath": "Late"
+    },
+    "/late/:chartId": {
+      "title": "Late chartId",
+      "viewPath": "Late"
     }
   },
   "sharedDocks": {}
