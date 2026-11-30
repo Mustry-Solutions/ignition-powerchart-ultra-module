@@ -58,6 +58,32 @@ test('of two charts with the same urlKey only the first keeps the URL', async ({
     await expect(first).toHaveAttribute('data-span', String(3600_000));
 });
 
+test('a copied link carries only its own chart\'s state, never the other chart\'s on the page', async ({ browser }) => {
+    const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
+    const page = await context.newPage();
+    await openChart(page, '/twocharts');
+    const roots = page.getByTestId('pcu-root');
+    await expect(roots).toHaveCount(2, { timeout: 60_000 });
+    const [first, second] = [roots.nth(0), roots.nth(1)];
+    await expect.poll(() => stateInUrl(page)?.pens).toEqual(['[default]PowerChartDemo/Line1/Flow']);
+    await page.evaluate(() => { window.location.hash = `${window.location.hash}&other=1`; });
+    await expect.poll(() => new URL(page.url()).hash).toContain('other=1');
+    const copied = async (root: typeof first) => {
+        await root.getByTestId('pcu-chart-menu').click();
+        await root.getByTestId('pcu-copy-link').click();
+        await expect(page.getByTestId('pcu-toast').first()).toContainText('Link copied');
+        return new URL(await page.evaluate(() => navigator.clipboard.readText()));
+    };
+    // The first chart's link: its own entry only.
+    const own = await copied(first);
+    expect(own.hash).toMatch(/^#pcu=1\.[A-Za-z0-9_-]+$/);
+    // The second chart stays out of the URL: its link has no fragment, not the first chart's state.
+    const other = await copied(second);
+    expect(other.pathname).toBe(`${SESSION}/twocharts`);
+    expect(other.hash).toBe('');
+    await context.close();
+});
+
 test('a saved chart opened in the chart that stays out of the URL leaves the address alone, and its link carries no other chart', async ({ browser }) => {
     const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
     const page = await context.newPage();
