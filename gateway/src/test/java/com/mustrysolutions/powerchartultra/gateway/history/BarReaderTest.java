@@ -94,4 +94,20 @@ class BarReaderTest {
         assertEquals(4, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "4", null, null, null}, GOOD));
         assertEquals(-1, BarReader.SliceWriter.count(new Object[] {new Date(T0), null, "many", null, null, null}, GOOD));
     }
+
+    @Test
+    void aMedianTakesItsRoomFromTheGatewaysBudgetAndGivesItBack() throws Exception {
+        TestHistorian h = new TestHistorian().every(T0, T0 + H, 60_000);
+        long[] edges = {T0, T0 + H + 1};
+        // (Others hold nearly all of it: this median is refused at once, and says why.)
+        BarReader.Budget full = new BarReader.Budget(500);
+        HistoryService.Busy busy = org.junit.jupiter.api.Assertions.assertThrows(HistoryService.Busy.class,
+            () -> new BarReader(new HistoryService(h.manager()), full).bars(TAG, edges, PeriodBars.Value.MEDIAN));
+        org.junit.jupiter.api.Assertions.assertTrue(busy.getMessage().contains("Medians"), busy.getMessage());
+        assertEquals(0, full.used());
+        BarReader.Budget room = new BarReader.Budget(10_000);
+        JsonObject out = new BarReader(new HistoryService(h.manager()), room).bars(TAG, edges, PeriodBars.Value.MEDIAN);
+        assertEquals(61, out.getAsJsonArray("counts").get(0).getAsLong(), out.toString());
+        assertEquals(0, room.used(), "given back");
+    }
 }

@@ -24,10 +24,52 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  */
 public final class BarReader {
 
+    /**
+     * Most values the medians being worked out keep in memory at once, over the whole gateway: two
+     * medians of the most one read may hold ({@link PeriodBars#MEDIAN_LIMIT}), about 32 MB of
+     * values. A median that finds no room is refused as busy, with why, instead of waiting.
+     */
+    static final long MEDIAN_BUDGET = 2 * PeriodBars.MEDIAN_LIMIT;
+
+    /** The values the medians under way hold, over the gateway. */
+    static final Budget MEDIANS = new Budget(MEDIAN_BUDGET);
+
+    /** Room for values, taken before a read keeps them and given back after. */
+    static final class Budget {
+        private final long size;
+        private long used;
+
+        Budget(long size) {
+            this.size = size;
+        }
+
+        synchronized boolean take(long n) {
+            if (used + n > size) {
+                return false;
+            }
+            used += n;
+            return true;
+        }
+
+        synchronized void give(long n) {
+            used = Math.max(0, used - n);
+        }
+
+        synchronized long used() {
+            return used;
+        }
+    }
+
     private final HistoryService history;
+    private final Budget medians;
 
     public BarReader(HistoryService history) {
+        this(history, MEDIANS);
+    }
+
+    BarReader(HistoryService history, Budget medians) {
         this.history = history;
+        this.medians = medians;
     }
 
     /** Most slices of one bar read through the historian's aggregates. */
@@ -62,17 +104,31 @@ public final class BarReader {
                 // Not every historian sums: the stored values below.
             }
         }
-        PeriodBars out = new PeriodBars(edges, value);
         long until = Math.min(to, System.currentTimeMillis() + 1);
-        if (value == PeriodBars.Value.MEDIAN) {
-            long count = history.countPoints(tag, from, until);
-            if (count > PeriodBars.MEDIAN_LIMIT) {
-                throw new Errors.Invalid("A median reads every stored value, and this range holds " + count
-                    + ": pick a shorter range or another value per bar.");
-            }
+        if (value != PeriodBars.Value.MEDIAN) {
+            PeriodBars out = new PeriodBars(edges, value);
+            history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
+            return out.toJson();
         }
-        history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
-        return out.toJson();
+        long count = history.countPoints(tag, from, until);
+        if (count > PeriodBars.MEDIAN_LIMIT) {
+            throw new Errors.Invalid("A median reads every stored value, and this range holds " + count
+                + ": pick a shorter range or another value per bar.");
+        }
+        // (Room for what was counted and what may still be stored while it is read; the read keeps
+        // no more than that.)
+        long room = Math.min(PeriodBars.MEDIAN_LIMIT, count + Math.max(1_000, count / 10));
+        if (!medians.take(room)) {
+            throw new HistoryService.Busy("Medians of other charts take the memory the gateway keeps for them just "
+                + "now. Try again in a moment, or pick another value per bar.");
+        }
+        try {
+            PeriodBars out = new PeriodBars(edges, value, room);
+            history.run(tag, HistoryService.rawParams(tag, from, until, false), new BarWriter(out));
+            return out.toJson();
+        } finally {
+            medians.give(room);
+        }
     }
 
     /** False when the historian answered with nothing usable (then the stored values are read). */
