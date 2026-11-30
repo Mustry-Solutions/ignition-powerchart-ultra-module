@@ -1,6 +1,5 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -19,9 +18,10 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 /**
  * The exports of one chart: raw points of every pen over the whole range, page by page. The
  * pens and range are checked when an export starts (the pens' historians read together, all of it
- * by one deadline); the pager keeps each pen's cursor, and every page is checked again against
- * the configuration in force (tags, historian, range, pens and point budget) before its read and
- * right before it goes out. The browser only asks for the next page.
+ * by one deadline); the pager keeps each pen's cursor and the historian it was allowed on, and every
+ * page is checked again against the configuration in force (tags, historian, range, pens and point
+ * budget) before its read and right before it goes out, its tag's historian still the one the
+ * export started on. The browser only asks for the next page.
  *
  * <p>Two budgets: no tag gives more points than the configuration's export limit (a pen in the
  * file, or the input of a calculated one, which has a value at each of its input's timestamps,
@@ -56,6 +56,8 @@ public final class ExportPager {
         final long start;
         final long end;
         final List<TagRef> tags;
+        /** Each pen's tag with the historian it was allowed on when the export started: every page reads from it. */
+        final List<HistoryRequests.Allowed> pinned;
         final long budget;
         final long createdAt;
         /** Points sent so far, of all tags and per tag. */
@@ -70,10 +72,11 @@ public final class ExportPager {
         /** Per pen, the time the last page spanned: the next starts from it. */
         final long[] span;
 
-        Export(long start, long end, List<TagRef> tags, long budget, long now) {
+        Export(long start, long end, List<HistoryRequests.Allowed> pinned, long budget, long now) {
             this.start = start;
             this.end = end;
-            this.tags = tags;
+            this.pinned = List.copyOf(pinned);
+            this.tags = this.pinned.stream().map(HistoryRequests.Allowed::tag).toList();
             this.budget = budget;
             this.createdAt = now;
             this.usedPen = new long[tags.size()];
@@ -119,10 +122,8 @@ public final class ExportPager {
         Rules rules = access.rules();
         HistoryRequests.checkPens(rules, paths.size());
         HistoryRequests.checkRange(rules, start, end);
-        List<TagRef> tags = new ArrayList<>();
         for (HistoryRequests.Allowed a : allowed) {
             HistoryRequests.stillAllowed(rules, a);
-            tags.add(a.tag());
         }
         long now = clock.getAsLong();
         exports.values().removeIf(x -> now - x.createdAt > TTL_MS);
@@ -134,10 +135,10 @@ public final class ExportPager {
                     .ifPresent(e -> exports.remove(e.getKey()));
             }
             String token = java.util.UUID.randomUUID().toString();
-            exports.put(token, new Export(start, end, List.copyOf(tags), rules.exportLimit(), now));
+            exports.put(token, new Export(start, end, allowed, rules.exportLimit(), now));
             JsonObject out = new JsonObject();
             out.addProperty("token", token);
-            out.addProperty("pens", tags.size());
+            out.addProperty("pens", allowed.size());
             out.addProperty("maxPoints", rules.exportLimit());
             return out;
         }
@@ -169,7 +170,7 @@ public final class ExportPager {
         // against the one in force now (tags, range and point budget), before and after its read.
         Rules rules;
         try {
-            rules = check(access, x, tag);
+            rules = check(access, x, pen);
         } catch (Exception e) {
             exports.remove(token);
             throw e;
@@ -234,7 +235,7 @@ public final class ExportPager {
             }
             // After every read of this page (the earlier value too): still allowed now.
             try {
-                check(access, x, tag);
+                check(access, x, pen);
             } catch (Exception e) {
                 exports.remove(token);
                 throw e;
@@ -272,15 +273,18 @@ public final class ExportPager {
     }
 
     /**
-     * The tag's historian read from the tag, then the rules in force now (resolved after that read,
-     * so nothing waits between them and the page's send) against the range, pens and tag.
+     * The tag's historian read from the tag, still the one the export was allowed on when it
+     * started (else {@link HistoryRequests.Moved}: a page of another historian never joins the
+     * file), then the rules in force now (resolved after that read, so nothing waits between them
+     * and the page's send) against the range, pens, tag and that historian.
      */
-    private static Rules check(Access access, Export x, TagRef tag) throws Exception {
-        HistoryRequests.Allowed a = HistoryRequests.allowedTag(access, access.rules(), tag.full());
+    private static Rules check(Access access, Export x, int pen) throws Exception {
+        HistoryRequests.Allowed pinned = x.pinned.get(pen);
+        HistoryRequests.pinned(pinned, HistoryRequests.allowedTag(access, access.rules(), pinned.tag().full()));
         Rules rules = access.rules();
         HistoryRequests.checkRange(rules, x.start, x.end);
         HistoryRequests.checkPens(rules, x.tags.size());
-        HistoryRequests.stillAllowed(rules, a);
+        HistoryRequests.stillAllowed(rules, pinned);
         return rules;
     }
 

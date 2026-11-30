@@ -30,8 +30,9 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
  * as timed out (once; what it still reads is dropped). No read starts after the deadline.
  *
  * <p>What the chart may read is asked of {@link Access} for every pen before its read, after it
- * (the tag's historian read again), and once more right before its data goes out: the rules in
- * force at that moment, against the tag, the historian its data came from and the range actually
+ * (the tag's historian read again: a read whose tag moved to another historian meanwhile is not
+ * sent, {@link Moved}), and once more right before its data goes out: the rules in force at that
+ * moment, against the tag, the historian it was allowed on and read from, and the range actually
  * read (a bar's whole edge periods included), with nothing waiting between that check and the
  * send. So a configuration that changed while the read ran or the answer waited for other pens (a
  * browse root removed, a historian no longer allowed, a shorter range, the configuration disabled,
@@ -221,12 +222,7 @@ public final class HistoryRequests {
      */
     public record Allowed(TagRef tag, String historian) {}
 
-    /** A pen path the rules allow, its historian included, or a {@link SecurityException} saying why not. */
-    public static TagRef checkedTag(Access access, Rules rules, String path) throws Exception {
-        return allowedTag(access, rules, path).tag();
-    }
-
-    /** As {@link #checkedTag}, with the historian found. */
+    /** A pen path the rules allow, with the historian found, or a {@link SecurityException} saying why not. */
     public static Allowed allowedTag(Access access, Rules rules, String path) throws Exception {
         TagRef tag = inside(rules, path);
         if (rules.paths().historians().isEmpty()) {
@@ -294,16 +290,39 @@ public final class HistoryRequests {
     }
 
     /**
-     * After a read: the tag checked again against the rules in force now, its historian read
-     * again (it may have moved while the read ran); what the final check before the send holds.
+     * After a read: the tag checked again against the rules in force now and its historian read
+     * again. The read stays pinned to the historian it was allowed on ({@code before}): when the
+     * tag's historian changed while it ran (the tag was moved to another one), its data may have
+     * come from either, so it is refused ({@link Moved}) and not sent. Returns what the final check
+     * before the send holds: the tag and the historian it was read from.
      */
-    public static Allowed afterRead(Access access, long start, long end, String path) throws Exception {
+    public static Allowed afterRead(Access access, long start, long end, Allowed before) throws Exception {
         Rules now = access.rules();
         checkRange(now, start, end);
-        return allowedTag(access, now, path);
+        return pinned(before, allowedTag(access, now, before.tag().full()));
     }
 
-    /** A pen's read: its answer, the tag as allowed after the read, and for bars the periods read. */
+    /**
+     * The tag as allowed before a read, once its historian was read again after it ({@code after}):
+     * the same historian, else {@link Moved}. A historian not read before (none were named then)
+     * stays unread, so the final check refuses it once historians are named.
+     */
+    public static Allowed pinned(Allowed before, Allowed after) {
+        if (before.historian() != null && after.historian() != null
+                && !before.historian().equalsIgnoreCase(after.historian())) {
+            throw new Moved(before.tag().full());
+        }
+        return before;
+    }
+
+    /** The tag's historian changed while it was read: what was read is not sent, the chart is told to read it again. */
+    public static final class Moved extends Errors.Told {
+        public Moved(String path) {
+            super("The historian of " + path + " changed while it was read, so its data is not shown. Read it again.");
+        }
+    }
+
+    /** A pen's read: its answer, the tag and the historian it was read from, and for bars the periods read. */
     record Result(JsonObject json, Allowed tag, long[] edges) {
         static Result of(JsonObject error) {
             return new Result(error, null, null);
@@ -412,11 +431,12 @@ public final class HistoryRequests {
             // changed while the read waited), and again before the data goes out.
             Rules now = access.rules();
             checkRange(now, start, end);
-            TagRef tag = checkedTag(access, now, pen.path());
+            Allowed before = allowedTag(access, now, pen.path());
+            TagRef tag = before.tag();
             HistoryService history = historians.reader(superseded, deadline);
             JsonObject series = history.query(tag, start, end, rawLimit, buckets, pen.discrete() || access.discrete(tag),
                 access.gapAfter(tag)).toJson();
-            return new Result(series, afterRead(access, start, end, pen.path()), null);
+            return new Result(series, afterRead(access, start, end, before), null);
         } catch (Exception e) {
             return Result.of(errorOf(e));
         }
@@ -501,11 +521,12 @@ public final class HistoryRequests {
             }
             Rules now = access.rules();
             checkRange(now, start, end);
-            TagRef tag = checkedTag(access, now, pen.path());
+            Allowed before = allowedTag(access, now, pen.path());
+            TagRef tag = before.tag();
             long[] edges = Periods.edges(start, end, zone, pen.every(), unit, MAX_BARS);
             checkBarRead(now, edges);
             JsonObject series = new BarReader(historians.reader(superseded, deadline)).bars(tag, edges, value);
-            Allowed after = afterRead(access, start, end, pen.path());
+            Allowed after = afterRead(access, start, end, before);
             checkBarRead(access.rules(), edges);
             return new Result(series, after, edges);
         } catch (Errors.Invalid e) {
