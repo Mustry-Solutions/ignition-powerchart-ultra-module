@@ -1,4 +1,4 @@
-import { lostChart, LOST_STATUSES, openChartGone, openRefused } from '../chart/actions';
+import { lostChart, LOST_STATUSES, openChartGone, openRefused, startNotice } from '../chart/actions';
 
 describe('an open chart that someone else deleted', () => {
     test('says so as a deleted link does, and that the view stays as an unsaved chart', () => {
@@ -35,5 +35,27 @@ describe('a saved chart that could not be opened', () => {
         // Busy, timed out or not connected: the link stays, to open again.
         const busy = openRefused({ error: Object.assign(new Error('The gateway did not answer in time'), { code: 'timeout' }) }, true, 'new');
         expect(busy).toEqual({ text: 'This chart could not be opened: The gateway did not answer in time. Reload the page to try again.', clearLink: false });
+    });
+});
+
+describe('what a chart says as it starts', () => {
+    const link = { kind: 'error', text: 'The chart in this link could not be read.' };
+    const config = { kind: 'error', text: "No configuration named 'gone'." };
+    const chart = { kind: 'info', text: 'This chart has 4 pens and a chart here has at most 3: the first 3 are shown.' };
+
+    test('a link refused, then a problem of the configuration, then what was cut of the chart it shows', () => {
+        expect(startNotice({ link, config, chart }, false)).toBe(link);
+        expect(startNotice({ link: null, config, chart }, false)).toBe(config);
+        expect(startNotice({ link: null, config: null, chart }, false)).toBe(chart);
+        expect(startNotice({ link: null, config: null, chart: null }, false)).toBeNull();
+    });
+
+    test('while a saved chart opens instead, nothing of the chart it replaces: its answer says what was cut, or why it cannot open', () => {
+        // A switch to a configuration with lower limits on a saved chart's page: the chart on screen
+        // is not kept, so the cut of it is not said, not even until the saved chart's answer comes
+        // (which says that the configuration switched to has no such chart, or what was cut of it).
+        expect(startNotice({ link: null, config: null, chart }, true)).toBeNull();
+        expect(startNotice({ link: null, config, chart }, true)).toBe(config);
+        expect(startNotice({ link, config, chart }, true)).toBe(link);
     });
 });
