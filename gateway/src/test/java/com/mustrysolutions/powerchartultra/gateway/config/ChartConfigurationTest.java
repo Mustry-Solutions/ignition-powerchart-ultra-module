@@ -65,4 +65,20 @@ class ChartConfigurationTest {
         assertThrows(IllegalArgumentException.class, () -> new ChartConfiguration("db", "pcu_", "", List.of(), List.of(),
             List.of(), List.of(), 5, 5, "", 5000, null, List.of("Cleaning blue")).validate());
     }
+
+    @Test
+    void aRunningConfigurationMakesItsRulesOnceAndOneNotValidRefusesOnEveryUse() {
+        ChartConfiguration c = new ChartConfiguration("", "pcu_", "Admin", List.of(), List.of(), List.of(),
+            List.of("[default]Line1"), 5, 30, "", 5000, null);
+        Configurations.Active a = new Configurations.Active("default", c, null, null);
+        org.junit.jupiter.api.Assertions.assertSame(a.pathRules(), a.pathRules());
+        org.junit.jupiter.api.Assertions.assertSame(a.readRules(), a.readRules());
+        org.junit.jupiter.api.Assertions.assertSame(a.permissions(), a.permissions());
+        org.junit.jupiter.api.Assertions.assertTrue(a.pathRules().allowedTag("[default]Line1/Flow").isPresent());
+        ChartConfiguration bad = new ChartConfiguration("", "pcu_", "", List.of(), List.of(), List.of(),
+            List.of("Line1"), 5, 30, "", 5000, null);
+        Configurations.Active b = new Configurations.Active("bad", bad, null, "not valid");
+        assertThrows(IllegalArgumentException.class, b::pathRules);
+        assertThrows(IllegalArgumentException.class, b::readRules);
+    }
 }
