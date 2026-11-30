@@ -274,6 +274,23 @@ export const MAX_NOTES = 500;
 export const MAX_TRACES = 10;
 
 /**
+ * A tag path as the gateway reads it (PathRules.parse): trimmed, and its provider and each of its
+ * parts trimmed, so "[default] Plant/Flow " is "[default]Plant/Flow". The gateway answers tag info
+ * and notes for that path, and the chart finds them by it. A path the gateway would not read is
+ * only trimmed (it is refused there).
+ */
+export function tagPath(path: string): string {
+    const p = path.trim();
+    const m = /^\[([^[\]]+)\](.*)$/.exec(p);
+    if (!m) return p;
+    const provider = m[1].trim();
+    if (!provider) return p;
+    const parts = m[2] === '' ? [] : m[2].split('/').map((x) => x.trim());
+    if (parts.some((x) => x === '')) return p;
+    return `[${provider}]${parts.join('/')}`;
+}
+
+/**
  * Accepts any parsed JSON (a saved chart, a URL, props) and returns a valid state:
  * unknown fields dropped, missing ones defaulted, sizes bounded. Never throws.
  */
@@ -303,7 +320,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             line: p.line === 'step' ? 'step' : 'linear'
         };
         if (kind === 'tag') {
-            pen.path = str(p.path, 1000);
+            const path = str(p.path, 1000);
+            pen.path = path === undefined ? undefined : tagPath(path);
             if (!pen.path) {
                 continue;
             }
