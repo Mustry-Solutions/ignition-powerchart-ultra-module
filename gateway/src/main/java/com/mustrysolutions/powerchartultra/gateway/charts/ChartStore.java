@@ -1,11 +1,22 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
@@ -311,23 +322,47 @@ public final class ChartStore {
         return out;
     }
 
-    /** The charts of these ids, deleted ones too, without their state, in one read. */
-    public List<ChartRecord> charts(java.util.Collection<String> ids) throws Exception {
-        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(ids));
-        if (all.isEmpty()) {
-            return List.of();
-        }
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + in("chart_id", all.size());
+    /**
+     * Most ids one statement binds: well under the fewest parameters a database takes in one
+     * (SQL Server's 2,100), so a list of thousands of charts is read in a few statements.
+     */
+    static final int MAX_IDS = 1_000;
+
+    /**
+     * The charts of these ids, deleted ones too, without their state: each read once, in statements
+     * of at most {@link #MAX_IDS} ids, {@code beforeBatch} run before each (it throws to stop the
+     * read there).
+     */
+    public List<ChartRecord> charts(Collection<String> ids, Check beforeBatch) throws Exception {
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(ids));
         List<ChartRecord> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
-            for (int i = 0; i < all.size(); i++) {
-                ps.setString(i + 1, all.get(i));
-            }
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    out.add(read(rs, false));
+        if (all.isEmpty()) {
+            return out;
+        }
+        try (Connection c = open()) {
+            for (List<String> part : batches(all)) {
+                beforeBatch.run();
+                String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + in("chart_id", part.size());
+                try (PreparedStatement ps = prepare(c, sql)) {
+                    for (int i = 0; i < part.size(); i++) {
+                        ps.setString(i + 1, part.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            out.add(read(rs, false));
+                        }
+                    }
                 }
             }
+        }
+        return out;
+    }
+
+    /** These ids in parts of at most {@link #MAX_IDS}. */
+    private static List<List<String>> batches(List<String> all) {
+        List<List<String>> out = new ArrayList<>();
+        for (int from = 0; from < all.size(); from += MAX_IDS) {
+            out.add(all.subList(from, Math.min(all.size(), from + MAX_IDS)));
         }
         return out;
     }
@@ -338,7 +373,7 @@ public final class ChartStore {
         for (int from = 0; from < n; from += 100) {
             int k = Math.min(n, from + 100) - from;
             out.append(from == 0 ? "" : " OR ").append(column).append(" IN (")
-                .append(String.join(", ", java.util.Collections.nCopies(k, "?"))).append(")");
+                .append(String.join(", ", Collections.nCopies(k, "?"))).append(")");
         }
         return out.append(")").toString();
     }
@@ -393,15 +428,15 @@ public final class ChartStore {
     /** The key of a user's star on a chart: one row per user and chart, whatever the lengths. */
     static String favouriteKey(String source, String user, String chartId) {
         try {
-            java.security.MessageDigest d = java.security.MessageDigest.getInstance("SHA-256");
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
             for (String part : new String[] {source, user, chartId}) {
-                byte[] b = (part == null ? "" : part).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                byte[] b = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
                 // (The length first, so ("ab", "c") and ("a", "bc") never meet.)
-                d.update(java.nio.ByteBuffer.allocate(4).putInt(b.length).array());
+                d.update(ByteBuffer.allocate(4).putInt(b.length).array());
                 d.update(b);
             }
-            return java.util.HexFormat.of().formatHex(d.digest());
-        } catch (java.security.NoSuchAlgorithmException e) {
+            return HexFormat.of().formatHex(d.digest());
+        } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -497,26 +532,33 @@ public final class ChartStore {
 
     /** Whether a stored user is this one, exactly (an empty source may come back as NULL, as on Oracle). */
     static boolean samePrincipal(String source, String user, String storedSource, String storedUser) {
-        return java.util.Objects.equals(source == null ? "" : source, storedSource == null ? "" : storedSource)
-            && java.util.Objects.equals(user, storedUser);
+        return Objects.equals(source == null ? "" : source, storedSource == null ? "" : storedSource)
+            && Objects.equals(user, storedUser);
     }
 
-    /** How many users starred each of these charts that has a star. */
-    public java.util.Map<String, Integer> starCounts(java.util.Collection<String> chartIds) throws Exception {
-        List<String> all = new ArrayList<>(new java.util.LinkedHashSet<>(chartIds));
-        java.util.Map<String, Integer> out = new java.util.HashMap<>();
-        // (In statements of at most 1,000 ids: a database takes only so many parameters in one.)
-        for (int from = 0; from < all.size(); from += 1000) {
-            List<String> part = all.subList(from, Math.min(all.size(), from + 1000));
-            String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " WHERE " + in("chart_id", part.size())
-                + " GROUP BY chart_id";
-            try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
-                for (int i = 0; i < part.size(); i++) {
-                    ps.setString(i + 1, part.get(i));
-                }
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        out.put(rs.getString(1), rs.getInt(2));
+    /**
+     * How many users starred each of these charts that has a star, in statements of at most
+     * {@link #MAX_IDS} ids, {@code beforeBatch} run before each (it throws to stop the read there).
+     */
+    public Map<String, Integer> starCounts(Collection<String> chartIds, Check beforeBatch) throws Exception {
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
+        Map<String, Integer> out = new HashMap<>();
+        if (all.isEmpty()) {
+            return out;
+        }
+        try (Connection c = openFavourites()) {
+            for (List<String> part : batches(all)) {
+                beforeBatch.run();
+                String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " WHERE " + in("chart_id", part.size())
+                    + " GROUP BY chart_id";
+                try (PreparedStatement ps = prepare(c, sql)) {
+                    for (int i = 0; i < part.size(); i++) {
+                        ps.setString(i + 1, part.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            out.put(rs.getString(1), rs.getInt(2));
+                        }
                     }
                 }
             }

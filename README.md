@@ -400,7 +400,9 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
 - The Charts list reads the charts the user may see newest first, 500 at a time,
   keeps only those it may list, and stops once it has more than it lists (or at the
   request's deadline; a change of the user's roles or of the configuration meanwhile
-  makes it ask again). Tested with 5,000
+  makes it ask again). It then reads their star counts and their rows again in
+  statements of at most 1,000 charts each, so it works on every database Ignition
+  supports (SQL Server takes 2,100 parameters in one statement). Tested with 5,000
   saved charts in one configuration: a user who sees 4,000 of them gets the list in
   0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
   most: a user who may see more gets the 5,000 saved last, and the list says that

@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 23
+
+- The chart list reads its star counts and the rows of the charts it answers with in statements
+  of at most 1,000 charts each, so a user who may see more than about 2,100 charts gets the list
+  on SQL Server too (it takes 2,100 parameters in one statement). Each chart's row is still read
+  once and the answer is built from those rows under the grant then; the deadline and the grant
+  are checked before every batch, so no batch starts after either.
+
 ### Gateway: review round 22
 
 - The chart list reads the rows of the charts its answer may tell again after the star counts,
