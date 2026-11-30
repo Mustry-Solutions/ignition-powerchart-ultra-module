@@ -219,6 +219,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         if ("history".equals(op) && h != null) {
             h.arrived(str(req, "loadId", ""), str(req, "stream", ""), lng(req, "seq", 0));
         }
+        // (A live request of a newer load: the older load's requests still under way change nothing.)
+        LiveFeed l = live;
+        if ("live".equals(op) && l != null) {
+            l.arrived(liveLoad(req));
+        }
         long search = "search".equals(op) && tagRequests != null ? tagRequests.searchArrived() : 0;
         // The selection is read on the session's queue at startup; a request that arrives
         // before that waits for it on the same queue.
@@ -597,13 +602,17 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             }
         }
         long gen = lng(req, "gen", 0);
-        String loadId = req.has("loadId") && req.get("loadId").isJsonPrimitive() ? req.get("loadId").getAsString() : null;
-        boolean applied = live.set(want, lng(req, "interval", 500), gen, loadId);
+        boolean applied = live.set(want, lng(req, "interval", 500), gen, liveLoad(req));
         JsonObject out = new JsonObject();
         out.addProperty("gen", gen);
         out.addProperty("applied", applied);
         out.addProperty("subscribed", want.size());
         out.add("refused", refused);
         return out;
+    }
+
+    /** The load a live request belongs to; null when the browser sends none. */
+    private static String liveLoad(JsonObject req) {
+        return req.has("loadId") && req.get("loadId").isJsonPrimitive() ? req.get("loadId").getAsString() : null;
     }
 }
