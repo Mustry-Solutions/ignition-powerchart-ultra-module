@@ -167,11 +167,10 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
 }
 
-/** A pen id not used on the chart yet, with the prefix of its kind (p for tags, c for calculations). */
 /**
- * An id no pen has, and none a calculation still refers to: a removed pen's id is never
- * given to another, so a calculation that used it reports the missing input instead of
- * quietly using a different tag.
+ * A pen id with the prefix of its kind (p for tags, c for calculations) that no pen has, and
+ * none a calculation still refers to: a removed pen's id is never given to another, so a
+ * calculation that used it reports the missing input instead of quietly using a different tag.
  */
 export function newPenId(pens: PenState[], prefix = 'p'): string {
     let max = pens.length;
@@ -328,8 +327,9 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const axes: Record<string, AxisScale> = {};
     if (isObj(raw.axes)) {
         for (const [k, v] of Object.entries(raw.axes).slice(0, 50)) {
-            // (JSON reads 1e999 as Infinity: only finite scales.)
-            if (isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && Number.isFinite(v.min)
+            // (JSON reads 1e999 as Infinity: only finite scales. A "__proto__" key from a link
+            // would set the object's prototype instead of a scale: left out.)
+            if (k !== '__proto__' && isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && Number.isFinite(v.min)
                 && Number.isFinite(v.max) && v.max > v.min) {
                 axes[k] = { min: v.min, max: v.max };
             }

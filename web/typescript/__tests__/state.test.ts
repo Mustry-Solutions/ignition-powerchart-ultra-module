@@ -27,6 +27,13 @@ describe('chart state', () => {
         expect(9e15).toBeGreaterThan(MAX_TIME);
     });
 
+    test('a link\'s "__proto__" axis is left out and never becomes the axes\' prototype', () => {
+        const s = normalizeState(JSON.parse('{"axes":{"__proto__":{"min":0,"max":5},"c":{"min":1,"max":2}}}'), NOW);
+        expect(Object.getPrototypeOf(s.axes)).toBe(Object.prototype);
+        expect(Object.keys(s.axes)).toEqual(['c']);
+        expect((s.axes as Record<string, unknown>).min).toBeUndefined();
+    });
+
     test('a bar period is kept only within the gateway\'s bounds per unit', () => {
         expect(barSpecOf({ every: 1440, unit: 'minute', value: 'sum' })).toEqual({ every: 1440, unit: 'minute', value: 'sum' });
         expect(barSpecOf({ every: 1441, unit: 'minute', value: 'sum' })).toBeUndefined();
