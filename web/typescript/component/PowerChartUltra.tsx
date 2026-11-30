@@ -31,13 +31,13 @@ import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
     ChartState, defaultState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
-    penLimit, PenLimitSource, penLimitNotice, PenState, sameChart, withinPenLimit
+    penLimit, PenLimitSource, PenState, sameChart
 } from '../chart/state';
 import {
-    emptyHistory, finalReadDue, goToNow, pan, parseSpan, pickRange, popHistory, pushHistory, RangeHistory, restore, setLive, setRange,
-    shiftHalf, zoom, zoomOut
+    adaptChart, adaptNotice, ChartLimits, emptyHistory, finalReadDue, followClock, goToNow, pan, parseSpan, pickRange, popHistory,
+    pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, zoom, zoomOut
 } from '../chart/timeModel';
-import { followClock, RangeExpr, rangeLabel, resolveRange } from '../chart/timeRange';
+import { RangeExpr, rangeLabel } from '../chart/timeRange';
 import { decodeState } from '../chart/urlState';
 import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
@@ -314,7 +314,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         },
         linked: (state) => {
             this.chartGen++;
-            const { chart: linked, notice } = this.withinLimit(this.withExpr(state, Date.now()), 'link');
+            const { chart: linked, notice } = this.adapted(state, 'link');
             this.setState({ chart: linked, history: emptyHistory(linked), data: {}, compare: {}, compareBars: {}, loaded: null, notice });
             this.afterChartChange(linked);
         },
@@ -532,9 +532,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     private get maxRange(): number {
-        // (Before the configuration is read: the usual year; a configuration without a limit: none.)
-        const c = this.state.config;
-        return !c ? DEFAULT_MAX_RANGE : c.maxRangeMs ?? Infinity;
+        return this.limitsOf().maxRange;
+    }
+
+    /** What a configuration allows a chart (its pens and range; before it is read: the usual year, no configuration's limit on pens). */
+    private limitsOf(config: ConfigInfo | null = this.state?.config ?? null): ChartLimits {
+        // (A configuration without a limit on the range: none.)
+        return { maxPens: penLimit(config), maxRange: !config ? DEFAULT_MAX_RANGE : config.maxRangeMs ?? Infinity, tz: this.tz };
     }
 
     private isDesigner(): boolean {
@@ -545,9 +549,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
-    /** The chart from props.initial: tag pens and span, within the pen limit (as every pen added later: the gateway reads no more). */
-    private initialChart(now: number, maxPens = penLimit(this.state?.config)): ChartState {
-        return withinPenLimit(this.viewChart(now), maxPens).state;
+    /** The chart from props.initial: tag pens and span, within the configuration's limits (as every pen added later: the gateway reads no more). */
+    private initialChart(now: number): ChartState {
+        return adaptChart(this.viewChart(now), this.limitsOf(), now).state;
     }
 
     /** The chart props.initial asks for, with every pen it names (see initialChart). */
@@ -575,14 +579,20 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return { ...base, pens, live: init.live, stacked: init.stacked };
     }
 
-    /** A chart cut to the configuration's pen limit, and the notice that says so when pens were left out. */
-    private withinLimit(c: ChartState, source: PenLimitSource, max = penLimit(this.state.config)): { chart: ChartState; notice: Notice | null } {
-        const r = withinPenLimit(c, max);
-        return { chart: r.state, notice: r.leftOut ? { kind: 'info', text: penLimitNotice(source, c.pens.length, max) } : null };
+    /**
+     * A chart snapshot (a saved chart, a link, the view's chart) as it opens under the configuration
+     * now (adaptChart: its pen limit and maximum range, its range worked out now), and the notice
+     * that says what was cut. The snapshot is left as it is.
+     */
+    private adapted(c: ChartState, source: PenLimitSource, config: ConfigInfo | null = this.state.config): { chart: ChartState; notice: Notice | null } {
+        const limits = this.limitsOf(config);
+        const a = adaptChart(c, limits, Date.now());
+        const text = adaptNotice(source, c, a, limits);
+        return { chart: a.state, notice: text ? { kind: 'info', text } : null };
     }
 
     private async start(): Promise<void> {
-        let maxPens = penLimit(null);
+        let config: ConfigInfo | null = null;
         let configNotice: Notice | null = null;
         // (A switch to another configuration while this one starts starts again: this start ends.)
         const configGen = this.configGen;
@@ -590,8 +600,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         try {
             const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
             if (!current()) return;
-            const config = init.configuration;
-            maxPens = penLimit(config);
+            config = init.configuration;
             configNotice = !config.exists || config.problem
                 ? { kind: 'error', text: config.problem ?? `No configuration named '${config.name}'.` } : null;
             this.setState({ user: init.user, config, notice: configNotice });
@@ -605,8 +614,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         // only: a later configuration change keeps the chart on screen, within its limit).
         // (Its notice, and a link's, say when pens were left out for the limit; a problem of the
         // configuration or a link refused is said before that.)
-        const first = this.state.phase === 'starting' ? this.withinLimit(this.viewChart(now), 'view', maxPens)
-            : this.withinLimit(this.state.chart, 'chart', maxPens);
+        const first = this.state.phase === 'starting' ? this.adapted(this.viewChart(now), 'view', config)
+            : this.adapted(this.state.chart, 'chart', config);
         let chart = first.chart;
         let notice = configNotice ?? first.notice;
         const hash = this.address.linkedState();
@@ -615,8 +624,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (hash) {
             const d = decodeState(hash, now);
             if (d.ok) {
-                linked = this.withExpr(d.state, now);
-                const cut = this.withinLimit(linked, 'link', maxPens);
+                linked = d.state;
+                const cut = this.adapted(linked, 'link', config);
                 fromUrl = cut.chart;
                 notice = configNotice ?? cut.notice;
                 this.address.fromLink = true;
@@ -1356,13 +1365,6 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return next;
     };
 
-    /** A range kept as expressions, evaluated now (when a chart or link opens). */
-    private withExpr(c: ChartState, now: number): ChartState {
-        if (!c.expr) return c;
-        const r = resolveRange(c.expr.from, c.expr.to, this.tz, now, this.maxRange);
-        return r.ok ? { ...c, start: r.start, end: r.end, live: r.live } : { ...c, expr: undefined };
-    }
-
     /** The clock moved: a live range follows it, a calendar-bound one keeps its start there (in a bound Time Range's zone). */
     private tickChart(c: ChartState, now: number): ChartState {
         return followClock(c, now, this.sync.exprZone(), this.maxRange);
@@ -1539,7 +1541,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         generation: () => this.chartGen,
         mounted: () => this.mounted,
         configName: () => this.state.config?.name ?? this.props.props.configuration,
-        chartState: (raw, now) => this.liveAdjusted(normalizeState(raw, now), now),
+        chartState: (raw, now) => this.atNow(normalizeState(raw, now), now),
         toast: (text) => this.toast(text),
         lost: (id, status, reload) => this.chartLost(id, status, reload),
         storage: () => {
@@ -1583,10 +1585,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         return !!this.state.config?.savesCharts && this.props.props.display !== 'clean';
     }
 
-    /** A saved live chart opens on the present with its span. */
-    private liveAdjusted(s: ChartState, now: number): ChartState {
-        // A range kept relative to now is worked out again; a live one ends now.
-        return s.expr ? this.withExpr(s, now) : s.live ? goToNow(s, now) : s;
+    /**
+     * A saved chart as kept: whole (no limit cuts it), its range kept relative to now worked out
+     * again and a live one ending now. What opens of it is cut to the limits then (adapted).
+     */
+    private atNow(s: ChartState, now: number): ChartState {
+        return adaptChart(s, { maxPens: Infinity, maxRange: Infinity, tz: this.tz }, now).state;
     }
 
     /** The chart generation of a saved chart being opened (its answer on its way), else null. */
@@ -1613,8 +1617,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             return;
         }
         const saved = r.chart;
-        // (A link's state, or the saved chart's, cut to the pens the configuration allows now.)
-        const cut = this.withinLimit(override ? this.withExpr(override, now) : saved.state, override ? 'link' : 'saved');
+        // (A link's state, or the saved chart's, cut to what the configuration allows now.)
+        const cut = this.adapted(override ?? saved.state, override ? 'link' : 'saved');
         const chart = cut.chart;
         const notice: Notice | null = r.damaged
             ? { kind: 'error', text: 'The saved state of this chart could not be read, so it opens empty.' } : cut.notice;
@@ -1814,8 +1818,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private onRevert = () => {
         const saved = this.state.saved;
         if (!saved) return;
-        const chart = this.liveAdjusted(saved.state, Date.now());
-        this.setState({ chart, saved: { ...saved, state: chart }, history: emptyHistory(chart), dialog: null });
+        // (As Open has it: cut to what the configuration allows now, the saved chart kept as saved.)
+        const cut = this.adapted(saved.state, 'saved');
+        this.setState({ chart: cut.chart, history: emptyHistory(saved.state), dialog: null, notice: cut.notice ?? this.state.notice });
     };
 
     // ----- export -----
