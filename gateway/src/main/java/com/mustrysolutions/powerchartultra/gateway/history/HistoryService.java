@@ -406,14 +406,19 @@ public final class HistoryService {
             .build();
     }
 
+    /** What an export read gave: whether it kept every point after the skipped ones, and how many rows it read in all. */
+    public record ExportRead(boolean whole, long rows) {}
+
     /**
      * Raw points for an export: only what is stored in [start, end], no bounding or seed
-     * values. False when there were more than {@code limit} (read through, left out).
+     * values. The first {@code skip} points at {@code start} (sent with the page before) are read
+     * through and not kept; of the rest at most {@code limit} are kept ({@code whole} false when
+     * there were more: read through, left out).
      */
-    public boolean readExport(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        TallWriter w = new TallWriter(out, limit);
+    public ExportRead readExport(TagRef tag, long start, long end, int skip, int limit, Series out) throws Exception {
+        ExportWriter w = new ExportWriter(out, start, skip, limit);
         run(rawParams(tag, start, end, false), w);
-        return !w.limited;
+        return new ExportRead(!w.limited, w.rows);
     }
 
     /** The end of an export page, and whether the historian counted it. */
@@ -677,6 +682,54 @@ public final class HistoryService {
                 return;
             }
             out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        }
+    }
+
+    /**
+     * Tall rows of an export page: the first {@code skip} at {@code skipAt} read through (they went
+     * out with the page before), then at most {@code limit} kept, the rest read through. Every row
+     * is counted, kept or not.
+     */
+    static final class ExportWriter extends Writer {
+        private final Series out;
+        private final long skipAt;
+        private final int skip;
+        private final int limit;
+        private int skipped;
+        boolean limited;
+        long rows;
+        private int vi = 1;
+        private int qi = 2;
+        private int ti = 3;
+
+        ExportWriter(Series out, long skipAt, int skip, int limit) {
+            this.out = out;
+            this.skipAt = skipAt;
+            this.skip = skip;
+            this.limit = limit;
+        }
+
+        @Override
+        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
+            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
+            vi = index("value", 1);
+            qi = index("quality", 2);
+            ti = index("timestamp", 3);
+        }
+
+        @Override
+        void row(Object[] row, QualityCode[] qualities) {
+            rows++;
+            long t = time(row[ti]);
+            if (skipped < skip && t == skipAt) {
+                skipped++;
+                return;
+            }
+            if (out.size() >= limit) {
+                limited = true;
+                return;
+            }
+            out.add(t, value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
         }
     }
 

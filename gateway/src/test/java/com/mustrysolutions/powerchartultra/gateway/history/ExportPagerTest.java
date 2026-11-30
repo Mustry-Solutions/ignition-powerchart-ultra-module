@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonObject;
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import org.junit.jupiter.api.Test;
 
 import com.mustrysolutions.powerchartultra.gateway.history.HistoryRequests.Access;
@@ -173,5 +174,58 @@ class ExportPagerTest {
         start(x, access, START + DAY);
         start(x, access, START + DAY);
         assertEquals(2, x.size());
+    }
+
+    @Test
+    void manyPointsAtOneTimestampAreSentOnceAndNoPageKeepsMoreThanAPage() throws Exception {
+        TestHistorian h = new TestHistorian();
+        // 100,000 batch records at one timestamp: five pages of them.
+        for (int i = 0; i < 100_000; i++) {
+            h.points.add(new TestHistorian.Point(START + 10_000, i, 192));
+        }
+        h.points.add(new TestHistorian.Point(START + 20_000, -1, 192));
+        ExportPager x = new ExportPager();
+        String token = start(x, access, START + DAY);
+        List<Double> values = new ArrayList<>();
+        int largest = 0;
+        for (boolean done = false; !done;) {
+            JsonObject o = x.page(token, 0, access, c -> new HistoryService(h.manager(), c));
+            JsonArray v = o.getAsJsonArray("v");
+            largest = Math.max(largest, v.size());
+            v.forEach(e -> values.add(e.getAsDouble()));
+            done = o.get("done").getAsBoolean();
+        }
+        assertEquals(h.points.size(), values.size());
+        assertEquals(h.points.size(), new java.util.HashSet<>(values).size(), "each point once");
+        assertTrue(largest <= ExportPager.PAGE, "a page of " + largest);
+    }
+
+    @Test
+    void readingTheSamePointsAgainAndAgainCountsTowardsTheExportsWork() throws Exception {
+        TestHistorian h = new TestHistorian();
+        for (int i = 0; i < 60_000; i++) {
+            h.points.add(new TestHistorian.Point(START + 10_000, i, 192));
+        }
+        // (Each page reads the timestamp from its first point: 60,000 rows for the first page, 60,000
+        // again for the second.)
+        ExportPager x = new ExportPager(System::currentTimeMillis, 100_000);
+        String token = start(x, access, START + DAY);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> exportAll(x, token, access, h));
+        assertTrue(e.getMessage().contains("too many points share one timestamp"), e.getMessage());
+        assertEquals(0, x.size());
+    }
+
+    @Test
+    void anExportPageReadsThroughThePointsSentBeforeWithoutKeepingThem() {
+        Series out = new Series(Series.Mode.RAW);
+        HistoryService.ExportWriter w = new HistoryService.ExportWriter(out, 5, 15_000, ExportPager.PAGE);
+        QualityCode[] good = {QualityCode.Good, QualityCode.Good, QualityCode.Good, QualityCode.Good};
+        for (int i = 0; i < 40_000; i++) {
+            w.write(new Object[] {"p", (double) i, 192, new java.util.Date(5)}, good);
+        }
+        assertEquals(ExportPager.PAGE, out.size());
+        assertEquals(15_000.0, ((Number) out.value(0)).doubleValue());
+        assertTrue(w.limited);
+        assertEquals(40_000, w.rows);
     }
 }
