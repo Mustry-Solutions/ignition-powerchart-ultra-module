@@ -30,7 +30,7 @@ import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from '.
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
 import { hasDataIn, PenResult } from '../chart/series';
 import {
-    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newPenId, nextColor, normalizeState, Note, penDash,
+    ChartState, HOUR, MarkerMode, MAX_COMPARISONS, newNoteId, newPenId, nextColor, normalizeState, Note, penDash,
     penLimit, PenLimitSource, PenState, sameChart
 } from '../chart/state';
 import {
@@ -985,7 +985,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!pen) {
             // No tag pen to put it on: the note stays with this chart.
             const c = this.state.chart;
-            const id = `n${Date.now().toString(36)}`;
+            const id = newNoteId(c.notes, Date.now());
             this.setState({ dialog: null, chart: { ...c, notes: [...c.notes, { id, t: v.time, t2: v.endTime ?? undefined, text: v.text, color: v.color }] } });
             return;
         }
