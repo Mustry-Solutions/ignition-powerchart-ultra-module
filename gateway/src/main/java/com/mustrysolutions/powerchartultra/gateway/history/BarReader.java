@@ -283,13 +283,12 @@ public final class BarReader {
     private SliceWriter sliceRead(TagRef tag, long[] edges, PeriodBars out) throws Exception {
         long from = edges[0];
         long to = edges[edges.length - 1];
-        long common = sliceOf(edges);
         // (No slice the historian aggregates over its edge: a rollup, or a window on its own grid.)
-        long slice = common <= 0 ? 0 : type.alignedSlice(from, common);
-        long slices = slice <= 0 ? 0 : (to - from) / slice;
-        if (slices < 1 || slices > MAX_BAR_SLICES || (to - from) % slice != 0) {
+        HistorianType.Slices plan = type.periodSlices(from, to, sliceOf(edges), MAX_BAR_SLICES);
+        if (plan == null) {
             return null;
         }
+        long slice = plan.slice();
         QualifiedPath p = HistoryService.qualified(tag);
         List<Aggregate> modes = new java.util.ArrayList<>(List.of(AggregationMode.Sum, AggregationMode.Count,
             AggregationMode.Minimum, AggregationMode.Maximum));
@@ -306,7 +305,7 @@ public final class BarReader {
             .aggregationMode(AggregationMode.Sum)
             .startDate(new Date(from))
             .endDate(new Date(to))
-            .returnSize((int) slices)
+            .returnSize(plan.count())
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();

@@ -107,4 +107,34 @@ class HistorianTypeTest {
             }
         }
     }
+
+    @Test
+    void aLineIsReadInSlicesTheHistorianAggregatesWholeItsEdgeSlicesToo() {
+        // The Core historian, hourly slices from 00:30: read from 00:00 to the hour past the end.
+        HistorianType.Slices core = HistorianType.CORE.lineSlices(UTC_HOUR + 30 * M, UTC_HOUR + 24 * H + 30 * M, 24);
+        assertEquals(new HistorianType.Slices(UTC_HOUR, UTC_HOUR + 25 * H, H, 25), core);
+        // (Already on its grid: read as asked.)
+        assertEquals(new HistorianType.Slices(UTC_HOUR, UTC_HOUR + 24 * H, H, 24),
+            HistorianType.CORE.lineSlices(UTC_HOUR, UTC_HOUR + 24 * H, 24));
+        // A historian nothing is known of: the same, slices on multiples of their length.
+        assertEquals(core, HistorianType.UNKNOWN.lineSlices(UTC_HOUR + 30 * M, UTC_HOUR + 24 * H + 30 * M, 24));
+        // The TimescaleDB historian: slices of whole rollups once they are long enough for them
+        // (7 minutes is two 5-minute buckets), each on the rollups' grid; shorter ones as they are.
+        HistorianType.Slices ts = HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR + 2 * M, UTC_HOUR + 2 * M + 70 * M, 10);
+        assertEquals(10 * M, ts.slice());
+        assertEquals(UTC_HOUR, ts.from());
+        assertTrue(ts.to() >= UTC_HOUR + 72 * M);
+        assertTrue(HistorianType.TIMESCALEDB.aligned(ts.from(), ts.slice()));
+        assertEquals(M, HistorianType.TIMESCALEDB.lineSlices(UTC_HOUR + 30_000, UTC_HOUR + 30_000 + 10 * M, 10).slice());
+    }
+
+    @Test
+    void barsAreReadInTheLongestSliceThatFitsEveryPeriodOrNone() {
+        long utcDay = UTC_HOUR - Math.floorMod(UTC_HOUR, 24 * H);
+        // (Days from 23:00 UTC on the Core historian: hours.)
+        assertEquals(new HistorianType.Slices(utcDay - H, utcDay + 47 * H, H, 48),
+            HistorianType.CORE.periodSlices(utcDay - H, utcDay + 47 * H, 24 * H, 10_000));
+        // (Too many slices: none, the stored values are read.)
+        assertEquals(null, HistorianType.CORE.periodSlices(utcDay - H, utcDay + 47 * H, 24 * H, 10));
+    }
 }

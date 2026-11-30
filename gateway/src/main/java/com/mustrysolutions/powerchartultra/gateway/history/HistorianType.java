@@ -35,6 +35,11 @@ import java.util.Locale;
  * empty slice, nor its Sum over its Count for a mean; and its aggregates are read only in slices
  * that start on a whole multiple of their length since 1970 (UTC). No historian's count or share
  * of good decides which values a bar reads (see {@link BarReader}).
+ *
+ * <p>So it plans the slices every aggregate read is made in, lines ({@link #lineSlices}, for
+ * {@link HistoryService}) and bars ({@link #periodSlices}, for {@link BarReader}) alike: each slice
+ * one the historian aggregates as a whole, so every row's aggregates, its Count and its share of
+ * good are of the slice the row is stamped with.
  */
 public final class HistorianType {
 
@@ -62,6 +67,45 @@ public final class HistorianType {
         this.countsEvery = countsEvery;
         this.fine = fine;
         this.coarse = coarse;
+    }
+
+    /** The slices of one aggregate read: {@code count} slices of {@code slice} ms each, from {@code from} to {@code to}. */
+    public record Slices(long from, long to, long slice, int count) {}
+
+    /**
+     * The slices a line over [start, end] is read in, about {@code buckets} of them: each one the
+     * historian aggregates whole (see {@link #aligned}), so on the Core historian slices on whole
+     * multiples of their length since 1970, and on the TimescaleDB historian slices of whole
+     * rollups once they are long enough for them. The two edge slices are whole too: the first
+     * starts at or before {@code start}, the last ends at or after {@code end}. A value stored anywhere
+     * in [start, end] is thus in the slice of its own time, the first and the last slice's too,
+     * where a read from {@code start} itself would have had the Core historian give a window of its
+     * own grid in a row stamped with another slice, and leave out its last, partial window.
+     */
+    Slices lineSlices(long start, long end, int buckets) {
+        long slice = Math.max(1, (end - start) / Math.max(1, buckets));
+        if (fine != 0 && slice >= fine) {
+            long rollup = slice >= coarse ? coarse : fine;
+            slice = (slice + rollup - 1) / rollup * rollup;
+        }
+        long from = Math.floorDiv(start, slice) * slice;
+        long count = Math.max(1, Math.floorDiv(Math.max(0, end - from) + slice - 1, slice));
+        return new Slices(from, from + count * slice, slice, (int) Math.min(Integer.MAX_VALUE, count));
+    }
+
+    /**
+     * The slices bars over [from, to] are read in, the periods' common length being {@code common}:
+     * the longest {@link #alignedSlice} of it, so that each fits every period and the historian
+     * aggregates it whole; null when none fits [from, to] exactly within {@code max} slices (then
+     * the stored values are read).
+     */
+    Slices periodSlices(long from, long to, long common, long max) {
+        long slice = common <= 0 ? 0 : alignedSlice(from, common);
+        long count = slice <= 0 ? 0 : (to - from) / slice;
+        if (count < 1 || count > max || (to - from) % slice != 0) {
+            return null;
+        }
+        return new Slices(from, to, slice, (int) count);
     }
 
     /** The type known by this name, else {@link #UNKNOWN}. */
