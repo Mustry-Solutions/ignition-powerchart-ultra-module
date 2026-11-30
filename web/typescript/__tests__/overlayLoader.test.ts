@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
-import { EARLIEST } from '../chart/timeModel';
+import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
 import { HistorianNote, historianNotes, newNotePen, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
 import { parseAnnotations } from '../chart/boundPens';
 import { noteRows } from '../chart/penRows';
@@ -100,6 +100,17 @@ describe('the range a notes read asks for', () => {
         const early = { start: EARLIEST + H, end: T0, live: false };
         expect(notesRange(early, T0, Infinity).start).toBe(EARLIEST);
         expect(notesRange({ ...early, start: EARLIEST }, T0, Infinity).start).toBe(EARLIEST);
+    });
+
+    test('with no maximum range, within the times any chart shows (as the gateway holds every read)', () => {
+        // A 100-year chart: no margin past MAX_SPAN, and nothing past LATEST.
+        const century = { start: LATEST - MAX_SPAN, end: LATEST, live: false };
+        expect(notesRange(century, T0, Infinity)).toEqual({ start: LATEST - MAX_SPAN, end: LATEST });
+        const late = { start: LATEST - 4 * H, end: LATEST, live: false };
+        expect(notesRange(late, T0, Infinity)).toEqual({ start: LATEST - 5 * H, end: LATEST });
+        const r = notesRange({ start: EARLIEST + 50 * 365 * 86_400_000, end: EARLIEST + 90 * 365 * 86_400_000, live: false }, T0, Infinity);
+        expect(r.end - r.start).toBeLessThanOrEqual(MAX_SPAN);
+        expect(r.start).toBeGreaterThanOrEqual(EARLIEST);
     });
 
     test('near the longest range the margins shrink, never the newest part of the chart', () => {

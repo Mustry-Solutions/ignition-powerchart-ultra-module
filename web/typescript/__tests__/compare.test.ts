@@ -20,6 +20,9 @@ describe('comparisons from other times', () => {
         expect(late.ok).toBe(false);
         expect(!late.ok && late.error).toMatch(/26 Nov 07:00 is not before the chart's start \(26 Nov 06:00\)/);
         expect(shiftTo(START, START, BXL).ok).toBe(false);
+        // (Before the earliest time a chart shows, the gateway reads nothing: refused here with why.)
+        const old = shiftTo(Date.UTC(1969, 11, 31), START, BXL);
+        expect(!old.ok && old.error).toMatch(/before 1 February 1970/);
     });
 
     test('the preset first, then the times typed nearest first, then the view\'s; labels and tags', () => {
