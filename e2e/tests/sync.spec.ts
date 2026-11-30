@@ -293,3 +293,45 @@ test('a chart with a range of its own that says the Time Range\'s From and To do
     await expect(picker.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
     expect(await range(own)).toEqual(ownZoom);
 });
+
+test.describe('a group whose Time Range is in another zone than its charts', () => {
+    test.use({ timezoneId: 'UTC' });
+
+    test('an expression from a Time Range in India starts at the same instant on the bound chart and the unbound one, also as the clock moves', async ({ page }) => {
+        const { line1, tank } = await charts(page);
+        // The Time Range in Kolkata (UTC+5:30), whose hours start at half past in UTC; the charts in UTC.
+        const wrote = await page.evaluate(() => {
+            const client = (window as any).__client;
+            const kids = (x: any): any[] => (x?.childComponents ? [...x.childComponents] : []);
+            const find = (x: any): any => {
+                if (!x) return null;
+                if (String(x.def?.type ?? '') === 'mustrysolutions.powerchartultra.timerange') return x;
+                for (const k of kids(x)) {
+                    const f = find(k);
+                    if (f) return f;
+                }
+                return null;
+            };
+            const tr = [...client.page.views.values()].map((v: any) => find(v.root)).find((x: any) => !!x);
+            if (!tr) return false;
+            tr.props.write('timeZone', 'Asia/Kolkata');
+            return tr.props.read('timeZone') === 'Asia/Kolkata';
+        });
+        expect(wrote).toBe(true);
+        const picker = page.getByTestId('pcu-timerange');
+        await picker.getByTestId('pcu-range').click();
+        if (!(await page.getByTestId('pcu-tp-from').isVisible())) await page.getByTestId('pcu-tp-mode').click();
+        await page.getByTestId('pcu-tp-from').fill('now/h');
+        await page.getByTestId('pcu-tp-to').fill('now');
+        await page.getByTestId('pcu-tp-apply').click();
+        await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+        await expect(line1).toHaveAttribute('data-start', /:30:00$/);
+        await expect(tank).toHaveAttribute('data-start', await line1.getAttribute('data-start') ?? '');
+        // (A span under an hour moves on every few seconds: the unbound chart keeps Kolkata's hour.)
+        const start = await tank.getAttribute('data-start');
+        const end = await tank.getAttribute('data-end');
+        await expect.poll(() => tank.getAttribute('data-end'), { timeout: 20_000 }).not.toBe(end);
+        await expect(tank).toHaveAttribute('data-start', start ?? '');
+        expect(await tank.getAttribute('data-start')).toBe(await line1.getAttribute('data-start'));
+    });
+});

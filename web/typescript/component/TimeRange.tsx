@@ -100,7 +100,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
         id: newSourceId(),
         reflect: (t: SharedTime) => {
             const next = { start: t.start, end: t.end, live: t.live, expr: t.expr ? { ...t.expr } : undefined };
-            if (timeKey(t) === timeKey(sharedTime(this.state))) return this.written ?? this.fromTo();
+            if (timeKey(t) === timeKey(sharedTime(this.state, this.tz))) return this.written ?? this.fromTo();
             const out = this.fromTo(next);
             if (this.mounted) this.setState(next);
             return out;

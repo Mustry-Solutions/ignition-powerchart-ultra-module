@@ -3,7 +3,7 @@
  * link. Format: "<version>.<base64url of JSON>". A live chart stores its span, not its
  * edges, so the link opens on the present. Pure.
  */
-import { ChartState, defaultState, normalizeState, STATE_VERSION } from './state';
+import { ChartState, defaultState, normalizeState, sameChart, STATE_VERSION } from './state';
 
 export const HASH_KEY = 'pcu';
 
@@ -100,6 +100,17 @@ export function compact(state: ChartState): Record<string, unknown> {
     if (state.traces.length) out.traces = state.traces;
     if (state.notes.length) out.notes = state.notes;
     return out;
+}
+
+/**
+ * The state a chart keeps in the address, and its link carries: a saved chart's while it differs
+ * from the saved one; an unsaved chart's when it has pens or differs otherwise from the view's own
+ * empty chart (`blank`): chart notes, a range picked, a setting changed. Else none, so a page
+ * opened and left as it is keeps a clean address.
+ */
+export function keptState(chart: ChartState, saved: ChartState | null, blank: ChartState): ChartState | null {
+    if (saved) return sameChart(chart, saved) ? null : chart;
+    return chart.pens.length || !sameChart(chart, blank) ? chart : null;
 }
 
 export function encodeState(state: ChartState): string {

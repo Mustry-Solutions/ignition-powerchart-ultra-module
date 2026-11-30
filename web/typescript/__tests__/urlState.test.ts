@@ -1,4 +1,4 @@
-import { base64urlDecode, base64urlEncode, decodeState, encodeState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
+import { base64urlDecode, base64urlEncode, decodeState, encodeState, keptState, linkHash, parseHash, stateOf, withStateInHash } from '../chart/urlState';
 import { defaultState, normalizeState } from '../chart/state';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -94,5 +94,27 @@ describe('a link\'s fragment', () => {
     test('from a chart out of the URL: nothing, so the link opens the page as the view sets it', () => {
         // (Its key is kept by another chart, whose state is in the page's fragment.)
         expect(linkHash('1.mine', 'pcu', false)).toBe('');
+    });
+});
+
+describe('the state a chart keeps in the address', () => {
+    const blank = defaultState(NOW);
+    const pen = { id: 'p1', kind: 'tag' as const, path: '[default]A', color: '#2a78d6', visible: true, axis: 'auto' as const, line: 'linear' as const };
+
+    test('an unsaved chart: with pens, or anything beyond the view\'s empty chart', () => {
+        expect(keptState(defaultState(NOW), null, blank)).toBeNull();
+        const notes = { ...blank, notes: [{ id: 'n1', t: NOW - 1000, text: 'x' }] };
+        expect(keptState(notes, null, blank)).toBe(notes);
+        const range = { ...blank, start: NOW - 2000_000, end: NOW - 1000_000, live: false };
+        expect(keptState(range, null, blank)).toBe(range);
+        const pens = { ...blank, pens: [pen] };
+        expect(keptState(pens, null, blank)).toBe(pens);
+    });
+
+    test('a saved chart: only while it differs from the saved one, also without pens', () => {
+        expect(keptState(blank, blank, blank)).toBeNull();
+        const notes = { ...blank, notes: [{ id: 'n1', t: NOW - 1000, text: 'x' }] };
+        expect(keptState(notes, blank, blank)).toBe(notes);
+        expect(keptState(blank, notes, blank)).toBe(blank);
     });
 });

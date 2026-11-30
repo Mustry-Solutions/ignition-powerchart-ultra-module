@@ -129,15 +129,17 @@ export class PenFacts {
     }
 
     /**
-     * The colours of a pen's states: the configuration's, then the chart's for this pen, then the
-     * binding's, each over the one before. (Undefined when none is set: automatic colours.)
+     * The colours of a pen's states by layer, the strongest first: the binding's, the chart's for
+     * this pen, the configuration's. A state takes the colour of the first layer that names it, by
+     * value or label (colorFor), so a gateway entry "Cleaning" never wins over the chart's
+     * "cleaning", nor one keyed by 2 over a binding's keyed by the label of 2. (Undefined when none
+     * is set: automatic colours.)
      */
-    stateColors(p: PenState): Record<string, string> | undefined {
+    stateColors(p: PenState): Array<Record<string, string>> | undefined {
         this.configColors ??= parseStateColors(this.input.stateColors.join('\n'));
-        const out: Record<string, string> = { ...this.configColors };
-        Object.assign(out, p.stateColors ?? {});
-        if (p.kind === 'bound') Object.assign(out, this.binding(p)?.stateColors ?? {});
-        return Object.keys(out).length ? out : undefined;
+        const layers = [p.kind === 'bound' ? this.binding(p)?.stateColors : undefined, p.stateColors, this.configColors]
+            .filter((l): l is Record<string, string> => !!l && Object.keys(l).length > 0);
+        return layers.length ? layers : undefined;
     }
 
     /** A tag pen shown as one bar per period: what its bars are read for (else null). */

@@ -221,8 +221,11 @@ Perspective session.
   PowerChart Ultra, `/app/services/powerchart-ultra`).
 - `designer`: the Designer hook, which registers the components in the Designer's palette.
 - `web/typescript/chart/`: chart logic, all Jest tested (state with the cut of a chart to
-  the pen limit (`withinPenLimit`), URL state, time model (with a fixed range's final read
-  after its end, `finalReadDue`), the time picker's expressions and quick ranges, aggregation sizing,
+  the pen limit (`withinPenLimit`), URL state (the state the address and a copied link keep, by
+  one rule, `keptState`), time model (with a fixed range's final read after its end,
+  `finalReadDue`, and a chart snapshot as it opens under the configuration now, `adaptChart`:
+  its pen limit and maximum range, its range worked out now, for Open, Revert, the view's chart
+  and links, the snapshot left as it is), the time picker's expressions and quick ranges, aggregation sizing,
   series and live appends, bound pens (their rows as bound for an export, gap points
   for the chart), calculated pens and the pens a chart needs (`calc.penDependencies`,
   for exports, and `calc.penReads`, its split into history and bar reads), formats,
@@ -234,12 +237,12 @@ Perspective session.
   whole path, `alarmPen`), the Pens tab's rows and the notes list (`penRows.ts`: plot groups,
   points without gap points, state colours, bar summaries), lanes, note flags
   (`flags.ts`), bars per period in words and a refresh of the periods still open, which
-  replaces every kept bar ending after where it starts (`bars.ts`), export and its
-  size check, zip, the
+  replaces every kept bar ending after where it starts (`bars.ts`), export (a CSV in parts of
+  50,000 rows, `csvParts`) and its size check, zip, the
   ECharts option in `options.ts` with its bar and comparison-bar series in
   `barSeries.ts`, limit series in `limitSeries.ts` and shared drawing helpers in
   `draw.ts`), what a chart knows of each pen beyond its settings (`penFacts.ts`: name,
-  unit, format, lane, states and their colours, style, bars key, limits from its source,
+  unit, format, lane, states and their colours by layer (binding, chart, configuration), style, bars key, limits from its source,
   calculation references, from the tag info and bindings handed in), the data per pen and
   per comparison with calculated pens and the cache that keeps them (`penData.ts`; a
   comparison's history and bars kept with the shift they were read for), plus
@@ -251,7 +254,8 @@ Perspective session.
   Back and a pasted link; a copied link holds only this chart's entry), with a host handed in; `SyncLink.ts`, the same for its sync
   group and the Time Range it follows (time, traces and hover shared and taken, the clip
   of a shorter maximum range, the range prop followed and written back, only to the Time
-  Range whose id its value names (`source`), worked out in that Time Range's zone);
+  Range whose id its value names (`source`), worked out in that Time Range's zone; an
+  expression taken from the group moves on in the zone of the chart that shared it);
   `HistoryLoader.ts`, a plain class (no React) that reads history and comparisons
   and keeps live values, with the request function and the chart's view
   and state handed in (its races are Jest tested); `BarsLoader.ts`, the same for bars per

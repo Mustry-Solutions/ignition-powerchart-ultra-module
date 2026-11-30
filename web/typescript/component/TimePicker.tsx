@@ -17,6 +17,8 @@ export interface TimePickerProps {
     /** From and To as picked, when relative to now. */
     expr?: RangeExpr;
     tz: string;
+    /** The zone the expression is worked out in, when not tz (a sync group's or a bound Time Range's). */
+    exprTz?: string;
     maxRange: number;
     spanLock: boolean;
     /** A compact button (phones): the label only, no arrows text. */
@@ -817,7 +819,7 @@ export class TimePicker extends React.Component<TimePickerProps, State> {
 
     render() {
         const p = this.props;
-        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges);
+        const label = rangeLabel(p.start, p.end, p.live, p.tz, Date.now(), p.expr, p.ranges, p.exprTz);
         const parts = splitRangeLabel(label);
         const sheet = this.state.layout === 'sheet';
         return (

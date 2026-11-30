@@ -6,8 +6,7 @@
  * today 00:00 as From and tomorrow 00:00 as To. Pure.
  */
 import { formatInput, fromInputValue, fromWallTime, MONTHS, validTimeZone, wallTime } from './format';
-import { ChartState, DAY, HOUR } from './state';
-import { tick } from './timeModel';
+import { DAY, HOUR } from './state';
 
 export type Unit = 's' | 'm' | 'h' | 'd' | 'w' | 'M' | 'y';
 
@@ -354,10 +353,11 @@ export function exprFits(expr: RangeExpr, start: number, end: number, live: bool
  * fixed range is one ("Yesterday"), else the range itself, as short as it can be read.
  */
 export function rangeLabel(start: number, end: number, live: boolean, tz: string, now: number, given?: RangeExpr,
-    list: QuickRange[] = QUICK_RANGES): string {
+    list: QuickRange[] = QUICK_RANGES, exprTz = tz): string {
     // (Built from the range shown and its Live flag: an expression it no longer is, such as
     // "now-8h" kept by a range panned off it, says nothing.)
-    const expr = given && exprFits(given, start, end, live, tz, now) ? given : undefined;
+    // (The expression is checked in the zone it is worked out in, `exprTz`: a sync group's or a bound Time Range's.)
+    const expr = given && exprFits(given, start, end, live, exprTz, now) ? given : undefined;
     if (expr) {
         // (A quick range's own label, from the component's list, else the built-in one.)
         const q = list.find((x) => x.label && x.from === expr.from && x.to === expr.to)
@@ -428,18 +428,4 @@ export function monthGrid(year: number, month: number): Array<Array<{ year: numb
         weeks.push(week);
     }
     return weeks;
-}
-
-/**
- * The clock moved: a live range follows it, one kept as an expression (now-8h, Today so far)
- * takes its start from the expression again, within the chart's maximum range.
- */
-export function followClock<T extends Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>>(c: T, now: number, tz: string,
-    maxRange: number): T {
-    if (c.live && c.expr) {
-        const from = parseTime(c.expr.from, tz, now);
-        const start = from === null ? null : Math.max(from, now - maxRange);
-        if (start !== null && start < now && (start !== c.start || now !== c.end)) return { ...c, start, end: now };
-    }
-    return tick(c, now);
 }

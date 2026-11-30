@@ -60,6 +60,8 @@ export interface ToolbarProps {
     noteHint: string;
     canBack: boolean;
     tz: string;
+    /** The zone the range's expression is worked out in (see TimePicker). */
+    exprTz?: string;
     maxRange: number;
     /** The time picker's quick ranges; undefined: the built-in list. */
     quickRanges?: QuickRange[];
@@ -461,7 +463,7 @@ export class Toolbar extends React.Component<ToolbarProps, State> {
                             title: p.panMode ? 'Drag moves the time (Shift-drag zooms a box). Click for box zoom.'
                                 : 'Drag zooms into a box (Shift-drag moves the time). Click to drag-move instead.', testId: 'pcu-panmode' })}
                     </div>}
-                    <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
+                    <TimePicker start={p.start} end={p.end} live={p.live} expr={p.expr} tz={p.tz} exprTz={p.exprTz} maxRange={p.maxRange} spanLock={p.spanLock} limited={p.limited}
                         compact={p.narrow} ranges={p.quickRanges} onApply={p.onRange} onShift={p.onShift} onZoomOut={p.onZoomOut} onLive={p.onLive}
                         onSpanLock={p.onSpanLock} />
                 </div>

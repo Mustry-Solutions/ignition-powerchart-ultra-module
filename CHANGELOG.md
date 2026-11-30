@@ -13,6 +13,23 @@ All notable changes to PowerChart Ultra. The format follows
 - Maximum Pens takes 1 to 200 (was 1 to 100), so an explicit maximum reaches what an empty one
   allows; its description says "Empty: 200".
 
+### Browser: limits on open, links without pens, zones in a sync group, state colours, large CSV files
+
+- A saved chart, Revert, a link and the view's own chart open within the configuration's limits
+  now: its pen limit and its maximum range (a saved week after the maximum went down to a day
+  opens on its last day, and a live range keeps the shorter span as the clock moves on). A notice
+  says what was cut; the saved chart itself is kept as saved, and Revert no longer overwrites it.
+- An unsaved chart without pens keeps its range, chart notes and settings in the address and in
+  a copied link (one rule for both); a page left as the view opened it keeps a clean address.
+- The charts of a sync group show the same range whatever their own zones: an expression such as
+  Today so far, shared by a chart bound to a Time Range in Brussels, moves on in Brussels on a
+  chart in UTC too, and its range button there says Today so far.
+- State colours are taken layer by layer, the binding's, then the chart's, then the
+  configuration's, each by the state's value or label: a configuration's `Cleaning` no longer wins
+  over the chart's `cleaning`, nor one keyed by 2 over the chart's keyed by the label of 2.
+- A CSV export is built in parts of 50,000 rows: a file within the export's budgets (up to
+  20,000,000 points) no longer fails for being longer than a browser allows one string to be.
+
 ### Gateway: historians read as the tags say now, bars read value by value on every historian
 
 - History, bars, exports and notes ask the platform for a tag's history through its tag provider
