@@ -4,7 +4,8 @@
  * now" jumps to the present and follows it. There is no separate realtime mode. Pure.
  */
 import { BAR_SETTLE_MS } from './bars';
-import { ChartState, DAY, HOUR } from './state';
+import { ChartState, DAY, HOUR, PenLimitSource, penLimitNotice, withinPenLimit } from './state';
+import { parseTime, resolveRange, spanWords } from './timeRange';
 
 export const MIN_SPAN = 1000;
 
@@ -219,4 +220,75 @@ export function finalReadDue(chart: { start: number; end: number; live: boolean 
     last: { start: number; end: number } | null, settle = BAR_SETTLE_MS): boolean {
     if (chart.live || readAt === null || now < chart.end + settle || readAt >= chart.end + settle) return false;
     return !(last && last.start === chart.start && last.end === chart.end);
+}
+
+/**
+ * The clock moved: a live range follows it, one kept as an expression (now-8h, Today so far)
+ * takes its start from the expression again, within the chart's maximum range.
+ */
+export function followClock<T extends Pick<ChartState, 'start' | 'end' | 'live' | 'expr'>>(c: T, now: number, tz: string,
+    maxRange: number): T {
+    if (c.live && c.expr) {
+        const from = parseTime(c.expr.from, tz, now);
+        const start = from === null ? null : Math.max(from, now - maxRange);
+        if (start !== null && start < now && (start !== c.start || now !== c.end)) return { ...c, start, end: now };
+    }
+    return tick(c, now);
+}
+
+/** What a configuration allows a chart now: its pens and its range. */
+export interface ChartLimits {
+    /** Most pens (penLimit). */
+    maxPens: number;
+    /** Longest range in ms (Infinity: no limit). */
+    maxRange: number;
+    /** The zone a range kept as expressions is worked out in. */
+    tz: string;
+}
+
+/** A chart snapshot as it opens now, and what of it was cut to the limits. */
+export interface AdaptedChart {
+    state: ChartState;
+    /** Pens left out past the pen limit. */
+    leftOut: number;
+    /** The span the snapshot stood for when it was cut to the maximum range, else null. */
+    cutSpan: number | null;
+}
+
+/**
+ * A chart snapshot (a saved chart, a link, the view's own chart, the chart on screen after a
+ * switch of configuration) as it opens under the configuration now: its first pens up to the pen
+ * limit, a range kept as expressions worked out now, a live one ending now, and a range longer
+ * than the maximum cut to its newest part (a live one stays live with the shorter span; an
+ * expression it no longer is goes). The snapshot itself is left as it is, so a saved chart stays
+ * the chart it was saved as; what was cut is in the answer, for the notice (adaptNotice).
+ */
+export function adaptChart(snapshot: ChartState, limits: ChartLimits, now: number): AdaptedChart {
+    const pens = withinPenLimit(snapshot, limits.maxPens);
+    let c = pens.state;
+    if (c.expr) {
+        const r = resolveRange(c.expr.from, c.expr.to, limits.tz, now);
+        c = r.ok ? { ...c, start: r.start, end: r.end, live: r.live } : { ...c, expr: undefined };
+    }
+    if (!c.expr && c.live) c = goToNow(c, now);
+    const full = c.end - c.start;
+    let cutSpan: number | null = null;
+    if (full > limits.maxRange) {
+        cutSpan = full;
+        c = { ...c, start: c.end - Math.max(MIN_SPAN, limits.maxRange), expr: undefined };
+    }
+    return { state: c, leftOut: pens.leftOut, cutSpan };
+}
+
+/** What a chart cut to the limits says (adaptChart), or null when nothing was cut. */
+export function adaptNotice(source: PenLimitSource, snapshot: ChartState, adapted: AdaptedChart, limits: ChartLimits): string | null {
+    const parts: string[] = [];
+    if (adapted.leftOut) parts.push(penLimitNotice(source, snapshot.pens.length, limits.maxPens));
+    if (adapted.cutSpan !== null) {
+        const what = source === 'link' ? 'This link covers' : source === 'view' ? 'This view asks for'
+            : source === 'saved' ? 'This saved chart covers' : 'This chart covers';
+        const max = spanWords(limits.maxRange);
+        parts.push(`${what} ${spanWords(adapted.cutSpan)} and a chart here shows at most ${max}: it shows the last ${max}.`);
+    }
+    return parts.length ? parts.join(' ') : null;
 }

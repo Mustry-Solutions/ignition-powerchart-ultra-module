@@ -1,7 +1,6 @@
 import { defaultState } from '../chart/state';
 import { FromTo, rangeSources, SharedTime, sharedTime, timeKey } from '../chart/sync';
-import { emptyHistory, pickRange } from '../chart/timeModel';
-import { followClock } from '../chart/timeRange';
+import { emptyHistory, followClock, pickRange } from '../chart/timeModel';
 import { SyncHost, SyncLink, SyncState } from '../component/SyncLink';
 
 const H = 3_600_000;
