@@ -24,7 +24,7 @@ import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Alarm periods of the pens' tags from the configuration's alarm journal: when each alarm
- * went active, was acknowledged and cleared. Only alarms on tags that are on the chart
+ * went active, was acknowledged and cleared; at most {@link #MAX_EVENTS}, the newest. Only alarms on tags that are on the chart
  * (and therefore passed the path rules) are returned.
  */
 public final class AlarmOverlay {
@@ -114,7 +114,7 @@ public final class AlarmOverlay {
         }
         List<Period> periods = assemble(rows, activeNow, start, end, start - LOOKBACK_MS);
         if (periods.size() > MAX_EVENTS) {
-            periods = periods.subList(0, MAX_EVENTS);
+            periods = newest(periods);
             truncated = true;
         }
         for (Period p : periods) {
@@ -221,6 +221,15 @@ public final class AlarmOverlay {
         }
         out.sort(java.util.Comparator.comparingLong(p -> p.active));
         return out;
+    }
+
+    /**
+     * The last {@link #MAX_EVENTS} periods by the time they went active, as notes keep the newest:
+     * the end of a range (now, on a live chart) is what a cut must not hide.
+     */
+    static List<Period> newest(List<Period> byActivation) {
+        return byActivation.size() <= MAX_EVENTS ? byActivation
+            : byActivation.subList(byActivation.size() - MAX_EVENTS, byActivation.size());
     }
 
     /**
