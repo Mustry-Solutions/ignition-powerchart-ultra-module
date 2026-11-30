@@ -668,12 +668,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             if (asked) this.openChart(asked, false);
             else this.newChart(false);
         }
-        if (this.listsCharts()) {
-            void this.savedCharts.load();
-        }
-        // (Once the user and configuration from init are in the state: React applies them later.)
+        // The list, and star clicks a reload cut short, once the user and configuration from init
+        // are in the state: React applies them later (read before, a chart that opened no saved
+        // chart saw no configuration yet and read no list).
         this.setState({}, () => {
-            if (this.mounted && this.listsCharts()) this.savedCharts.replay();
+            if (!this.mounted || !this.listsCharts()) return;
+            void this.savedCharts.load();
+            this.savedCharts.replay();
         });
     }
 
