@@ -159,7 +159,8 @@ public final class HistoryService {
     public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
             HistorianType type) throws Exception {
         Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type);
-        long width = Math.max(1, (end - start) / Math.max(1, buckets));
+        long width = r.bucketed() ? Math.max(1, (end - start) / Math.max(1, buckets))
+            : type.lineSlices(start, end, buckets).slice();
         // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
         long slack = r.series().mode() == Series.Mode.RAW ? 0 : r.bucketed() ? 2 * width : width;
         // (A discrete pen bucketed here kept only its changes: its gaps were found from every stored value.)
@@ -486,26 +487,29 @@ public final class HistoryService {
         // nothing until it recovers) has a share of 0.
         List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count,
             AggregationMode.PctGood);
+        // (Slices the historian aggregates whole, the two at the edges too: see HistorianType.)
+        HistorianType.Slices plan = type.lineSlices(start, end, buckets);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
             .paths(List.of(p, p, p, p, p))
             .aliases(List.of("avg", "min", "max", "count", "pctgood"))
             .aggregationModes(modes)
             .aggregationMode(mean)
-            .startDate(new Date(start))
-            .endDate(new Date(end))
-            .returnSize(Math.max(1, buckets))
+            .startDate(new Date(plan.from()))
+            .endDate(new Date(plan.to()))
+            .returnSize(plan.count())
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
         Series out = new Series(Series.Mode.AGGREGATED);
         // The last slice starts about one slice width before the end (half a width of margin
         // for the historian's rounding of slice times).
-        long width = Math.max(1, (end - start) / Math.max(1, buckets));
+        long width = plan.slice();
         // Only a slice still filling (one that reaches now) has part of it in the future; a
         // past range's last slice is judged like any other.
         long now = System.currentTimeMillis();
-        boolean open = end > now - width;
-        WideWriter w = new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE, type, width);
+        boolean open = plan.to() > now - width;
+        WideWriter w = new WideWriter(out, open ? Math.min(plan.to(), now) - width - width / 2 : Long.MAX_VALUE, type,
+            width, plan.to());
         run(tag, params, w);
         return w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, SETTLE_LIMIT);
     }
@@ -857,18 +861,25 @@ public final class HistoryService {
         record Unsure(int index, long from, long to, boolean noShare) {}
 
         WideWriter(Series out, long lastSliceFrom) {
-            this(out, lastSliceFrom, HistorianType.UNKNOWN, 1);
+            this(out, lastSliceFrom, HistorianType.UNKNOWN, 1, Long.MAX_VALUE);
         }
 
-        WideWriter(Series out, long lastSliceFrom, HistorianType type, long width) {
+        /** @param until rows stamped at or after it are of no slice read (the TimescaleDB historian's one more) */
+        WideWriter(Series out, long lastSliceFrom, HistorianType type, long width, long until) {
             this.out = out;
             this.lastSliceFrom = lastSliceFrom;
             this.type = type;
             this.width = Math.max(1, width);
+            this.until = until;
         }
+
+        private final long until;
 
         @Override
         void row(Object[] row, QualityCode[] qualities) {
+            if (row.length > 0 && row[0] != null && time(row[0]) >= until) {
+                return;
+            }
             // A slice with nothing stored is left out (the line runs from the slice before
             // to the one after, as raw data draws). The count decides, not the values, where the
             // historian's Count counts every sample (see HistorianType): the Core historian
