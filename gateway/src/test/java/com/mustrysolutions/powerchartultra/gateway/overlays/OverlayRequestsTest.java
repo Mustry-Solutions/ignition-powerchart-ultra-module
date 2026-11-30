@@ -305,6 +305,22 @@ class OverlayRequestsTest {
             "[default]Line1/Flow", "", 0, NOW, 0, "x"));
     }
 
+    @Test
+    void aNoteOutsideTheTimesAnyChartShowsIsRefusedBeforeAnythingIsQueued() {
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000);
+        long earliest = ReadAuthorization.EARLIEST;
+        long latest = ReadAuthorization.LATEST;
+        for (long[] t : new long[][] {{earliest - 1, 0}, {latest + 1, 0}, {NOW, latest + 1}, {1, 0}}) {
+            ChartException e = assertThrows(ChartException.class, () -> o.saveNote(access, "[default]Line1/Flow", "", 0,
+                t[0], t[1], "x"));
+            assertEquals(ChartException.Code.INVALID, e.code());
+            assertTrue(e.getMessage().contains("outside the times"), e.getMessage());
+        }
+        assertEquals(0, stored.get());
+        // (Its bounds themselves are times a chart shows.)
+        assertTrue(OverlayRequests.withinTimes(earliest) && OverlayRequests.withinTimes(latest));
+    }
+
     // ----- what changes while a request waits applies to it -----
 
     /** A note write queued behind a notes read that holds the only place. */
