@@ -16,6 +16,10 @@ All notable changes to PowerChart Ultra. The format follows
   read, a step lane's slices or the live buffer takes it, not only as the answer is written: a
   read of many long texts no longer holds them whole in the gateway's memory. Exports keep every
   value whole.
+- Bars read from the historian's aggregates whose every period is left out (one period with a
+  Sum and an uncertain Count, say) answer no bars, `incomplete`, instead of refusing the read as a
+  historian that "gives no sums"; that refusal is kept for a read whose rows hold no count or
+  aggregate at all.
 
 ### Gateway: review round 21
 
