@@ -147,6 +147,17 @@ export function notesRange(chart: { start: number; end: number; live: boolean },
     return { start: Math.max(EARLIEST, chart.start - before), end: Math.min(LATEST, end + after) };
 }
 
+/**
+ * The visible range of a notes read (`focusStart`, `focusEnd`), within the range it reads
+ * (notesRange): the notes the chart shows, which the gateway keeps before those of the margins.
+ */
+export function notesFocus(chart: { start: number; end: number; live: boolean }, now: number, read: { start: number; end: number }):
+    { focusStart: number; focusEnd: number } {
+    const focusStart = Math.min(read.end, Math.max(read.start, chart.start));
+    const focusEnd = Math.max(focusStart, Math.min(read.end, chart.live ? now : chart.end));
+    return { focusStart, focusEnd };
+}
+
 /** Whether a tag path is one of these (tag paths compare without case, as the gateway's do). */
 function onPaths(path: string, paths: string[]): boolean {
     const p = path.toLowerCase();
@@ -429,11 +440,14 @@ export class OverlayLoader {
         }
         const at = Date.now();
         const { start, end } = notesRange(v.chart, at, v.maxRange);
+        // (The visible range within it: the gateway gives its notes the allowance first, the margins
+        // only what is left, so a margin full of notes leaves none out on screen.)
+        const { focusStart, focusEnd } = notesFocus(v.chart, at, { start, end });
         this.notesTried = { key: paths.join('|'), start, end };
         this.notesReadAt = at;
         try {
             const r = await this.host.request<{ items: HistorianNote[]; failed?: Array<{ path: string; message: string }>; truncated?: boolean }>(
-                'notes', { paths, start, end });
+                'notes', { paths, start, end, focusStart, focusEnd });
             if (!this.host.mounted() || seq !== this.notesSeq) return;
             const failed = r.failed ?? [];
             this.host.update(() => ({
