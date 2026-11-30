@@ -151,7 +151,10 @@ activation, no fee per gateway.
   export point limit counts every pen in the file, bound and calculated pens too,
   and no one tag read for it (a hidden input of a calculated pen included) may give
   more; an export reads at most 20,000,000 points in all, and at most 100 MB of
-  text values in the browser (text pens, bound and calculated ones too). The gateway
+  text values in the browser (text pens, bound and calculated ones too; every bound
+  pen the file needs, a hidden input of a calculated pen too, counts before anything
+  is read). In the CSV a number is a number and a text value is quoted text, also
+  one that looks like a number (`"001"`). The gateway
   sends the points in pages of at most 20,000 points and about 8 MiB of value text,
   and refuses an export past 512 MiB of value text (a text value counts its length,
   any other value 16 bytes), naming the range. It works out only the
@@ -190,7 +193,7 @@ activation, no fee per gateway.
   from the range's end in windows sized to how many they hold, and stops once it
   has the newest (or once the historians handed over 50,000 notes in one read): a
   year of notes every minute is not loaded whole. The legend says when some were
-  left out. Notes off (View menu) hides every note, the chart's own and bound
+  left out, and a zoom or pan to a part whose notes may be among them reads them again. Notes off (View menu) hides every note, the chart's own and bound
   ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
