@@ -309,6 +309,33 @@ export function tagPath(path: string): string {
  * Accepts any parsed JSON (a saved chart, a URL, props) and returns a valid state:
  * unknown fields dropped, missing ones defaulted, sizes bounded. Never throws.
  */
+/** A pen's name, unit and format, each only as text (at most 200 characters; empty is none). */
+function penTexts(pen: PenState, raw: Record<string, unknown>): void {
+    for (const k of ['name', 'unit', 'format'] as const) {
+        const v = str(raw[k], 200);
+        if (v !== undefined && v !== '') {
+            pen[k] = v;
+        }
+    }
+}
+
+/**
+ * A tag pen of the view's own chart (props.initial.pens) by the rules a chart state's pens follow
+ * (normalizeState): its path as the gateway reads it, a name, unit and format only as text, a
+ * colour only in a colour's form (else the next one free); null without a path. Its limits are
+ * the chart's to add.
+ */
+export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
+    if (!isObj(raw)) return null;
+    const path = str(raw.path, 1000);
+    const tag = path === undefined ? '' : tagPath(path);
+    if (!tag) return null;
+    const pen: PenState = { id: newPenId(pens), kind: 'tag', path: tag, color: color(raw.color, nextColor(pens)), visible: true,
+        axis: 'auto', line: 'linear' };
+    penTexts(pen, raw);
+    return pen;
+}
+
 export function normalizeState(raw: unknown, now: number): ChartState {
     const base = defaultState(now);
     if (!isObj(raw)) {
@@ -358,12 +385,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 continue;
             }
         }
-        for (const k of ['name', 'unit', 'format'] as const) {
-            const v = str(p[k], 200);
-            if (v !== undefined && v !== '') {
-                pen[k] = v;
-            }
-        }
+        penTexts(pen, p);
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }
