@@ -54,6 +54,11 @@ describe('calculated pens', () => {
         expect(() => parse('')).toThrow(CalcError);
         expect(() => parse('{p1} +')).toThrow(/ends too early/);
         expect(() => parse('foo({p1})')).toThrow(/Unknown function/);
+        // Names every object has are no functions of an expression.
+        for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+            expect(() => parse(`${name}({p1})`)).toThrow(/Unknown function/);
+            expect(() => calculate(`${name}({p1})`, resolve)).toThrow(CalcError);
+        }
         expect(() => parse('delta({p1}, 2)')).toThrow(/takes 1/);
         expect(() => parse('{p1')).toThrow(/closing/);
         expect(() => calculate('1 + 2', resolve)).toThrow(/at least one pen/);
