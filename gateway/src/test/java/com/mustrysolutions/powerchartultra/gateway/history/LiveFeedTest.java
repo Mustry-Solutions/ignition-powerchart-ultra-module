@@ -22,7 +22,9 @@ import org.junit.jupiter.api.Test;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.model.values.BasicQualifiedValue;
+import com.inductiveautomation.ignition.common.model.values.QualifiedValue;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
+import com.inductiveautomation.ignition.common.tags.model.SecurityContext;
 import com.inductiveautomation.ignition.common.tags.model.TagManager;
 import com.inductiveautomation.ignition.common.tags.model.TagPath;
 import com.inductiveautomation.ignition.common.tags.model.event.TagChangeEvent;
@@ -91,8 +93,19 @@ class LiveFeedTest {
 
     /** A tag manager that keeps each subscription's listener, by tag path. */
     private TagManager recording(Map<String, TagChangeListener> listeners) {
+        return recording(listeners, (paths, context) -> CompletableFuture.completedFuture(paths.stream()
+            .<QualifiedValue>map(p -> new BasicQualifiedValue(1.0, QualityCode.Good, new Date())).toList()));
+    }
+
+    /** As {@link #recording(Map)}, with the tags' read permissions read through {@code reads}. */
+    private TagManager recording(Map<String, TagChangeListener> listeners,
+            java.util.function.BiFunction<List<TagPath>, SecurityContext, CompletableFuture<List<QualifiedValue>>> reads) {
         return (TagManager) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {TagManager.class},
             (proxy, method, args) -> {
+                if (method.getName().equals("readAsync") && args.length == 2) {
+                    @SuppressWarnings("unchecked") List<TagPath> paths = (List<TagPath>) args[0];
+                    return reads.apply(paths, (SecurityContext) args[1]);
+                }
                 if (method.getName().equals("subscribeAsync")) {
                     @SuppressWarnings("unchecked") List<TagPath> paths = (List<TagPath>) args[0];
                     @SuppressWarnings("unchecked") List<TagChangeListener> ls = (List<TagChangeListener>) args[1];
@@ -294,6 +307,82 @@ class LiveFeedTest {
         value(listeners, "[default]Plant/Dose", 5.0, 3000);
         feed.flush();
         assertTrue(sent.size() == 1 || times(sent.get(1), "p1").isEmpty());
+        feed.stop();
+    }
+    @Test
+    void aValueBufferedBeforeItsTagsReadPermissionsWereTightenedNeverGoesOut() throws Exception {
+        List<JsonObject> sent = new ArrayList<>();
+        Map<String, TagChangeListener> listeners = new LinkedHashMap<>();
+        // (The tags' read permissions now: Dose readable until it is tightened.)
+        java.util.Set<String> denied = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        List<SecurityContext> asked = new ArrayList<>();
+        Clearance operator = Clearance.of(com.inductiveautomation.ignition.common.auth.security.level.SecurityLevelConfig
+            .fromPaths(new String[] {"Authenticated", "Roles", "Operator"}));
+        LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
+            asked.add(context);
+            return CompletableFuture.completedFuture(paths.stream().<QualifiedValue>map(p -> denied.contains(
+                p.toStringFull()) ? new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied, new Date())
+                : new BasicQualifiedValue(1.0, QualityCode.Good, new Date())).toList());
+        }), scheduler, sent::add, t -> true, () -> 10, () -> operator);
+        Map<String, TagRef> pens = new LinkedHashMap<>();
+        pens.put("dose", new TagRef("default", List.of("Plant", "Dose")));
+        pens.put("level", new TagRef("default", List.of("Tank", "Level")));
+        assertTrue(feed.set(pens, 1000, 1));
+        // Both values pass the platform's check as they come (the listener's levels allow them) ...
+        value(listeners, "[default]Plant/Dose", 4.2, 1000);
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        // ... then Dose's read permissions are tightened before the batch goes out.
+        denied.add("[default]Plant/Dose");
+        feed.flush();
+        assertEquals(1, sent.size());
+        // (Read again under the session's levels, one read for the batch.)
+        assertEquals(1, asked.size());
+        assertEquals(operator.levels(), asked.get(0).getSecurityLevels());
+        assertEquals(List.of(), times(sent.get(0), "dose"));
+        assertEquals(List.of(1000L), times(sent.get(0), "level"));
+        assertEquals("dose", sent.get(0).getAsJsonArray("refused").get(0).getAsString());
+        // The pen stopped: what comes later for it is not even buffered.
+        value(listeners, "[default]Plant/Dose", 5.0, 2000);
+        value(listeners, "[default]Tank/Level", 43.0, 2000);
+        feed.flush();
+        assertEquals(2, sent.size());
+        assertEquals(List.of(), times(sent.get(1), "dose"));
+        assertEquals(List.of(2000L), times(sent.get(1), "level"));
+        feed.stop();
+    }
+
+    @Test
+    void aBatchWaitsForItsCheckWithoutHoldingTheSchedulerAndAnUnansweredOneIsDroppedAndSkipped() throws Exception {
+        List<JsonObject> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Map<String, TagChangeListener> listeners = new java.util.concurrent.ConcurrentHashMap<>();
+        // (A tag provider that does not answer: its reads never complete.)
+        List<CompletableFuture<List<QualifiedValue>>> reads = new java.util.concurrent.CopyOnWriteArrayList<>();
+        LiveFeed feed = new LiveFeed(recording(listeners, (paths, context) -> {
+            CompletableFuture<List<QualifiedValue>> f = new CompletableFuture<>();
+            reads.add(f);
+            return f;
+        }), scheduler, sent::add, t -> true, () -> 10, () -> Clearance.NONE);
+        assertTrue(feed.set(Map.of("p1", new TagRef("default", List.of("Tank", "Level"))), 60_000, 1));
+        value(listeners, "[default]Tank/Level", 42.0, 1000);
+        scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
+        // The scheduler is free while the check waits, and no second check starts meanwhile.
+        value(listeners, "[default]Tank/Level", 43.0, 2000);
+        scheduler.submit(feed::flush).get(1, TimeUnit.SECONDS);
+        assertEquals(1, reads.size());
+        assertEquals(0, sent.size());
+        // Unanswered past CHECK_MS: the values go unsent, the pen is reported failed (the browser
+        // subscribes it again) and a number is skipped (the browser reads its range again).
+        for (int i = 0; i < 100 && sent.isEmpty(); i++) {
+            Thread.sleep(100);
+        }
+        assertEquals(1, sent.size());
+        assertEquals(List.of(), times(sent.get(0), "p1"));
+        assertEquals("p1", sent.get(0).getAsJsonArray("failed").get(0).getAsString());
+        assertEquals(2, sent.get(0).get("n").getAsLong());
+        // A late answer changes nothing.
+        reads.get(0).complete(List.of(new BasicQualifiedValue(1.0, QualityCode.Good, new Date())));
+        scheduler.submit(() -> { }).get(1, TimeUnit.SECONDS);
+        assertEquals(1, sent.size());
         feed.stop();
     }
 }

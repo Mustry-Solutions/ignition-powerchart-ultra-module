@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -43,7 +45,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess.Clearance;
  * <p>Each subscription carries the session's security levels as they are when a value is handed
  * over ({@link TagChangeListener#getSecurityContext}), so the platform checks the tag's read
  * permissions for every value: one it refuses ({@code Bad_AccessDenied}) is never sent, and the
- * pen stops as refused.
+ * pen stops as refused. A tag's read permissions can be tightened between a value and its batch,
+ * so before a batch goes out its tags are read once more under the session's levels then (one
+ * read for all of them, {@link TagAccess#unreadableAsync}, waited for by no thread): a pen the
+ * levels may no longer read stops as refused, its values unsent. One batch is checked at a time;
+ * a check that does not answer within {@link #CHECK_MS} drops its values, its pens are reported
+ * failed (the browser subscribes them again) and its message number is skipped, so the browser
+ * reads its range again.
  *
  * <p>Every message is numbered (1, 2, 3 ... for the life of the feed), and while anything is
  * subscribed a message goes out at least every {@link #HEARTBEAT_MS}, empty when there is
@@ -60,7 +68,11 @@ public final class LiveFeed {
     /** Longest time without a message while anything is subscribed: an empty one goes out then. */
     public static final long HEARTBEAT_MS = 5000;
 
+    /** Longest wait for the permission read of a batch's tags: past it, the batch is dropped. */
+    static final long CHECK_MS = 5000;
+
     private final TagManager tags;
+    private final TagAccess access;
     private final ScheduledExecutorService scheduler;
     private final Consumer<JsonObject> send;
     private final Predicate<TagRef> guard;
@@ -84,8 +96,13 @@ public final class LiveFeed {
     /** The load of the newest live request to arrive (see {@link #arrived}); null before the first. */
     private String newestLoad;
     private boolean stopped;
+    /** The batch whose tags' read permissions are being read again, null when none is. */
+    private Held held;
 
     private record Subscription(String key, TagRef tag, TagPath path, TagChangeListener listener) {}
+
+    /** A batch taken from the buffer, with the subscriptions its values came from, waiting for its check. */
+    private record Held(Map<String, Subscription> subs, Map<String, Series> values) {}
 
     /** @param clearance the session's security levels now, which every value is checked under */
     public LiveFeed(TagManager tags, ScheduledExecutorService scheduler, Consumer<JsonObject> send,
@@ -98,6 +115,7 @@ public final class LiveFeed {
             java.util.function.LongSupplier clock) {
         this.clock = clock;
         this.tags = tags;
+        this.access = new TagAccess(tags);
         this.scheduler = scheduler;
         this.send = send;
         this.guard = guard;
@@ -265,13 +283,85 @@ public final class LiveFeed {
     }
 
     /**
-     * One batch. Nothing it throws leaves it: an exception out of a task scheduled with a fixed
-     * delay would end the task, and with it the chart's live values.
+     * One batch: values buffered go out once their tags' read permissions are read again (see the
+     * class notes), a heartbeat or what was refused or failed at once. Nothing it throws leaves it:
+     * an exception out of a task scheduled with a fixed delay would end the task, and with it the
+     * chart's live values. Nothing here waits for the permission read.
      */
     void flush() {
+        try {
+            Held h;
+            List<TagRef> check = new ArrayList<>();
+            synchronized (this) {
+                if (stopped || held != null) {
+                    return; // (one batch is checked at a time: what came meanwhile waits for the next)
+                }
+                prune();
+                if (pending.isEmpty()) {
+                    h = null;
+                } else {
+                    Map<String, Subscription> from = new LinkedHashMap<>();
+                    for (String key : pending.keySet()) {
+                        Subscription s = subs.get(key);
+                        from.put(key, s);
+                        if (s != null) {
+                            check.add(s.tag());
+                        }
+                    }
+                    h = new Held(from, new LinkedHashMap<>(pending));
+                    pending.clear();
+                    held = h;
+                }
+            }
+            if (h == null) {
+                publish(null, null, false);
+                return;
+            }
+            Clearance c = clearance.get();
+            CompletableFuture<Set<String>> read;
+            try {
+                read = access.unreadableAsync(check, c == null ? Clearance.NONE : c);
+            } catch (RuntimeException e) {
+                read = CompletableFuture.failedFuture(e);
+            }
+            if (read.isDone()) {
+                // (Answered already, as a cached read can be: sent from here, the scheduler.)
+                Set<String> unreadable = read.exceptionally(e -> null).join();
+                publish(h, unreadable, unreadable == null);
+                return;
+            }
+            read.orTimeout(CHECK_MS, TimeUnit.MILLISECONDS).whenComplete((unreadable, error) -> {
+                // (Sent from the scheduler, as every batch is; the read's own thread is the tags'.)
+                try {
+                    scheduler.execute(() -> publish(h, unreadable, error != null));
+                } catch (RuntimeException e) {
+                    publish(h, unreadable, error != null);
+                }
+            });
+        } catch (RuntimeException e) {
+            log.debugf("Live: a batch failed: %s", e.toString());
+        }
+    }
+
+    /** Numbers and sends the next message, with the values of {@code h} once checked; one at a time, in number order. */
+    private void publish(Held h, Set<String> unreadable, boolean unchecked) {
         synchronized (sendLock) {
             try {
-                JsonObject msg = next();
+                JsonObject msg;
+                synchronized (this) {
+                    if (h != null) {
+                        if (held != h) {
+                            return;
+                        }
+                        held = null;
+                    }
+                    try {
+                        msg = next(h, unreadable, unchecked);
+                    } catch (RuntimeException e) {
+                        requeue(h);
+                        throw e;
+                    }
+                }
                 if (msg != null) {
                     send.accept(msg);
                 }
@@ -281,16 +371,41 @@ public final class LiveFeed {
         }
     }
 
-    /** The next message, numbered, or null when there is nothing to send and no heartbeat is due. */
-    private synchronized JsonObject next() {
-        if (stopped) {
-            return null;
+    /**
+     * A batch that failed to go out: its values back in the buffer, before what came since, for
+     * the pens still subscribed as they were (checked again with the next batch).
+     */
+    private synchronized void requeue(Held h) {
+        if (h == null || stopped) {
+            return;
         }
-        JsonObject series = new JsonObject();
-        JsonArray stoppedKeys = new JsonArray();
-        JsonArray failedKeys = new JsonArray();
-        // The configuration may have changed since the subscription: ask again, also
-        // for its pen limit (the pens beyond it, in the order they came, stop).
+        Map<String, Series> back = new LinkedHashMap<>();
+        for (Map.Entry<String, Series> e : h.values().entrySet()) {
+            Subscription was = h.subs().get(e.getKey());
+            if (was == null || subs.get(e.getKey()) != was) {
+                continue;
+            }
+            Series s = e.getValue();
+            Series since = pending.remove(e.getKey());
+            for (int i = 0; since != null && i < since.size(); i++) {
+                if (s.size() >= MAX_BUFFER) {
+                    s.markTruncated();
+                    break;
+                }
+                s.add(since.time(i), since.value(i), since.quality(i));
+            }
+            back.put(e.getKey(), s);
+        }
+        back.putAll(pending);
+        pending.clear();
+        pending.putAll(back);
+    }
+
+    /**
+     * The configuration may have changed since the subscription: asked again, also for its pen
+     * limit (the pens beyond it, in the order they came, stop).
+     */
+    private void prune() {
         int limit;
         try {
             limit = maxPens.getAsInt();
@@ -306,26 +421,59 @@ public final class LiveFeed {
                 allowed = false;
             }
             if (!allowed) {
-                subs.remove(s.key());
-                pending.remove(s.key());
-                unsubscribe(s);
-                refused.add(s.key());
+                stopPen(s, refused);
             }
         }
+    }
+
+    private void stopPen(Subscription s, List<String> why) {
+        subs.remove(s.key());
+        pending.remove(s.key());
+        unsubscribe(s);
+        why.add(s.key());
+    }
+
+    /**
+     * The next message, numbered, or null when there is nothing to send and no heartbeat is due.
+     * {@code h}: a checked batch, its values sent for the pens still subscribed as they were and
+     * readable ({@code unreadable} by {@link TagAccess#key}); {@code unchecked}: its check did
+     * not answer, so nothing of it goes out.
+     */
+    private synchronized JsonObject next(Held h, Set<String> unreadable, boolean unchecked) {
+        if (stopped) {
+            return null;
+        }
+        JsonObject series = new JsonObject();
+        JsonArray stoppedKeys = new JsonArray();
+        JsonArray failedKeys = new JsonArray();
         long now = clock.getAsLong();
-        if (pending.isEmpty() && refused.isEmpty() && failed.isEmpty()) {
+        prune();
+        boolean skip = false;
+        if (h != null) {
+            for (Map.Entry<String, Series> e : h.values().entrySet()) {
+                Subscription was = h.subs().get(e.getKey());
+                if (was == null || subs.get(e.getKey()) != was) {
+                    continue; // (replaced, removed or stopped meanwhile: its values go with it)
+                }
+                if (unchecked) {
+                    stopPen(was, failed);
+                    skip = true;
+                } else if (unreadable == null || unreadable.contains(TagAccess.key(was.tag()))) {
+                    stopPen(was, refused);
+                } else {
+                    series.add(e.getKey(), e.getValue().toJson());
+                }
+            }
+        }
+        if (series.size() == 0 && refused.isEmpty() && failed.isEmpty()) {
             // Nothing new: an empty message once the last one is a heartbeat ago (a little early
             // rather than one flush late), only while something is subscribed.
             if (subs.isEmpty() || now - lastSent < HEARTBEAT_MS - 100) {
                 return null;
             }
         }
-        for (Map.Entry<String, Series> e : pending.entrySet()) {
-            series.add(e.getKey(), e.getValue().toJson());
-        }
         refused.forEach(stoppedKeys::add);
         failed.forEach(failedKeys::add);
-        pending.clear();
         refused.clear();
         failed.clear();
         if (subs.isEmpty()) {
@@ -335,6 +483,10 @@ public final class LiveFeed {
         msg.addProperty("gen", generation);
         if (load != null) {
             msg.addProperty("loadId", load);
+        }
+        // (Values dropped unchecked are a message lost: its number is skipped, so the browser reads its range again.)
+        if (skip) {
+            ++sent;
         }
         msg.addProperty("n", ++sent);
         msg.add("series", series);
@@ -355,6 +507,7 @@ public final class LiveFeed {
         }
         subs.clear();
         pending.clear();
+        held = null;
         stopFlusher();
     }
 
