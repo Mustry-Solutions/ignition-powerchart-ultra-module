@@ -245,7 +245,11 @@ public record ChartConfiguration(
                 .<ChartConfiguration>withValidatingRename(c -> ConfigurationRules.checkRename(c.resource(), c.oldName())))
             .build();
 
-    /** Missing values (a hand-edited file) fall back to defaults; lists never null; a limit left out is no limit. */
+    /**
+     * Missing values (a hand-edited file) fall back to defaults; lists never null; a limit left out
+     * is no limit. An admin role left out reads as none (empty), not as the form's default
+     * Administrator: no role then manages every chart.
+     */
     public ChartConfiguration {
         databaseConnection = trim(databaseConnection);
         tablePrefix = tablePrefix == null || tablePrefix.isBlank() ? TablePrefix.DEFAULT : tablePrefix.trim();
