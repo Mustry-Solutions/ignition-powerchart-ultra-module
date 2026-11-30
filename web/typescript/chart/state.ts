@@ -231,6 +231,25 @@ export function penLimit(config: { maxPens?: number | null; penLimit?: number } 
     return MAX_PENS_IN_STATE;
 }
 
+/** Where a chart with more pens than a configuration allows came from, for what its notice says. */
+export type PenLimitSource = 'link' | 'view' | 'saved' | 'chart';
+
+/**
+ * A chart cut to the pens a configuration allows: its first `max` pens, in their order (a
+ * calculation over a pen left out says its input is missing), and how many were left out.
+ */
+export function withinPenLimit(state: ChartState, max: number): { state: ChartState; leftOut: number } {
+    if (state.pens.length <= max) return { state, leftOut: 0 };
+    return { state: { ...state, pens: state.pens.slice(0, max) }, leftOut: state.pens.length - max };
+}
+
+/** What a chart cut to the pen limit says: how many pens it had, and that the first are shown. */
+export function penLimitNotice(source: PenLimitSource, total: number, max: number): string {
+    const what = source === 'link' ? `This link has ${total} pens` : source === 'view' ? `This view asks for ${total} pens`
+        : source === 'saved' ? `This saved chart has ${total} pens` : `This chart has ${total} pens`;
+    return `${what} and a chart here has at most ${max}: the first ${max} are shown.`;
+}
+
 const EXPR = /^(now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?|\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?)$/;
 
 /** A kept From and To, when both read as time expressions. */
