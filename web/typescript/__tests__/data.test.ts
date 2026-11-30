@@ -504,6 +504,34 @@ describe('bound pens', () => {
         expect(parseQuality(-1073741056)).toBe(2); // Error
     });
 
+    test('qualities as text, as a query or a script may give them: numeric text is the code, true and false booleans', () => {
+        expect(parseQuality('192')).toBe(0);
+        expect(parseQuality(' 192 ')).toBe(0);
+        expect(parseQuality('300')).toBe(1);
+        expect(parseQuality('600')).toBe(2);
+        expect(parseQuality('-2147483136')).toBe(2);
+        expect(parseQuality('1073742080')).toBe(1);
+        expect(parseQuality('true')).toBe(0);
+        expect(parseQuality('TRUE')).toBe(0);
+        expect(parseQuality('false')).toBe(2);
+        expect(parseRows([{ t: 1e12, v: 1, q: '192' }, { t: 2e12, v: 2, q: 'false' }]).data.q).toEqual([0, 2]);
+    });
+
+    test('a dataset as Perspective hands it to a component: one object per row keyed by its column names', () => {
+        // (PropertyTree.read of a dataset prop, 8.3.6: its columns' data row by row, in column order.)
+        const rows = [{ sampled_at: 2e12, ntu: 0.42 }, { sampled_at: 1e12, ntu: 0.4 }];
+        const { data, skipped } = parseRows(rows);
+        expect(skipped).toBe(0);
+        expect(data.t).toEqual([1e12, 2e12]);
+        expect(data.v).toEqual([0.4, 0.42]);
+        // A known value name is the value wherever it is, the time the first column of another name.
+        expect(parseRows([{ value: 7, sampled_at: 1e12, approved: 192 }]).data).toEqual({ mode: 'raw', t: [1e12], v: [7] });
+        expect(parseRows([{ sampled_at: '2026-11-25T10:00:00Z', reading: 3, quality: 'Bad' }]).data)
+            .toEqual({ mode: 'raw', t: [Date.UTC(2026, 10, 25, 10)], v: [3], q: [2] });
+        // And as { columns, rows } by the same rule.
+        expect(parseRows({ columns: [{ name: 'sampled_at' }, { name: 'ntu' }], rows: [[1e12, 0.4]] }).data.v).toEqual([0.4]);
+    });
+
     test('rows as objects with any common key, sorted, bad rows skipped', () => {
         const { data, skipped } = parseRows([
             { t_stamp: '2026-11-25T10:00:00Z', value: '7.25', quality: 192 },

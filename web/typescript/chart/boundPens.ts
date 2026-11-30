@@ -6,10 +6,12 @@
  *  - a list of objects: [{ "t": 1732521600000, "v": 7.2, "q": 192, "min": 7.0, "max": 7.4 }, ...]
  *    timestamp key: t, ts, time, timestamp, t_stamp, date (epoch ms, ISO text or a date);
  *    value key: v, value, val, y; quality key (optional): q, quality (Ignition code, 192 good,
- *    or "Good"/"Bad"/true/false); min and max (optional) draw a band.
+ *    or "Good"/"Bad"/true/false, also as text); min and max (optional) draw a band. A dataset
+ *    bound into the prop reaches the component as such a list, one object per row keyed by
+ *    its column names (Perspective 8.3.6, PropertyTree.read): keys of other names are taken
+ *    in their order, the first the time and the first other the value (see columnsOf).
  *  - a list of [t, value] or [t, value, quality] pairs;
- *  - a dataset as Perspective sends it ({ columns, rows } or { $columns, data }): the first
- *    date or number column is the time, the first other column the value.
+ *  - a dataset as { columns, rows } or { $columns, data }, its columns by the same rule.
  *
  * A pen can pass its limits beside its data: limits: { "lo": 6.9, "hi": 7.3, "draw": "band" }.
  * And how often it has a row at least: gapAfter (ms, or text such as "15m", "2h"): rows further
@@ -64,6 +66,37 @@ export interface BoundPenDef {
 const T_KEYS = ['t', 'ts', 'time', 'timestamp', 't_stamp', 'tstamp', 'date', 'datetime'];
 const V_KEYS = ['v', 'value', 'val', 'y'];
 const Q_KEYS = ['q', 'quality'];
+
+/** Where each part of a row is, by column (or key) index; -1: none. */
+interface Columns {
+    t: number;
+    v: number;
+    q: number;
+    min: number;
+    max: number;
+}
+
+/**
+ * The columns of a row by their names (any case): the time and value by their known names, else
+ * the time the first column of no known name and the value the first other one (a dataset's
+ * `sampled_at`, `value`; `sampled_at`, `ntu`), quality, min and max only by their names. A row
+ * with no value column has no time by position either.
+ */
+function columnsOf(names: string[]): Columns {
+    const lower = names.map((n) => n.toLowerCase());
+    const find = (keys: string[]) => lower.findIndex((n) => keys.includes(n));
+    const q = find(Q_KEYS);
+    const min = lower.indexOf('min');
+    const max = lower.indexOf('max');
+    const named = new Set([...T_KEYS, ...V_KEYS, ...Q_KEYS, 'min', 'max']);
+    const free = lower.map((n, i) => (named.has(n) ? -1 : i)).filter((i) => i >= 0);
+    let t = find(T_KEYS);
+    let v = find(V_KEYS);
+    // (A time by position only beside a value: a row of one other key, { foo: 1 }, has no time.)
+    if (t < 0 && free.length >= (v < 0 ? 2 : 1)) t = free.shift()!;
+    if (v < 0 && t >= 0) v = free.find((i) => i !== t) ?? -1;
+    return { t, v, q, min, max };
+}
 
 /** The unit of a bound pen's numeric row times (`timeUnit`): epoch milliseconds unless it says seconds. */
 export type TimeUnit = 'ms' | 's';
@@ -133,6 +166,12 @@ export function parseQuality(x: unknown): number {
     if (typeof x === 'boolean') {
         return x ? GOOD : BAD;
     }
+    // (As text too, as a query or a script may give it: "192", "true".)
+    if (typeof x === 'string') {
+        const s = x.trim();
+        if (/^[-+]?\d+(\.\d+)?$/.test(s)) return parseQuality(parseFloat(s));
+        if (/^(true|false)$/i.test(s)) return parseQuality(s.toLowerCase() === 'true');
+    }
     if (typeof x === 'number' && Number.isFinite(x)) {
         // As Ignition reads them: a full 32-bit code has its level in the top two bits
         // (0 good, 1 uncertain, 2 bad, 3 error), e.g. Good 192, Uncertain 1073742080,
@@ -155,22 +194,6 @@ export function parseQuality(x: unknown): number {
     return BAD;
 }
 
-function pick(o: Record<string, unknown>, keys: string[]): unknown {
-    for (const k of keys) {
-        if (k in o) {
-            return o[k];
-        }
-    }
-    const lower = new Map(Object.keys(o).map((k) => [k.toLowerCase(), k]));
-    for (const k of keys) {
-        const real = lower.get(k);
-        if (real !== undefined) {
-            return o[real];
-        }
-    }
-    return undefined;
-}
-
 interface Row {
     t: unknown;
     v: unknown;
@@ -186,16 +209,8 @@ function datasetRows(o: Record<string, unknown>): Row[] | null {
     if (!Array.isArray(cols) || !Array.isArray(rows)) {
         return null;
     }
-    const names = cols.map((c) => String(typeof c === 'object' && c !== null ? (c as Record<string, unknown>).name : c)
-        .toLowerCase());
-    const find = (keys: string[]) => names.findIndex((n) => keys.includes(n));
-    let ti = find(T_KEYS);
-    let vi = find(V_KEYS);
-    if (ti < 0) ti = 0;
-    if (vi < 0) vi = ti === 0 ? 1 : 0;
-    const qi = find(Q_KEYS);
-    const mini = names.indexOf('min');
-    const maxi = names.indexOf('max');
+    const names = cols.map((c) => String(typeof c === 'object' && c !== null ? (c as Record<string, unknown>).name : c));
+    const { t: ti, v: vi, q: qi, min: mini, max: maxi } = columnsOf(names);
     // Row-major [[...], ...], or column-major [[col0...], [col1...]] when that is the only fit.
     const first = rows[0];
     const rowMajor = !(rows.length === names.length && Array.isArray(first) && first.length !== names.length);
@@ -213,13 +228,23 @@ function datasetRows(o: Record<string, unknown>): Row[] | null {
 
 function toRows(data: unknown): Row[] {
     if (Array.isArray(data)) {
+        // (The columns of each set of keys worked out once: a dataset's rows all have the same.)
+        const known = new Map<string, Columns>();
         return data.map((r) => {
             if (Array.isArray(r)) {
                 return { t: r[0], v: r[1], q: r[2] };
             }
             if (typeof r === 'object' && r !== null) {
                 const o = r as Record<string, unknown>;
-                return { t: pick(o, T_KEYS), v: pick(o, V_KEYS), q: pick(o, Q_KEYS), min: o.min, max: o.max };
+                const keys = Object.keys(o);
+                const id = keys.join('\u0000');
+                let c = known.get(id);
+                if (!c) {
+                    c = columnsOf(keys);
+                    known.set(id, c);
+                }
+                const at = (i: number) => (i < 0 ? undefined : o[keys[i]]);
+                return { t: at(c.t), v: at(c.v), q: at(c.q), min: at(c.min), max: at(c.max) };
             }
             return { t: undefined, v: undefined };
         });

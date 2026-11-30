@@ -12,13 +12,14 @@ import {
     parseCompareTimes, shiftTo
 } from '../chart/compare';
 import { browserTimeZone, formatInput, formatLong, validTimeZone } from '../chart/format';
-import { arrange, Geometry, TILE_MIN_PLOT, xOf } from '../chart/layout';
+import { Geometry, xOf } from '../chart/layout';
 import { Favourite, StarStatus } from '../chart/favourites';
 import { exprLabel, fitLabel, fullLabel, labelModel, PenLabel, shortestLabel } from '../chart/names';
 import { textMeasurer } from './measure';
 import { Address, linkRefused } from './Address';
 import { SyncLink, SyncState } from './SyncLink';
-import { AlarmEvent, buildOption, RenderPen, sameRenderPens } from '../chart/options';
+import { AlarmEvent, RenderPen, sameRenderPens } from '../chart/options';
+import { chartModel } from '../chart/chartModel';
 import { limitsOf, markCurrent, coversPast, ResolvedLimits } from '../chart/limits';
 import { CompareBars, CompareHistory, evaluateCalcs, PenDataCache } from '../chart/penData';
 import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
@@ -44,7 +45,7 @@ import { ChartCanvas, NoteFlag } from './ChartCanvas';
 import { noteFlags } from '../chart/flags';
 import { ReadingContext, readoutTrace, TraceView, traceView } from '../chart/readings';
 import { Legend, LegendMode, Readout } from './Legend';
-import { alarmPen, compareErrors, headComparisons, laneHead, LegendPen, legendPens, readoutRows } from '../chart/legend';
+import { alarmPen, compareErrors, headComparisons, LegendPen, legendPens, readoutRows } from '../chart/legend';
 import { headShows, LegendHead } from './LegendHead';
 import { CalcDialog, CalcValues, CompareDialog, ConfirmDialog, NoteDialog as NoteDialogView, NotePen, SaveDialog } from './Dialogs';
 import { NoteDialog, NoteDialogs, NoteDialogState } from './NoteDialogs';
@@ -58,7 +59,7 @@ import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
 import { editorBox, stepPen } from '../chart/editor';
-import { errorText } from './errors';
+import { errorText, startAgain } from './errors';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
 export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
@@ -388,6 +389,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.ticker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
+        window.clearTimeout(this.startTimer);
         this.areaObserver?.disconnect();
         this.loader.dispose();
         this.bars.dispose();
@@ -503,6 +505,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
      */
     private switchConfiguration() {
         this.configGen++;
+        // (A start made again after a failure is this start now.)
+        window.clearTimeout(this.startTimer);
+        this.startFailures = 0;
         // (An export running stops: nothing more is asked or saved under the old configuration.)
         [...this.exportStops].forEach((stop) => stop());
         this.chartGen++;
@@ -603,6 +608,10 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.afterChartChange(chart, url);
     }
 
+    /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
+    private startFailures = 0;
+    private startTimer = 0;
+
     private async start(): Promise<void> {
         let config: ConfigInfo | null = null;
         let configNotice: Notice | null = null;
@@ -618,9 +627,19 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.setState({ user: init.user, config, notice: configNotice });
         } catch (e) {
             if (!current()) return;
-            this.setState({ phase: 'failed', failure: errorText(e) });
+            // (A start that did not come through this time is made again after the backoff, and says so.)
+            const retry = startAgain(e, this.startFailures);
+            this.setState({ phase: 'failed', failure: retry ? retry.text : errorText(e) });
+            if (retry) {
+                this.startFailures++;
+                window.clearTimeout(this.startTimer);
+                this.startTimer = window.setTimeout(() => {
+                    if (current()) this.setState({ phase: 'starting', failure: null }, () => this.start());
+                }, retry.wait);
+            }
             return;
         }
+        this.startFailures = 0;
         const now = Date.now();
         // The page's own chart again, now that the pen limit is known (on the first start
         // only: a later configuration change keeps the chart on screen, within its limit).
@@ -1730,7 +1749,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }));
     }
 
-    /** Option, axis layout and geometry, rebuilt only when what they show changed. */
+    /** Option, axis layout and geometry (chart/chartModel.ts), made again only when what they show changed. */
     private chartModel(pens: RenderPen[], data: Record<string, PenResult>) {
         const chart = this.state.chart;
         const notes = this.shownNotes().drawn;
@@ -1741,31 +1760,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (key.every((k, i) => k === this.optionCache.key[i]) && sameRenderPens(pens, this.optionCache.pens)) {
             return this.optionCache;
         }
-        const end = chart.end;
-        const axisPens = pens.map((p) => {
-            const st = chart.pens.find((x) => x.id === p.id)!;
-            return {
-                id: p.id, unit: p.unit, side: st.axis, visible: p.visible, discrete: p.discrete, plot: st.plot,
-                data: p.data, extra: p.compare?.map((c) => c.data), linear: p.line !== 'step',
-                limits: p.limits?.levels.map((l) => l.value), bars: p.style === 'bar' && !p.discrete ? { now: Date.now() } : undefined
-            };
+        const model = chartModel({
+            chart, pens, width: this.state.size.w, height: this.state.size.h, tile: this.props.props.display === 'clean', notes,
+            alarms: this.state.alarms, readAt: this.state.loaded?.asOf, tz: this.tz, now: Date.now(), label: (id) => this.labelOf(id),
+            measure: this.measureLane
         });
-        // (A dashboard tile does not scroll: its plots may be shorter, so the date under the time axis stays in view.)
-        const { layout, geometry: g, autoStacked } = arrange(axisPens, chart.start, end, chart.stacked, chart.axes, this.state.size.w,
-            this.state.size.h, chart.plotMode ?? 'unit', !!chart.onePlot, this.props.props.display === 'clean' ? TILE_MIN_PLOT : undefined);
-        // (Each step lane's header: its label and the colour key of its states, fitted to the lane.)
-        const headed = pens.map((p) => {
-            const lane = layout.lanes.indexOf(p.id);
-            return lane >= 0 && g.lanes[lane] ? { ...p, laneHead: laneHead(p, this.labelOf(p.id), g.lanes[lane].width, this.measureLane) } : p;
-        });
-        const option = buildOption({
-            // (Drawn up to the time the data was read, the same cutoff the readings use, not the
-            // clock at drawing: else "last read" moved whenever anything redrew.)
-            pens: headed, layout, geometry: g, start: chart.start, end, until: chart.live ? end : Math.min(end, Date.now(), this.state.loaded?.asOf ?? Infinity), tz: this.tz,
-            now: Date.now(), live: chart.live,
-            markers: chart.markers, band: chart.band, notes, alarms: this.state.alarms
-        });
-        this.optionCache = { key, pens, option, layout, geometry: g, autoStacked };
+        this.optionCache = { key, pens, ...model };
         return this.optionCache;
     }
 

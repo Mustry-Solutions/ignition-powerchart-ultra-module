@@ -881,3 +881,21 @@ describe('live values that may have been lost', () => {
         expect(h.ops('history')).toHaveLength(1);
     });
 });
+
+describe('comparisons beside the history read', () => {
+    test("each comparison is read whether or not the chart's own read succeeds", async () => {
+        const h = harness({ comparisons: [day] });
+        h.state.chart = { ...h.state.chart, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [own, cmp] = h.ops('history');
+        expect(own.payload.stream).toBeUndefined();
+        expect(cmp.payload.stream).toBe('compare0');
+        own.reject(Object.assign(new Error('The gateway is busy.'), { code: 'busy' }));
+        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+        cmp.resolve({});
+        await settle();
+        expect(h.said.failed).toEqual([expect.stringContaining('Could not load the data')]);
+        expect(h.state.compare.day.pens.p1.t).toEqual([T0 - MIN]);
+    });
+});

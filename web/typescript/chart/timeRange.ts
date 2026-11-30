@@ -159,6 +159,21 @@ export function rangeText(start: number, end: number, live: boolean, tz: string,
     return { from: formatInput(start, tz), to: formatInput(end, tz) };
 }
 
+/**
+ * From and To as a Time Range writes them to its props for bindings: the expressions as picked;
+ * live, the span to the second (90 s is now-90s, never rounded to minutes); a fixed range, its
+ * edges to the millisecond with the offset of an hour that comes twice (formatInput's form, as
+ * a link keeps them), so they read back as the very instants.
+ */
+export function valueText(start: number, end: number, live: boolean, tz: string, expr?: RangeExpr): { from: string; to: string } {
+    if (expr) return { from: expr.from, to: expr.to };
+    if (live) {
+        const e = spanExpr(Math.max(1, Math.round((end - start) / 1000)) * 1000);
+        return { from: `now-${e}`, to: 'now' };
+    }
+    return { from: formatInput(start, tz, true), to: formatInput(end, tz, true) };
+}
+
 /** From and To as typed or picked, kept with a range that is relative to now. */
 export interface RangeExpr {
     from: string;

@@ -440,9 +440,10 @@ def labPens(output):
 		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
 			"start": long(start), "end": long(end), "data": pens["pH"],
 			"limits": {"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}},
-		# The same rows as a dataset, the shape a query binding returns by default.
+		# The same rows as a dataset, the shape a query binding returns by default, its columns named
+		# as in the table: the first column is the time, the next the value.
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
-			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["t_stamp", "value"],
+			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["sampled_at", "ntu"],
 				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
 		# The README's Batch yield: bars unless the chart shows it otherwise.
 		{"id": "batch-yield", "name": "Batch yield", "unit": "%", "style": "bar", "visible": False,

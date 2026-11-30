@@ -525,3 +525,15 @@ describe('another configuration', () => {
         expect(h.ops('notes')).toHaveLength(3);
     });
 });
+
+describe('a range wholly after now', () => {
+    test('has had no alarms yet: none read until it has started', () => {
+        const h = harness({ chart: { start: T0 + 2 * H, end: T0 + 4 * H, live: false, alarms: true } });
+        h.loader.afterRead();
+        expect(h.ops('alarms')).toHaveLength(0);
+        expect(h.state.alarms).toEqual([]);
+        jest.setSystemTime(T0 + 2 * H + 30_000);
+        h.loader.covered(T0 + 2 * H + 30_000);
+        expect(h.ops('alarms').map((s) => [s.payload.start, s.payload.end])).toEqual([[T0 + 2 * H, T0 + 2 * H + 30_000]]);
+    });
+});

@@ -1,5 +1,5 @@
 import { formatInput } from '../chart/format';
-import { monthGrid, parseTime, quickRanges, rangeLabel, rangeText, resolveRange, spanExpr, spanWords, startOf } from '../chart/timeRange';
+import { monthGrid, parseTime, quickRanges, rangeLabel, rangeText, resolveRange, spanExpr, spanWords, startOf, valueText } from '../chart/timeRange';
 import { DAY, HOUR } from '../chart/state';
 
 const TZ = 'Europe/Brussels';
@@ -266,5 +266,31 @@ describe('a time no Date holds, or a day the calendar has not', () => {
         }
         expect(at('2028-02-29 10:00')).toBe('2028-02-29 10:00:00');
         expect(at('2026-01-31')).toBe('2026-01-31 00:00:00');
+    });
+});
+
+describe('the From and To a Time Range writes for its bindings', () => {
+    const BXL = 'Europe/Brussels';
+    const now = Date.UTC(2026, 10, 30, 11, 0, 0);
+
+    test('a live range keeps its span to the second: 90 s is now-90s, never rounded to minutes', () => {
+        expect(valueText(now - 90_000, now, true, BXL)).toEqual({ from: 'now-90s', to: 'now' });
+        expect(valueText(now - 2 * HOUR, now, true, BXL)).toEqual({ from: 'now-2h', to: 'now' });
+        const back = resolveRange('now-90s', 'now', BXL, now);
+        expect(back.ok && back.end - back.start).toBe(90_000);
+    });
+
+    test('a fixed range keeps its milliseconds and the offset of the hour that comes twice', () => {
+        // 02:30:00.250 on 25 October 2026 in Brussels, once in summer time (+02:00), once in winter time (+01:00).
+        const first = Date.UTC(2026, 9, 25, 0, 30, 0, 250);
+        const second = Date.UTC(2026, 9, 25, 1, 30, 0, 250);
+        const v = valueText(first, second, false, BXL);
+        expect(v).toEqual({ from: '2026-10-25 02:30:00.250 +02:00', to: '2026-10-25 02:30:00.250 +01:00' });
+        const back = resolveRange(v.from, v.to, BXL, now);
+        expect(back.ok && [back.start, back.end]).toEqual([first, second]);
+    });
+
+    test('expressions as picked are written as they are', () => {
+        expect(valueText(0, 1, false, BXL, { from: 'now-1d/d', to: 'now-1d/d' })).toEqual({ from: 'now-1d/d', to: 'now-1d/d' });
     });
 });
