@@ -100,7 +100,10 @@ activation, no fee per gateway.
   historian's leaves out bad ones and Good codes below 192, gives such a slice a
   count of 0 beside its numbers: the gateway reads its stored values to tell,
   up to 200,000 of them per pen, and draws a slice it could not tell as uncertain,
-  never as empty. The Core historian counts every sample.)
+  never as empty. The Core historian counts every sample.) A long range's slices
+  are read as the historian aggregates them (the Core historian in whole multiples
+  of the slice since 1970, the TimescaleDB historian in whole rollups), so a spike
+  is drawn in the slice of its own time, at either end of the range too.
   Data point markers appear when points are sparse (or always, or never).
 - **Gaps**: a time with nothing stored is a break in the line, the band, the
   markers and a step lane, when the tag says how often it stores. A value that
@@ -257,8 +260,8 @@ the platform's REST API at
 `/data/api/v1/resources/com.mustrysolutions.powerchartultra/configuration`
 (lists as JSON arrays, or as text with one entry per line). A configuration
 stored with a mistake shows as faulted with the reason, with a warning in the
-gateway log: one whose settings break a rule still loads (and saves nothing until
-corrected), one whose `config.json` cannot be read at all (a limit that is no
+gateway log: one whose settings break a rule still loads, and a chart that uses it says
+why and shows nothing until it is corrected; one whose `config.json` cannot be read at all (a limit that is no
 whole number, say) does not run, and keeps the chart table it owns until it can be read again
 (also when another configuration has its name but for case). A renamed configuration keeps its chart table,
 also when its old name is given to a new configuration on another table.
@@ -283,7 +286,8 @@ of the tag, and the tag browser and search do not list it. Its pen says "Your se
 not allow reading this tag", nothing more. The historians do not check read permissions, so the
 gateway does: it reads the tag under the session's security levels before each read and again
 before the answer goes out, and an answer read while the session's levels changed (a sign-in or
-sign-out) is refused. A tag that no longer exists has no permissions left to check: its stored
+sign-out) is refused. Live values are checked as each one comes and again right before each batch
+goes out; browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
 history stays readable within the roots.
 
 ### Tables
