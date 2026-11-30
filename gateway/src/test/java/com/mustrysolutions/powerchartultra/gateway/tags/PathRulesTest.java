@@ -102,4 +102,19 @@ class PathRulesTest {
         assertTrue(open.allowedTag("[x:System]Gateway/CPU/CPU_Usage").isEmpty());
         assertTrue(PathRules.parse("[histprov:Core]Plant/Flow").isEmpty());
     }
+
+    @Test
+    void aWildcardIsNoPartOfAPath() {
+        // (No tag name holds one, and the alarm journal reads a path as a LIKE pattern.)
+        PathRules open = new PathRules(List.of(), List.of());
+        for (String p : List.of("[default]*", "[default]Plant/*", "[default]Plant/Fl?w", "[default]Plant/%",
+                "[default]Pl%nt/Flow", "[*]Plant/Flow", "[def?ult]Plant/Flow")) {
+            assertTrue(PathRules.parse(p).isEmpty(), p);
+            assertTrue(open.allowedTag(p).isEmpty(), p);
+        }
+        // (What real names hold stays: "_", "-", "(", ")", ":", spaces and letters of any script;
+        // a provider's resource name may hold "%".)
+        assertTrue(PathRules.parse("[default]Plant_1/Flow-A (l:s) \u00e9t\u00e9").isPresent());
+        assertTrue(PathRules.parse("[my_provider%]Plant/Flow").isPresent());
+    }
 }
