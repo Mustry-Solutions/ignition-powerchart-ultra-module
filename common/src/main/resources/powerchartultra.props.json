@@ -149,6 +149,11 @@
                     "data": {
                         "description": "Rows of timestamp and value: a list of objects ({t, v, q?, min?, max?}), a list of [t, value] pairs, or a dataset."
                     },
+                    "timeUnit": {
+                        "type": "string",
+                        "enum": ["ms", "s"],
+                        "description": "The unit of numeric row times: ms (default) for epoch milliseconds, s for epoch seconds."
+                    },
                     "start": {
                         "description": "For a pen that follows the visible range: the start its query asked for (output.dataStart as it read it), epoch milliseconds."
                     },
