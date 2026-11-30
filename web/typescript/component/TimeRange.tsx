@@ -95,7 +95,7 @@ export class PowerChartTimeRange extends Component<ComponentProps<TimeRangeProps
      * bound to start and end follows.
      */
     private source: RangeSource = {
-        id: newSourceId(),
+        id: newSourceId(Date.now(), Math.random()),
         reflect: (t: SharedTime) => {
             // (An expression keeps the zone it means on the chart: Today in Brussels stays that on
             // a picker in UTC, as it moves on with the clock and in the value written.)

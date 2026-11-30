@@ -315,8 +315,11 @@ describe('the Time Range a chart is bound to', () => {
 
     test('a new Time Range gets an id of its own', () => {
         const { newSourceId } = require('../chart/sync') as typeof import('../chart/sync');
-        const ids = new Set(Array.from({ length: 50 }, () => newSourceId()));
+        const ids = new Set(Array.from({ length: 50 }, () => newSourceId(Date.now(), Math.random())));
         expect(ids.size).toBe(50);
+        // (The time and the random number make it: the same two, the same id.)
+        expect(newSourceId(1000, 0.5)).toBe(newSourceId(1000, 0.5));
+        expect(newSourceId(1000, 0.5)).not.toBe(newSourceId(1001, 0.5));
     });
 
     test('a chart cut to its maximum range knows it while it shows the cut', () => {
