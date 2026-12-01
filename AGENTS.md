@@ -456,12 +456,15 @@ Perspective session.
     header, the comparisons its head has room for and the earlier bars that failed, the phone
     readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
-    points, state colours, bar summaries).
+    points, state colours, bar summaries; a historian note's key, `h:` and its id, or for one the
+    historian keeps no id for what it holds, `historianKeys`; whether it can be changed here, not
+    without an id nor cut short, `noteFixed`; a cut note's text with an ellipsis, `noteText`).
   - `discrete.ts`: lanes, step-lane segments and state colours.
   - `flags.ts`: note flags.
   - `bars.ts`: bars per period in words, where the latest period of a range ends on the
     gateway's rule of periods (`barPeriodEnd`, `barsEnd`) and a refresh of the periods still
-    open, which replaces every kept bar ending after where it starts.
+    open, which replaces every kept bar ending after where it starts, `qualityMixed` and
+    `incomplete` kept only with the times they were said for (`mergeBars`, `barFlags`).
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
@@ -539,14 +542,17 @@ Perspective session.
     are dropped and read again as skipped ones, `boundHeld`; a live chart whose read failed waits 10 s and up to a minute before it reads
     the same again, and a whole read that said `busy` or `timeout` is made again after that wait
     on a fixed range too (also a refresh of a range already loaded, while the chart still shows
-    it for the same pens), what the chart said of it taken away once a read comes through
+    it for the same pens, and a live refresh for values that may have been lost, forced while it
+    shows the same span of the same pens; skipped values it was to bring back stay owed), what the
+    chart said of it taken away once a read comes through
     (`recovered`); a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
     loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
     while the read still applies, the same pens, range, width and plan, else the whole range,
-    `retry`).
+    `retry`; the component's 5 s clock of a range ending after now reads through `clockRead`,
+    nothing while a failed read waits and never a range and pens the gateway refused).
   - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history, on the
     same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
     whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
@@ -583,7 +589,8 @@ Perspective session.
     set its plot, note flags and notes list are made from, none while Notes is off,
     `shownNotes`).
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
-    of their answers, star clicks kept across a reload; a clean display reads no list).
+    of their answers, star clicks kept across a reload; a clean display reads no list; the saved
+    chart on screen takes what the user may do with it from the list and a check, `withAccess`).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
     screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
@@ -591,7 +598,8 @@ Perspective session.
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
   - `NoteDialogs.ts`: as `SavedChartDialogs`, for what the note dialog does on screen (open, submit
-    to a tag pen's historian or kept with the chart, remove); the dialog keeps the chart generation it
+    to a tag pen's historian or kept with the chart, remove; a change of a historian note that can
+    no longer be stored there refused with why, its draft kept, `unsaved`); the dialog keeps the chart generation it
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
     write's answer closes or fails only the dialog that asked. The historian writes stay
     `OverlayLoader`'s.

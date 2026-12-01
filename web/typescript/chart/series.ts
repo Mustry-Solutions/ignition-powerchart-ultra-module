@@ -63,10 +63,24 @@ export interface PenData {
      * gives no usable aggregate for (see BARS_INCOMPLETE), rather than a bar of the rest.
      */
     incomplete?: boolean;
+    /**
+     * Bars per period built from more than one read (mergeBars): the times each read's
+     * `qualityMixed` and `incomplete` were said for, kept with them so a flag goes once the bars it
+     * was said of are read again or out of view. Without it, the flags hold for every bar.
+     */
+    barFlags?: BarFlags[];
     /** Exact text of values JavaScript numbers cannot hold (large integers), by index. */
     exact?: Record<number, string>;
     /** The live slice still filling at the end of the series (always its last point). */
     open?: OpenSlice;
+}
+
+/** What a bars read said of the bars it gave from `from` to `to` (see PenData.barFlags). */
+export interface BarFlags {
+    from: number;
+    to: number;
+    qualityMixed?: boolean;
+    incomplete?: boolean;
 }
 
 /**

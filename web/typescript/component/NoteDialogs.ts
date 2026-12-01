@@ -9,6 +9,7 @@
  * dialog that asked, not one opened since. The historian reads and writes are OverlayLoader's; no
  * React, so its races are tested on their own.
  */
+import { noteFixed } from '../chart/penRows';
 import { ChartState, newNoteId } from '../chart/state';
 import type { NotePen } from './Dialogs';
 import { errorText } from './errors';
@@ -73,9 +74,9 @@ export class NoteDialogs {
         this.host.update({ dialog: { kind: 'note', t, penId, gen: this.host.generation() } as NoteDialog, dialogBusy: false, dialogError: null });
     }
 
-    /** Opens the dialog to change a historian note (only for a user who may). */
+    /** Opens the dialog to change a historian note (only for a user who may, and one that can be changed: noteFixed). */
     openEdit(n: HistorianNote): void {
-        if (!this.host.canNote()) return;
+        if (!this.host.canNote() || noteFixed(n)) return;
         this.host.update({ dialog: { kind: 'note', t: n.time, edit: n, gen: this.host.generation() } as NoteDialog, dialogBusy: false, dialogError: null });
     }
 
@@ -100,12 +101,19 @@ export class NoteDialogs {
 
     /**
      * The dialog submitted: on the tag pen chosen, stored in its historian (only by a user who may);
-     * without one, kept with the chart. Refused once the chart on screen is another.
+     * a new note without one is kept with the chart. A change of a historian note that can no longer
+     * be stored there (the user may no longer store notes, or its pen left the chart) is refused with
+     * why, its draft kept: it is never made a note of the chart beside the one in the historian.
+     * Refused once the chart on screen is another.
      */
     async submit(v: NoteValues): Promise<void> {
         const d = this.current();
         if (!d) return;
         const pen = v.penId && this.host.canNote() ? this.host.notePens().find((p) => p.id === v.penId) : undefined;
+        if (d.edit && !pen) {
+            this.host.update({ dialogBusy: false, dialogError: this.unsaved() });
+            return;
+        }
         if (!pen) {
             // No tag pen to put it on: the note stays with this chart.
             const notes = this.host.state().chart.notes;
@@ -122,8 +130,18 @@ export class NoteDialogs {
     async remove(n: HistorianNote): Promise<void> {
         const d = this.current();
         if (!d) return;
+        if (!this.host.canNote()) {
+            this.host.update({ dialogBusy: false, dialogError: this.unsaved() });
+            return;
+        }
         this.host.update({ dialogBusy: true, dialogError: null });
         await this.write(d, () => this.host.overlays.deleteNote(n));
+    }
+
+    /** Why a change of a historian note can no longer be stored (its draft stays in the dialog). */
+    unsaved(): string {
+        return this.host.canNote() ? 'This note can no longer be saved: its pen is no longer on the chart.'
+            : 'This note can no longer be saved: you may no longer change notes here.';
     }
 
     /**
