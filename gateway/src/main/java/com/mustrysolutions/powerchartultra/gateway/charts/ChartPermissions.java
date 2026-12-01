@@ -14,6 +14,9 @@ import java.util.List;
  *   <li>Edit, rename, move, delete: the owner or the admin role.</li>
  *   <li>Share (any visibility but private): an editor who has a share role or is admin;
  *       with no share roles configured, every editor who may save.</li>
+ *   <li>Notes (historian annotations on the pens' tags): signed-in users with a note role or
+ *       the admin role; with no note roles configured, everyone who may save. Notes live in the
+ *       historian, so this does not need a chart database.</li>
  * </ul>
  */
 public final class ChartPermissions {
@@ -21,11 +24,24 @@ public final class ChartPermissions {
     private final String adminRole;
     private final List<String> saveRoles;
     private final List<String> shareRoles;
+    private final List<String> noteRoles;
 
-    public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles) {
+    public ChartPermissions(String adminRole, List<String> saveRoles, List<String> shareRoles, List<String> noteRoles) {
         this.adminRole = adminRole == null ? "" : adminRole.trim();
         this.saveRoles = saveRoles == null ? List.of() : List.copyOf(saveRoles);
         this.shareRoles = shareRoles == null ? List.of() : List.copyOf(shareRoles);
+        this.noteRoles = noteRoles == null ? List.of() : List.copyOf(noteRoles);
+    }
+
+    /** Adds, changes and removes notes on the pens' tags. */
+    public boolean canNote(ChartUser user) {
+        if (!user.authenticated()) {
+            return false;
+        }
+        if (isAdmin(user)) {
+            return true;
+        }
+        return noteRoles.isEmpty() ? saveRoles.isEmpty() || user.hasAnyRole(saveRoles) : user.hasAnyRole(noteRoles);
     }
 
     public boolean isAdmin(ChartUser user) {

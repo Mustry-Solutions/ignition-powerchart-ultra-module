@@ -12,9 +12,13 @@ activation, no fee per gateway.
 
 ## What it does
 
-- **Tag browser** with search, friendly names (the tag's tooltip), units and a
-  mark on tags already on the chart. It starts at the configured browse roots
-  and never shows tags outside them.
+- **Tag tree** like a file tree: tag providers, folders and tags with a data
+  type icon, the tag's name (as the legend names its pen) with its friendly name
+  (the tag's tooltip) in grey beside it, its unit, and a checkbox ticked
+  for tags already on the chart. Tick a tag to add it or drag it onto the chart;
+  arrow keys move through the tree. Search finds tags by name or path. It starts
+  at the configured browse roots and never shows tags outside them. The open folders
+  and the search stay as they were while another tab of the side panel shows.
 - **Any historian.** Tag pens read through the 8.3 tag history API, so Core,
   SQL Historian, TimescaleDB, Factry and other providers all work. Reads are
   tall and raw: every stored value, not a resampled grid.
@@ -24,46 +28,209 @@ activation, no fee per gateway.
   Zoom in and the raw points come back.
 - **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
   only. Drag an axis to move it, scroll on it to scale it, double-click it to go
-  back to automatic. **Stack** puts each unit in its own plot in one click.
-- **One time model**: span presets, a typed range on a 24-hour clock in the
-  chart's time zone, span lock, Go to now and Live. Live appends new values as
-  they arrive; it never re-queries the window, so values on screen do not move.
+  back to automatic. A scale belongs to its plot: with a plot per pen, or plots
+  set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
+- **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
+  the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
+  pen's settings (or drag the pen in the Pens tab onto another plot, or onto
+  "new plot", up to 12 plots); the Pens tab lists the pens plot by plot. A fourth unit on one
+  plot switches the chart to a plot per unit; a message says so, with **Undo**.
+  One plot picked by hand stays one plot with any number of units. Where the
+  unit axes side by side would leave too little room to plot (a phone), the
+  chart shows a plot per unit and One plot cannot be picked. The Plots menu and
+  Chart settings follow the same rule and say the same.
+- **Editors beside the chart** (see [Editors](#editors)): a pen's settings, chart
+  settings, a calculated pen and comparisons open in the side panel's place, so
+  the chart stays in view and shows every change at once. Step to the previous or
+  next pen without closing. On a tablet (600 to 900 px) an editor opens under the
+  chart, which keeps its width and axes; on a phone it takes the whole component,
+  with a back button to the chart.
+- **One time model, one time picker**: the range button says what is shown
+  ("Last 8 hours", "Yesterday", "20 Nov, 08:00 to 16:00"). It opens a range
+  picker: the quick ranges (your own list, see `quickRanges`) beside From and To
+  as a date and a time on a 24-hour clock in the chart's time zone, and a
+  calendar of two months (one on a narrow screen, a sheet on a phone). Click the
+  first day, then the last: a band previews the range, which runs to the end of
+  the last day (shown as `24:00`). **Now** on To makes the range follow the clock
+  (Live). A range relative to now (`now-8h`) stays relative when the chart is
+  saved or linked, and the picker says so; a typed time beside it (From
+  `2026-11-5 8:00` To now) stays that fixed time, written out in full
+  (`2026-11-05 08:00:00`); "Relative expression" swaps the date
+  and time fields for Grafana-style expressions (`now-6h`, `now-1d/d` for
+  yesterday 00:00, `now/w` for this week, `now/d+6h` for today 06:00). The last
+  ranges you applied are listed under Recent. Enter applies, Escape cancels.
+  By keyboard the calendar and the quick ranges are one Tab stop each: the arrow
+  keys move a day or a week (Home and End to the week's Monday and Sunday, Page Up
+  and Page Down a month, with Shift a year) and Enter picks; Tab stays in the
+  panel until it closes. A From or To that does not read is marked, says why under
+  its field (with what an expression is made of), and Apply waits until it reads.
+  The quick range that is the range being picked is the one checked. On a phone
+  the quick ranges and a custom range are two sections, one open at a time; the
+  custom range opens on the range's days.
+  Next to the button: back and forward by half the range, zoom out, and Live;
+  Lock the span is in the picker (a click on a day then moves the whole range
+  there). Live appends new values as they arrive; it never re-queries the
+  window, so values on screen do not move.
 - **Readable time axis**: ticks on whole minutes, hours, midnights, Mondays and
-  months in the chart's time zone, with the date written where the day changes.
+  months in the chart's time zone, with the date written where the day changes. A
+  tick on the range's very start or end (Yesterday's midnights) is labelled on every
+  chart, its label drawn inward. A dashboard tile keeps the row with the date: its
+  plots get shorter rather than run under the legend.
 - **Zoom and pan**: drag to box zoom, Shift-drag (or the pan tool, or one finger)
   to pan, scroll or pinch to zoom, with Back and Reset. Drag a value axis up or
   down to scale it around the point you grabbed, Shift-drag it to move it, and
   double-click it to go back to auto-range.
 - **X-trace**: click the chart to pin a trace, Ctrl or Alt-click for more. Each
   pen shows its value in its own unit and number format; boxes never overlap
-  and stay at their timestamp while you pan. Hover shows the same readout.
-- **Boolean, string and state pens** as step lanes with the state's text.
+  and stay at their timestamp while you pan. Hover shows the same readout. The
+  trace's time is written in full in its badge on the time axis ("Fri 27 Nov 2026 21:32:18");
+  a time inside a box (a bar's period, a comparison's time) in one short form
+  ("Fri 27 Nov 21:00").
+- **Boolean, string and state pens** as step lanes with the state's text, in
+  colours per state set on the gateway, per chart or in a binding. Unset, a
+  boolean's True is a deep teal and False grey on every chart, whatever the pen's
+  place. A text value of more than 256 characters (a tag's or a binding's) reaches the chart cut, with its
+  length and a checksum of the whole (`… (4096 characters, #1a2b3c4d)`), so two
+  long values that differ only further on stay two states; an export writes it whole.
+- **Show a pen as** a line, step line, area, bars, points or state lane, per pen.
+- **Limits** per pen (see [Limits](#limits)): HiHi, Hi, Lo and LoLo from the tag's alarm
+  setpoints (or its engineering range), from a binding, or typed; drawn as lines, a band beyond
+  them, or both. Beyond a limit the line takes the limit's colour and the x-trace says "▲ Hi".
+- **Bars per period**: a tag pen shown as bars can have one bar per so many minutes, hours,
+  days, weeks or months (see below), each the sum, average, median, minimum, maximum or count
+  of the values stored in it.
 - **Data quality**: bad-quality periods are gaps with a red band, also when a
   long range is aggregated (a slice of only bad samples is a gap, a partly bad
-  one is uncertain); uncertain values are marked in the readout and the legend.
-  A time with nothing stored is drawn as a line between its neighbours, as the
-  historian stores values on change: an outage shows as a gap only when bad
-  quality was stored for it. (A historian whose Count aggregate counts only good
-  samples shows an all-bad slice of a long range the same way; the Core
-  historian counts every sample.) Data point markers appear when points are sparse
-  (or always, or never).
+  one is uncertain, however few of its samples are good or bad: a second of a bad
+  value in an hour's slice is, while the Core historian's rounding of a whole good
+  hour, about a millisecond short, is not); uncertain values are
+  marked in the x-trace.
+  (A historian whose Count aggregate leaves samples out, as the TimescaleDB
+  historian's leaves out bad ones and Good codes below 192, gives such a slice a
+  count of 0 beside its numbers: the gateway reads its stored values to tell,
+  up to 200,000 of them per pen, and draws a slice it could not tell as uncertain,
+  never as empty. The Core historian counts every sample.) A long range's slices
+  are read as the historian aggregates them (the Core historian in whole multiples
+  of the slice since 1970, the TimescaleDB historian in whole rollups), so a spike
+  is drawn in the slice of its own time, at either end of the range too.
+  Data point markers appear when points are sparse (or always, or never).
+- **Gaps**: a time with nothing stored is a break in the line, the band, the
+  markers and a step lane, when the tag says how often it stores. A value that
+  does not change is not stored again, and no historian tells that from a time
+  nothing was stored (the gateway was down), so the tag's own history settings
+  decide, for every historian alike:
+  - **Max Time Between Samples** (`historyMaxAge`): a value at least that often;
+  - sample mode **Periodic** with a **historical deadband of 0**: every sample at
+    the sample rate, also an unchanged one. With a deadband (the default, 0.01)
+    an unchanged value is not stored, so the rate says nothing.
+
+  A gap is more than twice that (and at least 10 seconds more): the line stops at
+  the last value, the x-trace says "nothing stored since 05:36", and a range with
+  nothing stored at all says "No data in this range". Aggregated reads break where
+  the empty slices are surely longer than that; a read whose last stored value is
+  long before its end (a minute allowed for store and forward) ends on a gap.
+  Live values continue the line as they come, however far apart: a value that
+  does not change is not sent again. When a pen's values come faster than the
+  gateway passes them on (more than 5,000 between two live batches), the chart
+  reads the history of the range again a few seconds later for the ones skipped.
+  The mark goes only when that read is raw and its stored values reach across
+  the whole skipped time; otherwise the pen keeps it and the chart says the
+  history does not show that all of them were stored. Live values that come while a
+  pen's history is still on its way are kept for it up to 20,000 per pen and 100,000
+  per chart; past that they are dropped and read again the same way. A tag with neither setting (on change, or a
+  deadband) has no gaps: a long time without a stored value is the value
+  holding, drawn as a line between its neighbours (an outage shows only when bad
+  quality was stored for it). To have a gap shown for such a tag, give it a Max
+  Time Between Samples. Bound pens say it with `gapAfter`.
 - **Saved charts** with folders: save, save a copy, rename, share or make
   private, revert, delete with confirmation, and a "Changed" mark.
+- **Favourites**: star any chart you can open, from the chart list or beside the
+  chart's title; your starred charts head the Charts tab. Shared charts show how
+  many people starred them, and the list sorts by it.
 - **URL state**: the whole chart is in the link (after `#pcu=`), so an unsaved
   chart can be shared too.
+- **Synchronised charts**: charts with the same `syncGroup` share their time:
+  hover, x-traces, zoom, pan, Go to now and Live (see *Synchronised charts*).
 - **Export** to CSV or Excel: every stored point of the pens on screen over the
   visible range, one column per pen with its name and unit, real timestamps.
-  The Excel file has a Chart sheet saying what was exported.
+  The Excel file has a Chart sheet saying what was exported. The configuration's
+  export point limit counts every pen in the file, bound and calculated pens too,
+  and no one tag read for it (a hidden input of a calculated pen included) may give
+  more; an export reads at most 20,000,000 points in all, and at most 100 MB of
+  text values in the browser (text pens, bound and calculated ones too; every bound
+  pen the file needs, a hidden input of a calculated pen too, counts against both
+  before anything is read). In the CSV a number is a number and a text value is quoted text, also
+  one that looks like a number (`"001"`). An Excel file with a text value longer
+  than the 32,767 characters an Excel cell holds is refused before it is written,
+  naming the pen and the time; the CSV keeps the whole value. The Excel file is
+  compressed as each sheet is written, so the browser never holds a sheet whole (a
+  browser without `CompressionStream` refuses one past 256 MB: export CSV). The gateway
+  sends the points in pages of at most 20,000 points and about 8 MiB of value text,
+  and refuses an export past 512 MiB of value text (a text value counts its length,
+  any other value 16 bytes), naming the range. It works out only the
+  calculated pens the file needs (the visible ones and what they use), at most
+  20,000,000 calculated values in all. A range that starts after now has nothing
+  stored yet: the chart says so and asks the gateway for nothing. The file names
+  and calculates its pens as they were when the export started, also when another
+  chart is opened while it runs; a switch of the chart's configuration stops it.
 - **Calculated pens**: expressions over other pens (derivative, delta, offset,
   scale, sum, ...).
-- **Period comparison**: the same pens a day, week or year earlier, dashed.
+- **Period comparison**: the same pens a day, week or year earlier, or from
+  earlier starts you give (View > Compare with > Other times…, or the
+  `compareTo` prop), up to four at once. Each comparison is the chart's span from
+  its start, lined up with the chart's start, drawn in its own dash and a lighter
+  shade of the pen's colour, with its own entry in the legend's head and x-trace values.
+  An x-trace box says a preset in the legend's words ("1 week earlier") and any
+  other by the time of the value it shows ("Sun 22 Nov 18:15"); its tooltip has both.
+  Point at a comparison in the legend's head (or tap it, until tapped again) to bring
+  its curves and x-trace boxes forward while the others fade. A pen shown as bars per
+  period is compared bar for bar: the earlier period's bars, with the same period and
+  value, as outlines over the pen's own bars.
 - **Alarms and notes**: alarm periods of the pens' tags from an alarm journal,
-  notes placed on the chart and annotations you bind (batches, shifts, ...).
-- **Mobile**: the side panel becomes a drawer, controls wrap, touch pans and
-  pinches.
+  and notes. A note is put on a pen at a time (or over a period) and stored in
+  that pen's historian as an 8.3 annotation, the same record
+  `system.historian.storeAnnotations` writes and `system.historian.queryAnnotations`
+  reads: notes written by scripts show on the chart, and notes made on the chart
+  are seen by every chart and script. Any historian that keeps annotations works
+  (Core, the Mustry TimescaleDB historian, ...). Notes can be changed and deleted
+  from the Pens tab (a note moved to another time is stored under a new id, the
+  one before removed; when that removal does not happen, or the gateway cannot tell
+  in time, the chart says so and keeps both, and the same move again removes the old
+  one without storing a third, also from another session and before the historian lists
+  the new one; moves of one note are made one at a time, over every configuration, and a
+  move of a note another move or a delete took away is refused; a note already at the new
+  time with the same text is someone else's and stays). A note the historian keeps no id
+  for, or one longer than the chart shows (its text ends in an ellipsis), is shown but
+  changed only where it is stored; a change that can no longer be stored (your note
+  permissions went meanwhile) keeps its draft and says so. Annotations you bind (batches, shifts, ...) show too. A chart
+  shows the newest 1,000 notes of its range over all its pens, those of the range on
+  screen first, the margin read around it only filling what they leave; since the historian
+  hands over a range's notes as one list, the gateway reads each pen's notes back
+  from the range's end in windows sized to how many they hold, and stops once it
+  has the newest (or once the historians handed over 50,000 notes in one read): a
+  year of notes every minute is not loaded whole. The legend says when some were
+  left out, and a zoom or pan to a part whose notes may be among them reads them again. The
+  gateway sends at most 1,000 characters of a note's text (the most a chart writes; a longer
+  one, from a script, is marked as cut) and at most 2 MB of note text in one answer, the
+  newest notes first; a note stored without an id (by a script) is sent with none. Neither
+  a cut note nor one without an id is edited on the chart, and the gateway refuses to change or
+  remove a note whose stored text is longer than 1,000 characters, with why, also when it grew
+  after the chart read it. Notes off (View menu) hides every note, the chart's own and bound
+  ones too.
+- **Legend** under the chart, naming every pen by its tag path (see *Legend*).
+- **Clean display** for dashboards (`display: "clean"`): only the plot, its
+  legend and the hover values; no buttons, no time selection, no zoom, and the
+  mouse wheel scrolls the page. A tile with a range of its own says it at its top
+  right ("Last 24 hours"); one that follows a `range` prop leaves that to the
+  Time Range component.
+- **Mobile**: the side panel becomes a drawer (and starts closed on a screen under
+  about 900 px wide), controls wrap, touch pans and pinches. The legend has rows a finger can hit, and a tap on the chart pins a
+  trace whose values take the legend's place.
 - **Runtime restrictions**: browse roots, allowed historians, maximum pens,
   range and export size come from the gateway configuration and are checked on
-  the gateway for every request. A typed or edited link cannot reach other tags.
+  the gateway for every request. A typed or edited link cannot reach other tags,
+  and a path with `*`, `?` or `%` in a folder or tag name (no Ignition name holds
+  one) is refused.
 
 ## Install
 
@@ -71,7 +238,7 @@ activation, no fee per gateway.
    [releases](https://github.com/Mustry-Solutions/ignition-powerchart-ultra-module/releases)
    and install it under **Platform > System > Modules**. Ignition 8.3 and the
    Perspective module are required.
-2. Open **Platform > PowerChart Ultra > Configurations** and create a
+2. Open **Services > PowerChart Ultra** and create a
    configuration named `default`. Pick the database connection for saved charts;
    the tables are created on first use. Everything else has a sensible default.
 3. In the Designer, drop **PowerChart Ultra** (palette category *Mustry
@@ -82,59 +249,410 @@ activation, no fee per gateway.
 The sample project (`sample/project`) has these pages ready, plus a read-only
 overview trend and a page on a restricted configuration. Each release has it as
 `PowerChart-Ultra-Sample-Project-x.y.z.zip`, ready for the gateway's project
-import. Copy its `Trends` view into your project to start. Its demo script
+import, with the example views (`Trends`, `Timescale`, `Dashboard`, `Overview`,
+`Restricted`, `Batches`, `Sync`, `SyncTile` and `TwoCharts`); the repository's
+sample also has views only its end-to-end tests use (`Late`, `LongText`, `Limited`,
+`OwnRange`, `Pair`, `Pinned` and `Switch`), left out of the ZIP. Copy its `Trends` view into your project to start. Its demo script
 creates demo tags, users and history only on a gateway started with the
 environment variable `PCU_DEMO=1`, as the dev stack is; on any other gateway it
 does nothing, so no demo user with a known password appears.
 
 ## Gateway configuration
 
-Each named configuration (**Platform > PowerChart Ultra > Configurations**) has:
+Each named configuration (**Services > PowerChart Ultra**) has a name of its own: a chart finds
+its configuration by name whatever the case, so two names that differ only in case are refused,
+and two such configurations already stored (copied in by hand, say) do not run until all but one
+are renamed or deleted; the gateway page says so. Each has:
 
 | Setting | Meaning |
 |---|---|
-| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports. |
-| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to (also while it is disabled), and one that is renamed or deleted hands them on to the next configuration that uses them. |
+| Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
+| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`), which is lower case (`Line1_` gives `line1_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
+| Roles that may add notes | Who may add, change and delete notes (historian annotations on the pens' tags). Empty: everyone who may save. The admin role always may. Other users can still add a note that stays with their chart. |
 | Allowed historians | Pens read history only from these historian providers. Empty: all. Live values follow the browse roots, so a realtime tag in the roots still shows live. |
-| Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider. |
-| Maximum pens, range (days), export points | Limits per chart. |
-| Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. |
+| Tag browser roots | Tag paths such as `[default]Plant`; the browser starts here and pens must be under one of them. Empty: every tag provider but `[System]` (the gateway's own tags), which a chart then neither shows nor reads; name a root under `[System]` to trend those. |
+| Maximum pens, range (days), export points | Limits per chart: 1 to 200 pens, 1 to 36,600 days, 1,000 to 20,000,000 points. Empty (the default): 200 pens, no limit on the range (a chart still shows 100 years at most, from 1 February 1970 to 31 December 9999, and the gateway reads no range beyond that), 20,000,000 points per export. |
+| State colours | Colours of step-lane states for every chart of this configuration, one per line: a state's value or label, then a colour, such as `Cleaning = #2f6fb0` (case does not matter; `True` and `False` name booleans). States not listed get an automatic colour. A chart can set its own colours per pen, and a binding per state (see [Bound pens](#bound-pens)); a binding's colour wins over the chart's, and the chart's over the configuration's, also when one names the state by its value and the other by its label. |
+| Alarm journal | Journal for the alarm overlay. Blank: no alarm overlay. The overlay covers ranges up to 31 days and finds alarms that went active up to 7 days before the range (older ones while still active, or when their clear or acknowledgement falls in that week or later), with their clear up to about three months after the range. The journal is read in windows of bounded time, newest first, and a clear after the range is asked for by the alarm's event id, so a chattering alarm does not make one read load weeks of rows; past 50,000 rows the newest alarms are shown and the chart says some were left out. |
 
-A change applies at once, without a gateway restart. **Test** checks the
-database and counts the saved charts. Configurations are ordinary 8.3 config
-resources (`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
-so they can be kept in Git and deployed like any other resource.
+Changing the database connection or table prefix of a configuration with saved
+charts points it at other tables, where none of them are: they stay in the old
+tables, and changing back shows them again. The edit drawer shows a warning as
+soon as either field differs from the stored one ("Saving switches this
+configuration to other tables"), and such a change is stored only when the same
+Save has **Switch Chart Storage** ticked (Saved Charts, in the edit drawer only).
+Without it, **Save Changes** is refused in one line that points at the warning
+("Not saved: 12 saved charts would stop showing. Tick Switch Chart Storage to
+switch (see the warning above)."). The box confirms that one Save: it is never kept (the gateway
+clears it right after the Save, and the drawer always opens with it clear), and
+nothing is remembered between Saves, so a refused or cancelled edit, or another
+session, never confirms a later one. The platform shows the refusal as an error
+toast; a module cannot change its kind. The platform's form cannot show a field
+only when it applies, so the box is always in the edit drawer, with its use in
+its description.
+
+The page is built from the platform's own resource components, as Ignition's
+built-in pages are: the list with each configuration's status, a create wizard and an
+edit drawer with the settings in sections (Limits and Display behind **Show
+Advanced** on a new configuration), and a row menu with Edit, Rename,
+Duplicate, Test Connection, Disable and Delete. A change applies at once,
+without a gateway restart, also to the charts open on it: they keep what is on
+screen and take the new limits, state colours and permissions (a chart that no
+longer fits is cut, and says so; in a sync group only that chart shows less,
+the group keeps its range). Their tag tree starts again and their tags are read
+again; a change of what may be read (the roots, the historians, the alarm
+journal) also reads their history, bars, comparisons, notes and alarms again,
+keeping the chart's pens and settings. A change of the database connection or
+table prefix, or a configuration made, removed or renamed, starts those charts
+again as a change of their `configuration` prop does.
+
+- **Status**: RUNNING (with the saved chart count, checked in the background
+  about every 15 seconds), NO DATABASE (charts can be explored, not saved),
+  DISABLED, or FAULTED; click FAULTED for the reason, such as a database
+  connection that does not exist or a setting with a mistake.
+- **Test Connection** checks the tables now and counts the saved charts.
+- **Checked before saving**, on the page and for every other way in: a valid
+  name, table prefix, tag browser roots and state colours, limits within their
+  range, and chart tables of its own (a table prefix another configuration uses
+  on the same database is refused, and so is a **Duplicate** of a configuration
+  that saves charts, as the copy would share its tables). The refusal says why.
+- Lists (roles, historians, roots, state colours) are typed one per line.
+
+Configurations are ordinary 8.3 config resources
+(`data/config/resources/core/com.mustrysolutions.powerchartultra/configuration/<name>/`),
+so they can be kept in Git and deployed like any other resource, and they have
+the platform's REST API at
+`/data/api/v1/resources/{list,find,...}/com.mustrysolutions.powerchartultra/configuration`
+(lists as JSON arrays, or as text with one entry per line). A configuration
+stored with a mistake shows as faulted with the reason, with a warning in the
+gateway log: one whose settings break a rule still loads, and a chart that uses it says
+why and shows nothing until it is corrected; one whose `config.json` cannot be read at all (a limit that is no
+whole number, say) does not run, and keeps the chart table it owns until it can be read again
+(also when another configuration has its name but for case). A renamed configuration keeps its chart table,
+enabled or disabled, also when its old name is given to a new configuration and when another
+configuration reaches the same database through a second connection. Two records with one key (a
+configuration folder copied by hand) do not run, and the gateway page says why: delete the copy,
+or remove the `uuid` from its `resource.json` so it gets a key of its own. A rename first brings
+the configuration's chart table up to date and records its key there, reading the table again at
+every rename whatever the gateway found before; while its database does not answer, the rename is
+refused with why, and the table stays its own. A table claimed before keys
+takes a key only from the configuration of exactly the name it records: while another
+configuration has that name but for case, or none has it exactly, no key is written and the rename
+that would write it is refused, saying what to rename or delete first.
+An upgrade keeps every configuration; a description that the earlier page
+kept as an attribute moves to the resource's own description on start, and a configuration
+without a key (written by hand) is given one, its chart table kept.
 
 The component's `configuration` prop names the configuration it uses. The gateway
 ignores writes to it from the browser, but it trusts bindings: bind it only to
 values the browser cannot set (not to a URL or page parameter, nor to a session
 property a client script writes), or a user could pick a looser configuration.
+When it changes, the chart reads everything again under the new configuration; a
+saved chart on screen goes (the chart stays as an unsaved one) unless the view asks for
+it through `chartId` or the page's path, and then opens again under the new one.
+
+### Tag read permissions
+
+A tag's own read permissions in Ignition (the security levels of its Read Permissions) apply to
+everything a chart shows of it, on top of the configuration's browse roots and historians. A
+session whose security levels do not meet them (Perspective's: Public, Authenticated, the user's
+roles, the security zones) gets no history, bars, export, notes, alarms, live values or tag info
+of the tag, and the tag browser and search do not list it. Its pen says "Your security levels do
+not allow reading this tag", nothing more. The historians do not check read permissions, so the
+gateway does: it reads the tag under the session's security levels before each read and again
+right before the answer goes out, under the levels the session holds then, and an answer goes out
+only while the session still holds the levels that last read was made under (a sign-in or
+sign-out in between refuses it). Bars wait for all their pens, so their tags are read again once
+all are in: a pen whose permissions were tightened while another was slow sends nothing. Live
+values are checked as each one comes and again right before each batch goes out (a batch whose
+check was read under levels the session no longer holds, or that would go out after a sign-in or
+sign-out or a switch or change of the configuration that no longer allows its tags, is dropped, and
+the chart subscribes again and reads its range); browse and search check what they found once more right before they answer. A note
+is added, changed, moved or removed only once its place with the tag's historian is taken and the tag is read
+again after it: permissions tightened while the note waited for that place store nothing. A tag that no longer exists has no permissions left to check: its stored
+history stays readable within the roots.
+
+A read is allowed only when the tag's provider answered. The gateway asks the provider for the
+tag's name under the session's levels (not its value, which is bad whenever a device is down), so
+a tag on a remote tag provider whose gateway is not connected is refused while the provider is
+unavailable, with why: "The tag provider could not say whether your security levels allow reading
+this tag (Bad_NotConnected)". Its history is not shown even though the historian could still read
+it.
 
 ### Tables
 
-`<prefix>chart` holds one row per saved chart: id, owner (user source and user
+`<prefix>chart` holds one row per saved chart: id, owner (identity provider and user
 name), title, folder, visibility (`private`, `everyone`, `roles`), the roles it
 is shared with, the chart state as JSON, created and updated times, the last
 editor, a revision and a deletion time. Deleted charts stay as tombstones so a
 link to one says "deleted". Columns are only ever added on upgrade (through
 Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 
+`<prefix>favourite` holds one row per user and starred chart: a key made from
+the user (identity provider and user name) and the chart id, the identity provider
+(in the `user_source` column), user name, chart id and when it was starred. A configuration's stars are in its own
+tables, like its charts. The table is created on the first start of a version
+that has favourites; existing charts are untouched. If the database account may
+not create it, saved charts keep working: favourites say they are unavailable
+and why, the configuration's status shows it, and the table is made once it can
+be (Test Connection, or a use a minute later). A star is matched to its user
+exactly, case and all, as a chart's owner is, also on a database that compares
+text without case.
+
+Text columns take the types of the connection's database translator: on SQL Server
+`NVARCHAR(255)` and `NVARCHAR(MAX)` (Unicode, whatever the database's collation), on
+PostgreSQL and MySQL `VARCHAR(255)` and `TEXT`, on Oracle `VARCHAR2(255)` and `NCLOB`. Those
+`VARCHAR` columns hold what the database's character set holds: a title, folder or tag path
+outside it (`Débit`, `流量`) is stored as `?` or refused. Use a Unicode database (PostgreSQL `UTF8`, MySQL
+and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and SQLite.
+
 ## Saved charts and sharing
 
-- A chart belongs to the Perspective session user: user source plus user name.
+- A chart belongs to the Perspective session user: the name of the identity
+  provider the session signed in through, plus the user name. Renaming an identity
+  provider leaves its users' charts with the old name: they no longer show as theirs
+  (an admin still manages them).
+- When sharing with roles, the dialog offers the roles of the user source behind
+  the identity provider: the user source of the same name, else the one an internal
+  identity provider names. An identity provider without one (OpenID Connect, SAML)
+  says so in the dialog, and the roles are typed; so does a user source that has not
+  listed its roles within 10 seconds.
 - Visibility is private, everyone (anonymous sessions included), or specific
   roles. Owners edit, rename, share and delete their charts; the admin role
   manages every chart. Roles match by name, whatever user source the session
   signed in through, so give roles from different user sources different names
-  when they must not see each other's charts.
+  when they must not see each other's charts. Which roles a chart is shared with
+  is told only to who may change it (its owner, the admin role); anyone else who
+  opens it sees that it is shared with roles.
+- A title or folder path has at most 200 characters, and at most 255 bytes as
+  stored (so fewer with accented letters or symbols). A chart's state is at most
+  60 kB as stored: many chart notes or many long tag paths make it grow. A chart
+  keeps at most 500 notes of its own: the note editor adds no more, and Save and
+  Save a copy refuse a chart with more and say how many to remove in the notes list.
+  A saved chart or a link with more (made before this limit, or by hand) opens with
+  all of them (up to 5,000) and says so, so no note is lost by opening and saving it.
+- A save, rename or share the gateway made but that you can no longer open (your
+  roles or the configuration changed meanwhile) shows nothing of that chart: a new
+  chart stays unsaved, and the saved chart on screen stays as an unsaved chart. A
+  toast says it was done.
+- A save, rename, share, delete or star, or a note added, changed or removed, that
+  the browser stopped waiting for may still have been made: it says so and where to
+  look (the Charts tab, the notes list) before you try again, and reads that list again.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
+- When the gateway lists fewer charts than there are, the Charts tab says so: its
+  filter looks in the charts listed only, and a chart's link opens another (its
+  star then keeps it under Favourites).
+- The Charts list reads the charts the user may see newest first, 500 at a time,
+  keeps only those it may list, and stops once it has more than it lists (or at the
+  request's deadline; a change of the user's roles or of the configuration meanwhile
+  makes it ask again). It then reads their star counts and their rows again in
+  statements of at most 1,000 charts each, so it works on every database Ignition
+  supports (SQL Server takes 2,100 parameters in one statement). Tested with 5,000
+  saved charts in one configuration: a user who sees 4,000 of them gets the list in
+  0.4 to 2 s (an answer of about 1.7 MB) on the dev stack. It lists 5,000 charts at
+  most: a user who may see more gets the 5,000 saved last, and the list says that
+  some were left out. A chart saved while the list is read moves to the newest, ahead
+  of where the list is: once the list has read more than 500, it reads the charts
+  saved since two minutes before it started once more, so such a chart is not left out.
+- The list, and a chart you open, tell each chart as it was when the gateway last read
+  its row for that request, under your access at that moment. A change of its sharing
+  (or a delete) saved after that read applies from your next request: the next list,
+  or opening the chart again. Reading the rows again before answering would only move
+  that moment, not close the gap.
+- A copied link carries the chart as shown: its pens (tag paths), range, chart
+  notes and pinned x-traces travel in the link itself (the traces also for a saved
+  chart left as saved, though they never mark it Changed), so sharing a link shares that, also for a
+  private chart. The recipient's every read is still checked against their own
+  access. A link holds only that chart's state, not another chart's on the page.
+  A second chart on a saved chart's page (one that does not own the page's path)
+  keeps that page in its link and its own saved chart in its own entry
+  (`#side=...`), also when its `chartId` binding asks for that chart; the
+  recipient's chart opens it, with its access checked, whatever their own
+  binding asks for, also when that binding comes after the link opened: the
+  link's chart stays while its entry is the chart's, until the user shows
+  another chart there. A link of a chart that is not saved is marked so (`new`
+  in its entry): it opens as an unsaved chart, never on a saved chart the
+  recipient's page or `chartId` names, so Save makes a new chart of it, and it
+  opens also when the recipient may not read their own chart there.
+- Another chart on screen (opened, from a link, New, or browser Back and
+  Forward) closes the pen editor, the calculated pen editor with its draft, the
+  comparisons and chart settings, and the dialogs of the chart before.
+
+### Favourites
+
+- Any signed-in user stars a chart they can open (their own, or one shared with
+  everyone or with one of their roles) with the star at the end of its row in
+  the Charts tab, or the star beside the open chart's title. Starring changes
+  nothing of the chart, so it needs no save role. Anonymous sessions cannot star;
+  their star says "Sign in to star charts".
+- **Favourites** is the first section of the Charts tab: the starred charts by
+  title (or by stars), each with its owner under the title, then the stars whose
+  chart can no longer be opened. **Shared with me** lists charts by owner (a
+  person) and the owner's folder.
+- A shared chart shows how many people starred it, in the list and beside its
+  title; **Most starred** sorts the list by it. Only a count: never who. A
+  private chart shows no count.
+- A star stays when its chart is deleted, made private or no longer shared with
+  your roles. It then says why ("Removed chart", "No access") without the
+  chart's title, with when it was starred (and, for a removed chart, when it was
+  deleted), until you take the star off. **Clear removed (N)** under them takes the
+  stars of deleted charts off at once; a star without access stays, as its chart
+  may be shared with you again. Deleting a chart keeps its row as
+  a tombstone, so its stars can say "removed" rather than vanish without a word;
+  a chart shared again is back in your favourites as it was. The one who deletes
+  a chart knows it is gone: their own star goes with it.
+- A star shows what was asked at once, faint and pulsing until the gateway has stored it. One the
+  gateway refuses goes back as it was and says **Not saved** beside it (why in its tooltip and a
+  message). Perspective sends a click a few milliseconds later, so a reload right after it could
+  drop the request: a star change not yet answered is kept in the tab (session storage, for two
+  minutes) and sent again by the chart that starts next, for the same user and configuration.
+- Long titles take two lines in the Charts tab; a longer one is cut in its middle, so titles that
+  differ only at their end ("... Reactor A", "... Reactor B") stay apart (the whole title is in its
+  tooltip). The open chart's title, cut short, shows whole on a click or tap, and in its tooltip.
+- A saved chart that someone else deletes, or stops sharing with you, while you have it open says
+  so as a link to it would ("This chart was deleted."), and what is on screen stays as an unsaved
+  chart that Save keeps as a new one. The chart learns it from the chart list (opening or refreshing
+  the Charts tab), a save, rename, share or star, and from one read of that chart when its window
+  gets the focus back (at most every 30 seconds). It does not poll.
+- At most 500 favourites per user and configuration.
+- A save, rename, share, delete or star the gateway stored is answered as done, also when the
+  configuration or your access changed right after, or the reads that complete its answer (its
+  star, its count) did not finish in time (the chart then says what you may still do with it; a
+  chart you may no longer read is answered by its id alone). One the gateway did not finish storing
+  in time says that it may still have been saved: look in the Charts tab before saving again, so the
+  chart is not saved twice. A write the chart database made is answered as made, also when closing
+  its connection fails afterwards (that failure is in the gateway log). A note stored or removed is
+  answered so too, also when the component switched to another configuration meanwhile, and one its
+  historian did not finish in time says that it may still have been made: look at the notes list
+  before you try again.
+- A chart's owner name is kept to 255 characters; a username or identity provider name longer
+  than that cannot save or star charts, and is told why.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
+
+## Legend
+
+The legend sits under the time axis, across the plot. It holds no values and no
+time: values are in the x-trace boxes (and, on a phone, in the readout of a
+pinned trace), the time is the trace's badge on the time axis. Its size depends
+only on the pens and the width, so pointing at the chart or live data never
+moves it.
+
+**Labels.** A tag pen is named by its tag path, not its tooltip: real tags are
+often called `PV`, `SP` or `OUT`. The folders every pen shares are said once, at
+the left of the legend's head (`[default]Plant/Area2/`); each pen shows the rest
+(`Line1/Mixer/TIC101/PV`). The prefix always leaves a pen its tag name and folder.
+Where a label does not fit, whole folders are left out from the start of the path,
+one at a time, each run written `…` (`Line1/…/TIC101/PV`): first those that need not
+stay, then, in a very narrow legend, the tag's folder and the folder that tells two
+pens apart (`Line1` and `Line2` above) too. The tag name is never cut: when even
+`…/Temperature` does not fit (a chart about 140 px wide beside a sidebar), the label
+takes more lines, its unit after it, broken after a `/` (`Line1/` over `Temperature °C`)
+and inside the name only when the name alone is wider than the legend; the row grows
+to show every line. A name set on the chart takes more lines the same way. (The x-trace
+boxes keep their fixed width and cut as before.) Pens from more than one tag provider
+have the provider as their first folder.
+
+The same label is used in the x-trace boxes, the step lanes' headers, the Pens
+tab (with the whole path under it), the phone readout, the alarm list, notes and
+calculated pens, which name their inputs by their shortest label
+(`derivative(Line1/…/TIC101/PV, 3600)`), also under a calculated pen with a name of
+its own (`Calculated: derivative(Line1/Flow)`), never by a tag's tooltip. A name set on the chart is used as
+typed; a bound pen is named by its binding's `name`. The tag's tooltip is in the
+legend item's tooltip and the Tags tab. CSV and Excel columns carry the whole
+tag path (or the name set on the chart).
+
+**Layout.** Pens are in the Pens tab's order, step lanes last, and a hidden pen
+keeps its place. Columns are as wide as the widest label needs (150 to 260 px), at
+least two from 340 px wide, but never so narrow that a label would lose more than
+whole folders: then there are fewer (one on a narrow phone). The legend shows up to three rows (two below a
+component height of 560 px, one below 340 px); with more pens the last cell says
+**+N more**, which opens every pen in place (up to half the component's height,
+then it scrolls) and folds back with Show fewer.
+
+**Items.** A swatch drawn as the pen is (a line in its dash, an area, bars, a
+dot, or a lane's state colours), `ƒ` for a calculated pen and a chain for a bound
+one, the label, the unit, and for bars per period what a bar is (`sum per hour`,
+shortened to `sum/h` in a narrow column). Pointing at an item brings that pen
+forward on the chart and fades the others (with the mouse, or moving to it with the
+arrow keys; a tap does not, and the pointer on the plot or an editor closing ends it). Click to hide or show a pen;
+Alt-click to show only that pen, and again to show every pen. A pen with an error
+has a ⚠ (the tooltip says what), a pen with no data in the range a hollow
+swatch. The arrow keys move through the items, Space or Enter toggles one.
+
+**Head.** The shared folders on the left; comparisons ("1 day earlier", "From 20 Nov
+08:00"), the alarm count and a notes error on the right. Comparisons that do not fit
+fold into "+N", whose tooltip names them; a click or tap on it lists every comparison
+with its dash and start (a sheet at the bottom on a phone). Pointing at a comparison (or moving to it with
+Tab) brings its curves and x-trace boxes forward and fades the rest, as pointing at a pen
+does; a click or tap, on its key or in that list, keeps it so until it is clicked again.
+
+**Dashboard tiles** (`display: "clean"`): the same grid with static items, two
+rows (one in a tile under 340 px high), no prefix (it is in each tooltip), and
+"+N more" opens every pen in a popover over the tile, which keeps its size. Step
+lanes are not listed: each lane's header on the plot names it and carries its
+colour key. A tile of only step lanes has no legend.
+
+**Phone** (a component under 600 px wide): two columns of rows a finger can hit
+(one when two would cut a label), with no pencils: the room is the labels'. "+N
+more" opens a Pens sheet with every pen, its whole path, a checkbox and a pencil
+for its settings. Tap
+the chart to pin a trace: its values replace the legend (the time, ‹ › between
+pinned traces, × to remove it), each pen's label with its value in its unit and
+format. Each value is shown whole, the label giving way to it; under a bar's value a
+second line says what the bar is, its period and whether the period reaches beyond the
+view (what a desktop's tooltip says). Each earlier period a pen is compared with has a row
+under the pen's, in its dash: the time its value is from ("Fri 27 Nov 13:27") and the value,
+as the desktop's x-trace box says them. The readout takes the legend's room (its rows
+scroll; "2 more readings ↓" and "3 more readings ↑" say how many are below and above
+until they are scrolled to, and a new trace opens at its first reading), so the plot
+keeps its size. Removing the last trace brings the legend back. The toolbar's Plots and View
+buttons say their word beside the icon.
+
+## Editors
+
+A pen's settings open from its name in the Pens tab, or from the pencil on its
+legend entry (shown on hover and focus with a mouse, always on a touch screen; Tab
+from a focused legend entry reaches it too; on a phone from the Pens sheet). **Chart settings** is
+at the foot of the View menu. A calculated pen's expression opens from its
+settings (or **+ Calculated pen** in the Tags tab), comparisons from View > Other
+times… or from Chart settings.
+
+- **Where**: on a desktop, a sheet at the left of the chart in the side panel's
+  place. With the panel open the chart keeps its size; with it closed the chart
+  makes room. Either way no axis and none of the latest values are covered. A
+  component from 600 to 900 px wide gets the sheet under the chart, across its
+  width, as the side panel is there: the chart keeps its width and plots above it
+  (beside the sheet it could be narrow enough to become a plot per unit, and over
+  it the sheet hid the edited pen's axis). Under 600 px wide (a phone) the editor
+  takes the whole component, with **‹ Chart** to go back.
+- **Live**: every change applies at once, as the foot of Chart settings and a
+  pen's settings says (calculated pens apply with Add or Apply, as a half-typed
+  expression is not a pen). The pen being edited is brought forward on the chart
+  and marked in the legend while its settings are open; nothing stays brought
+  forward once they close.
+- **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
+  expression ("= Line1/Flow / 60"); colour and whether it is shown; Show as, with the
+  **Bars** settings or the **State colours** of a step lane (kept by the state's
+  value, `1234` for a number shown as `1,234`; at most 50 per pen, for states of
+  at most 300 characters); name, unit and
+  number format (left empty, the pen keeps its own, shown in grey); plot, axis
+  and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
+  from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
+  previous and next pen in the legend's order without closing.
+- **Chart settings**: plots, comparisons (with Other times…), data point
+  markers, the min/max band, notes, alarms and whether a click adds a trace:
+  everything that changes how the whole chart is drawn and that the Plots and
+  View menus set one click at a time. The time range, zoom and the saved chart's
+  actions keep their own controls, as they are things you do, not settings.
+- **Keyboard**: the focus stays in the editor (Tab wraps) and the toolbar waits
+  while it is open; Escape closes it, and the focus goes back to what opened it
+  (the row or legend pencil of the pen last edited).
 
 ## Component props
 
@@ -142,19 +660,343 @@ Ignition's `DBTableSchema`), never dropped, so an upgrade keeps every chart.
 |---|---|---|
 | `configuration` | `default` | Name of the gateway configuration. |
 | `chartId` | `""` | Saved chart to open. Bind to the page parameter of `/trends/:chartId`. |
-| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project; the address bar follows it after Open and Save. Empty: the address bar is left alone, so a saved chart cannot be linked or kept over a reload on that page. |
+| `chartUrl` | `/trends/{chartId}` | Page URL of a saved chart in this project, `{chartId}` where its id goes. The path: of the charts on a page, only the first full, editable one with such a `chartUrl` that keeps its `urlKey` owns it: Open, Save, New and Delete move the path to the chart's page (browser Back and Forward follow), and a saved chart's page opens that chart. Any other chart, also one with `chartUrl` empty, leaves the path alone and opens the chart its own `chartId` names. The fragment is apart from that: a chart that keeps its `urlKey` (`urlState` on) keeps its state there, and one that does not own the path also the saved chart on screen, so a reload and a copied link (to the page's own address) bring that chart back with its state, whatever `chartUrl` says. With `urlState` off and `chartUrl` empty, a saved chart cannot be linked or kept over a reload. |
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?}]`), `span` (`15m`, `8h`, `7d`, ...), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
-| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
+| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
+| `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
-| `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own, or they share one entry. Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
-| `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). |
+| `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
+| `legend` | `true` | In the clean display: show the legend under the plot. |
+| `quickRanges` | the 12 below | The time picker's quick ranges: `[{label, from, to}]`, `from` and `to` as in the time picker. `[]` hides the list (see *Quick ranges*). |
+| `range` | `{}` | A range the chart follows: `from` and `to` as in the time picker (`now-8h`, `now/d`, `2026-11-26 08:00`), in `timeZone` when it has one (else the chart's, so a change of the chart's `timeZone` moves it), or `start` and `end` in epoch ms. Each change moves the chart there; `from` and `to` relative to now keep following the clock. Bind it to a Time Range component's `value` (see below). Empty: the chart keeps its own range. |
+| `urlKey` | `pcu` | This chart's entry in the URL fragment (`#pcu=...`). On a page with several charts, give each its own: of two charts with the same key only the first keeps it, and the other stays out of the URL (the Designer warns on it). Letters, digits, `_` and `-`, at most 40; other characters are dropped (so `line 1` and `line1` are the same key). |
+| `syncGroup` | `""` | Charts on a page with the same group share their time (see *Synchronised charts*). Empty: not synchronised. |
+| `output` | | Written by the component: `start`, `end`, `dataStart` (epoch ms), `live`, `chartId`, `title`, `changed`. Bind query parameters of bound pens to `output.dataStart` and `output.end` (see *Following the visible range*). Not written in the Designer, which saves every prop a component holds with the view. |
 
 Events: `onChartSaved` (`{chartId, title}`) and `onChartDeleted` (`{chartId}`).
+
+### Quick ranges
+
+`quickRanges` lists the ranges the time picker offers in one click, in its order.
+A new component starts with these twelve, written out in its props so you can
+change, reorder or remove them:
+
+```json
+[
+  { "label": "Last 15 minutes",   "from": "now-15m",  "to": "now" },
+  { "label": "Last 1 hour",       "from": "now-1h",   "to": "now" },
+  { "label": "Last 8 hours",      "from": "now-8h",   "to": "now" },
+  { "label": "Last 24 hours",     "from": "now-24h",  "to": "now" },
+  { "label": "Last 7 days",       "from": "now-7d",   "to": "now" },
+  { "label": "Last 30 days",      "from": "now-30d",  "to": "now" },
+  { "label": "Today so far",      "from": "now/d",    "to": "now" },
+  { "label": "Yesterday",         "from": "now-1d/d", "to": "now-1d/d" },
+  { "label": "This week so far",  "from": "now/w",    "to": "now" },
+  { "label": "Previous week",     "from": "now-1w/w", "to": "now-1w/w" },
+  { "label": "This month so far", "from": "now/M",    "to": "now" },
+  { "label": "Previous month",    "from": "now-1M/M", "to": "now-1M/M" }
+]
+```
+
+`from` and `to` take the time picker's expressions: `now` with offsets (`s`, `m`,
+`h`, `d`, `w`, `M`, `y`), a rounding to the start of a unit (`now/d` is today
+00:00; as `to`, the end of today), offsets after the rounding, or an absolute
+time. A `to` of `now` follows the clock. Weeks start on Monday, and rounding
+works in the chart's time zone. Ranges of your own, for example shifts:
+
+```json
+{ "label": "Early shift today", "from": "now/d+6h", "to": "now/d+14h" },
+{ "label": "Production day, yesterday", "from": "now-1d/d+6h", "to": "now/d+6h" }
+```
+
+The range button then says "Early shift today" when that range is shown. An
+entry without a `label` is named from its range. An entry that does not read
+as a range (`now-8x`), or that is longer than the configuration's maximum
+range, stays in the list but cannot be picked: it shows a warning sign and the
+reason in its tooltip, and the browser console names the entries that do not
+read. With more than 12 entries the list gets a search field. The prop is
+read when it changes, so it can be bound.
+
+### Comparisons
+
+View > Compare with (or **Chart settings**) has the presets (1 day, 1 week or 1 year earlier) and
+Other times…, where you add earlier start times, typed as in the time picker
+(`2026-11-20 08:00`, `now-3d`) or picked on a calendar. A chart compares with
+at most four periods at once, the preset counting as one. Each comparison
+reads the chart's span from its start, and its start lines up with the chart's
+start. A time less than a second before the chart's start (or not before it), or
+a century or more before it, is refused, as a link would not keep it.
+
+A typed time is kept as its distance from the chart's start, so a live chart
+keeps comparing with the same stretch as it moves, and zoom and pan move the
+comparison along. Saved charts and links keep the comparisons. A pen whose earlier
+data did not come through this time (the gateway busy, the historian not answering
+in time) is said once and read again on its own after 10 s, then up to a minute.
+
+A pen shown as bars per period is compared with the bars of the earlier period, read
+with the same period and value (a sum per hour a day earlier) and drawn as outlines in
+the comparison's dash over the pen's own bars. The x-trace says the earlier bar that
+holds the time, its tooltip that bar's own period ("1 day earlier, Sat 28 Nov 19:00 to
+20:00"). A pen whose bars, or earlier bars, did not come through this time (the gateway
+busy, no answer in time) is read again on its own after 10 s, then up to a minute, also
+on a fixed range whose bars have all settled; the other pens' bars stay as they came.
+
+`compareTo` does the same from a binding, for example the starts of earlier
+batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
+
+```json
+"compareTo": ["2026-11-20T08:00:00+01:00", 1795440600000]
+```
+
+A date and time names its zone (`Z` or an offset): without one it would be another
+instant in each browser's time zone, so `2026-11-20T08:00:00` is ignored. Its times
+are lined up with the chart's start when the prop changes and when a
+chart opens. They are not saved with a chart (the view supplies them), and the
+dialog lists them as "from the view".
+
+## Bars per period
+
+A tag pen shown as bars (the pen's settings, Show as: Bars) has a **Bars** setting:
+
+- **One bar per**: Automatic (a bar per point as the chart reads the pen, the average of its
+  slice when the range holds more points than the chart is wide), or a number and a unit:
+  minutes, hours, days, weeks or months.
+- **Each bar is** the sum, the average, the median, the minimum, the maximum or the count of
+  the values stored in its period. A period picked starts with the average. For a pen whose unit
+  is a rate (per second, minute, hour, day, ...: `m³/h`, `kg/min`, `units per hour`) the average
+  comes first ("the average (for a rate)"), the sum is called "the sum of stored values", and the
+  settings say why (see below). A count counts every good and uncertain value, text and booleans
+  too; the other values take numbers (a boolean as 1 or 0), so a text tag's bars are counts, and
+  any other value for it is refused with why.
+
+Periods follow the chart's time zone, by one fixed rule, so a pan or zoom never changes what a
+finished bar holds. Minutes and hours start again at every midnight: every 15 minutes falls on
+:00, :15, :30, :45, every 8 hours on 00:00, 08:00 and 16:00, a day the clocks change has 23 or 25
+hourly bars, and a period that does not divide the day (5 hours) ends short at midnight. A bar of
+minutes or hours is at most a day. Days run from midnight to midnight, weeks from Monday, months
+from the first; several of them per bar are counted from 1970 (every 3 months falls on January,
+April, July and October, every 2 weeks on the same Mondays in every year).
+A bar is drawn across its whole period, under the line pens. The period that has not ended yet
+(it holds now) is drawn lighter with a dashed edge; a bar whose period the view cuts, at the left
+or the right edge, fades out towards that edge, as it goes on outside the view.
+
+The gateway reads the bars from every stored value, on every historian, bad ones left out: up
+to 2,000,000 stored values per pen (counted first by the historian's Count, and again as they are
+read, whatever their quality: a read that gets more than that, because the historian's Count left
+some out, keeps none of them and the bars come from the aggregates instead; the Core historian
+reads about 600,000 a second on the dev stack, so 2,000,000 take about 3 s), and up to 2,000,000
+values per read for a median (every row counted as it is read, whatever the historian's Count
+said first; a median takes its memory from what the gateway keeps for medians as its rows come,
+and one that finds none left is refused as busy). No historian's own count or share of good decides that part of a
+range can be taken from its aggregates instead: the Core historian counts and sums bad samples
+too, and the TimescaleDB historian decides what is good by a rule of its own (a quality code of
+192 or more, so values stored as Good_Unspecified were not counted). Above that budget, and on a
+historian that cannot count its values, the bars are the historian's own Sum, Count, Minimum and
+Maximum per period, or per slice that fits every period exactly (an hour for days on the days the
+clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes), added up,
+which may count bad values: the pen's legend tooltip then says "These bars may include
+bad-quality values", and so does the x-trace of each bar whose own period was read so (a bar a
+later refresh read value by value does not). An average is the Sum over the Count only on the Core historian,
+whose Count counts what its Sum adds; on the TimescaleDB historian (its Count leaves out what its
+Sum adds) and on any other historian it is the historian's own average of a period read as one
+slice, and a period read in several slices has no average bar. On the TimescaleDB historian those of 5 minutes or more come from
+rollups of whole 5-minute buckets and whole hours on UTC, each counted in the slice it starts in,
+so the slices are only as long as those fit: on a chart in Asia/Kolkata (UTC+5:30) hourly bars are
+read in half hours, a day's bars in 45 minutes. On any other historian the slices start on a
+whole multiple of their own length since 1970 (UTC), as the Core historian takes an analog tag's
+Sum, Minimum and Maximum in such windows whatever the read's start: a day's bars in Brussels are
+read in hours (a day there starts at 23:00 or 22:00 UTC), in Kolkata in half hours. A period with values in a slice the historian
+gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 at bad quality, a
+count marked bad or uncertain, or a count of 0 beside a sum, values its Count left out), or a slice the historian gave no row for at
+all (except on the TimescaleDB historian, which leaves a slice with nothing stored out), then has
+no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
+have no bar". Both warnings stay only while bars they were said of are on screen: once a refresh
+reads those periods again whole, or they leave the view, they go. At most
+5,000 bars per pen, and 200,000 bars in one answer over all the chart's bar pens (40 pens of 5,000):
+a pen past that is refused with why, unread. The periods at both ends are read whole, so a read reaches up to one period
+beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
+a month on a seven-day configuration is refused, with why). On a live chart, and on a range that ends later than now, the bars are read again every
+30 seconds.
+
+Only good and uncertain values count. The sum adds the values *as stored*: right for amounts
+logged per event (a count, a batch weight); for a rate such as m³/h, which a historian stores
+more often when it changes faster, pick the average: the sum of a rate grows with how often it was
+stored (an hour with 1,949 stored values against one with 60), not with the amount, so it is no
+total. (A total over time, the rate times the time it held, is not offered: it needs the time each
+value held, gaps and bad quality included, which the historian's aggregates do not give.) A sum of a rate (a unit per second, minute,
+hour, day, ...) is shown without a unit, as "sum of stored values": it is neither m³/h nor m³. A
+count has no unit either.
+
+A plot with bars always shows zero, as a bar's height is its value. The period that has not ended
+yet is left out of the automatic range while finished bars are in view, so it never squashes
+them. A bar beyond the plot (that period once it outgrows the finished ones, or any bar on an axis
+scaled by hand) is cut at the plot's edge with a cap there that says its value without hovering
+("▲ 102,138.9 so far"), below a note flag, or the title of a note period, it would cover; the x-trace's box of that bar goes
+below the cap's label, never over it. The pen's line in the Pens tab says it too ("the last one so far:
+102,138.9, above the plot"). The x-trace gives the value and the pen, and under them what a bar
+is and its period, in one format for every bar ("sum of Fri 27 Nov 08:00 to 09:00", "sum of Fri 27
+Nov 23:00 to now", a whole day as "Fri 27 Nov"). Its tooltip says when the period reaches beyond the
+view, so the value includes values outside it; a phone's readout says it on a line under the value.
+
+In the chart state (saved charts and the URL) a pen has `"style": "bar"` and
+`"bars": {"every": 1, "unit": "hour", "value": "sum"}` (`unit`: minute, hour, day, week, month;
+`value`: sum, avg, median, min, max, count).
+
+## Limits
+
+A pen's settings have a **Limits** section (not for step lanes): **Show limits**, how they are
+**drawn** (Lines, Band, Both), a row per level (HiHi, Hi, Lo, LoLo) and **Mark the line beyond
+its limits** (on by default).
+
+- **From the tag.** A tag pen shows no limits until they are switched on, then the levels its
+  alarms give. Left empty, a level's field shows the tag's value in grey with where it comes from
+  (`alarm High level`); type a value to use your own instead, or untick a level to leave it out.
+  A level the tag does not give reads *Not set*, greyed.
+- **Out of order.** A value typed out of order (HiHi below Hi, Lo above Hi, ...) is not taken on:
+  the chart and its link keep the last limits, the field changed last turns red and says what it
+  must be against its neighbour (Hi typed at 30 under Lo 42: `must be above Lo 42.0`; Lo and LoLo
+  say nothing), and **Restore the last limits** goes back to them. Closing the
+  settings (or moving to another pen) with values out of order drops them and says so, in the
+  field's words (`Limits of Tank/Level not changed: Hi 1,000,000,000.0 must be below HiHi 99.0, so
+  the chart keeps its last limits.`). Limit values are in the pen's number format, a long whole
+  part grouped in thousands. Levels out of
+  order on the tag or in a binding are drawn as they are, with a note in the Limits section.
+- **What a field says** follows what is in the fields now: a field that does not read as a number
+  says why (`not a number`, `too large: at most 1e15`, `too close to zero`), the chart keeps its
+  value for that level meanwhile, and the other fields are checked without it.
+- **How alarms map to the levels.** Only enabled alarms with a setpoint count (an alarm whose enabled
+  setting cannot be read as true does not). Every alarm of the tag is read, up to 500; a tag with more
+  says so in the Limits section. An *Above Setpoint*
+  alarm is a high limit, a *Below Setpoint* alarm a low one, and an *Outside Setpoints* alarm gives
+  a low and a high (its two setpoints). Of the high limits, the lowest is **Hi** and the highest
+  **HiHi**; of the low ones, the highest is **Lo** and the lowest **LoLo**. A tag with only one high
+  limit has a Hi, unless its alarm is named as a HiHi (`HiHi`, `High High`, `HH`, ...); likewise
+  LoLo (`LoLo`, `Low Low`, `LL`). Other modes (Between Setpoints, Equal, Bit, Out of Range,
+  conditions) set no level. The value is the setpoint in force, also when it is bound to another
+  tag or an expression.
+- **Engineering range.** *HiHi and LoLo from the engineering range* uses the tag's `EngHigh` and
+  `EngLow` for those two levels instead (every tag has a range, 0 to 100 by default, so this is a
+  choice, never automatic).
+- **Following the tag.** A tag's alarms are read only for pens that show limits from it (and while
+  the pen's settings are open, which say what the tag offers): browsing, history and pens without
+  limits never read them. While a visible pen has a level from its tag (not every level typed or
+  off, and not drawn as a step lane), the chart reads the tag's alarms and range again every 15
+  seconds, so a changed setpoint (in the Designer, a script, or an operator's setpoint tag it is
+  bound to) shows within 15 seconds. The limits are the tag's current ones, drawn across the whole
+  range: the tag keeps no history of its setpoints. So on a range that reaches back more than an
+  hour before now (live or not: a live week, Yesterday, a day that ended two minutes ago), the
+  levels read from the tag are called **current**; a chart of the last hour or less shows them as
+  they are: their labels
+  read `Current Hi 82.0 %`, the x-trace `▲ current Hi` (`above current Hi 82.0 %`), and the Limits
+  section says they may not be what applied then. Typed levels and a binding's are as given, and
+  never called current: type a level to give the one that applied.
+- **Bound pens** show the limits their binding passes (see [Bound pens](#bound-pens)) until the
+  chart switches them off; **calculated pens** take typed values only.
+- **Bars of a count or a sum per period** (see [Bars per period](#bars-per-period)) are in other units than the pen, so
+  its limits are not drawn on them or named in the x-trace; the Limits section says so, and keeps
+  them for another value per period.
+- **Valid values.** A limit is zero or a number from 1e-12 to 1e15 in size, from any source (typed,
+  saved, a link, a binding, a tag); anything else is no limit.
+
+**Drawing.** Hi and Lo are a thin dashed line in amber, HiHi and LoLo a heavier dash-dotted line in
+burnt orange (so an orange pen's solid line is never taken for one),
+each with its level, value and unit (`Hi 82.0 %`) on a light chip at the plot's left end (away from
+the newest values), a high limit's label above its line and a low one's below; on a plot with
+several pens (on one axis or two), a square in the pen's colour starts the label, followed by the
+pen's name where the plot is wide enough (not on a phone). The labels of all pens and axes in a plot are placed together so none
+covers another (two pens with the same Hi get a label each, one under the other), clear of note
+flags at the top of the plot. A pen's lines, bands and labels fade with it while another pen is
+pointed at in the legend. The band shades the plot beyond
+each limit, lightly, out to the next limit and the edge. Red stays for bad quality and critical
+alarms. Beyond a limit (strictly beyond: a value on a limit is inside it, on the high and the low
+side alike; of two levels at one value, the outer one) the pen's line (or bar) takes that limit's
+colour; a line is also shaded lightly from the limit out to the line, with a halo along the line
+there and the line stitched with short white gaps, so the excursion shows by its shape, width and
+pattern as well as its colour, also on a low plot on a phone (the default palette has
+an amber and an orange pen, close to the limits' colours, which stay the status palette's warning
+and serious); and an x-trace box adds
+`▲ Hi` or `▼ LoLo` after the value (the tooltip says `above Hi 82.0 %`); the legend never changes.
+Automatic axes take in the limits near the data (within one data span of it), so a limit far away,
+such as an engineering high of 1,000 over values of 50, does not flatten the line: it is not drawn,
+and its label waits at the plot's edge (`HiHi 1,000 ↑`).
+
+**In the chart state** (saved charts and links) a pen's limits are `"limits": {...}`: the levels
+`hihi`, `hi`, `lo`, `lolo` as typed numbers (`null`: that level left out; absent: the tag's or
+binding's), `draw` (`line`, `band`, `both`), `eng: true` (the engineering range as HiHi and
+LoLo), `plain: true` (the line keeps its colour beyond them), and `off: true` for a bound pen whose
+binding's limits are switched off. `{}` is the tag's limits as they are. Charts and links from
+before limits open as they did.
+
+The sample project gives the demo tank level four alarms (Hi 82, HiHi 88, Lo 42, LoLo 36) and a
+range of 0 to 100 %, the line 1 temperature an *Outside Setpoints* alarm (58 to 66), and the lab
+pH bound pen limits in its binding.
+
+## Time Range component
+
+**PowerChart Ultra Time Range** (same palette category) is the chart's time picker on its own,
+for the top of a dashboard: the same panel (quick ranges, From and To, the calendar, relative
+expressions), back and forward, zoom out and Live. Bind each chart's `range` prop to its `value`, and one
+picker moves every chart; bind queries to its `start` and `end`.
+
+| Prop | Default | Meaning |
+|---|---|---|
+| `from`, `to` | `now-8h`, `now` | The range, as in the time picker. Written back when the user picks one, or when a chart bound to it zooms or pans (see *Synchronised charts*); set them to move it. |
+| `timeZone` | `""` | IANA zone for the range. Empty: the browser's. |
+| `maxRangeDays` | `366` | Longest range that can be picked. |
+| `quickRanges` | the 12 above | The quick ranges, as on the chart (see *Quick ranges*). |
+| `refreshSeconds` | `10` | While live: how often `start` and `end` are written again. |
+| `start`, `end`, `live`, `label` | | Written by the component: the range in epoch ms, whether it follows the clock, and the range in words. |
+| `value` | | Written by the component: all of the above together with its `timeZone` and `source` (its id, new each time it shows), for a chart's `range`. A chart bound to it works From and To out in that zone, so it reads the same hours as the picker and the queries bound to `start` and `end`, also when the chart shows another zone. |
+
+In the Designer the Time Range writes none of these (the Designer saves every prop a
+component holds with the view): a chart bound to it follows it in a session.
+
+The sample project's `/dashboard` page shows it: one time range above four clean charts.
+
+## Synchronised charts
+
+Give charts on one page the same `syncGroup` (any text, such as `plant`) and they share
+their time:
+
+- **Hover**: pointing at one chart shows the trace line and each pen's value at that time on
+  every chart of the group that shows that time.
+- **Pinned x-traces**: a click pins a trace on every chart; removing it removes it everywhere.
+- **The range**: a box zoom, wheel zoom, pan, a range picked in the time picker, the arrows
+  and zoom out, Back, Reset, Go to now and Live in one chart move them all. The zoom history
+  is shared, so Back on any chart undoes the last move of the group.
+
+Each chart keeps its own pens, axes, plots and options; only time is shared. A chart that
+cannot show as long a range as the group (its configuration's maximum range) shows the
+latest part of it, also after Back or Reset and as a live range moves on, while the group
+keeps the whole range (in what it shares and in the zoom history). Its range says so:
+"Last 7 days, limited by configuration". The charts may be anywhere on the page, in embedded views too. It all
+happens in the browser, so hovering costs the gateway
+nothing; charts on another page or in another tab are not synchronised.
+
+A chart that joins a group later (an embedded view that loads, a chart whose group is set)
+takes on the group's time and traces. The first chart of a group brings its own.
+
+**With a Time Range component.** A chart whose `range` follows a Time Range moves its whole
+group whenever that range changes, also when it joins (it takes the traces pinned there). A zoom or pan in the group moves that
+chart too, and the chart writes that range back to the Time Range: it then shows the group's
+range (a zoom as "27 Nov, 17:00 to 18:46", Live off; Back brings "Last 8 hours" back), and its
+`from`, `to`, `start`, `end` and `value` follow, so whatever else is bound to it shows the same
+time. The next range picked in the Time Range moves them all again. (A chart finds its Time
+Range by the `source` in its value, the Time Range's own id: it writes back to that one only. A
+range without it, such as a chart's own `{"from": "now-8h", "to": "now"}` or a binding that copies
+only From and To, or a `start` and `end`, is written back to none.) Bind one chart of
+the group (or all, to the same Time Range) and leave the others unbound.
+
+Each chart keeps its own entry in the URL, so give each its own `urlKey`. Dashboard tiles
+(`display: "clean"`) can be in a group too: they follow the group's time and show its
+hover. The sample project's `/sync` page shows it: two charts and an embedded tile in the
+group `plant` under a Time Range (the tile's configuration allows 7 days), beside a tile in
+another group and one in none.
 
 ## Bound pens
 
@@ -170,9 +1012,10 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
     "format": "0.00",
     "color": "#6250d6",
     "visible": true,
+    "gapAfter": "8h",
     "data": [
       { "t": 1764064800000, "v": 7.21 },
-      { "t": "2026-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
+      { "t": "2025-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
       { "t": 1764079200000, "v": 7.25, "min": 7.20, "max": 7.31 }
     ]
   },
@@ -180,8 +1023,15 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
     "id": "line1-mode",
     "name": "Line 1 mode",
     "discrete": true,
-    "states": { "0": "Stopped", "1": "Running", "2": "Cleaning" },
+    "states": { "0": "Stopped", "1": "Running", "2": { "label": "Cleaning", "color": "#2f6fb0" } },
     "data": [[1764064800000, 1], [1764068400000, 2]]
+  },
+  {
+    "id": "batch-yield",
+    "name": "Batch yield",
+    "unit": "%",
+    "style": "bar",
+    "data": [[1764064800000, 96.4], [1764151200000, 97.1]]
   }
 ]
 ```
@@ -194,11 +1044,15 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `name` | no | Shown in the legend, x-trace and export. Default: the id. |
 | `unit` | no | Engineering unit; pens with the same unit share an axis. |
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
-| `color` | no | CSS colour. Default: the next palette colour. |
-| `visible` | no | `true`: on the chart when it opens. Otherwise it waits in the side panel under *Bound pens*. |
+| `color` | no | A colour: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name. Default (also for anything else): the next palette colour. |
+| `visible` | no | Default `true`: on the chart when it opens. `false`: it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
-| `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. |
-| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. |
+| `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
+| `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. A chart's Show as overrides it, Line and Step line too. |
+| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. Epoch milliseconds, ISO 8601 text or dates, whatever `timeUnit` says. Both or neither; `null` counts as given (see *Following the visible range*). |
+| `timeUnit` | no | The unit of numeric row times: `ms` (default) for epoch milliseconds, `s` for epoch seconds. |
+| `gapAfter` | no | How often the pen has a row at least: milliseconds, or text such as `"90s"`, `"15m"`, `"8h"`, `"1d"`. Rows further apart than that have a gap between them: the line breaks `gapAfter` after the first, and the x-trace says nothing is stored there. An export writes the rows as bound, without those gaps. Without it, rows far apart are a value holding (or a line between samples). |
+| `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
 | `data` | yes | The rows, as below. |
 
 **Rows.** `data` can be:
@@ -207,30 +1061,48 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
   `t_stamp` or `date`; the value key is `v`, `value`, `val` or `y` (any case);
   `q` or `quality` is optional; `min` and `max` are optional and draw a band;
 - a list of `[time, value]` or `[time, value, quality]` pairs;
-- a dataset (a query binding's default return format).
+- a dataset (a query binding's default return format). Perspective hands it to
+  the component as a list of objects, one per row keyed by its column names, so
+  the names above apply. Columns of other names (`sampled_at`, `ntu`) are taken
+  in their order: the first is the time and the next the value. A script's
+  dictionaries keep no order, so give their keys the names above.
 
-Times are epoch milliseconds, epoch seconds, ISO 8601 text or dates. Rows are
-sorted by time; rows without a readable time are skipped and counted in the
-side panel. Quality is an Ignition quality code, read as Ignition reads it: a
+Times are epoch milliseconds (epoch seconds with `"timeUnit": "s"`), ISO 8601 text
+or dates. The unit of a number is never guessed. ISO 8601 text is a date
+(`2025-11-25`, midnight UTC) or a date and time (`2025-11-25T14:00`,
+`2025-11-25T14:00:00.250+01:00`, a space for the `T` as SQL writes it, an offset
+in hours alone as PostgreSQL writes a `timestamptz` as text, `2025-11-25 14:00:00+01`;
+without `Z` or an offset, the browser's time zone); other text (`-5`, `Batch 12`,
+`Nov 25 2025`) is no time. Rows are
+sorted by time; rows without a readable time (also a dataset row that is not a
+list) are skipped and counted in the side panel. Quality is an Ignition quality code, read as Ignition reads it: a
 full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as
 `qualityCode.getCode()` gives them) or a subcode (0 to 255 good, 256 to 511
-uncertain, 512 and up bad), a name (`Good...`, `Uncertain...`, anything else
-bad), or `true`/`false`. Bad rows are gaps with a red band. Ignition 7 data
+uncertain, 512 and up bad), also as text (`"192"`), a name (`Good...`,
+`Uncertain...`, anything else bad), or `true`/`false` (also as text). Bad rows are gaps with a red band. Ignition 7 data
 integrity numbers (where only 192 was good) read differently: map them to
 `true`/`false` or a name in the query.
 
 **Following the visible range.** The component writes the visible range to
 `props.output.start` and `props.output.end`, and `props.output.dataStart`: the
-earliest time it needs, which reaches one period back while a period
-comparison is on. Bind your query to `dataStart` and `end` so a bound pen reads
+earliest time it needs, which reaches back to the start of the earliest
+comparison while one is on. Bind your query to `dataStart` and `end` so a bound pen reads
 what is on screen and what the comparison shows. A live chart updates `output`
 when it has moved a twentieth of its span, not every second.
 
 Give a pen that follows the range `start` and `end` fields (epoch
 milliseconds or dates): the range its rows cover. The chart then knows when a
-binding has not caught up: an export waits a few seconds for it and otherwise
-says so instead of writing old rows, and a comparison only uses rows of the
-earlier period. A pen without them is taken as complete.
+binding has not caught up: an export writes `output` with the exact range it
+exports and waits a few seconds until they are exactly that range, `dataStart` to
+`end`, to the millisecond (so pass `output.dataStart` and `output.end` on as
+read: the rows of an earlier, wider read, before a zoom in, are not taken), and
+otherwise says so instead of writing old rows; the chart on screen allows a
+second either side; and a comparison only uses rows of the earlier period. A pen
+that has neither field is taken as complete. Give both or neither: a pen with
+only one of them, either or both `null` (a binding that clears them while its
+query runs still holds the rows of the one before), an end before its start, or
+a value that is no time shows none of its rows and says why, and an export
+waits for it and then is refused with why.
 
 Include the last row before `dataStart` as well (and, for a line, the first
 after `end`): the chart starts a step or a line at the left edge from it.
@@ -260,6 +1132,8 @@ def transform(self, value, quality, timestamp):
     return [{
         "id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00",
         "start": start, "end": end,
+        # The pH spec (Lo and Hi) and action limits (LoLo and HiHi).
+        "limits": {"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"},
         "data": [{"t": system.date.toMillis(r["sampled_at"]), "v": r["value"],
                   "q": 192 if r["approved"] else "Uncertain"} for r in rows],
     }]
@@ -295,8 +1169,11 @@ both with the rows) when exports and comparisons must know.
 
 ## Calculated pens
 
-**+ Calculated pen** in the side panel adds a pen computed from others. Pick a
-preset or write an expression. Pens are referred to in braces by their id
+**+ Calculated pen** in the side panel adds a pen computed from others. Pick
+Input A (and B, for a sum or difference), each shown with its whole path, and a
+calculation: the editor shows a worked example of it in your pens' names and
+unit. Or write an expression (**How to write an expression** lists what it
+takes). Pens are referred to in braces by their id
 (`{p1}`, shown in the pen list) or by name (`{Line 1 outlet flow}`). When the pen
 is added, names become the ids of the pens they name then (`{#p1}`), so renaming
 or removing a pen never makes the calculation use another one: a removed input is
@@ -316,7 +1193,11 @@ raw data of an export.
 ## URL state
 
 The chart (pens, range or live span, view options, x-traces, notes) is encoded
-after `#pcu=` as `<version>.<base64url JSON>`. The version keeps old links
+after `#pcu=` as `<version>.<base64url JSON>`. Several charts on one page each need
+their own `urlKey`: when two have the same, only the first keeps that entry and the other
+stays out of the URL (its state is not kept in links or over a reload, and opening or saving
+a chart in it leaves the address as it is; its links open a saved chart as saved). The Designer shows
+a warning on that chart; the sample's `/twocharts` page shows what happens. The version keeps old links
 opening after an upgrade; a link from a newer version says so instead of
 guessing. A live chart stores its span, so the link opens on the present.
 
@@ -335,13 +1216,40 @@ ops/e2e.sh --fresh       # what CI runs: fresh stack, then the suite
 
 `ops/setup.sh` signs the module with a local dev certificate, accepts it and
 the EULA without the wizard, seeds the dev config (file secret provider,
-PostgreSQL connection, Core historian, alarm journal, two configurations) and
-starts the sample project, which creates demo users, tags and 30 days of
-history. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
+PostgreSQL connection, Core historian, alarm journal, configurations `default`,
+`restricted` and `timescale`) and starts the sample project, which creates demo
+users, tags and 30 days of history, and a few notes through
+`system.historian.storeAnnotations`. The demo's analog tags store a value a
+minute, the rate of the history it backfills, so a bar's sum of stored values is
+the same kind of number for the hour still running as for the hours before it.
+
+The stack also runs the Mustry TimescaleDB historian (provider `Timescale`, in
+the PostgreSQL container, which has the TimescaleDB extension) when its checkout
+sits next to this one (`../timescaledb-historian-module`, or set
+`TSDB_MODULE_DIR`). Setup stages its unsigned build (built once if missing;
+`TSDB_REBUILD=1` builds it again) and the sample project fills
+`[default]PowerChartTimescale` with history and notes on it, for the `/timescale`
+page and the `timescale` configuration. Without the checkout the stack runs on
+the Core historian only. Demo users: `alice` (Operator), `bob` (Engineer), `carol` (Engineer,
 Lead), password `Trend-Demo-2026`; gateway admin `admin` / `password`.
 
-Pages: <http://localhost:9188/data/perspective/client/powerchart/trends> and
-the gateway page at <http://localhost:9188/app/powerchart-ultra>.
+The sample project hides Perspective's app bar toggle (session property
+`appBar.togglePosition` set to `hidden`): it floats over the bottom right of the
+page and covered buttons on a phone. In a project of your own that keeps it, the
+component lifts its editors' buttons and the last rows of its lists clear of it
+(and of the device's safe area).
+
+The sample project's pages on the local dev stack that `ops/setup.sh` starts (port 9188 on
+your own machine, not a public site):
+<http://localhost:9188/data/perspective/client/powerchart/trends> (Core historian, with the
+bound pens Lab pH, Lab turbidity and Batch yield), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
+`/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
+`/twocharts` (two charts with one `urlKey`); for the end-to-end tests `/limited` (a chart bound
+to a Time Range longer than it allows), `/ownrange`, `/pinned` (a tile beside a saved chart's
+page), `/switch` (a chart whose configuration two buttons switch), `/pair` (two editable charts,
+each with its own `urlKey`, on one saved chart's page), `/late` and `/longtext`; and the dev
+gateway's PowerChart Ultra page at
+<http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence
 

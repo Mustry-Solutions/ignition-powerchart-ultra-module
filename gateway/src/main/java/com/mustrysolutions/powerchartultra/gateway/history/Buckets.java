@@ -1,5 +1,6 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -56,7 +57,17 @@ public final class Buckets {
     private int afterQ;
     private boolean sawText;
 
+    /** The time and whether the last stored value so far is a value held (for gaps). */
+    private long prevT = Long.MIN_VALUE;
+    private boolean prevHolds;
+    private final long gapAfter;
+
     public Buckets(long start, long end, int buckets, boolean discrete) {
+        this(start, end, buckets, discrete, 0);
+    }
+
+    public Buckets(long start, long end, int buckets, boolean discrete, long gapAfter) {
+        this.gapAfter = gapAfter;
         this.start = start;
         this.end = end;
         this.n = Math.max(1, buckets);
@@ -71,8 +82,8 @@ public final class Buckets {
         this.onlyTime = new long[n];
         this.lastT = new long[n];
         this.lastQ = new int[n];
-        java.util.Arrays.fill(lo, Double.POSITIVE_INFINITY);
-        java.util.Arrays.fill(hi, Double.NEGATIVE_INFINITY);
+        Arrays.fill(lo, Double.POSITIVE_INFINITY);
+        Arrays.fill(hi, Double.NEGATIVE_INFINITY);
     }
 
     private int bucketOf(long t) {
@@ -80,8 +91,13 @@ public final class Buckets {
         return Math.max(0, Math.min(n - 1, b));
     }
 
-    /** Points must come in time order. */
-    public void add(long t, Object value, int quality) {
+    /** Points must come in time order. A long text value is kept cut, as a chart is sent it ({@link Series#chartValue}). */
+    public void add(long t, Object v, int quality) {
+        Object value = Series.chartValue(v);
+        long prev = prevT;
+        boolean held = prevHolds;
+        prevT = t;
+        prevHolds = value != null && quality != Series.BAD && quality != Series.GAP;
         if (t < start) {
             hasBefore = true;
             beforeT = t;
@@ -102,6 +118,9 @@ public final class Buckets {
             sawText = true;
         }
         int b = bucketOf(t);
+        if (gapAfter > 0 && held && prev != Long.MIN_VALUE && t - prev > gapAfter) {
+            gap(prev + gapAfter);
+        }
         addDiscrete(t, value, quality, b);
         double d = toDouble(value);
         if (count[b] + bad[b] == 0) {
@@ -147,6 +166,21 @@ public final class Buckets {
         lastValue = v;
         lastQuality = q;
         lastBucket = b;
+    }
+
+    /** Nothing was stored for longer than the tag stores at most: a gap point, never reduced away. */
+    private void gap(long t) {
+        if (changes != null) {
+            changes.add(t, null, Series.GAP);
+            if (changes.size() > MAX_CHANGES) {
+                changes = null;
+            }
+        }
+        perSlice.add(t, null, Series.GAP);
+        // (The value after the gap is a change, and the first of its slice: it is kept.)
+        lastValue = new Object();
+        lastQuality = Series.GAP;
+        lastBucket = Integer.MIN_VALUE;
     }
 
     public Series result() {

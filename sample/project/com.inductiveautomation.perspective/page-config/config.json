@@ -16,9 +16,77 @@
       "title": "Restricted",
       "viewPath": "Restricted"
     },
+    "/timescale": {
+      "title": "Timescale",
+      "viewPath": "Timescale"
+    },
+    "/timescale/:chartId": {
+      "title": "Timescale trend",
+      "viewPath": "Timescale"
+    },
+    "/dashboard": {
+      "title": "Dashboard",
+      "viewPath": "Dashboard"
+    },
     "/overview": {
       "title": "Overview",
       "viewPath": "Overview"
+    },
+    "/batches": {
+      "title": "Batches",
+      "viewPath": "Batches"
+    },
+    "/sync": {
+      "title": "Synchronised charts",
+      "viewPath": "Sync"
+    },
+    "/twocharts": {
+      "title": "Two charts",
+      "viewPath": "TwoCharts"
+    },
+    "/limited": {
+      "title": "Limited range",
+      "viewPath": "Limited"
+    },
+    "/ownrange": {
+      "title": "Own range",
+      "viewPath": "OwnRange"
+    },
+    "/pinned": {
+      "title": "Pinned",
+      "viewPath": "Pinned"
+    },
+    "/pinned/:chartId": {
+      "title": "Pinned trend",
+      "viewPath": "Pinned"
+    },
+    "/switch": {
+      "title": "Switching configuration",
+      "viewPath": "Switch"
+    },
+    "/switch/:chartId": {
+      "title": "Switching configuration",
+      "viewPath": "Switch"
+    },
+    "/pair": {
+      "title": "Two charts, two keys",
+      "viewPath": "Pair"
+    },
+    "/pair/:chartId": {
+      "title": "Two charts, two keys",
+      "viewPath": "Pair"
+    },
+    "/late": {
+      "title": "Late chartId",
+      "viewPath": "Late"
+    },
+    "/longtext": {
+      "title": "Long text values",
+      "viewPath": "LongText"
+    },
+    "/late/:chartId": {
+      "title": "Late chartId",
+      "viewPath": "Late"
     }
   },
   "sharedDocks": {}

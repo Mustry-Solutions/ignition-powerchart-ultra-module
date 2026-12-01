@@ -10,7 +10,7 @@
  *   sum(a, b, ...), avg(a, b, ...), min(a, b, ...), max(a, b, ...), abs(x)
  * Series are combined at every timestamp of any input, each holding its last value.
  */
-import { BAD, GOOD, PenData, Value } from './series';
+import { BAD, GAP, GOOD, PenData, Value } from './series';
 
 export type Node =
     | { type: 'num'; value: number }
@@ -21,27 +21,47 @@ export type Node =
 
 export class CalcError extends Error {}
 
-const FUNCTIONS: Record<string, [number, number]> = {
-    derivative: [1, 2],
-    delta: [1, 1],
-    offset: [2, 2],
-    scale: [2, 2],
-    sum: [1, 50],
-    avg: [1, 50],
-    min: [1, 50],
-    max: [1, 50],
-    abs: [1, 1]
-};
+/** The functions an expression may call with their least and most arguments: a Map, so a name an
+ * object has of its own (`constructor`, `__proto__`) is no function. */
+const FUNCTIONS = new Map<string, [number, number]>([
+    ['derivative', [1, 2]],
+    ['delta', [1, 1]],
+    ['offset', [2, 2]],
+    ['scale', [2, 2]],
+    ['sum', [1, 50]],
+    ['avg', [1, 50]],
+    ['min', [1, 50]],
+    ['max', [1, 50]],
+    ['abs', [1, 1]]
+]);
 
-export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number }> = [
-    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1 },
-    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1 },
-    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1 },
-    { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1 },
-    { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1 },
-    { label: 'Sum', expr: (a, b) => `sum({${a}}, {${b}})`, inputs: 2 },
-    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2 }
+/**
+ * The ready-made calculations. `unit`: the result's unit from its first pen's unit (a rate adds
+ * "/s" or "/h"). `example`: what it gives, worked through with the pens' names and the first pen's
+ * unit, for the editor to lead with.
+ */
+export const CALC_PRESETS: Array<{ label: string; expr: (a: string, b: string) => string; inputs: number; unit?: (u: string) => string;
+    example: (a: string, b: string, u: string) => string }> = [
+    { label: 'Derivative (per second)', expr: (a) => `derivative({${a}})`, inputs: 1, unit: (u) => (u ? `${u}/s` : ''),
+        example: (a, _b, u) => `How fast ${a} changes each second: rising from ${v(100, u)} to ${v(160, u)} in one minute gives ${v(1, u ? `${u}/s` : '')}.` },
+    { label: 'Derivative (per hour)', expr: (a) => `derivative({${a}}, 3600)`, inputs: 1, unit: (u) => (u ? `${u}/h` : ''),
+        example: (a, _b, u) => `How fast ${a} changes each hour: rising from ${v(100, u)} to ${v(112, u)} in 30 minutes gives ${v(24, u ? `${u}/h` : '')}.` },
+    { label: 'Delta', expr: (a) => `delta({${a}})`, inputs: 1, unit: (u) => `Δ ${u}`.trim(),
+        example: (a, _b, u) => `The change of ${a} since its previous point: ${v(100, u)}, then ${v(104, u)}, then ${v(101, u)} gives 4, then -3.` },
+    { label: 'Offset', expr: (a) => `offset({${a}}, 0)`, inputs: 1,
+        example: (a, _b, u) => `${a} plus a fixed amount: with offset({…}, 5), ${v(100, u)} shows as ${v(105, u)}. Change the 0 in the expression to your amount.` },
+    { label: 'Scale', expr: (a) => `scale({${a}}, 1)`, inputs: 1,
+        example: (a, _b, u) => `${a} times a factor: with scale({…}, 2), ${v(100, u)} shows as ${v(200, u)}. Change the 1 in the expression to your factor.` },
+    { label: 'Sum', expr: (a, b) => `sum({${a}}, {${b}})`, inputs: 2,
+        example: (a, b, u) => `${a} plus ${b} at each moment: ${v(100, u)} and ${v(40, u)} give ${v(140, u)}.` },
+    { label: 'Difference', expr: (a, b) => `{${a}} - {${b}}`, inputs: 2, unit: (u) => `Δ ${u}`.trim(),
+        example: (a, b, u) => `${a} minus ${b} at each moment: ${v(100, u)} and ${v(40, u)} give ${v(60, u)}.` }
 ];
+
+/** "100 m³/h", or "100" without a unit. */
+function v(n: number, unit: string): string {
+    return unit ? `${n} ${unit}` : `${n}`;
+}
 
 type Tok = { k: 'num'; v: number } | { k: 'ref'; v: string } | { k: 'id'; v: string } | { k: 'op'; v: string };
 
@@ -115,7 +135,7 @@ export function parse(src: string): Node {
         }
         if (t.k === 'id') {
             p++;
-            const arity = FUNCTIONS[t.v];
+            const arity = FUNCTIONS.get(t.v);
             if (!arity) {
                 throw new CalcError(`Unknown function "${t.v}".`);
             }
@@ -217,12 +237,72 @@ export function references(node: Node): string[] {
     }
 }
 
+/**
+ * The unit of an expression's result, from its pens' units: kept through offsets, scales, sums
+ * and averages of one unit, "/s" or "/h" for a derivative, "Δ" for a delta. Pens in different
+ * units, or pens multiplied together, give no unit (an empty string). Pure.
+ */
+export function unitOf(src: string | Node, unitOfRef: (name: string) => string | undefined): string {
+    const CONST = '\u0000';
+    const walk = (n: Node): string | null => {
+        switch (n.type) {
+            case 'num':
+                return CONST;
+            case 'ref':
+                return unitOfRef(n.name) ?? '';
+            case 'neg':
+                return walk(n.arg);
+            case 'bin': {
+                const a = walk(n.left);
+                const b = walk(n.right);
+                if (a === null || b === null) return null;
+                if (n.op === '+' || n.op === '-') return a === CONST ? b : b === CONST || a === b ? a : null;
+                if (n.op === '^') return a === CONST && b === CONST ? CONST : null;
+                // (A scale by a constant keeps the unit; two pens multiplied or divided have no known unit.)
+                if (n.op === '*') return a === CONST ? b : b === CONST ? a : null;
+                return b === CONST ? a : null;
+            }
+            case 'call': {
+                const args = n.args.map(walk);
+                if (args.some((x) => x === null)) return null;
+                const u = args[0] ?? CONST;
+                switch (n.fn) {
+                    case 'derivative': {
+                        const per = n.args[1]?.type === 'num' ? n.args[1].value : 1;
+                        if (u === CONST || u === '') return '';
+                        return per === 1 ? `${u}/s` : per === 60 ? `${u}/min` : per === 3600 ? `${u}/h` : null;
+                    }
+                    case 'delta':
+                        return u === CONST || u === '' ? '' : `Δ ${u}`;
+                    case 'offset': case 'scale': case 'abs':
+                        return u;
+                    default: {
+                        const units = [...new Set(args.filter((x) => x !== CONST))];
+                        return units.length === 0 ? CONST : units.length === 1 ? units[0] : null;
+                    }
+                }
+            }
+        }
+    };
+    try {
+        const u = walk(typeof src === 'string' ? parse(src) : src);
+        return u === null || u === CONST ? '' : u;
+    } catch {
+        return '';
+    }
+}
+
 /** A numeric series (with the worst quality behind each value), or a constant. */
 type Val = { kind: 'const'; v: number } | { kind: 'series'; t: number[]; v: Array<number | null>; q?: number[] };
 
 /** The worse of two qualities (good 0, uncertain 1, bad 2). */
 const worse = (a: number, b: number) => Math.max(a, b);
 
+/**
+ * Most values a series aligned from two others may hold on the chart. An export gives its own
+ * budget instead (`calculate`'s `maxPoints`), the one its calculations are bounded by before they
+ * are made.
+ */
 export const MAX_POINTS = 500_000;
 
 function numeric(d: PenData): Val {
@@ -231,7 +311,7 @@ function numeric(d: PenData): Val {
 }
 
 /** Both series at every timestamp of either, each holding its last value. */
-function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array<number | null>; q?: number[] } | null {
+function align(a: Val, b: Val, max: number): { t: number[]; a: Array<number | null>; b: Array<number | null>; q?: number[] } | null {
     if (a.kind === 'const' || b.kind === 'const') {
         return null;
     }
@@ -267,14 +347,14 @@ function align(a: Val, b: Val): { t: number[]; a: Array<number | null>; b: Array
             bv.push(lastB);
             qs.push(worse(qa, qb));
         }
-        if (t.length > MAX_POINTS) {
+        if (t.length > max) {
             throw new CalcError('Too many points to calculate. Choose a shorter range.');
         }
     }
     return { t, a: av, b: bv, q: a.q || b.q ? qs : undefined };
 }
 
-function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
+function combine(a: Val, b: Val, f: (x: number, y: number) => number, max: number): Val {
     const safe = (x: number | null, y: number | null): number | null => {
         if (x === null || y === null) return null;
         const r = f(x, y);
@@ -289,7 +369,7 @@ function combine(a: Val, b: Val, f: (x: number, y: number) => number): Val {
     if (a.kind === 'series' && b.kind === 'const') {
         return { kind: 'series', t: a.t, v: a.v.map((x) => safe(x, b.v)), q: a.q };
     }
-    const al = align(a, b)!;
+    const al = align(a, b, max)!;
     return { kind: 'series', t: al.t, v: al.a.map((x, i) => safe(x, al.b[i])), q: al.q };
 }
 
@@ -308,18 +388,20 @@ function constArg(v: Val, fn: string): number {
     return v.v;
 }
 
-function evaluate(node: Node, resolve: (name: string) => PenData): Val {
+function evaluate(node: Node, resolve: (name: string) => PenData, max: number): Val {
+    const ev = (n: Node) => evaluate(n, resolve, max);
+    const combineAt = (x: Val, y: Val, f: (p: number, q: number) => number) => combine(x, y, f, max);
     switch (node.type) {
         case 'num':
             return { kind: 'const', v: node.value };
         case 'ref':
             return numeric(resolve(node.name));
         case 'neg':
-            return combine({ kind: 'const', v: 0 }, evaluate(node.arg, resolve), OPS['-']);
+            return combineAt({ kind: 'const', v: 0 }, ev(node.arg), OPS['-']);
         case 'bin':
-            return combine(evaluate(node.left, resolve), evaluate(node.right, resolve), OPS[node.op]);
+            return combineAt(ev(node.left), ev(node.right), OPS[node.op]);
         case 'call': {
-            const args = node.args.map((a) => evaluate(a, resolve));
+            const args = node.args.map((a) => ev(a));
             const x = args[0];
             switch (node.fn) {
                 case 'derivative':
@@ -347,20 +429,20 @@ function evaluate(node: Node, resolve: (name: string) => PenData): Val {
                     return { kind: 'series', t, v, q: x.q ? q : undefined };
                 }
                 case 'offset':
-                    return combine(x, { kind: 'const', v: constArg(args[1], 'offset') }, OPS['+']);
+                    return combineAt(x, { kind: 'const', v: constArg(args[1], 'offset') }, OPS['+']);
                 case 'scale':
-                    return combine(x, { kind: 'const', v: constArg(args[1], 'scale') }, OPS['*']);
+                    return combineAt(x, { kind: 'const', v: constArg(args[1], 'scale') }, OPS['*']);
                 case 'abs':
-                    return combine(x, { kind: 'const', v: 0 }, (a) => Math.abs(a));
+                    return combineAt(x, { kind: 'const', v: 0 }, (a) => Math.abs(a));
                 case 'sum':
-                    return args.reduce((acc, a) => combine(acc, a, OPS['+']));
+                    return args.reduce((acc, a) => combineAt(acc, a, OPS['+']));
                 case 'min':
-                    return args.reduce((acc, a) => combine(acc, a, Math.min));
+                    return args.reduce((acc, a) => combineAt(acc, a, Math.min));
                 case 'max':
-                    return args.reduce((acc, a) => combine(acc, a, Math.max));
+                    return args.reduce((acc, a) => combineAt(acc, a, Math.max));
                 case 'avg': {
-                    const total = args.reduce((acc, a) => combine(acc, a, OPS['+']));
-                    return combine(total, { kind: 'const', v: args.length }, OPS['/']);
+                    const total = args.reduce((acc, a) => combineAt(acc, a, OPS['+']));
+                    return combineAt(total, { kind: 'const', v: args.length }, OPS['/']);
                 }
             }
             throw new CalcError(`Unknown function "${node.fn}".`);
@@ -371,17 +453,18 @@ function evaluate(node: Node, resolve: (name: string) => PenData): Val {
 /**
  * Evaluates an expression. resolve maps a reference to pen data and throws CalcError
  * for an unknown pen. A constant expression has no timestamps of its own and is an error.
+ * `maxPoints`: the most values a series aligned from two others may hold (MAX_POINTS on the chart).
  */
-export function calculate(src: string | Node, resolve: (name: string) => PenData): PenData {
+export function calculate(src: string | Node, resolve: (name: string) => PenData, maxPoints = MAX_POINTS): PenData {
     const node = typeof src === 'string' ? parse(src) : src;
-    const r = evaluate(node, resolve);
+    const r = evaluate(node, resolve, maxPoints);
     if (r.kind === 'const') {
         throw new CalcError('The expression needs at least one pen.');
     }
     const v: Value[] = r.v;
     const out: PenData = { mode: 'raw', t: r.t, v };
-    // A missing value is bad; else the worst quality of what it was calculated from.
-    const q = r.v.map((x, i) => (x === null ? BAD : r.q ? r.q[i] : GOOD));
+    // A missing value is bad (a gap in an input, a gap); else the worst quality of what it was calculated from.
+    const q = r.v.map((x, i) => (x === null ? (r.q && r.q[i] === GAP ? GAP : BAD) : r.q ? r.q[i] : GOOD));
     if (q.some((x) => x !== GOOD)) {
         out.q = q;
     }
@@ -413,4 +496,50 @@ export function evaluationOrder(ids: string[], refsOf: (id: string) => string[])
     };
     ids.forEach((id) => visit(id, []));
     return { order: order.filter((id) => !cyclic.has(id)), cyclic: [...cyclic] };
+}
+
+/**
+ * The pens a chart needs the data of: the visible ones, and every pen a visible calculated pen
+ * uses, at any depth (a calculation over a hidden calculation over a hidden tag). The one rule
+ * for history reads and exports. `resolve` finds the pen a reference names; an expression that
+ * does not parse needs nothing.
+ */
+export function penDependencies<P extends { id: string; kind: string; visible: boolean; expr?: string }>(pens: readonly P[],
+    resolve: (ref: string) => P | undefined): Set<string> {
+    const out = new Set<string>();
+    const visit = (p: P, depth: number) => {
+        if (depth > 20 || out.has(p.id)) return;
+        out.add(p.id);
+        if (p.kind !== 'calc' || !p.expr) return;
+        let refs: string[];
+        try {
+            refs = references(parse(p.expr));
+        } catch {
+            return;
+        }
+        for (const ref of refs) {
+            const t = resolve(ref);
+            if (t) visit(t, depth + 1);
+        }
+    };
+    pens.filter((p) => p.visible).forEach((p) => visit(p, 0));
+    return out;
+}
+
+/**
+ * What a chart reads for the pens it needs (penDependencies): ordinary history, and each
+ * comparison's, for the pens not drawn as bars per period; bars for those that are. A pen drawn
+ * as bars is drawn, compared and calculated with from its bars, so its history is not read for
+ * the chart, visible or not (an export reads it raw, through penDependencies); a hidden one is
+ * read only when a visible calculation uses it.
+ */
+export function penReads<P extends { id: string; kind: string; visible: boolean; expr?: string }>(pens: readonly P[],
+    resolve: (ref: string) => P | undefined, asBars: (p: P) => boolean): { history: Set<string>; bars: Set<string> } {
+    const needed = penDependencies(pens, resolve);
+    const history = new Set<string>();
+    const bars = new Set<string>();
+    for (const p of pens) {
+        if (needed.has(p.id)) (asBars(p) ? bars : history).add(p.id);
+    }
+    return { history, bars };
 }

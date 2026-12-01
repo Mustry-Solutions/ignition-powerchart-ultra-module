@@ -79,11 +79,38 @@ export function overlaps(a: { top: number; height: number }, b: { top: number; h
     return a.top < b.top + b.height && b.top < a.top + a.height;
 }
 
+/** The widest trace box, px; a box that says what a bar is and its period: WIDE_BOX. */
+export const BOX = 260;
+export const WIDE_BOX = 520;
+/** The widest box on two lines, px; one whose second line is a bar's aggregation and period: WIDE_TWO_LINE_BOX. */
+export const TWO_LINE_BOX = 320;
+export const WIDE_TWO_LINE_BOX = 440;
+/** A box on two lines: its height, px. */
+export const TRACE_BOX_H2 = 34;
+
+/** A box's width for so many characters of 11 px text, px (its swatch and padding included). */
+export function boxWidth(chars: number): number {
+    return chars * 6.6 + 34;
+}
+
+/**
+ * Whether a trace box takes two lines rather than cutting its text short: one that says what a
+ * bar is and its period (the value and pen on the first line, the period on the second), or one
+ * whose value and name do not fit in a box (the value first, the name on the second line).
+ */
+export function boxLines(b: { value: string; name: string; word?: string; extra?: number }): 1 | 2 {
+    if (b.word) return 2;
+    return boxWidth(b.value.length + b.name.length + 1 + (b.extra ?? 0)) > BOX ? 2 : 1;
+}
+
 /** One x-trace for placement: its line's x and its boxes (top, text lengths for the width). */
 export interface TraceIn {
     x: number;
-    /** chars: value and name; valueChars: the value alone (a box short of room shows only that). */
-    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number] }>;
+    /**
+     * chars: value and name (the longer line of a box on two lines); valueChars: the value alone
+     * (a box short of room shows only that); lines: 2 for a box on two lines.
+     */
+    boxes: Array<{ top: number; chars: number; valueChars?: number; home?: [number, number]; wide?: boolean; lines?: 1 | 2 }>;
     /** A pinned trace is placed before the hover trace, which moves around them. */
     pinned?: boolean;
 }
@@ -103,6 +130,8 @@ export interface TracePlacement {
      * time at `dy`, then its values one under the other, from the left edge.
      */
     below?: boolean;
+    /** The hover trace with no free room: its boxes are not drawn (the legend has its values). */
+    hidden?: boolean;
 }
 
 /** Height of one line of a readout below the chart (a box and its gap). */
@@ -119,7 +148,7 @@ const SHIFTS = [0, 11, -11, 22, -22, 33, -33, 44, -44];
  * right of the line, else left; moved up or down by at most two box heights; else as values
  * without the pen names. A pinned trace that still does not fit gets its boxes below the
  * chart (the canvas grows to show them, its line reaches down to them); the hover trace then
- * just overlaps. Obstacles (the time badges) are kept clear. Pinned traces go first.
+ * shows no boxes (the legend has its values). Obstacles (the time badges) are kept clear. Pinned traces go first.
  */
 export function placeTraces(traces: TraceIn[], width: number, plotRight: number, minY = -Infinity, maxY = Infinity,
     obstacles: Array<{ x0: number; x1: number; y0: number; y1: number; pinned?: boolean }> = []): TracePlacement[] {
@@ -145,29 +174,33 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
         const leftBound = Math.max(2, ...others.filter((x) => x <= tr.x).map((x) => x + 4));
         const rightBound = Math.min(width - 2, ...others.filter((x) => x > tr.x).map((x) => x - 4));
         const room = (left: boolean) => (left ? tr.x - 8 - leftBound : rightBound - tr.x - 8);
-        const full = (b: TraceIn['boxes'][number]) => Math.min(260, b.chars * 6.6 + 34);
-        const short = (b: TraceIn['boxes'][number]) => Math.min(260, (b.valueChars ?? b.chars) * 6 + 22);
+        // (A box that says what a bar is and its period may be wider; short of room, it shows the value only.)
+        const cap = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? (b.wide ? WIDE_TWO_LINE_BOX : TWO_LINE_BOX) : b.wide ? WIDE_BOX : BOX);
+        const full = (b: TraceIn['boxes'][number]) => Math.min(cap(b), boxWidth(b.chars));
+        // (A box on two lines is taller; shown as the value only, it keeps that room.)
+        const h = (b: TraceIn['boxes'][number]) => (b.lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H);
+        const short = (b: TraceIn['boxes'][number]) => Math.min(cap(b), (b.valueChars ?? b.chars) * 6 + 22);
         const rects = (left: boolean, compact: boolean, dy: number, space: number): R[] | null => {
             const ws = tr.boxes.map((b) => (compact ? short(b) : full(b)));
             if (ws.some((w) => w > space)) return null;
             return tr.boxes.map((b, k) => {
                 const x0 = left ? tr.x - 8 - ws[k] : tr.x + 8;
-                return { x0, x1: x0 + ws[k], y0: b.top + dy, y1: b.top + dy + TRACE_BOX_H };
+                return { x0, x1: x0 + ws[k], y0: b.top + dy, y1: b.top + dy + h(b) };
             });
         };
         const tops = tr.boxes.map((b) => b.top);
         const lo = Math.min(minY, ...tops);
-        const hi = Math.max(maxY, ...tops.map((t) => t + TRACE_BOX_H));
+        const hi = Math.max(maxY, ...tr.boxes.map((b) => b.top + h(b)));
         const inside = (rs: R[]) => rs.every((r) => r.y0 >= lo && r.y1 <= hi);
         // Value-only boxes only where each sits beside its own plot or lane.
         const atHome = (dy: number) => tr.boxes.every((b) => {
-            const c = b.top + dy + TRACE_BOX_H / 2;
+            const c = b.top + dy + h(b) / 2;
             return !b.home || (c >= b.home[0] - 2 && c <= b.home[1] + 2);
         });
         // Right of the line, unless the left has more room near the right edge, or another
         // pinned line is close on the right (each trace then uses the room on its left, so
         // a row of close traces shares the room between them).
-        const need = Math.max(0, ...tr.boxes.map((b) => Math.min(260, b.chars * 6.6 + 34)));
+        const need = Math.max(0, ...tr.boxes.map(full));
         const crowded = isPinned(tr) && room(false) < need;
         const preferLeft = (tr.x + 252 > plotRight || crowded) && room(true) > Math.min(room(false), 60);
         const sides = [preferLeft, !preferLeft];
@@ -184,10 +217,29 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             }
         }
         if (!pick && isPinned(tr)) {
+            // Still in the chart if there is room anywhere beside the line, higher or lower: with
+            // the pen names, so each value still says whose it is. (Below the chart it was out of view.)
+            const minTop = Math.min(...tops);
+            const shifts: number[] = [];
+            const maxBottom = Math.max(...tr.boxes.map((b) => b.top + h(b)));
+            for (let d = lo - minTop; d <= hi - maxBottom; d += 8) shifts.push(d);
+            shifts.sort((a, b) => Math.abs(a) - Math.abs(b));
+            for (const dy of shifts) {
+                for (const left of sides) {
+                    if (pick) break;
+                    const rs = rects(left, false, dy, room(left));
+                    if (rs && inside(rs) && free(rs)) pick = { left, compact: false, dy, rs, maxWidth: room(left) };
+                }
+                if (pick) break;
+            }
+        }
+        if (!pick && isPinned(tr)) {
             // A readout below the chart and the others: the time, then the values.
             const rows = tr.boxes.length + 1;
             const w = Math.min(width - 16, 300);
             const block = (y: number): R => ({ x0: 8, x1: 8 + w, y0: y, y1: y + rows * READOUT_ROW });
+            // (Not over the chart: a readout there hid the very lines it reads. The chart shows a
+            // button that scrolls down to it.)
             let y = hi + 4;
             for (let k = 0; k < 200; k++) {
                 const blocking = hits(block(y));
@@ -200,12 +252,14 @@ export function placeTraces(traces: TraceIn[], width: number, plotRight: number,
             continue;
         }
         if (!pick) {
-            // The hover trace moves on: over the others for now.
-            const rs = rects(preferLeft, false, 0, Infinity)!;
-            pick = { left: preferLeft, compact: false, dy: 0, rs, maxWidth: preferLeft ? tr.x - 10 : width - tr.x - 10 };
+            // The hover trace never covers a pinned trace's values: it shows none (the legend
+            // has them, with its time).
+            out[i] = { left: preferLeft, compact: false, dy: 0, maxWidth: 40, bottom: -Infinity, hidden: true };
+            continue;
         }
         placed.push(...pick.rs);
-        out[i] = { left: pick.left, compact: pick.compact, dy: pick.dy, maxWidth: Math.max(40, Math.min(260, pick.maxWidth)),
+        out[i] = { left: pick.left, compact: pick.compact, dy: pick.dy,
+            maxWidth: Math.max(40, Math.min(Math.max(BOX, ...tr.boxes.map(cap)), pick.maxWidth)),
             bottom: Math.max(-Infinity, ...pick.rs.map((r) => r.y1)) };
     }
     return out;
@@ -243,4 +297,22 @@ export function placeBadges(items: Array<{ x: number; w: number; pinned?: boolea
         out[i] = { x: left + w / 2, row };
     }
     return out;
+}
+
+/**
+ * Of a list that scrolls, with rows of these heights: how many are above and below what is in
+ * view (a row at least half in view counts as in view). What the cues "2 more readings ↑" and
+ * "3 more readings ↓" say.
+ */
+export function rowsOutOfView(heights: number[], scrollTop: number, viewHeight: number): { above: number; below: number } {
+    let top = 0;
+    let above = 0;
+    let below = 0;
+    for (const h of heights) {
+        const mid = top + h / 2;
+        if (mid < scrollTop) above++;
+        else if (mid > scrollTop + viewHeight) below++;
+        top += h;
+    }
+    return { above, below };
 }

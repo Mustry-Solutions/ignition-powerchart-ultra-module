@@ -1,0 +1,182 @@
+package com.mustrysolutions.powerchartultra.gateway.tags;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Which tag paths a configuration lets a chart browse, read and subscribe to. Every path
+ * a session sends is checked here on the gateway, so a typed or edited URL cannot reach a
+ * tag outside the browse roots or a historian that is not allowed.
+ *
+ * <p>Paths are absolute ({@code [provider]folder/tag}), compared case-insensitively as
+ * Ignition does. Indirection, relative parts and property references are refused.
+ */
+public final class PathRules {
+
+    /** A parsed absolute tag path: provider and the parts below it. */
+    public record TagRef(String provider, List<String> parts) {
+        public String path() {
+            return String.join("/", parts);
+        }
+
+        public String full() {
+            return "[" + provider + "]" + path();
+        }
+
+        public String name() {
+            return parts.isEmpty() ? provider : parts.get(parts.size() - 1);
+        }
+
+        boolean under(TagRef root) {
+            if (!provider.equalsIgnoreCase(root.provider) || parts.size() < root.parts.size()) {
+                return false;
+            }
+            for (int i = 0; i < root.parts.size(); i++) {
+                if (!parts.get(i).equalsIgnoreCase(root.parts.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** Whether this is a folder above the root, on the way down to it. */
+        boolean above(TagRef root) {
+            if (!provider.equalsIgnoreCase(root.provider) || parts.size() >= root.parts.size()) {
+                return false;
+            }
+            for (int i = 0; i < parts.size(); i++) {
+                if (!parts.get(i).equalsIgnoreCase(root.parts.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    public static final int MAX_PATH = 1000;
+
+    private static final Pattern FULL = Pattern.compile("\\[([^\\[\\]]+)\\](.*)");
+    /**
+     * What no folder or tag name holds. Ignition's tag names match
+     * {@code [\p{L}\d_][\p{L}\d_() '\-:]*} (8.3.6, {@code TagUtilities}), so a wildcard ({@code *},
+     * {@code ?}, {@code %}) is never part of one: refused, since a path is also a pattern where it
+     * reaches the alarm journal ({@code source LIKE}). ({@code _} is in real names and stays.)
+     */
+    private static final Pattern BAD_PART = Pattern.compile("[{}\\[\\]\\.*?%]");
+
+    private final List<TagRef> roots;
+    private final List<String> historians;
+
+    public PathRules(List<String> browseRoots, List<String> historianProviders) {
+        List<TagRef> r = new ArrayList<>();
+        for (String root : browseRoots == null ? List.<String>of() : browseRoots) {
+            r.add(parseRoot(root));
+        }
+        this.roots = List.copyOf(r);
+        this.historians = historianProviders == null ? List.of() : List.copyOf(historianProviders);
+    }
+
+    public List<TagRef> roots() {
+        return roots;
+    }
+
+    public boolean restrictsRoots() {
+        return !roots.isEmpty();
+    }
+
+    /** Parses a configured browse root; throws for a value a person must correct. */
+    public static TagRef parseRoot(String root) {
+        return parse(root).orElseThrow(() -> new IllegalArgumentException(
+            "Browse root must be an absolute tag path such as [default]Plant: '" + root + "'"));
+    }
+
+    /** Parses an absolute tag path, or empty when it is not one this module accepts. */
+    public static Optional<TagRef> parse(String path) {
+        if (path == null) {
+            return Optional.empty();
+        }
+        String p = path.trim();
+        if (p.isEmpty() || p.length() > MAX_PATH) {
+            return Optional.empty();
+        }
+        Matcher m = FULL.matcher(p);
+        if (!m.matches()) {
+            return Optional.empty();
+        }
+        String provider = m.group(1).trim();
+        // (A ":" makes the bracket another kind of path: [gw:System] names the System provider of
+        // another gateway, so it would pass a check of the provider's name. A provider is a
+        // resource, whose name holds no "*" or "?" (8.3.6, ResourceUtil); "%" it may.)
+        if (provider.isEmpty() || provider.startsWith("~") || provider.startsWith(".")
+                || provider.contains("/") || provider.contains("{") || provider.contains(":")
+                || provider.contains("*") || provider.contains("?")) {
+            return Optional.empty();
+        }
+        List<String> parts = new ArrayList<>();
+        String rest = m.group(2);
+        if (!rest.isEmpty()) {
+            for (String part : rest.split("/", -1)) {
+                String s = part.trim();
+                if (s.isEmpty() || BAD_PART.matcher(s).find()) {
+                    return Optional.empty();
+                }
+                parts.add(s);
+            }
+        }
+        return Optional.of(new TagRef(provider, List.copyOf(parts)));
+    }
+
+    /**
+     * Whether a pen may read this tag (its historian is checked separately). With no roots, every
+     * provider but {@code [System]} (the gateway's own tags, which the browser does not show
+     * either): a root under it allows those.
+     */
+    public boolean allowsTag(TagRef tag) {
+        if (tag.parts().isEmpty()) {
+            return false;
+        }
+        return roots.isEmpty() ? !system(tag.provider()) : roots.stream().anyMatch(tag::under);
+    }
+
+    /** The gateway's own tag provider. */
+    static boolean system(String provider) {
+        return "System".equalsIgnoreCase(provider);
+    }
+
+    public Optional<TagRef> allowedTag(String path) {
+        return parse(path).filter(this::allowsTag);
+    }
+
+    /** Whether the browser may list this folder: inside a root, or on the way down to one. */
+    public boolean allowsBrowse(TagRef folder) {
+        return roots.isEmpty() ? !system(folder.provider()) : roots.stream().anyMatch(r -> folder.under(r) || folder.above(r));
+    }
+
+    /** Whether a tag provider is visible at the top of the browser. */
+    public boolean allowsProvider(String provider) {
+        return roots.isEmpty() ? !system(provider) : roots.stream().anyMatch(r -> r.provider().equalsIgnoreCase(provider));
+    }
+
+    /**
+     * Whether data from this historian may be read. A blank provider (the tag's history
+     * provider is not known) passes only when no historians are configured.
+     */
+    public boolean allowsHistorian(String historian) {
+        if (historians.isEmpty()) {
+            return true;
+        }
+        if (historian == null || historian.isBlank()) {
+            return false;
+        }
+        String h = historian.trim().toLowerCase(Locale.ROOT);
+        return historians.stream().anyMatch(a -> a.toLowerCase(Locale.ROOT).equals(h));
+    }
+
+    public List<String> historians() {
+        return historians;
+    }
+}

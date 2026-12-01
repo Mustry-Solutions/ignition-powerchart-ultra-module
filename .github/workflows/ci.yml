@@ -38,6 +38,11 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_org.gradle.java.installations.auto-download: "false"
 
+      # The release's sample ZIP, made as the release makes it: a view it leaves out that is
+      # gone, or a page that names a view it does not have, fails here rather than at a release.
+      - name: Package the sample project
+        run: python3 ops/sample-zip.py "$RUNNER_TEMP/sample.zip"
+
   # The whole module in a real gateway: ops/e2e.sh --fresh brings up Ignition 8.3 and
   # PostgreSQL unattended (dev-signed module accepted, config seeded, demo data) and runs
   # the Playwright suite against the sample project.

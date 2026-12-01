@@ -1,12 +1,5 @@
-# --- Ignition module generator tool (kept on disk for convenience, not part of this repo) ---
-ignition-module-tools/
-
-# --- Local Claude Code tooling ---
-# Ignore local Claude state, but DO commit project skills under .claude/skills/<name>.
-.claude/*
-!.claude/skills
-.claude/skills/*
-!.claude/skills/verify-component
+# --- Local agent state ---
+.claude/
 
 # --- Gradle ---
 .gradle/
@@ -22,9 +15,9 @@ web/.gradle/
 ops/modules/*.modl
 
 # --- Designer write-back noise in the bind-mounted sample project ---
-# The dev gateway saves these on its own; none carry project content we keep.
+# The dev gateway saves these on its own; none carry project content we keep. (The session
+# props are kept: the sample hides Perspective's app bar toggle, which floated over the chart.)
 sample/project/**/thumbnail.png
-sample/project/com.inductiveautomation.perspective/session-props/
 sample/project/com.inductiveautomation.vision/
 
 # --- Local dev signing material (NEVER commit keystores/certs/keys) ---
@@ -47,3 +40,9 @@ bin/
 # --- macOS ---
 .DS_Store
 test-results/
+
+# --- Local helper scripts (screenshots while developing) ---
+e2e/*.local.mjs
+
+# --- A second checkout's own stack (PCU_STACK, GATEWAY_HTTP_PORT, DB_PORT), read after .env ---
+.env.local

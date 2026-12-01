@@ -1,11 +1,11 @@
-import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, isAmbiguous, offsetAt, toInputValue,
-    wallTime } from '../chart/format';
+import { autoFormat, formatDateTime, formatShort, shortDateParts, formatInput, formatIso, formatNumber, formatValue, fromInputValue, inputTime, isAmbiguous,
+    offsetAt, wallTime } from '../chart/format';
 import { chooseStep, labels, STEPS, ticks } from '../chart/timeAxis';
 import { dragAxis, extent, layoutAxes, niceRange, zoomAxis } from '../chart/axes';
-import { arrange, BOTTOM, geometry, MIN_PLOT } from '../chart/layout';
+import { arrange, BOTTOM, geometry, MIN_PLOT, plotChoice } from '../chart/layout';
 import { layoutLabels, overlaps, placeBadges, placeTraces, READOUT_ROW, TRACE_BOX_H } from '../chart/traceLayout';
-import { distinctStates, segments, stateColor } from '../chart/discrete';
-import { compareShift, earlierRange, shiftCalendar, shiftForward } from '../chart/compare';
+import { segments, stateColor, TRUE_COLOR } from '../chart/discrete';
+import { compareShift, shiftCalendar, shiftForward } from '../chart/compare';
 import { chartActions, openFailure } from '../chart/actions';
 import { buildOption, clipPoints } from '../chart/options';
 
@@ -24,11 +24,32 @@ describe('number formats', () => {
         expect(formatNumber(7, '0 bar')).toBe('7 bar');
     });
 
+    test('at most 20 decimals, so a long pattern never throws', () => {
+        const long = `0.${'0'.repeat(150)}`;
+        expect(() => formatNumber(1.5, long)).not.toThrow();
+        expect(formatNumber(1.5, long)).toBe(`1.5${'0'.repeat(19)}`);
+        expect(formatNumber(1.5, `0.${'#'.repeat(150)}`)).toBe('1.5');
+        expect(formatNumber(12345, `0.${'0'.repeat(150)}E0`)).toBe(`1.2345${'0'.repeat(16)}E4`);
+        expect(() => formatValue(2, `#,##0.${'0'.repeat(198)}`, 'bar')).not.toThrow();
+    });
+
     test('auto format has no float noise', () => {
         expect(autoFormat(0.1 + 0.2)).toBe('0.3');
         expect(autoFormat(1234567.891)).toBe('1,234,567.9');
         expect(autoFormat(12.3456)).toBe('12.346');
-        expect(autoFormat(0.000012)).toBe('1.200e-5');
+        expect(autoFormat(0.000012)).toBe('1.2e-5');
+        expect(autoFormat(0.0000139)).toBe('1.39e-5');
+        expect(autoFormat(2e9)).toBe('2e+9');
+        expect(autoFormat(1234567891)).toBe('1.235e+9');
+        // Below 1: four significant digits, trailing zeros dropped.
+        expect(autoFormat(0.000139)).toBe('0.000139');
+        expect(autoFormat(0.00015)).toBe('0.00015');
+        expect(autoFormat(0.00096)).toBe('0.00096');
+        expect(autoFormat(-0.000139)).toBe('-0.000139');
+        expect(autoFormat(0.123456)).toBe('0.1235');
+        expect(autoFormat(0.5)).toBe('0.5');
+        expect(autoFormat(0.99996)).toBe('1');
+        expect(autoFormat(0)).toBe('0');
     });
 
     test('values with units and state texts', () => {
@@ -44,6 +65,9 @@ describe('time zones and 24-hour clock', () => {
     test('offsets and wall time in the chart zone', () => {
         expect(offsetAt(winter, BXL)).toBe(3600_000);
         expect(offsetAt(Date.UTC(2026, 6, 1), BXL)).toBe(7200_000);
+        // (A time no Date holds has no offset, and no error: what is worked out with it is no time.)
+        expect(offsetAt(NaN, BXL)).toBe(0);
+        expect(offsetAt(-3.6e16, BXL)).toBe(0);
         expect(offsetAt(winter, 'UTC')).toBe(0);
         expect(wallTime(winter, BXL)).toMatchObject({ hour: 14, minute: 5, second: 9, weekday: 3 });
         expect(formatDateTime(winter, BXL)).toBe('2026-11-25 14:05:09');
@@ -51,9 +75,9 @@ describe('time zones and 24-hour clock', () => {
         expect(formatIso(winter, BXL)).toBe('2026-11-25T14:05:09.042+01:00');
     });
 
-    test('datetime inputs round trip in the zone', () => {
+    test('datetime inputs read in the zone', () => {
         const t = Date.UTC(2026, 2, 29, 3, 30);
-        expect(fromInputValue(toInputValue(t, BXL), BXL)).toBe(t);
+        expect(fromInputValue('2026-03-29T05:30:00', BXL)).toBe(t);
         expect(fromInputValue('nope', BXL)).toBeNull();
     });
 });
@@ -225,15 +249,24 @@ describe('discrete lanes', () => {
     });
 
     test('state colours: off grey, on the pen colour, others the palette', () => {
-        expect(stateColor(0, '#123456', [], ['#a'])).toBe('#c8c7c1');
-        expect(stateColor(1, '#123456', [], ['#a'])).toBe('#123456');
-        expect(stateColor('Running', '#1', distinctStates({ mode: 'raw', t: [0, 1], v: ['Idle', 'Running'] }), ['#a', '#b'])).toBe('#b');
+        expect(stateColor(0, undefined, ['#a'])).toBe('#c8c7c1');
+        // True is the same on every chart, whatever the pen's own colour (its place on the chart).
+        expect(stateColor(1, undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor('true', undefined, ['#a'])).toBe(TRUE_COLOR);
+        expect(stateColor(true as unknown as number, undefined, ['#a'])).toBe(stateColor(1, undefined, ['#a']));
+        // A colour set for True (the configuration's, the chart's) still wins.
+        expect(stateColor(1, undefined, ['#a'], { True: '#2e7d32' })).toBe('#2e7d32');
+        // A named state keeps its place in the pen's states, whatever range is shown.
+        expect(stateColor(3, { 2: 'Idle', 3: 'Running' }, ['#a', '#b'])).toBe('#b');
+        // Text states keep one colour too, also when another state shows first.
+        expect(stateColor('Cleaning', undefined, ['#a', '#b', '#c'])).toBe(stateColor('Cleaning', undefined, ['#a', '#b', '#c']));
+        expect(stateColor(5, undefined, ['#a', '#b', '#c'])).toBe('#c');
     });
 });
 
 describe('period comparison', () => {
     test('UTC: whole days and weeks', () => {
-        expect(earlierRange(1e12, 1e12 + 10, 'day')).toEqual([1e12 - 86_400_000, 1e12 + 10 - 86_400_000]);
+        expect(compareShift(1e12, 'day')).toBe(86_400_000);
         expect(shiftForward({ mode: 'raw', t: [0], v: [1] }, compareShift(0, 'week')).t).toEqual([7 * 86_400_000]);
     });
 
@@ -251,7 +284,8 @@ describe('period comparison', () => {
         // 02:45 +02:00 to 02:15 +01:00 on 25 October 2026: 30 minutes.
         const start = Date.UTC(2026, 9, 25, 0, 45);
         const end = Date.UTC(2026, 9, 25, 1, 15);
-        const [a, b] = earlierRange(start, end, 'day', BXL);
+        const d = compareShift(start, 'day', BXL);
+        const [a, b] = [start - d, end - d];
         expect(b - a).toBe(end - start);
         expect(wallTime(a, BXL)).toMatchObject({ day: 24, hour: 2, minute: 45 });
         // Leap day: 29 February maps to 28 February and back to 29 February.
@@ -286,6 +320,33 @@ describe('typed times around clock changes', () => {
         expect(formatInput(second, BXL)).toBe('2026-10-25 02:30:00 +01:00');
         expect(fromInputValue(formatInput(second, BXL), BXL)).toBe(second);
         expect(formatInput(Date.UTC(2026, 10, 25, 9), BXL)).toBe('2026-11-25 10:00:00');
+    });
+});
+
+describe('a note\'s times to the millisecond', () => {
+    const t = Date.UTC(2026, 10, 25, 11, 34, 56, 789); // 12:34:56.789 in Brussels
+    const end = Date.UTC(2026, 10, 25, 11, 34, 57, 12);
+
+    test('a field shows the milliseconds of a time not on a whole second, and keeps it to the millisecond', () => {
+        expect(formatInput(t, BXL, true)).toBe('2026-11-25 12:34:56.789');
+        expect(formatInput(Date.UTC(2026, 10, 25, 11), BXL, true)).toBe('2026-11-25 12:00:00');
+        expect(formatInput(t, BXL)).toBe('2026-11-25 12:34:56');
+        // (A text-only edit leaves both fields as they were: neither moves, and a range within one second stays a range.)
+        expect(inputTime(formatInput(t, BXL, true), BXL, t)).toBe(t);
+        expect(inputTime(formatInput(end, BXL, true), BXL, end)).toBe(end);
+        expect(fromInputValue(formatInput(t, BXL, true), BXL)).toBe(t);
+        const second = Date.UTC(2026, 9, 25, 1, 30, 0, 250); // 02:30:00.250 +01:00, the second of the doubled hour
+        expect(formatInput(second, BXL, true)).toBe('2026-10-25 02:30:00.250 +01:00');
+        expect(inputTime(formatInput(second, BXL, true), BXL, second)).toBe(second);
+    });
+
+    test('an edited time takes a fraction of a second of up to three digits', () => {
+        expect(inputTime('2026-11-25 12:34:56.5', BXL, t)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 500));
+        expect(fromInputValue('2026-11-25 12:34:56.05', BXL)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 50));
+        expect(fromInputValue('2026-11-25 12:34:56.123 +01:00', BXL)).toBe(Date.UTC(2026, 10, 25, 11, 34, 56, 123));
+        expect(fromInputValue('2026-11-25 12:34:56.1234', BXL)).toBeNull();
+        expect(fromInputValue('2026-11-25 12:34.5', BXL)).toBeNull();
+        expect(inputTime('2026-11-25 12:34:58', BXL, t)).toBe(Date.UTC(2026, 10, 25, 11, 34, 58));
     });
 });
 
@@ -490,8 +551,37 @@ describe('many unit axes on a narrow chart', () => {
         const phone = arrange(pens, 0, 100, false, {}, 360, 700);
         expect(phone.layout.plots).toBe(6);
         expect(phone.geometry.plotWidth).toBeGreaterThan(200);
-        const wide = arrange(pens, 0, 100, false, {}, 1400, 700);
-        expect(wide.layout.plots).toBe(1);
+        // Four scales or more in one plot are too many anywhere: a plot per unit; three still fit side by side.
+        expect(arrange(pens, 0, 100, false, {}, 1400, 700).layout.plots).toBe(6);
+        expect(arrange(pens.slice(0, 4), 0, 100, false, {}, 1400, 700).layout.plots).toBe(4);
+        expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 1400, 700).layout.plots).toBe(1);
+        // And it says why: too many units, or too little width for three on a phone.
+        expect(arrange(pens, 0, 100, false, {}, 1400, 700).autoStacked).toBe('many');
+        expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 360, 700).autoStacked).toBe('narrow');
+        expect(arrange(pens.slice(0, 3), 0, 100, false, {}, 1400, 700).autoStacked).toBeUndefined();
+    });
+
+    test('one plot picked by hand is kept with many units, not when too narrow', () => {
+        const four = pens.slice(0, 4);
+        expect(arrange(four, 0, 100, false, {}, 1400, 700, 'unit', true).layout.plots).toBe(1);
+        expect(arrange(four, 0, 100, false, {}, 1400, 700, 'unit', true).autoStacked).toBeUndefined();
+        // (Too narrow is not a choice: still a plot per unit, and it says so.)
+        expect(arrange(four, 0, 100, false, {}, 360, 700, 'unit', true).autoStacked).toBe('narrow');
+        expect(arrange(pens, 0, 100, false, {}, 360, 700).autoStacked).toBe('narrow');
+    });
+
+    test('the Plots menu and the chart settings follow one rule', () => {
+        expect(plotChoice('narrow')).toEqual({ singleDisabled: true, note: 'Too narrow for the unit axes side by side: shown a plot per unit.' });
+        expect(plotChoice('many').singleDisabled).toBe(false);
+        expect(plotChoice('many').note).toContain('Pick One plot to keep them together');
+        expect(plotChoice(undefined)).toEqual({ singleDisabled: false, note: null });
+    });
+
+    test('a unit keeps its side when another unit is hidden', () => {
+        const three = pens.slice(0, 3);
+        const before = arrange(three, 0, 100, false, {}, 1400, 700).layout.axes.find((a) => a.unit === '°C')!.side;
+        const hidden = three.map((p, i) => (i === 1 ? { ...p, visible: false } : p));
+        expect(arrange(hidden, 0, 100, false, {}, 1400, 700).layout.axes.find((a) => a.unit === '°C')!.side).toBe(before);
     });
 });
 
@@ -528,12 +618,12 @@ describe('range-bound pens', () => {
 describe('comparison of range-bound pens', () => {
     const layoutFor = (data: any) => layoutAxes([{ id: 'a', unit: 'pH', side: 'auto', visible: true, discrete: false, data }], 0, 100, false, {});
     const opt = (pen: any, layout: any) => buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 100,
-        until: 100, tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [], compareLabel: '1 day earlier' }) as any;
+        until: 100, tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
     test('a comparison stops where its binding covers', () => {
         const data = { mode: 'raw' as const, t: [0, 50], v: [1, 2] };
         const compare = { mode: 'raw' as const, t: [0, 10], v: [3, 4], heldUntil: 20 };
         const pen = { id: 'a', name: 'A', unit: 'pH', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
-            line: 'linear' as const, data, compare };
+            line: 'linear' as const, data, compare: [{ index: 0, label: '1 day earlier', tag: '1d ago', data: compare }] };
         const cmp = (opt(pen, layoutFor(data)).series as any[]).find((x) => x.id === 'cmp:a').data as Array<[number, number]>;
         expect(Math.max(...cmp.map((p) => p[0]))).toBeLessThanOrEqual(20);
     });
@@ -541,7 +631,7 @@ describe('comparison of range-bound pens', () => {
     test('a comparison is drawn while the pen has no current data yet', () => {
         const compare = { mode: 'raw' as const, t: [0, 10], v: [3, 4] };
         const pen = { id: 'a', name: 'A', unit: 'pH', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: false,
-            line: 'linear' as const, data: undefined, compare };
+            line: 'linear' as const, data: undefined, compare: [{ index: 0, label: '1 day earlier', tag: '1d ago', data: compare }] };
         const ids = (opt(pen, layoutAxes([{ id: 'a', unit: 'pH', side: 'auto', visible: true, discrete: false, data: undefined, extra: [compare] }],
             0, 100, false, {})).series as any[]).map((x) => x.id);
         expect(ids).toContain('cmp:a');
@@ -553,10 +643,11 @@ describe('comparison in step lanes', () => {
     test('a discrete pen with a comparison draws both strips', () => {
         const data = { mode: 'raw' as const, t: [0, 50], v: [0, 1] };
         const pen = { id: 'm', name: 'Mode', unit: '', color: '#2a78d6', dash: 'solid' as const, visible: true, discrete: true,
-            line: 'step' as const, data, compare: { mode: 'raw' as const, t: [0, 30], v: [1, 0] } };
+            line: 'step' as const, data, compare: [{ index: 0, label: '1 day earlier', tag: '1d ago',
+                data: { mode: 'raw' as const, t: [0, 30], v: [1, 0] } }] };
         const layout = layoutAxes([{ id: 'm', unit: '', side: 'auto', visible: true, discrete: true, data }], 0, 100, false, {});
         const option = buildOption({ pens: [pen], layout, geometry: geometry(800, 300, layout), start: 0, end: 100, until: 100,
-            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [], compareLabel: '1 day earlier' }) as any;
+            tz: 'UTC', markers: 'auto', band: false, notes: [], alarms: [] }) as any;
         const ids = (option.series as any[]).map((x) => x.id);
         expect(ids).toEqual(expect.arrayContaining(['lane:m', 'lanecmp:m']));
         // State text stays text ("001" is not the number 1).
@@ -602,6 +693,9 @@ describe('chart actions', () => {
         expect(openFailure('noAccess')).toMatch(/do not have access/);
         expect(openFailure('removed')).toMatch(/deleted/);
         expect(openFailure('notFound')).toMatch(/no chart/);
+        // What shows in its place is said, so it is not taken for the chart the link meant.
+        expect(openFailure('removed', true, 'new')).toBe('This chart was deleted. Showing a new chart instead.');
+        expect(openFailure('noAccess', false, 'empty')).toMatch(/share it with everyone\. Showing an empty chart instead\.$/);
     });
 });
 
@@ -637,5 +731,41 @@ describe('a comparison line cut where its read ends', () => {
         const segs = segments(lane, 0, 24 * H, 10 * H);
         expect(segs).toHaveLength(1);
         expect(segs[0].end).toBe(10 * H);
+    });
+});
+
+describe('a bar\'s trace box', () => {
+    test('may be wider, to say what the bar is and its period; short of room it shows the value only', () => {
+        const bar = { top: 100, chars: 60, valueChars: 20, wide: true };
+        const [wide] = placeTraces([{ x: 100, boxes: [bar] }], 1200, 1190, 30, 400);
+        expect(wide.compact).toBe(false);
+        expect(wide.maxWidth).toBeGreaterThan(260);
+        expect(wide.maxWidth).toBeLessThanOrEqual(520);
+        // A line pen's box keeps the usual cap.
+        const [line] = placeTraces([{ x: 100, boxes: [{ top: 100, chars: 60 }] }], 1200, 1190, 30, 400);
+        expect(line.maxWidth).toBeLessThanOrEqual(260);
+        // Little room: the value alone.
+        const [narrow] = placeTraces([{ x: 100, boxes: [bar] }], 340, 330, 30, 400);
+        expect(narrow.compact).toBe(true);
+    });
+});
+
+describe('trace boxes on two lines rather than cut short', () => {
+    const { boxLines, TRACE_BOX_H2, TWO_LINE_BOX } = require('../chart/traceLayout') as typeof import('../chart/traceLayout');
+
+    test('a bar\'s period, or a name too long beside its value, goes on a second line', () => {
+        expect(boxLines({ value: '102,138.9 (so far)', name: 'Line1/Flow', word: 'sum of stored values 27 Nov 23:00 to now' })).toBe(2);
+        expect(boxLines({ value: '112.3 m³/h', name: 'Line1/Flow' })).toBe(1);
+        expect(boxLines({ value: '0.0148 m³/h/s', name: '1 week earlier · Derivative of Line1/Flow' })).toBe(2);
+    });
+
+    test('a box on two lines is placed at its own height, no wider than a two-line box', () => {
+        const p = placeTraces([{ x: 100, pinned: true, boxes: [{ top: 50, chars: 60, lines: 2 }, { top: 86, chars: 20 }] }], 900, 880, 0, 600);
+        expect(p[0].compact).toBe(false);
+        expect(p[0].bottom).toBe(86 + TRACE_BOX_H);
+        expect(p[0].maxWidth).toBeLessThanOrEqual(TWO_LINE_BOX);
+        // Two boxes on two lines laid out at their height never overlap.
+        const out = layoutLabels([{ id: 'a', y: 60, height: TRACE_BOX_H2 }, { id: 'b', y: 62, height: TRACE_BOX_H2 }], 0, 400);
+        expect(overlaps({ top: out[0].top, height: TRACE_BOX_H2 }, { top: out[1].top, height: TRACE_BOX_H2 })).toBe(false);
     });
 });

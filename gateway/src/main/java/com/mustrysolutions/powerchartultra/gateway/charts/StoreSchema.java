@@ -40,24 +40,57 @@ public final class StoreSchema {
     /**
      * Which configuration a chart table belongs to: one row (slot 1). Two configurations
      * that reach the same table (through two connection names, say) would otherwise share
-     * charts under different admin and save roles.
+     * charts under different admin and save roles. {@code claim_id} is new with every claim
+     * (never used again), so the claim read through two connections tells whether they reach
+     * one table. {@code config_key} is the configuration's resource {@code uuid}, which a rename
+     * keeps: the claim stays its own under any name.
      */
     public static final List<Column> OWNER_COLUMNS = List.of(
         new Column("owner_slot", DataType.Int8, true),
         new Column("config_name", DataType.String),
-        new Column("claimed_at", DataType.Int8));
+        new Column("claimed_at", DataType.Int8),
+        new Column("claim_id", DataType.String),
+        new Column("config_key", DataType.String));
+
+    /**
+     * Charts users starred, one row per user and chart. The key is a hash of user source,
+     * user name and chart id, so starring twice keeps one row. A star stays when its chart
+     * is deleted or no longer shared with the user: the user's list then says why it
+     * cannot be opened, and the user removes the star.
+     */
+    public static final List<Column> FAVOURITE_COLUMNS = List.of(
+        new Column("favourite_id", DataType.String, true),
+        new Column("user_source", DataType.String),
+        new Column("user_name", DataType.String),
+        new Column("chart_id", DataType.String),
+        new Column("created_at", DataType.Int8));
 
     private StoreSchema() {
     }
 
-    /** Name of the owner table for a (validated) prefix. */
+    /**
+     * Name of the owner table for a (validated) prefix. The module's tables are named in lower case,
+     * as the installer creates them on every database but those that store unquoted names in upper
+     * case ({@link #cased}), so its unquoted SQL finds them also where table names compare with case
+     * (MySQL and MariaDB on Linux). Where they do not, the name is the same table as before: tables
+     * made from a prefix with capitals keep their charts.
+     */
     public static String ownerTable(String prefix) {
-        return TablePrefix.require(prefix) + "owner";
+        return named(prefix, "owner");
     }
 
-    /** Name of the chart table for a (validated) prefix. */
+    /** Name of the chart table for a (validated) prefix, in lower case as {@link #ownerTable}. */
     public static String chartTable(String prefix) {
-        return TablePrefix.require(prefix) + "chart";
+        return named(prefix, "chart");
+    }
+
+    /** Name of the favourite table for a (validated) prefix, in lower case as {@link #ownerTable}. */
+    public static String favouriteTable(String prefix) {
+        return named(prefix, "favourite");
+    }
+
+    private static String named(String prefix, String table) {
+        return (TablePrefix.require(prefix) + table).toLowerCase(Locale.ROOT);
     }
 
     /** A name in the case the database stores unquoted identifiers in. */

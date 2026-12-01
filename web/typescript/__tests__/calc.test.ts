@@ -1,4 +1,4 @@
-import { calculate, CalcError, evaluationOrder, parse, references } from '../chart/calc';
+import { CALC_PRESETS, calculate, CalcError, evaluationOrder, parse, penDependencies, penReads, references } from '../chart/calc';
 import { PenData } from '../chart/series';
 
 const a: PenData = { mode: 'raw', t: [0, 1000, 2000, 3000], v: [0, 10, 30, 60] };
@@ -54,6 +54,11 @@ describe('calculated pens', () => {
         expect(() => parse('')).toThrow(CalcError);
         expect(() => parse('{p1} +')).toThrow(/ends too early/);
         expect(() => parse('foo({p1})')).toThrow(/Unknown function/);
+        // Names every object has are no functions of an expression.
+        for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']) {
+            expect(() => parse(`${name}({p1})`)).toThrow(/Unknown function/);
+            expect(() => calculate(`${name}({p1})`, resolve)).toThrow(CalcError);
+        }
         expect(() => parse('delta({p1}, 2)')).toThrow(/takes 1/);
         expect(() => parse('{p1')).toThrow(/closing/);
         expect(() => calculate('1 + 2', resolve)).toThrow(/at least one pen/);
@@ -78,5 +83,82 @@ describe('calculated pens', () => {
         const s = calculate('{a} + {b}', (n) => (n === 'a' ? a : b));
         expect(s.q).toEqual([0, 1, 0]);
         expect(calculate('scale({b}, 2)', () => b).q).toBeUndefined();
+    });
+});
+
+describe('the ready-made calculations', () => {
+    test('each leads with a worked example in the pens\' names and unit', () => {
+        const ex = (label: string, u = 'm³/h') => CALC_PRESETS.find((p) => p.label === label)!.example('Line1/Flow', 'Line2/Flow', u);
+        expect(ex('Derivative (per hour)')).toBe('How fast Line1/Flow changes each hour: rising from 100 m³/h to 112 m³/h in 30 minutes gives 24 m³/h/h.');
+        expect(ex('Difference')).toBe('Line1/Flow minus Line2/Flow at each moment: 100 m³/h and 40 m³/h give 60 m³/h.');
+        expect(ex('Sum', '')).toBe('Line1/Flow plus Line2/Flow at each moment: 100 and 40 give 140.');
+        expect(ex('Scale')).toContain('Change the 1 in the expression to your factor.');
+        // Every preset has one, and none uses a dash for punctuation.
+        CALC_PRESETS.forEach((p) => expect(p.example('A', 'B', 'bar')).not.toMatch(/[\u2013\u2014]/));
+    });
+});
+
+describe('the pens a chart needs', () => {
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: false },
+        { id: 'p2', kind: 'tag', visible: false },
+        { id: 'p3', kind: 'calc', visible: false, expr: '{p1} * 2' },
+        { id: 'p4', kind: 'calc', visible: true, expr: '{p3} + {Flow}' },
+        { id: 'p5', kind: 'tag', visible: true },
+        { id: 'p6', kind: 'calc', visible: true, expr: '{p6} +' },
+        { id: 'p7', kind: 'tag', visible: false }
+    ];
+    const byName: Record<string, string> = { Flow: 'p2' };
+    const resolve = (ref: string) => pens.find((p) => p.id === (byName[ref] ?? ref.replace(/^#/, '')));
+
+    test('visible pens and every input of a visible calculation, at any depth, by id or by name', () => {
+        expect([...penDependencies(pens, resolve)].sort()).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']);
+    });
+
+    test('a hidden calculation needs nothing, nor does an expression that does not parse', () => {
+        const hidden = pens.map((p) => ({ ...p, visible: p.id === 'p6' }));
+        expect([...penDependencies(hidden, resolve)]).toEqual(['p6']);
+    });
+
+    test('a calculation that refers to itself ends', () => {
+        const loop = [{ id: 'a', kind: 'calc', visible: true, expr: '{b}' }, { id: 'b', kind: 'calc', visible: false, expr: '{a}' }];
+        expect([...penDependencies(loop, (r) => loop.find((p) => p.id === r))].sort()).toEqual(['a', 'b']);
+    });
+});
+
+describe('what a chart reads for its pens', () => {
+    // p1 a line, p2 visible bars, p3 hidden bars, p4 hidden bars a visible calculation uses,
+    // p5 a hidden line a visible calculation uses, p6 that calculation.
+    const pens = [
+        { id: 'p1', kind: 'tag', visible: true },
+        { id: 'p2', kind: 'tag', visible: true, bars: true },
+        { id: 'p3', kind: 'tag', visible: false, bars: true },
+        { id: 'p4', kind: 'tag', visible: false, bars: true },
+        { id: 'p5', kind: 'tag', visible: false },
+        { id: 'p6', kind: 'calc', visible: true, expr: '{p4} + {p5}' }
+    ];
+    const resolve = (r: string) => pens.find((p) => p.id === r);
+    const reads = penReads(pens, resolve, (p) => !!p.bars);
+
+    test('a pen drawn as bars reads its bars, never its history as well', () => {
+        expect(reads.bars.has('p2')).toBe(true);
+        expect(reads.history.has('p2')).toBe(false);
+        expect([...reads.history].sort()).toEqual(['p1', 'p5', 'p6']);
+    });
+
+    test('a hidden bar pen is read only when a visible calculation uses it (from its bars)', () => {
+        expect(reads.bars.has('p3')).toBe(false);
+        expect(reads.history.has('p3')).toBe(false);
+        expect(reads.bars.has('p4')).toBe(true);
+        expect(reads.history.has('p4')).toBe(false);
+    });
+
+    test('together the same pens as penDependencies, which an export reads', () => {
+        expect([...reads.history, ...reads.bars].sort()).toEqual([...penDependencies(pens, resolve)].sort());
+        // With the calculation hidden, its inputs are not read at all.
+        const hidden = pens.map((p) => (p.id === 'p6' ? { ...p, visible: false } : p));
+        const r = penReads(hidden, (x) => hidden.find((p) => p.id === x), (p) => !!p.bars);
+        expect([...r.history]).toEqual(['p1']);
+        expect([...r.bars]).toEqual(['p2']);
     });
 });

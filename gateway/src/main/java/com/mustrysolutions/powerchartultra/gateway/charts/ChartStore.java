@@ -1,23 +1,42 @@
 package com.mustrysolutions.powerchartultra.gateway.charts;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonArray;
 import com.inductiveautomation.ignition.common.gson.JsonElement;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 
 /**
- * Saved charts in one configuration's database, through plain JDBC with bound parameters.
- * The only text in the SQL that does not come from this class is the table name, made of
- * a {@link TablePrefix validated prefix}. Tables are created or extended on first use.
+ * Saved charts and their favourites in one configuration's database, through plain JDBC with
+ * bound parameters. The only text in the SQL that does not come from this class is the table name,
+ * made of a {@link TablePrefix validated prefix}. Tables are created or extended on first use, and
+ * the chart table claimed for the store's configuration on every use ({@link TableClaims}).
  */
 public final class ChartStore {
+
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
 
     /** Opens a JDBC connection to the configuration's database. */
     @FunctionalInterface
@@ -32,34 +51,59 @@ public final class ChartStore {
             throws Exception;
     }
 
+    /**
+     * Run on the connection a write uses, right before its statement (the connection opened, the
+     * table claimed): it throws to stop the write. Nothing blocks between it and the statement.
+     */
+    @FunctionalInterface
+    public interface Check {
+        Check NONE = () -> { };
+
+        void run() throws Exception;
+    }
+
     private static final String SUMMARY_COLUMNS = "chart_id, owner_source, owner_user, owner_name, title, folder, "
         + "visibility, share_roles, created_at, updated_at, updated_by, revision, deleted_at";
 
     /** Rows from before a column existed hold NULL there: such a row is not deleted. */
     private static final String NOT_DELETED = "(deleted_at = 0 OR deleted_at IS NULL)";
 
+    private final String prefix;
     private final String table;
     private final ConnectionSource connections;
     private final SchemaInstaller installer;
-    private final String ownerTable;
+    private final String favouriteTable;
     private final String owner;
-    private final java.util.function.Predicate<String> otherExists;
+    private final String ownerKey;
+    private final TableClaims.Owners otherExists;
     private volatile boolean schemaReady;
+    /**
+     * Why the favourite table is not there (it could not be created), null when it is. Saved
+     * charts work without it; only favourites say they are unavailable.
+     */
+    private volatile String favouriteProblem;
+    private volatile long favouriteCheckedAt;
+    /** The time a favourite table's retry is judged by; a test sets its own ({@link #clock}). */
+    private volatile LongSupplier clock = System::currentTimeMillis;
 
-    public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer) {
-        this(tablePrefix, connections, installer, null, n -> false);
-    }
+    /** How long a favourite table that could not be created waits before a use tries again. */
+    static final long FAVOURITE_RETRY_MILLIS = 60_000;
 
     /**
-     * A store for a configuration: before first use its table is claimed for {@code owner}
-     * (see {@link #claim}), so it is never used while another configuration owns it.
+     * A store for the configuration {@code owner} whose key is {@code ownerKey} (its resource's
+     * {@code uuid}; null when it has none yet): before first use, and on every use, its table is
+     * claimed for it under that key (see {@link TableClaims#claim}), so it is never used while another
+     * configuration owns it, and the claim stays its own when it is renamed. (A store without an
+     * owner claims nothing.)
      */
     public ChartStore(String tablePrefix, ConnectionSource connections, SchemaInstaller installer, String owner,
-            java.util.function.Predicate<String> otherExists) {
+            String ownerKey, TableClaims.Owners otherExists) {
         this.owner = owner;
+        this.ownerKey = ownerKey;
         this.otherExists = otherExists;
+        this.prefix = tablePrefix;
         this.table = StoreSchema.chartTable(tablePrefix);
-        this.ownerTable = StoreSchema.ownerTable(tablePrefix);
+        this.favouriteTable = StoreSchema.favouriteTable(tablePrefix);
         this.connections = connections;
         this.installer = installer;
     }
@@ -68,31 +112,118 @@ public final class ChartStore {
         return table;
     }
 
-    /** Creates or extends the table now; also runs before the first query. */
-    public synchronized void ensureSchema() throws Exception {
+    public String favouriteTable() {
+        return favouriteTable;
+    }
+
+    /**
+     * Creates or extends the tables now; also runs before the first query. The chart and owner
+     * tables must be there; a favourite table that cannot be created leaves saved charts
+     * working and is told by {@link #favouriteProblem()}. Returns the claim as its owner row holds
+     * it once claimed, read again on the same connection (a claim whose update failed is told as it
+     * stayed); empty when there is none.
+     */
+    public synchronized Optional<TableClaims.Claim> ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
-            installer.ensure(c, ownerTable, StoreSchema.OWNER_COLUMNS, upper);
+            TableClaims.upgradedClaim(c, installer, prefix, owner, ownerKey, otherExists::names, true);
+            ensureFavourites(c, upper);
             if (owner != null) {
                 // Ready only once the table is this configuration's: a store first used after
                 // a database outage claims it then, not never.
-                claim(c, owner, otherExists);
+                TableClaims.claim(c, prefix, owner, ownerKey, otherExists);
             }
             schemaReady = true;
+            return TableClaims.claimOf(c, prefix);
         }
+    }
+
+    /**
+     * Creates or extends the tables unless another use did while this one waited for the lock: uses
+     * that start together set them up once. ({@link #ensureSchema} itself always does, for Test
+     * Connection.)
+     */
+    private synchronized void ensureReady() throws Exception {
+        if (!schemaReady) {
+            ensureSchema();
+        }
+    }
+
+    private void ensureFavourites(Connection c, boolean upper) {
+        try {
+            installer.ensure(c, favouriteTable, StoreSchema.FAVOURITE_COLUMNS, upper);
+            favouriteProblem = null;
+        } catch (Exception e) {
+            favouriteProblem = Errors.logged(log, "the table " + favouriteTable + " could not be created", e);
+        }
+        favouriteCheckedAt = clock.getAsLong();
+    }
+
+    /** Why favourites are unavailable (their table could not be created), null when they work. */
+    public String favouriteProblem() {
+        return favouriteProblem;
+    }
+
+    /**
+     * A connection for the favourite table, or why favourites are unavailable. A table that could not
+     * be created is tried again once {@link #FAVOURITE_RETRY_MILLIS} have passed: the store's lock
+     * taken first and then a connection of its own, the order {@link #ensureSchema} takes them in,
+     * so no use holds a connection from the pool while it waits for the lock; under the lock the
+     * interval is asked again, so uses that waited together try once.
+     */
+    private Connection openFavourites() throws Exception {
+        if (!schemaReady) {
+            ensureReady();
+        }
+        if (favouriteProblem != null && favouriteRetryDue()) {
+            synchronized (this) {
+                if (favouriteProblem != null && favouriteRetryDue()) {
+                    try (Connection c = connections.open()) {
+                        ensureFavourites(c, c.getMetaData().storesUpperCaseIdentifiers());
+                    }
+                }
+            }
+        }
+        String problem = favouriteProblem;
+        if (problem != null) {
+            throw new ChartException(ChartException.Code.STORAGE, "Favourites are unavailable: " + problem);
+        }
+        return open();
+    }
+
+    void clock(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    private boolean favouriteRetryDue() {
+        return clock.getAsLong() - favouriteCheckedAt > FAVOURITE_RETRY_MILLIS;
+    }
+
+    /** Longest a statement on the chart database may run (s): a database that hangs fails instead. */
+    static final int QUERY_TIMEOUT_S = 30;
+
+    /** A statement that gives up after {@link #QUERY_TIMEOUT_S}. */
+    static PreparedStatement prepare(Connection c, String sql) throws SQLException {
+        PreparedStatement ps = c.prepareStatement(sql);
+        try {
+            ps.setQueryTimeout(QUERY_TIMEOUT_S);
+        } catch (SQLException e) {
+            // (A driver without query timeouts: the statement runs as before.)
+        }
+        return ps;
     }
 
     private Connection open() throws Exception {
         if (!schemaReady) {
-            ensureSchema();
+            ensureReady();
         }
         Connection c = connections.open();
         if (owner != null) {
             // On the connection this operation uses: an Ignition connection can be pointed
             // at another database, where the table may belong to someone else.
             try {
-                claim(c, owner, otherExists);
+                TableClaims.claim(c, prefix, owner, ownerKey, otherExists);
             } catch (Exception e) {
                 try {
                     c.close();
@@ -109,71 +240,76 @@ public final class ChartStore {
     }
 
     /**
-     * Claims the chart table for a configuration. The table keeps the name of the
-     * configuration that stores in it; another configuration that still exists may not use
-     * it (CONFLICT). If the recorded one no longer exists (it was renamed or deleted), the
-     * claim passes to this one.
+     * The connection and statements of one write, closed in the reverse order they were made. Once
+     * its statement has succeeded ({@link #made}), a failure closing them is logged under a reference
+     * and never thrown: the write was committed (the pool's connections commit each statement), so
+     * the request must not say it failed, or a Save a copy asked again stores a second chart.
      */
-    public void claim(String configName, java.util.function.Predicate<String> otherExists) throws Exception {
-        try (Connection c = open()) {
-            claim(c, configName, otherExists);
-        }
-    }
+    private final class Writing implements AutoCloseable {
+        private final Connection c;
+        private final List<PreparedStatement> statements = new ArrayList<>();
+        private boolean made;
 
-    private void claim(Connection c, String configName, java.util.function.Predicate<String> otherExists) throws Exception {
-        for (int attempt = 0; attempt < 2; attempt++) {
-            String current = null;
-            try (PreparedStatement ps = c.prepareStatement("SELECT config_name FROM " + ownerTable + " WHERE owner_slot = 1");
-                 ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    current = rs.getString(1);
+        Writing() throws Exception {
+            this(ChartStore.this.open());
+        }
+
+        Writing(Connection c) {
+            this.c = c;
+        }
+
+        Connection connection() {
+            return c;
+        }
+
+        PreparedStatement prepare(String sql) throws SQLException {
+            PreparedStatement ps = ChartStore.prepare(c, sql);
+            statements.add(ps);
+            return ps;
+        }
+
+        /** The statement succeeded: {@code then} runs at once, before anything is closed. */
+        void made(Runnable then) {
+            made = true;
+            then.run();
+        }
+
+        @Override
+        public void close() throws SQLException {
+            SQLException failed = null;
+            for (int i = statements.size() - 1; i >= -1; i--) {
+                try {
+                    if (i >= 0) {
+                        statements.get(i).close();
+                    } else {
+                        c.close();
+                    }
+                } catch (SQLException e) {
+                    if (failed == null) {
+                        failed = e;
+                    } else {
+                        failed.addSuppressed(e);
+                    }
                 }
             }
-            if (current != null && current.equalsIgnoreCase(configName)) {
+            if (failed == null) {
                 return;
             }
-            if (current != null && otherExists.test(current)) {
-                throw new ChartException(ChartException.Code.CONFLICT, "This chart table (" + table + ") belongs to "
-                    + "configuration '" + current + "', which reaches the same database. Give this configuration its "
-                    + "own table prefix.");
+            if (!made) {
+                throw failed;
             }
-            try {
-                if (current == null) {
-                    try (PreparedStatement ps = c.prepareStatement("INSERT INTO " + ownerTable
-                            + " (owner_slot, config_name, claimed_at) VALUES (1, ?, ?)")) {
-                        ps.setString(1, configName);
-                        ps.setLong(2, System.currentTimeMillis());
-                        ps.executeUpdate();
-                    }
-                } else {
-                    try (PreparedStatement ps = c.prepareStatement("UPDATE " + ownerTable
-                            + " SET config_name = ?, claimed_at = ? WHERE owner_slot = 1 AND config_name = ?")) {
-                        ps.setString(1, configName);
-                        ps.setLong(2, System.currentTimeMillis());
-                        ps.setString(3, current);
-                        if (ps.executeUpdate() == 0) {
-                            continue; // changed meanwhile: read again
-                        }
-                    }
-                }
-            } catch (java.sql.SQLException e) {
-                // Another configuration claimed it at the same moment: read again.
-                if (attempt == 1) {
-                    throw new ChartException(ChartException.Code.STORAGE,
-                        "The chart table's owner could not be recorded: " + e.getMessage());
-                }
-                continue;
-            }
-            return;
+            Errors.logged(log, "A chart write was made, but closing its statement or connection failed afterwards",
+                failed);
         }
-        throw new ChartException(ChartException.Code.CONFLICT, "The chart table's owner kept changing: try again.");
     }
 
-    public void insert(ChartRecord r) throws Exception {
+    /** Stores a new chart, {@code check} passed right before, {@code made} run the moment it is stored. */
+    public void insert(ChartRecord r, Check check, Runnable made) throws Exception {
         String sql = "INSERT INTO " + table + " (chart_id, owner_source, owner_user, owner_name, title, folder, "
             + "visibility, share_roles, chart_state, created_at, updated_at, updated_by, revision, deleted_at) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.id());
             ps.setString(2, r.ownerSource());
             ps.setString(3, r.ownerUser());
@@ -188,14 +324,16 @@ public final class ChartStore {
             ps.setString(12, r.updatedBy());
             ps.setLong(13, r.revision());
             ps.setLong(14, r.deletedAt());
+            check.run();
             ps.executeUpdate();
+            w.made(made);
         }
     }
 
     /** The chart with its state, deleted or not. */
     public Optional<ChartRecord> find(String id) throws Exception {
         String sql = "SELECT " + SUMMARY_COLUMNS + ", chart_state FROM " + table + " WHERE chart_id = ?";
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
             ps.setString(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() ? Optional.of(read(rs, true)) : Optional.empty();
@@ -203,28 +341,155 @@ public final class ChartStore {
         }
     }
 
-    /** Every chart that is not deleted, without its state. Permissions filter the list. */
-    public List<ChartRecord> listLive() throws Exception {
-        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + NOT_DELETED;
-        List<ChartRecord> out = new ArrayList<>();
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql);
+    /** How many charts are not deleted, counted by the database (no chart is read). */
+    public int countLive() throws Exception {
+        String sql = "SELECT COUNT(*) FROM " + table + " WHERE " + NOT_DELETED;
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql);
                 ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                out.add(read(rs, false));
+            return rs.next() ? rs.getInt(1) : 0;
+        }
+    }
+
+    /** Where a scan of the candidates goes on: after the chart of this time ({@code updated_at}) and id. */
+    public record After(long updatedAt, String id) {
+        public static After of(ChartRecord r) {
+            return new After(r.updatedAt(), r.id());
+        }
+    }
+
+    /** The order the candidates are scanned in, the newest first: the one {@link After} goes on in. */
+    private static final String NEWEST_FIRST = " ORDER BY COALESCE(updated_at, 0) DESC, chart_id";
+
+    /**
+     * One page of the charts that are not deleted and may be {@code user}'s to open (null: every
+     * one, for an admin), without their state, the newest first ({@code updated_at}, then by id),
+     * after {@code after} (null: from the newest), at most {@code size}. The database is asked for
+     * candidates only: a chart that is not private, or the user's own; the permissions then decide
+     * exactly which of them the user sees. (The id breaks ties in the database's own order, as the
+     * page after compares it; ids that differ only in case, which a database may compare as one, are
+     * not made: about 95 random bits each.)
+     */
+    public List<ChartRecord> candidates(ChartUser user, After after, int size) throws Exception {
+        return candidates(user, after, size, Long.MIN_VALUE);
+    }
+
+    /** As above, of the charts saved after {@code savedAfter} only (epoch milliseconds; Long.MIN_VALUE: all). */
+    public List<ChartRecord> candidates(ChartUser user, After after, int size, long savedAfter) throws Exception {
+        List<Object> params = new ArrayList<>();
+        StringBuilder where = new StringBuilder(NOT_DELETED);
+        if (savedAfter != Long.MIN_VALUE) {
+            where.append(" AND COALESCE(updated_at, 0) > ?");
+            params.add(savedAfter);
+        }
+        if (user != null) {
+            // (Anything but exactly "private" may parse as shared; the exact check comes after.)
+            where.append(" AND (visibility IS NULL OR visibility <> ?");
+            params.add(Visibility.PRIVATE.key());
+            if (user.authenticated()) {
+                // (As the stars are read: an empty identity provider name is stored as NULL on Oracle.)
+                where.append(user.source().isEmpty() ? " OR ((owner_source = ? OR owner_source IS NULL) AND owner_user = ?)"
+                    : " OR (owner_source = ? AND owner_user = ?)");
+                params.add(user.source());
+                params.add(user.userName());
+            }
+            where.append(")");
+        }
+        if (after != null) {
+            where.append(" AND (COALESCE(updated_at, 0) < ? OR (COALESCE(updated_at, 0) = ? AND chart_id > ?))");
+            params.add(after.updatedAt());
+            params.add(after.updatedAt());
+            params.add(after.id());
+        }
+        String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + where + NEWEST_FIRST;
+        List<ChartRecord> out = new ArrayList<>();
+        try (Connection c = open(); PreparedStatement ps = prepare(c, sql)) {
+            // (A page at most, whatever the database's way of limiting rows: the driver stops there.)
+            ps.setMaxRows(size);
+            ps.setFetchSize(Math.min(size, 1000));
+            for (int i = 0; i < params.size(); i++) {
+                if (params.get(i) instanceof Long l) {
+                    ps.setLong(i + 1, l);
+                } else {
+                    ps.setString(i + 1, (String) params.get(i));
+                }
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next() && out.size() < size) {
+                    out.add(read(rs, false));
+                }
             }
         }
         return out;
     }
 
     /**
-     * Writes the chart if its stored revision is still {@code expectedRevision}. Returns
-     * false when someone else changed or deleted it first.
+     * Most ids one statement binds: well under the fewest parameters a database takes in one
+     * (SQL Server's 2,100), so a list of thousands of charts is read in a few statements.
      */
-    public boolean update(ChartRecord r, long expectedRevision) throws Exception {
+    static final int MAX_IDS = 1_000;
+
+    /**
+     * The charts of these ids, deleted ones too, without their state: each read once, in statements
+     * of at most {@link #MAX_IDS} ids, {@code beforeBatch} run before each (it throws to stop the
+     * read there).
+     */
+    public List<ChartRecord> charts(Collection<String> ids, Check beforeBatch) throws Exception {
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(ids));
+        List<ChartRecord> out = new ArrayList<>();
+        if (all.isEmpty()) {
+            return out;
+        }
+        try (Connection c = open()) {
+            for (List<String> part : batches(all)) {
+                beforeBatch.run();
+                String sql = "SELECT " + SUMMARY_COLUMNS + " FROM " + table + " WHERE " + in("chart_id", part.size());
+                try (PreparedStatement ps = prepare(c, sql)) {
+                    for (int i = 0; i < part.size(); i++) {
+                        ps.setString(i + 1, part.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            out.add(read(rs, false));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** These ids in parts of at most {@link #MAX_IDS}. */
+    private static List<List<String>> batches(List<String> all) {
+        List<List<String>> out = new ArrayList<>();
+        for (int from = 0; from < all.size(); from += MAX_IDS) {
+            out.add(all.subList(from, Math.min(all.size(), from + MAX_IDS)));
+        }
+        return out;
+    }
+
+    /** {@code column} is one of {@code n} values, in lists of at most 100: some databases take only so many in one IN. */
+    private static String in(String column, int n) {
+        StringBuilder out = new StringBuilder("(");
+        for (int from = 0; from < n; from += 100) {
+            int k = Math.min(n, from + 100) - from;
+            out.append(from == 0 ? "" : " OR ").append(column).append(" IN (")
+                .append(String.join(", ", Collections.nCopies(k, "?"))).append(")");
+        }
+        return out.append(")").toString();
+    }
+
+    /**
+     * Writes the chart if its stored revision is still {@code expectedRevision} (so its owner,
+     * visibility and roles are still the ones the write was allowed on), {@code check} passed right
+     * before, {@code made} run the moment it is written. Returns false when someone else changed or
+     * deleted it first.
+     */
+    public boolean update(ChartRecord r, long expectedRevision, Check check, Runnable made) throws Exception {
         String sql = "UPDATE " + table + " SET title = ?, folder = ?, visibility = ?, share_roles = ?, "
             + "chart_state = ?, updated_at = ?, updated_by = ?, revision = ? "
             + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setString(1, r.title());
             ps.setString(2, r.folder());
             ps.setString(3, r.visibility().key());
@@ -235,20 +500,202 @@ public final class ChartStore {
             ps.setLong(8, r.revision());
             ps.setString(9, r.id());
             ps.setLong(10, expectedRevision);
-            return ps.executeUpdate() == 1;
+            check.run();
+            return written(w, ps.executeUpdate() == 1, made);
         }
     }
 
-    /** Marks the chart deleted. Its row stays, so a link to it says "removed". */
-    public boolean markDeleted(String id, long now, String by) throws Exception {
+    /** Whether the write was made, {@code made} run at once when it was. */
+    private static boolean written(Writing w, boolean done, Runnable made) {
+        if (done) {
+            w.made(made);
+        }
+        return done;
+    }
+
+    /**
+     * Marks the chart deleted if its stored revision is still {@code expectedRevision}, {@code check}
+     * passed right before. Its row stays, so a link to it says "removed". False when someone else
+     * changed or deleted it first. {@code made} runs the moment it is deleted.
+     */
+    public boolean markDeleted(String id, long expectedRevision, long now, String by, Check check, Runnable made)
+            throws Exception {
         String sql = "UPDATE " + table + " SET deleted_at = ?, updated_at = ?, updated_by = ? "
-            + "WHERE chart_id = ? AND " + NOT_DELETED;
-        try (Connection c = open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            + "WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED;
+        try (Writing w = new Writing()) {
+            PreparedStatement ps = w.prepare(sql);
             ps.setLong(1, now);
             ps.setLong(2, now);
             ps.setString(3, by);
             ps.setString(4, id);
-            return ps.executeUpdate() == 1;
+            ps.setLong(5, expectedRevision);
+            check.run();
+            return written(w, ps.executeUpdate() == 1, made);
+        }
+    }
+
+    /** A user's star on a chart, with when it was given. */
+    public record Star(String chartId, long createdAt) {}
+
+    /** The key of a user's star on a chart: one row per user and chart, whatever the lengths. */
+    static String favouriteKey(String source, String user, String chartId) {
+        try {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            for (String part : new String[] {source, user, chartId}) {
+                byte[] b = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
+                // (The length first, so ("ab", "c") and ("a", "bc") never meet.)
+                d.update(ByteBuffer.allocate(4).putInt(b.length).array());
+                d.update(b);
+            }
+            return HexFormat.of().formatHex(d.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** How a star went: stored, there already, or not stored because the chart moved on (see {@link #star}). */
+    public enum Starred { STORED, ALREADY, MOVED }
+
+    /**
+     * Stars a chart for a user while the chart is still the one the star was allowed on: its stored
+     * revision {@code revision} and not deleted, held by the statement itself (the row is written
+     * only from that chart row), {@code check} passed right before. {@link Starred#MOVED} when the
+     * chart was changed or deleted meanwhile: nothing was written, it is read and allowed again.
+     * {@code made} runs the moment the star is there (stored, or there already).
+     */
+    public Starred star(String source, String user, String chartId, long revision, long now, Check check,
+            Runnable made) throws Exception {
+        String key = favouriteKey(source, user, chartId);
+        try (Writing w = new Writing(openFavourites())) {
+            Connection c = w.connection();
+            if (starred(c, key)) {
+                w.made(made);
+                return Starred.ALREADY;
+            }
+            PreparedStatement ps = w.prepare("INSERT INTO " + favouriteTable
+                + " (favourite_id, user_source, user_name, chart_id, created_at) SELECT ?, ?, ?, chart_id, ? FROM "
+                + table + " WHERE chart_id = ? AND (revision = ? OR revision IS NULL) AND " + NOT_DELETED);
+            ps.setString(1, key);
+            ps.setString(2, source);
+            ps.setString(3, user);
+            ps.setLong(4, now);
+            ps.setString(5, chartId);
+            ps.setLong(6, revision);
+            check.run();
+            try {
+                return written(w, ps.executeUpdate() == 1, made) ? Starred.STORED : Starred.MOVED;
+            } catch (SQLException e) {
+                // Starred at the same moment from another session: one row is all it takes.
+                if (starred(c, key)) {
+                    w.made(made);
+                    return Starred.ALREADY;
+                }
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Takes a user's star off a chart, {@code check} passed right before, {@code made} run the moment
+     * it is off; true when there was one.
+     */
+    public boolean unstar(String source, String user, String chartId, Check check, Runnable made) throws Exception {
+        try (Writing w = new Writing(openFavourites())) {
+            PreparedStatement ps = w.prepare("DELETE FROM " + favouriteTable + " WHERE favourite_id = ?");
+            ps.setString(1, favouriteKey(source, user, chartId));
+            check.run();
+            boolean had = ps.executeUpdate() > 0;
+            w.made(made);
+            return had;
+        }
+    }
+
+    public boolean isStarred(String source, String user, String chartId) throws Exception {
+        try (Connection c = openFavourites()) {
+            return starred(c, favouriteKey(source, user, chartId));
+        }
+    }
+
+    private boolean starred(Connection c, String key) throws SQLException {
+        try (PreparedStatement ps = prepare(c, "SELECT 1 FROM " + favouriteTable + " WHERE favourite_id = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    /**
+     * A user's stars, the newest first. The database may compare text without case (SQL
+     * Server's and MySQL's usual collations), so it is asked for candidates and the user is
+     * matched here exactly, as chart owners are: "Alice" never sees the stars of "alice". An
+     * empty identity provider name is stored as NULL on Oracle, which no {@code = ''} finds: for
+     * that user NULL is asked for too.
+     */
+    public List<Star> stars(String source, String user) throws Exception {
+        boolean noSource = source == null || source.isEmpty();
+        String sql = "SELECT chart_id, created_at, user_source, user_name FROM " + favouriteTable
+            + " WHERE " + (noSource ? "(user_source = ? OR user_source IS NULL)" : "user_source = ?")
+            + " AND user_name = ? ORDER BY created_at DESC";
+        List<Star> out = new ArrayList<>();
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, sql)) {
+            ps.setString(1, noSource ? "" : source);
+            ps.setString(2, user);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if (samePrincipal(source, user, rs.getString(3), rs.getString(4))) {
+                        out.add(new Star(rs.getString(1), rs.getLong(2)));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Whether a stored user is this one, exactly (an empty source may come back as NULL, as on Oracle). */
+    static boolean samePrincipal(String source, String user, String storedSource, String storedUser) {
+        return Objects.equals(source == null ? "" : source, storedSource == null ? "" : storedSource)
+            && Objects.equals(user, storedUser);
+    }
+
+    /**
+     * How many users starred each of these charts that has a star, in statements of at most
+     * {@link #MAX_IDS} ids, {@code beforeBatch} run before each (it throws to stop the read there).
+     */
+    public Map<String, Integer> starCounts(Collection<String> chartIds, Check beforeBatch) throws Exception {
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(chartIds));
+        Map<String, Integer> out = new HashMap<>();
+        if (all.isEmpty()) {
+            return out;
+        }
+        try (Connection c = openFavourites()) {
+            for (List<String> part : batches(all)) {
+                beforeBatch.run();
+                String sql = "SELECT chart_id, COUNT(*) FROM " + favouriteTable + " WHERE " + in("chart_id", part.size())
+                    + " GROUP BY chart_id";
+                try (PreparedStatement ps = prepare(c, sql)) {
+                    for (int i = 0; i < part.size(); i++) {
+                        ps.setString(i + 1, part.get(i));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        while (rs.next()) {
+                            out.put(rs.getString(1), rs.getInt(2));
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** How many users starred a chart. */
+    public int starCount(String chartId) throws Exception {
+        try (Connection c = openFavourites(); PreparedStatement ps = prepare(c, 
+                "SELECT COUNT(*) FROM " + favouriteTable + " WHERE chart_id = ?")) {
+            ps.setString(1, chartId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getInt(1) : 0;
+            }
         }
     }
 

@@ -1,0 +1,51 @@
+import { FocusStack, pickOpener } from '../chart/focusStack';
+
+describe('focus stack', () => {
+    const chart1 = { name: 'chart 1' };
+    const chart2 = { name: 'chart 2' };
+
+    test('an editor in each of two charts: each keeps the focus in its own chart only', () => {
+        const s = new FocusStack<string, object>();
+        s.push('editor 1', chart1);
+        s.push('editor 2', chart2);
+        // The focus moving into the other chart's editor is not pulled back by either.
+        expect(s.pulls('editor 1', { inScope: false, inItem: false })).toBe(false);
+        expect(s.pulls('editor 2', { inScope: true, inItem: true })).toBe(false);
+        // A click on its own chart's plot is.
+        expect(s.pulls('editor 1', { inScope: true, inItem: false })).toBe(true);
+        expect(s.pulls('editor 2', { inScope: true, inItem: false })).toBe(true);
+    });
+
+    test('a confirmation over an editor keeps the focus; the editor takes it again once it closes', () => {
+        const s = new FocusStack<string, object>();
+        s.push('editor', chart1);
+        s.push('confirm', chart1);
+        expect(s.top(chart1)).toBe('confirm');
+        // The focus in the confirmation is outside the editor, and the editor leaves it there.
+        expect(s.pulls('editor', { inScope: true, inItem: false })).toBe(false);
+        expect(s.pulls('confirm', { inScope: true, inItem: false })).toBe(true);
+        s.remove('confirm');
+        expect(s.top(chart1)).toBe('editor');
+        expect(s.pulls('editor', { inScope: true, inItem: false })).toBe(true);
+        s.remove('editor');
+        expect(s.top(chart1)).toBeUndefined();
+        expect(s.pulls('editor', { inScope: true, inItem: false })).toBe(false);
+    });
+
+    test('pushed again, a part becomes the newest of its scope once', () => {
+        const s = new FocusStack<string, object>();
+        s.push('a', chart1);
+        s.push('b', chart1);
+        s.push('a', chart1);
+        expect(s.top(chart1)).toBe('a');
+        s.remove('a');
+        expect(s.top(chart1)).toBe('b');
+    });
+
+    test('the opener is the control pressed, else the focused one, else the one handed off', () => {
+        expect(pickOpener('pencil', 'field of the other editor', null)).toBe('pencil');
+        expect(pickOpener(null, 'pencil', 'earlier opener')).toBe('pencil');
+        expect(pickOpener(null, null, 'earlier opener')).toBe('earlier opener');
+        expect(pickOpener(null, null, null)).toBeNull();
+    });
+});

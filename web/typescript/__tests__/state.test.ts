@@ -1,4 +1,8 @@
-import { canonical, defaultState, newPenId, nextColor, normalizeState, PALETTE, penDash, sameChart } from '../chart/state';
+import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, validColor, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
+    tagPath, viewPen, withinPenLimit } from '../chart/state';
+import { resolveRange } from '../chart/timeRange';
+import { adaptChart, adaptNotice } from '../chart/timeModel';
+import { decodeState, encodeState } from '../chart/urlState';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -18,10 +22,68 @@ describe('chart state', () => {
         expect(normalizeState({ axes: { a: { min: 2, max: 1 } } }, NOW).axes).toEqual({});
     });
 
+    test('a link\'s numbers too large for JSON (read as Infinity) are not kept', () => {
+        const raw = JSON.parse('{"axes":{"a":{"min":0,"max":1e999},"b":{"min":-1e999,"max":5},"c":{"min":1,"max":2}},'
+            + '"notes":[{"t":1000,"t2":1e999,"text":"x"},{"t":1000,"t2":9e15,"text":"y"},{"t":1000,"t2":2000,"text":"z"}]}');
+        const s = normalizeState(raw, NOW);
+        expect(s.axes).toEqual({ c: { min: 1, max: 2 } });
+        expect(s.notes.map((n) => n.t2)).toEqual([undefined, undefined, 2000]);
+        expect(9e15).toBeGreaterThan(MAX_TIME);
+    });
+
+    test('a link\'s "__proto__" axis is left out and never becomes the axes\' prototype', () => {
+        const s = normalizeState(JSON.parse('{"axes":{"__proto__":{"min":0,"max":5},"c":{"min":1,"max":2}}}'), NOW);
+        expect(Object.getPrototypeOf(s.axes)).toBe(Object.prototype);
+        expect(Object.keys(s.axes)).toEqual(['c']);
+        expect((s.axes as Record<string, unknown>).min).toBeUndefined();
+    });
+
+    test('a bar period is kept only within the gateway\'s bounds per unit', () => {
+        expect(barSpecOf({ every: 1440, unit: 'minute', value: 'sum' })).toEqual({ every: 1440, unit: 'minute', value: 'sum' });
+        expect(barSpecOf({ every: 1441, unit: 'minute', value: 'sum' })).toBeUndefined();
+        expect(barSpecOf({ every: 24, unit: 'hour', value: 'avg' })).toBeDefined();
+        expect(barSpecOf({ every: 48, unit: 'hour', value: 'avg' })).toBeUndefined();
+        for (const unit of ['day', 'week', 'month']) {
+            expect(barSpecOf({ every: 999, unit, value: 'max' })).toBeDefined();
+            expect(barSpecOf({ every: 1000, unit, value: 'max' })).toBeUndefined();
+        }
+    });
+
+    test('the pen limit: the gateway\'s word, else Maximum Pens, else as many as a state keeps', () => {
+        expect(penLimit({ maxPens: null, penLimit: 200 })).toBe(200);
+        expect(penLimit({ maxPens: 12, penLimit: 12 })).toBe(12);
+        // (An older gateway sends no penLimit: an empty Maximum Pens is the gateway's 200, never no limit.)
+        expect(penLimit({ maxPens: null })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 30 })).toBe(30);
+        expect(penLimit(null)).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ maxPens: 0, penLimit: Number.NaN })).toBe(MAX_PENS_IN_STATE);
+        expect(penLimit({ penLimit: 5000 })).toBe(MAX_PENS_IN_STATE);
+    });
+
     test('duplicate and unsafe pen ids are replaced', () => {
-        const s = normalizeState({ pens: [{ id: 'a', path: '[x]1' }, { id: 'a', path: '[x]2' }, { id: 'b c', path: '[x]3' }] }, NOW);
+        const s = normalizeState({ pens: [{ id: 'p4', path: '[x]1' }, { id: 'p4', path: '[x]2' }, { id: 'b c', path: '[x]3' }] }, NOW);
         expect(new Set(s.pens.map((p) => p.id)).size).toBe(3);
-        expect(s.pens[0].id).toBe('a');
+        expect(s.pens[0].id).toBe('p4');
+        expect(s.pens.every((p) => PEN_ID.test(p.id))).toBe(true);
+    });
+
+    test('only ids of newPenId\'s form: "__proto__" and the like never key a record, and a calculation follows a renamed pen', () => {
+        const s = normalizeState({ pens: [
+            { id: '__proto__', path: '[x]A' }, { id: 'data', path: '[x]B' }, { id: 'constructor', path: '[x]C' },
+            { id: 'prototype', path: '[x]D' }, { id: 'p2', path: '[x]E' },
+            { id: 'c1', kind: 'calc', expr: '{#__proto__} + {data} + {#p2}' }
+        ] }, NOW);
+        const ids = s.pens.map((p) => p.id);
+        expect(ids.every((id) => PEN_ID.test(id))).toBe(true);
+        expect(new Set(ids).size).toBe(6);
+        expect(ids[4]).toBe('p2');
+        expect(ids.slice(0, 4)).not.toContain('p2');
+        // (The probe: data per pen id, as penData keeps it. Each pen reads its own series, none another's.)
+        const rec: Record<string, { path: string }> = {};
+        s.pens.forEach((p) => { rec[p.id] = { path: p.path ?? p.expr! }; });
+        expect(Object.getPrototypeOf(rec)).toBe(Object.prototype);
+        s.pens.forEach((p) => expect(rec[p.id].path).toBe(p.path ?? p.expr));
+        expect(s.pens[5].expr).toBe(`{#${ids[0]}} + {#${ids[1]}} + {#p2}`);
     });
 
     test('bad colours fall back to the palette', () => {
@@ -67,5 +129,212 @@ describe('chart state', () => {
         const st = normalizeState({ pens: [{ id: 'p1', kind: 'tag', path: '[default]A' },
             { id: 'c2', kind: 'calc', expr: 'scale({p1}, 2) + {Other name}' }] }, 1e12);
         expect(st.pens[1].expr).toBe('scale({#p1}, 2) + {Other name}');
+    });
+});
+
+describe('a chart over the pen limit', () => {
+    const chart = normalizeState({ pens: ['A', 'B', 'C', 'D', 'E'].map((x) => ({ kind: 'tag', path: `[default]${x}` })) }, NOW);
+
+    test('keeps its first pens in their order and says how many were left out', () => {
+        const r = withinPenLimit(chart, 3);
+        expect(r.state.pens.map((p) => p.path)).toEqual(['[default]A', '[default]B', '[default]C']);
+        expect(r.leftOut).toBe(2);
+        expect(r.state.start).toBe(chart.start);
+        // (Within the limit it is the same chart.)
+        expect(withinPenLimit(chart, 5)).toEqual({ state: chart, leftOut: 0 });
+        expect(withinPenLimit(chart, 5).state).toBe(chart);
+    });
+
+    test('says where the chart came from, how many pens it had and that the first are shown', () => {
+        expect(penLimitNotice('link', 5, 3)).toBe('This link has 5 pens and a chart here has at most 3: the first 3 are shown.');
+        expect(penLimitNotice('view', 30, 20)).toMatch(/^This view asks for 30 pens/);
+        expect(penLimitNotice('saved', 30, 20)).toMatch(/^This saved chart has 30 pens/);
+        expect(penLimitNotice('chart', 30, 20)).toMatch(/^This chart has 30 pens/);
+    });
+});
+
+describe('chart note ids from a link or a saved state', () => {
+    test('an id of a chart note\'s own form, used once, is kept; any other gets a new one', () => {
+        const s = normalizeState({ notes: [
+            { id: 'n1a', t: 1000, text: 'kept' },
+            // (A historian note's and a bound note's forms: the chart would take it for one of those.)
+            { id: 'h:x', t: 1000, text: 'historian form' },
+            { id: 'bound0', t: 1000, text: 'bound form' },
+            { id: 'n1a', t: 1000, text: 'used twice' },
+            { t: 1000, text: 'none' }
+        ] }, NOW);
+        const ids = s.notes.map((n) => n.id);
+        expect(ids[0]).toBe('n1a');
+        expect(new Set(ids).size).toBe(5);
+        for (const id of ids) expect(id).toMatch(/^n[0-9a-z]+$/);
+    });
+
+    test('a new note id is one no note has', () => {
+        const notes = [{ id: 'n1', t: 0, text: '' }, { id: 'n2', t: 0, text: '' }];
+        expect(newNoteId(notes, 1)).toBe('n3');
+        expect(newNoteId(notes, 36)).toBe('n10');
+    });
+});
+
+describe('the view\'s own pens (initial.pens)', () => {
+    test('a name, unit, format or colour of another type never reaches the chart: the rules of a chart state\'s pens', () => {
+        const pen = viewPen({ path: '[default]Plant/Flow', color: 123, name: 101, unit: true, format: { x: 1 } }, []);
+        expect(pen).toEqual({ id: 'p1', kind: 'tag', path: '[default]Plant/Flow', color: PALETTE[0], visible: true, axis: 'auto', line: 'linear' });
+        // (What drawing it asks of its colour works: a number there threw.)
+        expect(() => penDash([pen!], pen!)).not.toThrow();
+        // As a link or a saved chart gives the same pen.
+        const linked = normalizeState({ pens: [{ id: 'p1', path: '[default]Plant/Flow', color: 123, name: 101 }] }, NOW).pens[0];
+        expect(pen).toEqual(linked);
+    });
+
+    test('text and colours of their form are kept; a colour of no colour\'s form is the next free one; no path, no pen', () => {
+        const first = viewPen({ path: ' [default]Plant/Flow ', color: ' #ff0000 ', name: 'Flow', unit: 'm³/h', format: '0.0' }, [])!;
+        expect(first).toMatchObject({ path: '[default]Plant/Flow', color: '#ff0000', name: 'Flow', unit: 'm³/h', format: '0.0' });
+        const second = viewPen({ path: '[default]Plant/Level', color: 'not a colour!', name: '' }, [first])!;
+        expect(second.id).toBe('p2');
+        expect(second.color).toBe(nextColor([first]));
+        expect(second.name).toBeUndefined();
+        for (const raw of [null, 5, 'x', {}, { path: 7 }, { path: '   ' }]) expect(viewPen(raw, [])).toBeNull();
+    });
+});
+
+describe('tag paths as the gateway reads them', () => {
+    test('trimmed, with the provider and each part trimmed (PathRules.parse)', () => {
+        expect(tagPath('[default]Plant/Flow ')).toBe('[default]Plant/Flow');
+        expect(tagPath(' [default] Plant / Flow')).toBe('[default]Plant/Flow');
+        expect(tagPath('[ default ]Plant/Flow')).toBe('[default]Plant/Flow');
+        expect(tagPath('[default]')).toBe('[default]');
+        expect(tagPath('[default]Plant/Flow')).toBe('[default]Plant/Flow');
+        // (Inner spaces of a name stay.)
+        expect(tagPath('[default]Line 1/Flow rate ')).toBe('[default]Line 1/Flow rate');
+        // A path the gateway refuses is only trimmed.
+        expect(tagPath(' Plant/Flow ')).toBe('Plant/Flow');
+        expect(tagPath('[default]Plant//Flow ')).toBe('[default]Plant//Flow');
+        expect(tagPath('[ ]Plant')).toBe('[ ]Plant');
+    });
+
+    test('a chart from a link or a saved chart holds its tag paths as the gateway reads them', () => {
+        const s = normalizeState({ pens: [{ id: 'p1', path: '[default] Plant/Flow ' }, { id: 'p2', path: '  ' }] }, NOW);
+        expect(s.pens.map((p) => p.path)).toEqual(['[default]Plant/Flow']);
+    });
+});
+
+describe('a kept range expression', () => {
+    it('is kept when it means a time, dropped when it does not', () => {
+        expect(normalizeState({ expr: { from: 'now-8h', to: 'now' } }, NOW).expr).toEqual({ from: 'now-8h', to: 'now' });
+        expect(normalizeState({ expr: { from: 'now-300000y', to: 'now' } }, NOW).expr).toBeUndefined();
+        expect(normalizeState({ expr: { from: 'now-1d', to: 'now+9999999999h' } }, NOW).expr).toBeUndefined();
+        expect(normalizeState({ expr: { from: '2026-02-30', to: 'now' } }, NOW).expr).toBeUndefined();
+    });
+});
+
+describe('every range expression the picker keeps', () => {
+    // (A small seeded generator, so a failure is the same on every run.)
+    let seed = 20;
+    const rnd = (n: number) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor(seed / 65536) % n;
+    };
+    const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+    // (A typed start before now, a typed end after it.)
+    const typed = (later: boolean): string => {
+        const y = later ? 2027 + rnd(4) : 2020 + rnd(6);
+        const mo = 1 + rnd(12);
+        const d = 1 + rnd(28);
+        const h = rnd(24);
+        const mi = rnd(60);
+        const s = rnd(60);
+        const month = rnd(2) ? pad(mo) : String(mo);
+        const day = rnd(2) ? pad(d) : String(d);
+        const hour = rnd(2) ? pad(h) : String(h);
+        const date = `${y}-${month}-${day}`;
+        switch (rnd(9)) {
+            case 0: return date;
+            case 1: return `${date} ${hour}:${pad(mi)}`;
+            case 2: return `${date}T${hour}:${pad(mi)}:${pad(s)}`;
+            case 3: return `${date}  ${hour}:${pad(mi)}:${pad(s)}.${rnd(1000)}`;
+            case 4: return `${date} ${hour}:${pad(mi)}Z`;
+            case 5: return `${date} ${hour}:${pad(mi)}:${pad(s)}+0${rnd(3)}:00`;
+            case 6: return `${date} 24:00`;
+            case 7: return later ? '2027-10-31 02:30 +01:00' : '2025-10-26 02:30 +01:00';
+            default: return `${date} ${hour}:${pad(mi)} -05:00`;
+        }
+    };
+    const relative = () => ['now', 'now-6h', 'now - 1d/d', 'now/w', 'now-1M/M+6h'][rnd(5)];
+
+    it('survives a link, a reload and a saved chart with the range it stood for', () => {
+        let checked = 0;
+        for (const zone of ['Europe/Brussels', 'UTC', 'America/New_York', 'Asia/Kolkata']) {
+            for (let i = 0; i < 400; i++) {
+                const [from, to] = rnd(2) ? [typed(false), relative()] : [relative(), typed(true)];
+                const res = resolveRange(from, to, zone, NOW);
+                if (!res.ok) continue;
+                checked++;
+                expect(res.expr).toBeDefined();
+                const kept = normalizeState({ expr: res.expr }, NOW).expr;
+                expect({ from, to, zone, kept }).toEqual({ from, to, zone, kept: res.expr });
+                const again = resolveRange(kept!.from, kept!.to, zone, NOW);
+                expect({ from, to, zone, again }).toMatchObject({ from, to, zone, again: { ok: true, start: res.start, end: res.end, live: res.live } });
+            }
+        }
+        expect(checked).toBeGreaterThan(500);
+    });
+
+    it('keeps a typed start of a range to now fixed', () => {
+        const res = resolveRange('2026-11-5 8:00', 'now', 'Europe/Brussels', NOW);
+        expect(res).toMatchObject({ ok: true, live: true, expr: { from: '2026-11-05 08:00:00', to: 'now' } });
+        expect(normalizeState({ expr: res.ok && res.expr }, NOW).expr).toEqual({ from: '2026-11-05 08:00:00', to: 'now' });
+        // As typed when it is in the kept form already.
+        expect(resolveRange('2026-11-05 08:00', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05 08:00' } });
+        expect(resolveRange('2026-11-05', 'now', 'Europe/Brussels', NOW)).toMatchObject({ expr: { from: '2026-11-05' } });
+    });
+});
+
+describe('a chart\'s own notes past what it saves (Sol, round 30)', () => {
+    const withNotes = (n: number) => normalizeState({ notes: Array.from({ length: n }, (_, i) => ({ t: NOW - i * 1000, text: `note ${i}` })) }, NOW);
+    const limits = { maxPens: 20, maxRange: Infinity, tz: 'UTC' };
+
+    test('501 notes stay whole as stored and read back, through a link, and opening says Save needs one fewer', () => {
+        const s = withNotes(MAX_NOTES + 1);
+        expect(s.notes).toHaveLength(501);
+        // As the gateway stores it and hands it back.
+        const reopened = normalizeState(JSON.parse(JSON.stringify(s)), NOW);
+        expect(reopened.notes).toHaveLength(501);
+        expect(reopened.notes.map((n) => n.id)).toEqual(s.notes.map((n) => n.id));
+        // As a copied link.
+        const linked = decodeState(encodeState(s), NOW);
+        expect(linked.ok && linked.state.notes).toHaveLength(501);
+        const a = adaptChart(reopened, limits, NOW);
+        expect(a.state.notes).toHaveLength(501);
+        expect(adaptNotice('saved', reopened, a, limits)).toBe(
+            'This saved chart has 501 notes, and a chart saves at most 500: remove 1 in the notes list to save it.');
+        expect(adaptNotice('link', reopened, a, limits)).toMatch(/^This link has 501 notes/);
+        expect(notesRefusal(s)).toBe('This chart has 501 notes and a chart saves at most 500: remove 1 in the notes list to save it.');
+    });
+
+    test('500 notes save and open without a word; the editor adds no 501st', () => {
+        const s = withNotes(MAX_NOTES);
+        expect(notesRefusal(s)).toBeNull();
+        expect(adaptNotice('saved', s, adaptChart(s, limits, NOW), limits)).toBeNull();
+        expect(noteLimitRefusal(s)).toBe('A chart keeps at most 500 notes: remove one in the notes list to add another.');
+        expect(noteLimitRefusal(withNotes(MAX_NOTES - 1))).toBeNull();
+    });
+
+    test('only a link made by hand past what any stored chart holds is cut, and the chart says so', () => {
+        const s = withNotes(MAX_OPEN_NOTES + 1000);
+        expect(s.notes).toHaveLength(MAX_OPEN_NOTES);
+        expect(adaptNotice('link', s, adaptChart(s, limits, NOW), limits)).toBe(
+            `This link has ${MAX_OPEN_NOTES} notes or more (the first ${MAX_OPEN_NOTES} are shown), and a chart saves at most 500:`
+            + ` remove ${MAX_OPEN_NOTES - 500} or more in the notes list to save it.`);
+        // (A stored chart is at most 60 kB, and a note at least 18 bytes of it: every one opens whole.)
+        expect(Math.floor(60_000 / JSON.stringify({ t: 0, text: '' }).length)).toBeLessThan(MAX_OPEN_NOTES);
+    });
+});
+
+describe('a colour as a chart keeps one (Fable, round 30)', () => {
+    test('hex of 3, 4, 6 or 8 digits only, as CSS reads it; 5 and 7 digits are no colour', () => {
+        for (const c of ['#abc', '#abcd', '#a1b2c3', '#a1b2c3d4', 'rgb(1, 2, 3)', 'rgba(1,2,3,0.5)', 'teal']) expect(validColor(c)).toBe(c);
+        for (const c of ['#ab', '#abcde', '#a1b2c3d', '#a1b2c3d4e', '#ggg', 'url(x)']) expect(validColor(c)).toBeUndefined();
+        expect(normalizeState({ pens: [{ path: '[x]1', color: '#12345' }] }, NOW).pens[0].color).toBe(PALETTE[0]);
     });
 });

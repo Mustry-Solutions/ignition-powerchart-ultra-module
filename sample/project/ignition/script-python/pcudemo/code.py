@@ -7,6 +7,12 @@ It does all that only on a gateway started with the environment variable
 PCU_DEMO=1 (the dev stack in this repository): the demo users have a published
 password, so a gateway that merely imports the sample project gets none of them.
 
+setupExtras() then adds a tag only the Operator role may read ([default]PowerChartDemo/Secure/Dose,
+by its Ignition read permissions: alice may, bob and carol may not), gives demo tags limits (engineering ranges and alarms with setpoints, which
+the chart shows as a pen's HiHi, Hi, Lo and LoLo), writes a few notes through
+system.historian.storeAnnotations and, on a gateway with the Mustry TimescaleDB historian, the same
+demo tags with history there.
+
 labPens() and batchNotes() feed the bound-pen and annotation examples from the
 PostgreSQL tables in ops/db/init.sql (database connection "powerchart").
 """
@@ -69,21 +75,29 @@ def _expr_flow(line):
 		" + 2.5*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.41) + %s)") % (base, line, 0.5 * line, line * 1.7)
 
 
+# The demo's analog tags store a value a minute, the rate of their backfilled history: a sum of
+# stored values over an hour is then the same for the hour running as for the hours before it.
+# (The step tags store each change, as their history does.)
+PER_MINUTE = {"sampleMode": "Periodic", "historySampleRate": 1, "historySampleRateUnits": "MIN"}
+RATE_DONE = "[default]_PowerChartDemoRate"
+
+
 def _tags():
 	common = {"historyEnabled": True, "historyProvider": "Core", "historicalDeadbandStyle": "Discrete",
 		"historicalDeadband": 0.0}
+	analog = dict(common, **PER_MINUTE)
 	tags = []
 	for line in (1, 2):
 		folder = []
-		f = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		f = dict(analog, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 			expression=_expr_flow(line), engUnit=u"m\u00b3/h", formatString="#,##0.0",
 			tooltip="Line %d outlet flow" % line, documentation="Flow meter FT-%d01 on the line outlet" % line)
-		p = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		p = dict(analog, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 			expression="3.2 + 0.0055*{[.]Flow} + 0.15*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/1.3) + %d)" % line,
 			engUnit="bar", formatString="0.00", tooltip="Line %d discharge pressure" % line)
 		folder.extend([f, p])
 		if line == 1:
-			folder.append(dict(common, name="Temperature", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+			folder.append(dict(analog, name="Temperature", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 				expression="62 + 4*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/24) + 2.2)"
 				" + 1.2*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/5.5))",
 				engUnit=u"\u00b0C", formatString="0.0", tooltip="Line 1 product temperature"))
@@ -94,7 +108,7 @@ def _tags():
 			folder.append(dict(common, name="PumpRunning", tagType="AtomicTag", valueSource="expr", dataType="Boolean",
 				expression="{[.]Mode} != 'Cleaning'", tooltip="Line 1 pump P-101 running"))
 		tags.append({"name": "Line%d" % line, "tagType": "Folder", "tags": folder})
-	tank = dict(common, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+	tank = dict(analog, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
 		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)"
 		" + 3*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/0.9))",
 		engUnit="%", formatString="0.0", tooltip="Buffer tank level",
@@ -151,7 +165,7 @@ def _backfill(end):
 		values, qualities, stamps = [], [], []
 		t = start
 		held = False
-		while t < end:
+		while t <= end:
 			faulty = path.startswith("Line2") and fault[0] <= t < fault[1]
 			value = fn(t) + rnd.gauss(0, noise)
 			if faulty and path == "Line2/Pressure":
@@ -192,14 +206,189 @@ def setup():
 		system.tag.configure("[default]", [{"name": "PowerChartDemo", "tagType": "Folder", "tags": _tags()},
 			{"name": "_PowerChartDemoSetup", "tagType": "AtomicTag", "valueSource": "memory", "dataType": "Int4",
 			"value": 0}], "o")
+		# Up to now: the tags store their first value a minute after they are made, so the
+		# history has no hole where the backfill meets what they store.
 		now = system.date.toMillis(system.date.now())
-		_backfill(now - 60000)
+		_backfill(now)
 		system.tag.writeBlocking([DONE], [VERSION])
 		LOG.info("PowerChart demo ready")
 	except Exception, e:
 		LOG.warn("Demo setup failed, retrying: %s" % e)
 	except java.lang.Throwable, t:
 		LOG.warn("Demo setup failed, retrying: %s" % t)
+
+
+# --- The second historian and historian notes ---------------------------------------
+# The same kind of demo tags on the Mustry TimescaleDB historian (provider "Timescale"),
+# for the sample project's /timescale page and configuration "timescale". Only on a
+# gateway that has that module. And a few notes on both historians, written the way any
+# script does it: system.historian.storeAnnotations. The chart shows them as notes.
+
+TS_ROOT = "[default]PowerChartTimescale"
+TS_MODULE = "com.mustrysolutions.timescaledb"
+NOTES_DONE = "[default]_PowerChartDemoNotes"
+TS_DONE = "[default]_PowerChartDemoTimescale"
+LIMITS_DONE = "[default]_PowerChartDemoLimits"
+SECURE_DONE = "[default]_PowerChartDemoSecure"
+# Read permissions: the Operator role only (alice), as Ignition's tag editor stores them.
+OPERATORS_ONLY = {"type": "AnyOf", "securityLevels": [{"name": "Authenticated", "children": [
+	{"name": "Roles", "children": [{"name": "Operator", "children": []}]}]}]}
+
+
+def _limit_tags():
+	"""
+	Engineering ranges and alarms for pen limits, merged into the demo tags. The tank level has
+	four alarms (Hi, HiHi, Lo, LoLo by their setpoints) and runs through all of them; the line 1
+	temperature has one Outside Setpoints alarm, which gives a Lo and a Hi.
+	"""
+	level = {"name": "Level", "engLow": 0.0, "engHigh": 100.0, "alarms": [
+		{"name": "High level", "mode": "AboveValue", "setpointA": 82.0, "priority": "High", "label": "Tank level high"},
+		{"name": "High high level", "mode": "AboveValue", "setpointA": 88.0, "priority": "Critical",
+			"label": "Tank level high high"},
+		{"name": "Low level", "mode": "BelowValue", "setpointA": 42.0, "priority": "Medium", "label": "Tank level low"},
+		{"name": "Low low level", "mode": "BelowValue", "setpointA": 36.0, "priority": "High", "label": "Tank level low low"}]}
+	temperature = {"name": "Temperature", "engLow": 40.0, "engHigh": 80.0, "alarms": [
+		{"name": "Out of band", "mode": "OutsideValues", "setpointA": 58.0, "setpointB": 66.0, "priority": "Medium",
+			"label": "Product temperature out of band"}]}
+	return [("Tank", level), ("Line1", temperature)]
+
+
+def dose(t):
+	return 4.0 + 0.6*math.sin(2*math.pi*(t/3600000.0/3.1))
+
+
+def _secure(end):
+	"""A tag whose read permissions only the Operator role meets, with two days of history and a note."""
+	tag = dict(PER_MINUTE, name="Dose", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="4.0 + 0.6*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/3.1))", engUnit="mg/l",
+		formatString="0.00", tooltip="Dosing rate (operators only)", historyEnabled=True, historyProvider="Core",
+		historicalDeadbandStyle="Discrete", historicalDeadband=0.0, readPermissions=OPERATORS_ONLY)
+	system.tag.configure(ROOT, [{"name": "Secure", "tagType": "Folder", "tags": [tag]}], "o")
+	good = QualityCode.Good.getCode()
+	values, qualities, stamps = [], [], []
+	t = end - 2 * 86400000
+	while t <= end:
+		values.append(dose(t))
+		qualities.append(good)
+		stamps.append(system.date.fromMillis(t))
+		t += 60000
+	_store("Secure/Dose", values, stamps, qualities)
+	system.historian.storeAnnotations([ROOT + "/Secure/Dose"], [system.date.fromMillis(end - 3 * 3600000)], [None],
+		["note"], ["Dosing pump recalibrated"])
+
+
+def _has_module(module_id):
+	modules = system.util.getModules()
+	columns = [c.lower() for c in modules.getColumnNames()]
+	for row in range(modules.getRowCount()):
+		values = dict(zip(columns, [modules.getValueAt(row, c) for c in range(modules.getColumnCount())]))
+		if values.get("id") == module_id and str(values.get("state", "active")).upper() in ("ACTIVE", "RUNNING"):
+			return True
+	return False
+
+
+def _done(path):
+	value = system.tag.readBlocking([path])[0]
+	return value.quality.isGood() and value.value == 1
+
+
+def _mark(path):
+	system.tag.configure("[default]", [{"name": path.split("]")[1], "tagType": "AtomicTag", "valueSource": "memory",
+		"dataType": "Int4", "value": 1}], "o")
+
+
+def _ts_tags():
+	common = dict({"historyEnabled": True, "historyProvider": "Timescale", "historicalDeadbandStyle": "Discrete",
+		"historicalDeadband": 0.0}, **PER_MINUTE)
+	line = dict(common, name="Flow", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression=_expr_flow(1), engUnit=u"m³/h", formatString="#,##0.0", tooltip="Line 1 outlet flow (Timescale)")
+	pressure = dict(common, name="Pressure", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="3.2 + 0.0055*{[.]Flow} + 0.15*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/1.3) + 1)",
+		engUnit="bar", formatString="0.00", tooltip="Line 1 discharge pressure (Timescale)")
+	level = dict(common, name="Level", tagType="AtomicTag", valueSource="expr", dataType="Float8",
+		expression="62 + 26*sin(2*3.141592653589793*(toMillis(now(1000))/3600000.0/7.3) + 0.8)",
+		engUnit="%", formatString="0.0", tooltip="Buffer tank level (Timescale)")
+	return [{"name": "Line1", "tagType": "Folder", "tags": [line, pressure]},
+		{"name": "Tank", "tagType": "Folder", "tags": [level]}]
+
+
+def _ts_backfill(end):
+	start = end - DAYS * 86400000
+	step = 60000
+	good = QualityCode.Good.getCode()
+	rnd = random.Random(7)
+	for path, fn, noise in (("Line1/Flow", lambda t: flow(t, 1), 0.4),
+			("Line1/Pressure", lambda t: pressure(t, 1), 0.01), ("Tank/Level", level, 0.2)):
+		values, qualities, stamps = [], [], []
+		t = start
+		while t <= end:
+			values.append(fn(t) + rnd.gauss(0, noise))
+			qualities.append(good)
+			stamps.append(system.date.fromMillis(t))
+			t += step
+		for i in range(0, len(values), 5000):
+			n = len(values[i:i + 5000])
+			result = system.historian.storeDataPoints([TS_ROOT + "/" + path] * n, values[i:i + 5000],
+				stamps[i:i + 5000], qualities[i:i + 5000])
+			if not result.isGood():
+				raise Exception("storing %s on Timescale failed: %s" % (path, result))
+
+
+def _notes(root, end):
+	"""A few notes through the historian API, as an operator's script would write them."""
+	day = 86400000
+	paths = [root + "/Line1/Flow", root + "/Tank/Level", root + "/Line1/Flow"]
+	starts = [system.date.fromMillis(end - 2 * day - 3 * 3600000), system.date.fromMillis(end - day - 5 * 3600000),
+		system.date.fromMillis(end - 5 * 3600000)]
+	ends = [None, system.date.fromMillis(end - day - 3 * 3600000), None]
+	types = ["note", "range", "note"]
+	data = ["Filter FT-101 replaced", "Tank cleaning (CIP)", "Flow set point raised to 125"]
+	result = system.historian.storeAnnotations(paths, starts, ends, types, data)
+	# One quality code for the whole call (a list on some versions).
+	for r in (result if isinstance(result, (list, tuple)) else [result]):
+		if hasattr(r, "isGood") and not r.isGood():
+			LOG.warn("Storing demo notes under %s: %s" % (root, r))
+
+
+def setupExtras():
+	if java.lang.System.getenv("PCU_DEMO") != "1":
+		return
+	try:
+		core = system.tag.readBlocking([DONE])[0]
+		if not (core.quality.isGood() and core.value == VERSION):
+			return
+		now = system.date.toMillis(system.date.now()) - 60000
+		if not _done(RATE_DONE):
+			# (A gateway set up before the demo stored a value a minute: its tags get the rate too.)
+			_mark(RATE_DONE)
+			for folder, names in (("Line1", ("Flow", "Pressure", "Temperature")), ("Line2", ("Flow", "Pressure")), ("Tank", ("Level",))):
+				system.tag.configure("%s/%s" % (ROOT, folder), [dict(PER_MINUTE, name=n) for n in names], "m")
+			LOG.info("PowerChart demo history rate set")
+		if not _done(LIMITS_DONE):
+			_mark(LIMITS_DONE)
+			for folder, tag in _limit_tags():
+				system.tag.configure("%s/%s" % (ROOT, folder), [tag], "m")
+			LOG.info("PowerChart demo limits ready")
+		if not _done(SECURE_DONE):
+			_mark(SECURE_DONE)
+			_secure(now)
+			LOG.info("PowerChart demo restricted tag ready")
+		if not _done(NOTES_DONE):
+			_mark(NOTES_DONE)
+			_notes(ROOT, now)
+			LOG.info("PowerChart demo notes ready")
+		if not _done(TS_DONE):
+			if not _has_module(TS_MODULE):
+				return
+			_mark(TS_DONE)
+			system.tag.configure("[default]", [{"name": "PowerChartTimescale", "tagType": "Folder", "tags": _ts_tags()}], "o")
+			_ts_backfill(system.date.toMillis(system.date.now()))
+			_notes(TS_ROOT, now)
+			LOG.info("PowerChart Timescale demo ready")
+	except Exception, e:
+		LOG.warn("Demo extras failed: %s" % e)
+	except java.lang.Throwable, t:
+		LOG.warn("Demo extras failed: %s" % t)
 
 
 def _range(output):
@@ -240,14 +429,26 @@ def labPens(output):
 			"t": system.date.toMillis(r["sampled_at"]),
 			"v": r["value"],
 			"q": 192 if r["approved"] else "Uncertain"})
+	# A yield per finished batch, at its end (made up from the batch id), drawn as bars.
+	yields = system.db.runPrepQuery(
+		"SELECT ended_at, round((95 + abs(hashtext(batch_id)) % 40 / 10.0)::numeric, 1) AS yield FROM batches "
+		"WHERE ended_at BETWEEN ? AND ? ORDER BY ended_at",
+		[system.date.fromMillis(long(start)), system.date.fromMillis(long(end))], "powerchart")
 	return [
 		# start and end say which range the rows cover, so the chart knows when they lag.
+		# limits: the pH spec (Lo and Hi) and the action limits (LoLo and HiHi), as a band and lines.
 		{"id": "lab-ph", "name": "Lab pH", "unit": "pH", "format": "0.00", "color": "#6250d6", "visible": False,
-			"start": long(start), "end": long(end), "data": pens["pH"]},
-		# The same rows as a dataset, the shape a query binding returns by default.
+			"start": long(start), "end": long(end), "data": pens["pH"],
+			"limits": {"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}},
+		# The same rows as a dataset, the shape a query binding returns by default, its columns named
+		# as in the table: the first column is the time, the next the value.
 		{"id": "lab-turbidity", "name": "Lab turbidity", "unit": "NTU", "format": "0.00", "visible": False,
-			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["t_stamp", "value"],
+			"start": long(start), "end": long(end), "data": system.dataset.toDataSet(["sampled_at", "ntu"],
 				[[system.date.fromMillis(r["t"]), r["v"]] for r in pens["Turbidity"]])},
+		# The README's Batch yield: bars unless the chart shows it otherwise.
+		{"id": "batch-yield", "name": "Batch yield", "unit": "%", "style": "bar", "visible": False,
+			"start": long(start), "end": long(end),
+			"data": [[system.date.toMillis(r["ended_at"]), float(r["yield"])] for r in yields]},
 	]
 
 
@@ -260,3 +461,21 @@ def batchNotes(output):
 	return [{"time": system.date.toMillis(r["started_at"]),
 		"endTime": system.date.toMillis(r["ended_at"]) if r["ended_at"] else None,
 		"text": "Batch " + r["batch_id"], "color": "#1baf7a"} for r in rows]
+
+
+def earlierBatches(output, count=3):
+	"""
+	For compareTo: the starts of the batches before the one running at the chart's start,
+	each moved by how far into that batch the chart starts, so every comparison begins at
+	the same point in its batch as the chart does in the current one.
+	"""
+	start = output.get("start") if output else None
+	if not start:
+		return []
+	rows = system.db.runPrepQuery(
+		"SELECT started_at FROM batches WHERE started_at <= ? ORDER BY started_at DESC LIMIT ?",
+		[system.date.fromMillis(long(start)), count + 1], "powerchart")
+	if len(rows) < 2:
+		return []
+	into = long(start) - system.date.toMillis(rows[0]["started_at"])
+	return [system.date.toMillis(r["started_at"]) + into for r in rows[1:]]

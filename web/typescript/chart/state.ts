@@ -3,11 +3,55 @@
  * encoded in the URL. Pure; no DOM.
  */
 
+import { limitsOf, PenLimits } from './limits';
+import { KEPT_ABSOLUTE, parseTime } from './timeRange';
+
 export type PenKind = 'tag' | 'bound' | 'calc';
 export type AxisSide = 'auto' | 'left' | 'right';
 export type LineMode = 'linear' | 'step';
+/** How a numeric pen is drawn: a line (straight or in steps, see LineMode), an area, bars or points. */
+export type PenStyle = 'line' | 'area' | 'bar' | 'points';
+export const PEN_STYLES: PenStyle[] = ['line', 'area', 'bar', 'points'];
+/** Most state colours one pen keeps: the editor sets no more, a chart opens with no more. */
+export const MAX_STATE_COLORS = 50;
+/**
+ * The longest state a colour is kept for, in characters: a longer text value is cut as it enters a
+ * chart (`series.chartText`, at most 256 characters with its length and checksum after them), so
+ * every state a lane shows fits. The editor sets no longer one, a chart opens with no longer one.
+ */
+export const MAX_STATE_KEY = 300;
 export type MarkerMode = 'auto' | 'on' | 'off';
+/** The period one bar covers, on the chart's clock and calendar. */
+export type BarUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
+export const BAR_UNITS: BarUnit[] = ['minute', 'hour', 'day', 'week', 'month'];
+/** What one bar is, of the values stored in its period. */
+export type BarValue = 'sum' | 'avg' | 'median' | 'min' | 'max' | 'count';
+export const BAR_VALUES: BarValue[] = ['sum', 'avg', 'median', 'min', 'max', 'count'];
+/**
+ * The most units one bar covers, as the gateway allows (Periods.maxEvery): minutes and hours start
+ * again at every midnight, so a bar of them is at most a day.
+ */
+export const MAX_EVERY: Record<BarUnit, number> = { minute: 1440, hour: 24, day: 999, week: 999, month: 999 };
+/** One bar per so many minutes, hours, days, weeks or months, and what it is of their values. */
+export interface BarSpec {
+    every: number;
+    unit: BarUnit;
+    value: BarValue;
+}
 export type CompareOffset = 'day' | 'week' | 'year';
+export type PlotMode = 'unit' | 'pen' | 'custom';
+
+/** Most comparisons on one chart, the preset counting as one. */
+export const MAX_COMPARISONS = 4;
+
+/** Most plots one chart may be split into by hand: the editor makes no more (`axes.placePen`). */
+export const MAX_PLOTS = 12;
+/**
+ * Highest plot number a pen keeps as a chart opens: any a chart was ever given (pens are numbered
+ * from the plots on screen, one past them for a new plot), so a chart with more plots than an
+ * editor makes now opens as it was saved, not merged into its last plot.
+ */
+export const MAX_PLOT_NUMBER = 1000;
 
 export interface PenState {
     /** Stable within the chart; calculated pens refer to other pens by it. */
@@ -27,8 +71,21 @@ export interface PenState {
     visible: boolean;
     axis: AxisSide;
     line: LineMode;
+    /** How it is drawn when it is not a step lane. Unset: as its binding asks, else a line. */
+    style?: PenStyle;
+    /** Shown as bars: one bar per period (unset: a bar per point as the chart reads it). */
+    bars?: BarSpec;
     /** Draw as a step lane (booleans, states, text). Unset: from the data type. */
     discrete?: boolean;
+    /** Colours for its states (by value or label, such as "Cleaning"), set on this chart. */
+    stateColors?: Record<string, string>;
+    /** The plot the pen is in (1 = top) when the chart's plots are arranged by hand. */
+    plot?: number;
+    /**
+     * Its limits (HiHi, Hi, Lo, LoLo), shown when set: each typed here or taken from the tag or
+     * binding. Unset: a tag or calculated pen shows none, a bound pen its binding's.
+     */
+    limits?: PenLimits;
 }
 
 export interface Note {
@@ -38,6 +95,8 @@ export interface Note {
     t2?: number;
     text: string;
     color?: string;
+    /** The pen it is on (drawn on that pen's plot only); none: across the chart. */
+    penId?: string;
 }
 
 export interface AxisScale {
@@ -52,9 +111,21 @@ export interface ChartState {
     start: number;
     end: number;
     live: boolean;
+    /** The range as picked relative to now ("now-6h" to "now", "now-1d/d" for Yesterday):
+     * evaluated again when the chart opens, and by a live chart as the clock moves. */
+    expr?: { from: string; to: string };
     spanLock: boolean;
+    /** More than one plot; plotMode says how pens share them. */
     stacked: boolean;
+    /** Stacked: a plot per unit (default), a plot per pen, or each pen's own plot number. */
+    plotMode?: PlotMode;
+    /** Not stacked, and One plot was picked by hand: kept with more than three units (a chart
+     * too narrow for the axes side by side still shows a plot per unit). */
+    onePlot?: true;
     compare: CompareOffset | null;
+    /** Comparisons from earlier starts: how far back each reads, in ms from the chart's start,
+     * nearest first. With the preset at most four in all. Absent when there are none. */
+    compareShifts?: number[];
     markers: MarkerMode;
     band: boolean;
     alarms: boolean;
@@ -109,11 +180,28 @@ export function penDash(pens: PenState[], pen: PenState): 'solid' | 'dashed' | '
     return i <= 0 ? 'solid' : i === 1 ? 'dashed' : 'dotted';
 }
 
-/** A pen id not used on the chart yet, with the prefix of its kind (p for tags, c for calculations). */
+/** The form of a chart note's id: "n" and base-36 digits (newNoteId). */
+const NOTE_ID = /^n[0-9a-z]{1,20}$/;
+
+/** A chart note id no note on the chart has: "n" and `seed` in base 36, or the next number free. */
+export function newNoteId(notes: Note[], seed: number): string {
+    const used = new Set(notes.map((n) => n.id));
+    let k = Math.max(1, Math.floor(seed));
+    while (used.has(`n${k.toString(36)}`)) k++;
+    return `n${k.toString(36)}`;
+}
+
 /**
- * An id no pen has, and none a calculation still refers to: a removed pen's id is never
- * given to another, so a calculation that used it reports the missing input instead of
- * quietly using a different tag.
+ * The form of a pen id, as newPenId makes them: a lower-case prefix and a number. Records keyed by
+ * pen id (data, live values, labels) take no other, so an id such as "__proto__" or "constructor"
+ * from a link never reaches one.
+ */
+export const PEN_ID = /^[a-z]{1,8}\d{1,30}$/;
+
+/**
+ * A pen id with the prefix of its kind (p for tags, c for calculations) that no pen has, and
+ * none a calculation still refers to: a removed pen's id is never given to another, so a
+ * calculation that used it reports the missing input instead of quietly using a different tag.
  */
 export function newPenId(pens: PenState[], prefix = 'p'): string {
     let max = pens.length;
@@ -153,20 +241,157 @@ function str(x: unknown, max = 500): string | undefined {
     return typeof x === 'string' && x.length <= max ? x : undefined;
 }
 
-const COLOR = /^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
+const COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
 
-function color(x: unknown, dflt: string): string {
-    return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : dflt;
+/** A colour as a chart keeps one (hex of 3, 4, 6 or 8 digits, rgb() or rgba(), or a colour's name), trimmed; else none. */
+export function validColor(x: unknown): string | undefined {
+    return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : undefined;
 }
 
+function color(x: unknown, dflt: string): string {
+    return validColor(x) ?? dflt;
+}
+
+/** Most pens a chart state keeps; also the gateway's limit for a configuration without Maximum Pens. */
 export const MAX_PENS_IN_STATE = 200;
+
+/** Most manual axis scales a chart keeps: as many as it can have axes, one per pen (axes.withAxisScale sets no more). */
+export const MAX_AXIS_SCALES = MAX_PENS_IN_STATE;
+
+/**
+ * The most pens a chart may have under a configuration: the gateway's own limit when its init
+ * says it (penLimit), else the configuration's Maximum Pens, else the gateway's limit for an
+ * empty Maximum Pens (as many as a state keeps). Before the configuration is known: that too.
+ */
+export function penLimit(config: { maxPens?: number | null; penLimit?: number } | null | undefined): number {
+    const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 1;
+    if (config && valid(config.penLimit)) return Math.min(Math.floor(config.penLimit), MAX_PENS_IN_STATE);
+    if (config && valid(config.maxPens)) return Math.min(Math.floor(config.maxPens), MAX_PENS_IN_STATE);
+    return MAX_PENS_IN_STATE;
+}
+
+/** Where a chart with more pens than a configuration allows came from, for what its notice says. */
+export type PenLimitSource = 'link' | 'view' | 'saved' | 'chart';
+
+/**
+ * A chart cut to the pens a configuration allows: its first `max` pens, in their order (a
+ * calculation over a pen left out says its input is missing), and how many were left out.
+ */
+export function withinPenLimit(state: ChartState, max: number): { state: ChartState; leftOut: number } {
+    if (state.pens.length <= max) return { state, leftOut: 0 };
+    return { state: { ...state, pens: state.pens.slice(0, max) }, leftOut: state.pens.length - max };
+}
+
+/** What a chart cut to the pen limit says: how many pens it had, and that the first are shown. */
+export function penLimitNotice(source: PenLimitSource, total: number, max: number): string {
+    const what = source === 'link' ? `This link has ${total} pens` : source === 'view' ? `This view asks for ${total} pens`
+        : source === 'saved' ? `This saved chart has ${total} pens` : `This chart has ${total} pens`;
+    return `${what} and a chart here has at most ${max}: the first ${max} are shown.`;
+}
+
+const RELATIVE = /^now([-+]\d+[smhdwMy])*(\/[smhdwMy]([-+]\d+[smhdwMy])*)?$/;
+
+/**
+ * A kept From and To, when both read as time expressions that mean a time now (in UTC: a zone
+ * moves a time by hours, never out of what a Date holds): not now-300000y, nor 30 February.
+ */
+function exprOf(x: unknown, now: number): { from: string; to: string } | undefined {
+    if (!isObj(x) || typeof x.from !== 'string' || typeof x.to !== 'string') return undefined;
+    const from = x.from.slice(0, 60);
+    const to = x.to.slice(0, 60);
+    const kept = (x: string) => RELATIVE.test(x) || KEPT_ABSOLUTE.test(x);
+    if (!kept(from) || !kept(to) || !(from.startsWith('now') || to.startsWith('now'))) return undefined;
+    // (An offset is checked where it is said, in the chart's zone; here only that the time is one.)
+    const time = (x: string) => x.replace(/ [+-]\d{2}:\d{2}$/, '');
+    return parseTime(time(from), 'UTC', now) !== null && parseTime(time(to), 'UTC', now, true) !== null ? { from, to } : undefined;
+}
+/**
+ * Most notes of its own a chart saves: the note editor adds no more, and Save refuses a chart with
+ * more (`notesRefusal`).
+ */
 export const MAX_NOTES = 500;
+
+/**
+ * Most notes of its own a chart opens with: more than a stored chart holds (60 kB, at least 18
+ * bytes a note), so a saved chart always opens with all its notes; only a link or a binding made
+ * by hand is cut past it, and the chart then says it has this many or more (`notesNotice`).
+ */
+export const MAX_OPEN_NOTES = 5000;
+
+/** What a chart opened with more notes than it can save says, `total` of them (see MAX_OPEN_NOTES). */
+export function notesNotice(source: PenLimitSource, total: number): string | null {
+    if (total <= MAX_NOTES) return null;
+    const what = source === 'link' ? 'This link has' : source === 'saved' ? 'This saved chart has' : source === 'view' ? 'This view asks for'
+        : 'This chart has';
+    const count = total >= MAX_OPEN_NOTES ? `${MAX_OPEN_NOTES} notes or more (the first ${MAX_OPEN_NOTES} are shown)` : `${total} notes`;
+    return `${what} ${count}, and a chart saves at most ${MAX_NOTES}: remove ${total - MAX_NOTES}${total >= MAX_OPEN_NOTES ? ' or more' : ''}`
+        + ' in the notes list to save it.';
+}
+
+/** Why Save refuses the chart `state` (more notes of its own than a chart saves), else null. */
+export function notesRefusal(state: ChartState): string | null {
+    const n = state.notes.length;
+    return n > MAX_NOTES ? `This chart has ${n} notes and a chart saves at most ${MAX_NOTES}: remove ${n - MAX_NOTES} in the notes list to save it.`
+        : null;
+}
+
+/** Why the note editor adds no note of the chart's own to `state`, else null. */
+export function noteLimitRefusal(state: ChartState): string | null {
+    return state.notes.length >= MAX_NOTES ? `A chart keeps at most ${MAX_NOTES} notes: remove one in the notes list to add another.` : null;
+}
+
+/** Most characters a note's text keeps, a chart's own and a binding's alike. */
+export const MAX_NOTE_TEXT = 1000;
 export const MAX_TRACES = 10;
+
+/**
+ * A tag path as the gateway reads it (PathRules.parse): trimmed, and its provider and each of its
+ * parts trimmed, so "[default] Plant/Flow " is "[default]Plant/Flow". The gateway answers tag info
+ * and notes for that path, and the chart finds them by it. A path the gateway would not read is
+ * only trimmed (it is refused there).
+ */
+export function tagPath(path: string): string {
+    const p = path.trim();
+    const m = /^\[([^[\]]+)\](.*)$/.exec(p);
+    if (!m) return p;
+    const provider = m[1].trim();
+    if (!provider) return p;
+    const parts = m[2] === '' ? [] : m[2].split('/').map((x) => x.trim());
+    if (parts.some((x) => x === '')) return p;
+    return `[${provider}]${parts.join('/')}`;
+}
 
 /**
  * Accepts any parsed JSON (a saved chart, a URL, props) and returns a valid state:
  * unknown fields dropped, missing ones defaulted, sizes bounded. Never throws.
  */
+/** A pen's name, unit and format, each only as text (at most 200 characters; empty is none). */
+function penTexts(pen: PenState, raw: Record<string, unknown>): void {
+    for (const k of ['name', 'unit', 'format'] as const) {
+        const v = str(raw[k], 200);
+        if (v !== undefined && v !== '') {
+            pen[k] = v;
+        }
+    }
+}
+
+/**
+ * A tag pen of the view's own chart (props.initial.pens) by the rules a chart state's pens follow
+ * (normalizeState): its path as the gateway reads it, a name, unit and format only as text, a
+ * colour only in a colour's form (else the next one free); null without a path. Its limits are
+ * the chart's to add.
+ */
+export function viewPen(raw: unknown, pens: PenState[]): PenState | null {
+    if (!isObj(raw)) return null;
+    const path = str(raw.path, 1000);
+    const tag = path === undefined ? '' : tagPath(path);
+    if (!tag) return null;
+    const pen: PenState = { id: newPenId(pens), kind: 'tag', path: tag, color: color(raw.color, nextColor(pens)), visible: true,
+        axis: 'auto', line: 'linear' };
+    penTexts(pen, raw);
+    return pen;
+}
+
 export function normalizeState(raw: unknown, now: number): ChartState {
     const base = defaultState(now);
     if (!isObj(raw)) {
@@ -175,14 +400,21 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const pens: PenState[] = [];
     const seen = new Set<string>();
     const rawPens = Array.isArray(raw.pens) ? raw.pens.slice(0, MAX_PENS_IN_STATE) : [];
+    // (Ids of newPenId's form only. A pen with another id gets a new one no pen here has, and a
+    // calculation that referred to its old id refers to the new one.)
+    const kept = new Set(rawPens.map((p) => (isObj(p) && typeof p.id === 'string' && PEN_ID.test(p.id) ? p.id : '')).filter((x) => x));
+    const renamed = new Map<string, string>();
     for (const p of rawPens) {
         if (!isObj(p)) {
             continue;
         }
         const kind: PenKind = p.kind === 'bound' || p.kind === 'calc' ? p.kind : 'tag';
-        let id = str(p.id, 40) ?? '';
-        if (!/^[A-Za-z0-9_-]{1,40}$/.test(id) || seen.has(id)) {
-            id = newPenId(pens);
+        const given = typeof p.id === 'string' ? p.id : '';
+        let id = given;
+        if (!PEN_ID.test(id) || seen.has(id)) {
+            id = newPenId([...pens, ...[...kept].map((k) => ({ id: k }) as PenState)], kind === 'calc' ? 'c' : 'p');
+            kept.add(id);
+            if (given && !PEN_ID.test(given) && !renamed.has(given)) renamed.set(given, id);
         }
         const pen: PenState = {
             id,
@@ -193,7 +425,8 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             line: p.line === 'step' ? 'step' : 'linear'
         };
         if (kind === 'tag') {
-            pen.path = str(p.path, 1000);
+            const path = str(p.path, 1000);
+            pen.path = path === undefined ? undefined : tagPath(path);
             if (!pen.path) {
                 continue;
             }
@@ -208,15 +441,32 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 continue;
             }
         }
-        for (const k of ['name', 'unit', 'format'] as const) {
-            const v = str(p[k], 200);
-            if (v !== undefined && v !== '') {
-                pen[k] = v;
-            }
-        }
+        penTexts(pen, p);
         if (typeof p.discrete === 'boolean') {
             pen.discrete = p.discrete;
         }
+        // (A line is kept for a bound pen only, where it overrides the binding's style: elsewhere it is
+        // what an unset style draws.)
+        if (typeof p.style === 'string' && (PEN_STYLES as string[]).includes(p.style) && (p.style !== 'line' || kind === 'bound')) {
+            pen.style = p.style as PenStyle;
+        }
+        const bars = barSpecOf(p.bars);
+        if (bars) pen.bars = bars;
+        if (isObj(p.stateColors)) {
+            const colors: Record<string, string> = {};
+            for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
+                const c = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined;
+                // (No "__proto__" key, as for the axes below.)
+                if (c && k.length > 0 && k.length <= MAX_STATE_KEY && k !== '__proto__') colors[k] = c;
+            }
+            if (Object.keys(colors).length) pen.stateColors = colors;
+        }
+        if (typeof p.plot === 'number' && Number.isFinite(p.plot)) {
+            pen.plot = Math.max(1, Math.min(MAX_PLOT_NUMBER, Math.round(p.plot)));
+        }
+        const limits = limitsOf(p.limits);
+        // (Switched off is what a tag or calculated pen is without limits: kept for a bound pen only.)
+        if (limits && !(limits.off && kind !== 'bound')) pen.limits = limits;
         seen.add(id);
         pens.push(pen);
     }
@@ -227,18 +477,25 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     }
     const axes: Record<string, AxisScale> = {};
     if (isObj(raw.axes)) {
-        for (const [k, v] of Object.entries(raw.axes).slice(0, 50)) {
-            if (isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && v.max > v.min) {
+        for (const [k, v] of Object.entries(raw.axes).slice(0, MAX_AXIS_SCALES)) {
+            // (JSON reads 1e999 as Infinity: only finite scales. A "__proto__" key from a link
+            // would set the object's prototype instead of a scale: left out.)
+            if (k !== '__proto__' && isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && Number.isFinite(v.min)
+                && Number.isFinite(v.max) && v.max > v.min) {
                 axes[k] = { min: v.min, max: v.max };
             }
         }
     }
     const notes: Note[] = [];
     if (Array.isArray(raw.notes)) {
-        for (const n of raw.notes.slice(0, MAX_NOTES)) {
-            if (isObj(n) && typeof n.t === 'number' && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
-                const note: Note = { id: str(n.id, 40) ?? `n${notes.length + 1}`, t: n.t, text: n.text.slice(0, 1000) };
-                if (typeof n.t2 === 'number' && n.t2 > n.t) {
+        // (Never cut to what a chart saves: Save says so, so no note is lost by opening and saving it.)
+        for (const n of raw.notes.slice(0, MAX_OPEN_NOTES)) {
+            if (isObj(n) && typeof n.t === 'number' && Number.isFinite(n.t) && Math.abs(n.t) < MAX_TIME && typeof n.text === 'string') {
+                // (Only an id of a chart note's own form, used once: the chart tells notes apart by id, a
+                // historian note's "h:" and a bound note's "bound" included.)
+                const id = typeof n.id === 'string' && NOTE_ID.test(n.id) && !notes.some((x) => x.id === n.id) ? n.id : newNoteId(notes, notes.length + 1);
+                const note: Note = { id, t: n.t, text: n.text.slice(0, MAX_NOTE_TEXT) };
+                if (typeof n.t2 === 'number' && Number.isFinite(n.t2) && n.t2 > n.t && n.t2 < MAX_TIME) {
                     note.t2 = n.t2;
                 }
                 if (typeof n.color === 'string') {
@@ -254,18 +511,28 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     const ids = new Set(pens.map((p) => p.id));
     for (const p of pens) {
         if (p.kind === 'calc' && p.expr) {
-            p.expr = p.expr.replace(/\{\s*([A-Za-z0-9_-]+)\s*\}/g, (all, r: string) => (ids.has(r) ? `{#${r}}` : all));
+            p.expr = p.expr.replace(/\{\s*(#?)([A-Za-z0-9_-]+)\s*\}/g, (all, _hash: string, r: string) => {
+                const to = renamed.get(r);
+                if (to !== undefined && ids.has(to)) return `{#${to}}`;
+                return ids.has(r) ? `{#${r}}` : all;
+            });
         }
     }
+    const compare: CompareOffset | null = raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null;
+    const shifts = compareShiftsOf(raw.compareShifts, MAX_COMPARISONS - (compare ? 1 : 0));
     return {
         v: 1,
         pens,
         start,
         end,
         live: raw.live === true,
+        ...(exprOf(raw.expr, now) ? { expr: exprOf(raw.expr, now) } : {}),
         spanLock: raw.spanLock === true,
         stacked: raw.stacked === true,
-        compare: raw.compare === 'day' || raw.compare === 'week' || raw.compare === 'year' ? raw.compare : null,
+        ...(raw.plotMode === 'pen' || raw.plotMode === 'custom' ? { plotMode: raw.plotMode } : {}),
+        ...(raw.onePlot === true && raw.stacked !== true ? { onePlot: true as const } : {}),
+        compare,
+        ...(shifts.length ? { compareShifts: shifts } : {}),
         markers: raw.markers === 'on' || raw.markers === 'off' ? raw.markers : 'auto',
         band: raw.band !== false,
         alarms: raw.alarms === true,
@@ -277,13 +544,42 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     };
 }
 
+/** The shortest offset of a comparison (a second: two closer than that read the same period), and the longest (a century). */
+export const MIN_COMPARE_SHIFT = 1000;
+export const MAX_COMPARE_SHIFT = 100 * 366 * DAY;
+
+/**
+ * Whether an offset is one a comparison may have: the one rule of the editor, a binding and a
+ * link alike, so a comparison the chart shows is never one its link drops.
+ */
+export function compareShiftOk(shift: number): boolean {
+    return Number.isFinite(shift) && shift >= MIN_COMPARE_SHIFT && shift < MAX_COMPARE_SHIFT;
+}
+
+/**
+ * Offsets of comparisons from earlier starts: whole milliseconds that compareShiftOk allows,
+ * each once, nearest first, at most `max`.
+ */
+export function compareShiftsOf(raw: unknown, max: number): number[] {
+    if (!Array.isArray(raw)) return [];
+    const out: number[] = [];
+    for (const x of raw) {
+        const v = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : NaN;
+        if (compareShiftOk(v) && !out.some((o) => Math.abs(o - v) < MIN_COMPARE_SHIFT)) out.push(v);
+    }
+    return out.sort((a, b) => a - b).slice(0, Math.max(0, max));
+}
+
 /**
  * The parts of a state that make it "changed" compared with the saved one. A live chart
  * moves with the clock, so only its span counts, not its start and end.
  */
 export function canonical(state: ChartState): string {
-    const { start, end, ...rest } = state;
-    const time = state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
+    // (Pinned x-traces are a reading, not a change to the chart: they never mark it Changed.)
+    const { start, end, traces, ...rest } = state;
+    void traces;
+    // (A range picked relative to now is its expressions; a live one otherwise its span.)
+    const time = state.expr ? {} : state.live ? { span: Math.round((end - start) / 1000) } : { start, end };
     return stableStringify({ ...rest, ...time });
 }
 
@@ -301,4 +597,16 @@ export function stableStringify(x: unknown): string {
 
 export function sameChart(a: ChartState, b: ChartState): boolean {
     return canonical(a) === canonical(b);
+}
+
+/** A pen's bars setting as saved or linked, or undefined when it is not one. */
+export function barSpecOf(raw: unknown): BarSpec | undefined {
+    if (typeof raw !== 'object' || raw === null) return undefined;
+    const o = raw as Record<string, unknown>;
+    const unit = BAR_UNITS.find((u) => u === o.unit);
+    const value = BAR_VALUES.find((v) => v === o.value);
+    const every = typeof o.every === 'number' && Number.isFinite(o.every) ? Math.round(o.every) : 1;
+    // (Within the gateway's bounds per unit: a period it refuses would fail every read.)
+    if (!unit || !value || every < 1 || every > MAX_EVERY[unit]) return undefined;
+    return { every, unit, value };
 }
