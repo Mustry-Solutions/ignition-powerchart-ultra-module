@@ -299,91 +299,93 @@ test('notes written by a script on the TimescaleDB historian show, and new ones 
     await expect(item).toHaveCount(0);
 });
 
-test('two notes of one id on two tags (an annotation copied to another historian) are two notes: each opens and is removed alone (Sol, round 31)', async ({ page, browser }) => exclusive('timescale-config', async () => {
+test('two notes of one id on two tags (an annotation copied to another historian) are two notes: each opens and is removed alone (Sol, round 31)', async ({ page, browser }) => {
     needsTimescale();
-    test.setTimeout(180_000);
-    // The timescale configuration reads both historians for the while: a Core tag beside a Timescale one.
-    const gateway = await browser.newPage();
-    await gatewayLogin(gateway);
-    const was = await editConfiguration(gateway, 'timescale', { historianProviders: ['Timescale', 'Core'],
-        browseRoots: ['[default]PowerChartTimescale', '[default]PowerChartDemo'] });
-    // (A note's storage id is in the answer to its store.)
-    const ids: string[] = [];
-    page.on('websocket', (ws) => ws.on('framereceived', (f) => {
-        for (const m of String(f.payload).matchAll(/"id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"\s*,\s*"type"\s*:\s*"note"/g)) ids.push(m[1]);
-    }));
-    const sql = (statement: string) => execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart',
-        '-d', 'historian', '-tA', '-c', statement], { encoding: 'utf8' }).trim();
-    const core = unique('On the Core tag');
-    const copied = unique('On the Timescale tag');
-    try {
-        await openChart(page, '/timescale');
-        await signIn(page, 'alice');
-        await page.getByTestId('pcu-search').fill('tank');
-        await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]').click();
-        await preset(page, '1d');
-        const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
-        const add = async (at: number, demo: boolean, text: string) => {
-            await page.getByTestId('pcu-note').click();
-            await page.mouse.click(plot.x + plot.width * at, plot.y + plot.height * 0.5);
-            const pens = page.getByTestId('pcu-note-pen');
-            const option = pens.locator('option').filter({ hasText: demo ? 'PowerChartDemo' : 'PowerChartTimescale' }).filter({ hasText: 'Tank/Level' });
-            await pens.selectOption(await option.getAttribute('value'));
-            await page.getByTestId('pcu-note-text').fill(text);
-            await page.getByTestId('pcu-dialog-ok').click();
-            await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
-            await expect.poll(() => ids.length, { timeout: 30_000 }).toBeGreaterThan(0);
-            return ids.splice(0).pop()!;
-        };
-        const id = await add(0.4, true, core);
-        const other = await add(0.6, false, copied);
-        // The Timescale note given the Core note's id, as a copied annotation has it.
-        await expect.poll(() => sql(`SELECT count(*) FROM tsdb_annotations WHERE annotationid = '${other}'`), { timeout: 30_000 }).toBe('1');
-        expect(sql(`UPDATE tsdb_annotations SET annotationid = '${id}' WHERE annotationid = '${other}'`)).toBe('UPDATE 1');
-        // (The Core historian stores notes through store and forward: read back a little later.)
-        await page.waitForTimeout(5000);
-        await page.reload();
-        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
-        // (The side panel opens again as it was: asked for once the chart is drawn.)
-        await expect(page.getByTestId('pcu-plot')).toBeVisible({ timeout: 30_000 });
-        await openTab(page, 'pens');
-        const first = page.getByTestId('pcu-note-item').filter({ hasText: core });
-        const second = page.getByTestId('pcu-note-item').filter({ hasText: copied });
-        await expect(first).toBeVisible({ timeout: 30_000 });
-        await expect(second).toBeVisible();
-        // Each opens its own (before, both were one key and the first opened the second).
-        for (const [item, text] of [[first, core], [second, copied]] as const) {
-            await item.locator('button').click();
-            await expect(page.getByTestId('pcu-note-text')).toHaveValue(text);
-            await page.keyboard.press('Escape');
-            await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+    return exclusive('timescale-config', async () => {
+        test.setTimeout(180_000);
+        // The timescale configuration reads both historians for the while: a Core tag beside a Timescale one.
+        const gateway = await browser.newPage();
+        await gatewayLogin(gateway);
+        const was = await editConfiguration(gateway, 'timescale', { historianProviders: ['Timescale', 'Core'],
+            browseRoots: ['[default]PowerChartTimescale', '[default]PowerChartDemo'] });
+        // (A note's storage id is in the answer to its store.)
+        const ids: string[] = [];
+        page.on('websocket', (ws) => ws.on('framereceived', (f) => {
+            for (const m of String(f.payload).matchAll(/"id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"\s*,\s*"type"\s*:\s*"note"/g)) ids.push(m[1]);
+        }));
+        const sql = (statement: string) => execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-db`, 'psql', '-U', 'powerchart',
+            '-d', 'historian', '-tA', '-c', statement], { encoding: 'utf8' }).trim();
+        const core = unique('On the Core tag');
+        const copied = unique('On the Timescale tag');
+        try {
+            await openChart(page, '/timescale');
+            await signIn(page, 'alice');
+            await page.getByTestId('pcu-search').fill('tank');
+            await page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Tank/Level"]').click();
+            await preset(page, '1d');
+            const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+            const add = async (at: number, demo: boolean, text: string) => {
+                await page.getByTestId('pcu-note').click();
+                await page.mouse.click(plot.x + plot.width * at, plot.y + plot.height * 0.5);
+                const pens = page.getByTestId('pcu-note-pen');
+                const option = pens.locator('option').filter({ hasText: demo ? 'PowerChartDemo' : 'PowerChartTimescale' }).filter({ hasText: 'Tank/Level' });
+                await pens.selectOption(await option.getAttribute('value'));
+                await page.getByTestId('pcu-note-text').fill(text);
+                await page.getByTestId('pcu-dialog-ok').click();
+                await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+                await expect.poll(() => ids.length, { timeout: 30_000 }).toBeGreaterThan(0);
+                return ids.splice(0).pop()!;
+            };
+            const id = await add(0.4, true, core);
+            const other = await add(0.6, false, copied);
+            // The Timescale note given the Core note's id, as a copied annotation has it.
+            await expect.poll(() => sql(`SELECT count(*) FROM tsdb_annotations WHERE annotationid = '${other}'`), { timeout: 30_000 }).toBe('1');
+            expect(sql(`UPDATE tsdb_annotations SET annotationid = '${id}' WHERE annotationid = '${other}'`)).toBe('UPDATE 1');
+            // (The Core historian stores notes through store and forward: read back a little later.)
+            await page.waitForTimeout(5000);
+            await page.reload();
+            await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+            // (The side panel opens again as it was: asked for once the chart is drawn.)
+            await expect(page.getByTestId('pcu-plot')).toBeVisible({ timeout: 30_000 });
+            await openTab(page, 'pens');
+            const first = page.getByTestId('pcu-note-item').filter({ hasText: core });
+            const second = page.getByTestId('pcu-note-item').filter({ hasText: copied });
+            await expect(first).toBeVisible({ timeout: 30_000 });
+            await expect(second).toBeVisible();
+            // Each opens its own (before, both were one key and the first opened the second).
+            for (const [item, text] of [[first, core], [second, copied]] as const) {
+                await item.locator('button').click();
+                await expect(page.getByTestId('pcu-note-text')).toHaveValue(text);
+                await page.keyboard.press('Escape');
+                await expect(page.getByTestId('pcu-note-text')).toHaveCount(0);
+            }
+            // Removing the first removes it alone, on its own tag.
+            await first.locator('button').click();
+            await page.getByTestId('pcu-note-delete').click();
+            await page.getByTestId('pcu-note-delete-confirm').click();
+            await expect(first).toHaveCount(0);
+            await expect(second).toBeVisible();
+            expect(sql(`SELECT datavalue FROM tsdb_annotations WHERE annotationid = '${id}'`)).toBe(copied);
+            await page.waitForTimeout(5000);
+            await page.reload();
+            await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+            // (The side panel opens again as it was: asked for once the chart is drawn.)
+            await expect(page.getByTestId('pcu-plot')).toBeVisible({ timeout: 30_000 });
+            await openTab(page, 'pens');
+            await expect(second).toBeVisible({ timeout: 30_000 });
+            await expect(first).toHaveCount(0);
+            // The second removed too, so runs do not pile notes up.
+            await second.locator('button').click();
+            await page.getByTestId('pcu-note-delete').click();
+            await page.getByTestId('pcu-note-delete-confirm').click();
+            await expect(second).toHaveCount(0);
+        } finally {
+            sql(`DELETE FROM tsdb_annotations WHERE datavalue = '${copied}'`);
+            await editConfiguration(gateway, 'timescale', { historianProviders: was.historianProviders, browseRoots: was.browseRoots });
+            await gateway.close();
         }
-        // Removing the first removes it alone, on its own tag.
-        await first.locator('button').click();
-        await page.getByTestId('pcu-note-delete').click();
-        await page.getByTestId('pcu-note-delete-confirm').click();
-        await expect(first).toHaveCount(0);
-        await expect(second).toBeVisible();
-        expect(sql(`SELECT datavalue FROM tsdb_annotations WHERE annotationid = '${id}'`)).toBe(copied);
-        await page.waitForTimeout(5000);
-        await page.reload();
-        await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
-        // (The side panel opens again as it was: asked for once the chart is drawn.)
-        await expect(page.getByTestId('pcu-plot')).toBeVisible({ timeout: 30_000 });
-        await openTab(page, 'pens');
-        await expect(second).toBeVisible({ timeout: 30_000 });
-        await expect(first).toHaveCount(0);
-        // The second removed too, so runs do not pile notes up.
-        await second.locator('button').click();
-        await page.getByTestId('pcu-note-delete').click();
-        await page.getByTestId('pcu-note-delete-confirm').click();
-        await expect(second).toHaveCount(0);
-    } finally {
-        sql(`DELETE FROM tsdb_annotations WHERE datavalue = '${copied}'`);
-        await editConfiguration(gateway, 'timescale', { historianProviders: was.historianProviders, browseRoots: was.browseRoots });
-        await gateway.close();
-    }
-}));
+    });
+});
 
 test('a note near the newest end of a chart as long as its configuration allows is read again after a reload', async ({ page }) => {
     // The restricted configuration allows 7 days: "Last 7 days" leaves no room for margins, and the

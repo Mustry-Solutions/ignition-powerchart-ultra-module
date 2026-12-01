@@ -136,6 +136,7 @@ export function needsTimescale(): void {
     if (timescaleStaged === undefined) {
         const staged = execFileSync('docker', ['exec', `${process.env.PCU_STACK || 'pcu'}-ignition`, 'ls', '/external-modules'],
             { encoding: 'utf8' });
+        // (The name ops/lib.sh stage_tsdb_module stages it under: change both together.)
         timescaleStaged = staged.split('\n').includes('TimescaleDB-Historian.modl');
     }
     if (!timescaleStaged && process.env.PCU_TIMESCALE === 'required') {
