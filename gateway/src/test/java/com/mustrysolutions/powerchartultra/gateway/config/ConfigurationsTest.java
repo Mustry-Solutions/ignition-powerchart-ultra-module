@@ -316,4 +316,18 @@ class ConfigurationsTest {
         probes.run(cleared, a -> ok(a, 3));
         assertTrue(probes.of(cleared) == null);
     }
+
+    @Test
+    void aReplaceAndAnApplyHoldOneMonitorSoNeitherUndoesTheOther() throws Exception {
+        // (Apply reads what runs and writes what runs next; a replace between the two would be
+        // overwritten. Both are synchronized methods of the one Configurations, so neither runs
+        // inside the other; a status check and markHealthy replace only through replace.)
+        java.lang.reflect.Method replace = Configurations.class.getDeclaredMethod("replace", String.class,
+            Configurations.Active.class, Configurations.Active.class);
+        java.lang.reflect.Method apply = Configurations.class.getDeclaredMethod("apply", List.class);
+        assertTrue(java.lang.reflect.Modifier.isSynchronized(replace.getModifiers()));
+        assertTrue(java.lang.reflect.Modifier.isSynchronized(apply.getModifiers()));
+        assertFalse(java.lang.reflect.Modifier.isStatic(replace.getModifiers()));
+        assertFalse(java.lang.reflect.Modifier.isStatic(apply.getModifiers()));
+    }
 }
