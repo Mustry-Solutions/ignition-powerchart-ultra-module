@@ -1,7 +1,8 @@
-import { formatValue } from '../chart/format';
+import { formatValue, isoTime } from '../chart/format';
 import { compareTooCoarse, needsQuery, planFor } from '../chart/aggregation';
-import { appendLive, badPeriods, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
-import { boundCovers, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { appendLive, BAD, badPeriods, chartText, MAX_CHART_TEXT, LIVE_MAX_POINTS, OPEN_WINDOW, openSince, PenData, readSeries, sampleAt, sliceBracketed, windowOf, withLiveTail } from '../chart/series';
+import { boundAnswers, boundNotesIn, MAX_BOUND_NOTES, parseAnnotations, parseBoundPens, parseQuality, parseRows, parseTime } from '../chart/boundPens';
+import { MAX_NOTE_TEXT } from '../chart/state';
 
 describe('aggregation sizing', () => {
     test('buckets follow the plot width within limits', () => {
@@ -99,6 +100,39 @@ describe('aggregation sizing', () => {
         const r = withLiveTail({ mode: 'agg', t: [0], v: [5], min: [5], max: [5] }, d, 1000);
         expect(r.t).toEqual([0, 2400]);
         expect([r.min![1], r.max![1]]).toEqual([10, 90]);
+    });
+
+    test('an open slice keeps running statistics and a bounded window, not every sample', () => {
+        const fold = { sliceMs: 10_000_000, rawBudget: 0 };
+        let d: PenData = { mode: 'agg', t: [0], v: [5], min: [5], max: [5] };
+        // 2,400 samples into one slice, a batch at a time.
+        for (let i = 1; i <= 2400; i++) d = appendLive(d, { mode: 'raw', t: [i * 10], v: [i % 2 ? 1 : 3] }, 0, fold);
+        expect(d.t).toEqual([0, 24_000]);
+        expect(d.open!.n).toBe(2400);
+        expect(d.open!.ts.length).toBe(OPEN_WINDOW);
+        expect(d.v[1]).toBe(2);
+        expect([d.min![1], d.max![1]]).toEqual([1, 3]);
+        // A sample sent again is not counted twice, also one older than the window.
+        d = appendLive(d, { mode: 'raw', t: [24_000, 100], v: [3, 3] }, 0, fold);
+        expect(d.open!.n).toBe(2400);
+        // A refresh that holds none of the slice keeps it whole; one that holds part of the
+        // window rebuilds it from the samples after what it holds.
+        expect(openSince(d.open!, 5, 5)!.n).toBe(2400);
+        const part = openSince(d.open!, 23_900, 23_900)!;
+        expect(part.n).toBe(10);
+        expect(part.first).toBe(23_910);
+        expect(openSince(d.open!, 24_000, 24_000)).toBeNull();
+        // (Before the window: some dropped samples may be after the cut, so the whole slice.)
+        expect(openSince(d.open!, 1000, 1000)!.n).toBe(2400);
+    });
+
+    test('a live pen keeps at most its retention bound, also discrete and bad values', () => {
+        let d: PenData = { mode: 'raw', t: [], v: [] };
+        for (let t = 1; t <= 500; t++) d = appendLive(d, { mode: 'raw', t: [t], v: ['on'], q: [t % 3 ? 0 : BAD] }, 0, undefined, 100);
+        expect(d.t.length).toBe(100);
+        expect(d.t[0]).toBe(401);
+        expect(d.q!.length).toBe(100);
+        expect(LIVE_MAX_POINTS).toBeGreaterThan(planFor(4000, 1).rawLimit);
     });
 
     test('a raw refresh never counts a folded sample twice and keeps the series aggregated', () => {
@@ -298,9 +332,9 @@ describe('series', () => {
         expect(sampleAt(d, 25, true)).toMatchObject({ v: null, q: 2 });
         expect(sampleAt(d, -1, true)).toBeNull();
         expect(sampleAt(d, 99, true)).toMatchObject({ v: 4 });
-        // Between a good value and a bad one the line stops: nothing to read there.
+        // Between a good value and a bad one the line stops: what follows reads as the bad quality it leads into.
         const fault = { mode: 'raw' as const, t: [0, 10, 20], v: [1, 2, 3], q: [0, 0, 2] };
-        expect(sampleAt(fault, 15, true)).toBeNull();
+        expect(sampleAt(fault, 15, true)).toMatchObject({ v: null, q: 2 });
         expect(sampleAt(fault, 15, false)).toMatchObject({ v: 2 });
         expect(sampleAt(fault, 20, true)).toMatchObject({ v: null, q: 2 });
     });
@@ -314,16 +348,75 @@ describe('series', () => {
 });
 
 describe('bound pens that follow the range', () => {
-    test('a binding that says what it covers is checked against the range', () => {
-        const [p] = parseBoundPens([{ id: 'x', start: 1_000_000_000_000, end: 1_000_000_100_000, data: [] }]);
-        expect(boundCovers(p, 1_000_000_000_000, 1_000_000_100_000)).toBe(true);
-        expect(boundCovers(p, 1_000_000_000_000 - 3_600_000, 1_000_000_100_000)).toBe(false);
+    test('a binding that says what it covers answers only the range it was asked for', () => {
+        const T = 1_000_000_000_000;
+        const [p] = parseBoundPens([{ id: 'x', start: T, end: T + 100_000, data: [] }]);
+        expect(boundAnswers(p, { dataStart: T, end: T + 100_000 })).toBe(true);
+        expect(boundAnswers(p, { dataStart: T - 3_600_000, end: T + 100_000 })).toBe(false);
+        // (A wider answer is one of an earlier read: a zoom in asks again.)
+        expect(boundAnswers(p, { dataStart: T + 1000, end: T + 50_000 })).toBe(false);
         const [q] = parseBoundPens([{ id: 'y', data: [] }]);
-        expect(boundCovers(q, 0, 1e13)).toBe(true);
+        expect(boundAnswers(q, { dataStart: 0, end: 1e13 })).toBe(true);
+    });
+
+    test('only a binding without start and end fields has no range; part of one, or one that is none, covers nothing', () => {
+        const T = 1_000_000_000_000;
+        const parse = (o: object) => parseBoundPens([{ id: 'x', data: [[T, 1]], ...o }])[0];
+        expect(parse({}).coverProblem).toBeUndefined();
+        expect(parse({}).covers).toBeUndefined();
+        expect(parse({ start: undefined, end: undefined }).coverProblem).toBeUndefined();
+        // (Fields set to null are there: a binding that clears them while its query runs holds older rows; Sol, round 31.)
+        const cases: Array<[object, RegExp]> = [
+            [{ start: null, end: null }, /^it gives neither a start nor an end for its rows$/],
+            [{ start: null }, /neither a start nor an end/],
+            [{ start: null, end: T }, /an end but no start/],
+            [{ start: T }, /a start but no end/],
+            [{ end: T }, /an end but no start/],
+            [{ start: T + 1, end: T }, /its end is before its start/],
+            [{ start: 'later', end: T }, /its start is not a time/],
+            [{ start: T, end: NaN }, /its end is not a time/],
+            [{ start: -5, end: T }, /its start is not a time/],
+            // (Text other than a number or ISO 8601 is no time, where Date.parse reads '-5' as 2001; Fable, round 31.)
+            [{ start: '-5', end: T }, /its start is not a time/],
+            [{ start: T, end: 'Batch 12' }, /its end is not a time/]
+        ];
+        for (const [o, why] of cases) {
+            const p = parse(o);
+            expect(p.covers).toBeUndefined();
+            expect(p.coverProblem).toMatch(why);
+            expect(boundAnswers(p, { dataStart: T, end: T })).toBe(false);
+            expect(boundAnswers(p, { dataStart: 0, end: 1e13 })).toBe(false);
+        }
+        expect(parse({ start: new Date(T), end: String(T + 1000) }).covers).toEqual({ start: T, end: T + 1000 });
     });
 });
 
 describe('bound pens, discrete text', () => {
+    test('a long text value is cut on the chart as the gateway cuts a tag\'s, and an export keeps it whole', () => {
+        // (The gateway's Series.chartText: the first 256 characters, the count of characters and
+        // the CRC-32 of the whole value's UTF-8 bytes.)
+        expect(MAX_CHART_TEXT).toBe(256);
+        expect(chartText('x'.repeat(256))).toBe('x'.repeat(256));
+        expect(chartText('a'.repeat(4096))).toBe(`${'a'.repeat(256)}\u2026 (4096 characters, #9c99dc73)`);
+        // (A character of two units across the cut is left out whole, and counted as one.)
+        expect(chartText(`${'x'.repeat(255)}\u{1F600}${'y'.repeat(10)}`)).toBe(`${'x'.repeat(255)}\u2026 (266 characters, #750b9868)`);
+        const jam = `${'Line stopped: '.repeat(100)}jam`;
+        const door = `${'Line stopped: '.repeat(100)}door`;
+        const [p] = parseBoundPens([{ id: 'events', data: [{ t: 1, v: jam }, { t: 2, v: door }, { t: 3, v: 'Running' }, { t: 4, v: jam }] }]);
+        expect(p.data.v[0]).toBe(`${jam.slice(0, 256)}\u2026 (1403 characters, #cf517c29)`);
+        // Two values that differ only past the cut stay two states; the same value is one.
+        expect(p.data.v[1]).not.toBe(p.data.v[0]);
+        expect(p.data.v[3]).toBe(p.data.v[0]);
+        expect(p.data.v[2]).toBe('Running');
+        expect(p.rows.v).toEqual([jam, door, 'Running', jam]);
+        // (Also with gap points, and a code the states map names keeps its label.)
+        const [g] = parseBoundPens([{ id: 'g', gapAfter: 1000, states: { [door]: 'Door open' },
+            data: [{ t: 0, v: jam }, { t: 5000, v: door }] }]);
+        expect(g.data.v).toEqual([chartText(jam), null, door]);
+        expect(formatValue(g.data.v[2], undefined, undefined, g.states)).toBe('Door open');
+        expect(g.rows.v).toEqual([jam, door]);
+    });
+
     test('an explicitly discrete pen keeps numeric-looking text as distinct states', () => {
         const [p] = parseBoundPens([{ id: 'x', discrete: true, data: [{ t: 1, v: '001' }, { t: 2, v: '1' }, { t: 3, v: '01' }] }]);
         expect(p.data.v).toEqual(['001', '1', '01']);
@@ -375,12 +468,75 @@ describe('bound pens, discrete text', () => {
 });
 
 describe('bound pens', () => {
-    test('times: epoch ms, epoch seconds, ISO, dates', () => {
+    test('times: epoch ms (seconds only when asked for), ISO, dates', () => {
         expect(parseTime(1732521600000)).toBe(1732521600000);
-        expect(parseTime(1732521600)).toBe(1732521600000);
+        expect(parseTime(1732521600, 's')).toBe(1732521600000);
+        expect(parseTime('1732521600', 's')).toBe(1732521600000);
+        // (Never guessed: 1 January 1972 in milliseconds is in 1972, not the year 3968.)
+        const y1972 = Date.UTC(1972, 0, 1);
+        expect(y1972).toBeLessThan(1e11);
+        expect(parseTime(y1972)).toBe(y1972);
+        expect(parseTime(String(y1972))).toBe(y1972);
         expect(parseTime('2026-11-25T10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
         expect(parseTime(new Date(5e12))).toBe(5e12);
         expect(parseTime('nonsense')).toBeNull();
+    });
+
+    test('time text is a number or ISO 8601 (Fable, round 31): anything else is an unreadable row, never a guess', () => {
+        expect(parseTime('2026-11-25')).toBe(Date.UTC(2026, 10, 25));
+        expect(parseTime('2026-11-25T10:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
+        expect(parseTime('2026-11-25T10:00:00.250+01:00')).toBe(Date.UTC(2026, 10, 25, 9, 0, 0, 250));
+        expect(parseTime('2026-11-25T10:00:00+0100')).toBe(Date.UTC(2026, 10, 25, 9));
+        expect(parseTime('2026-11-25 10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
+        expect(parseTime(' 2026-11-25T10:00:00Z ')).toBe(Date.UTC(2026, 10, 25, 10));
+        // (Without a zone, the browser's own, as Date.parse reads it.)
+        expect(parseTime('2026-11-25T10:00:00')).toBe(new Date(2026, 10, 25, 10).getTime());
+        // (An offset in hours alone, as PostgreSQL writes a timestamptz as text; Fable, round 32.)
+        expect(parseTime('2026-11-30 10:00:00+01')).toBe(Date.UTC(2026, 10, 30, 9));
+        expect(parseTime('2026-11-30 10:00:00.5-05')).toBe(Date.UTC(2026, 10, 30, 15, 0, 0, 500));
+        expect(parseTime('2026-11-30T10:00+0530')).toBe(Date.UTC(2026, 10, 30, 4, 30));
+        // (The same reading in the form every browser reads alike.)
+        expect(isoTime('2026-11-30 10:00:00+01')).toBe(Date.parse('2026-11-30T10:00:00+01:00'));
+        for (const text of ['-5', '+5', 'Batch 12', 'Nov 25 2026', 'Wed, 25 Nov 2026 10:00:00 GMT', '2026-11', '2026-02-31',
+            '2026-11-25T24:00:00Z', '2026-11-25T10:60Z', '2026-11-25T10:00:00 Z', '2026-11-25T10', '2026-11-25T10:00+1',
+            '2026-11-25T10:00+25', '2026-11-25T10:00+01:60', '2026-11-25T10:00+01:0', '2026-11-25+01']) {
+            expect([text, parseTime(text)]).toEqual([text, null]);
+        }
+        const { data, skipped } = parseRows([['-5', 1], ['Batch 12', 2], ['2026-11-25T10:00:00Z', 3], [String(Date.UTC(2026, 10, 25, 11)), 4]]);
+        expect(skipped).toBe(2);
+        expect(data.t).toEqual([Date.UTC(2026, 10, 25, 10), Date.UTC(2026, 10, 25, 11)]);
+        expect(data.v).toEqual([3, 4]);
+    });
+
+    test('a dataset row that is not an array (null too) is an unreadable row, never thrown while the chart draws (Fable, round 31)', () => {
+        const rows = { columns: ['t_stamp', 'value'], rows: [[1e12, 1], null, 'x', { t_stamp: 3e12, value: 3 }, [2e12, 2]] };
+        expect(() => parseRows(rows)).not.toThrow();
+        const r = parseRows(rows);
+        expect(r.skipped).toBe(3);
+        expect(r.data.t).toEqual([1e12, 2e12]);
+        expect(r.data.v).toEqual([1, 2]);
+        const [pen] = parseBoundPens([{ id: 'lab', data: rows }]);
+        expect(pen.skipped).toBe(3);
+        // (Column-major, with a column that is not one: its values are none, its rows still read by their times.)
+        const cols = parseRows({ columns: ['time', 'value'], rows: [[1e12, 2e12, 3e12], null] });
+        expect(cols.data.t).toEqual([1e12, 2e12, 3e12]);
+        expect(cols.data.v).toEqual([null, null, null]);
+        // (A first row that is not an array: rows, the first skipped.)
+        const nullFirst = parseRows({ columns: ['time', 'value'], rows: [null, [1e12, 2]] });
+        expect([nullFirst.data.t, nullFirst.skipped]).toEqual([[1e12], 1]);
+    });
+
+    test('a pen\'s row times follow its timeUnit; its start and end are milliseconds whatever it says', () => {
+        const y1972 = Date.UTC(1972, 0, 1);
+        const [ms, s] = parseBoundPens([
+            { id: 'ms', data: [[y1972, 1], [y1972 + 60_000, 2]], start: y1972, end: y1972 + 3_600_000 },
+            { id: 's', timeUnit: 's', data: [{ t: 1732521600, v: 1 }], start: y1972, end: y1972 + 3_600_000 }
+        ]);
+        expect(ms.rows.t).toEqual([y1972, y1972 + 60_000]);
+        expect(new Date(ms.rows.t[0]).getUTCFullYear()).toBe(1972);
+        expect(ms.covers).toEqual({ start: y1972, end: y1972 + 3_600_000 });
+        expect(s.rows.t).toEqual([1732521600000]);
+        expect(s.covers).toEqual({ start: y1972, end: y1972 + 3_600_000 });
     });
 
     test('qualities: codes, names, booleans', () => {
@@ -400,6 +556,34 @@ describe('bound pens', () => {
         expect(parseQuality(-1073741056)).toBe(2); // Error
     });
 
+    test('qualities as text, as a query or a script may give them: numeric text is the code, true and false booleans', () => {
+        expect(parseQuality('192')).toBe(0);
+        expect(parseQuality(' 192 ')).toBe(0);
+        expect(parseQuality('300')).toBe(1);
+        expect(parseQuality('600')).toBe(2);
+        expect(parseQuality('-2147483136')).toBe(2);
+        expect(parseQuality('1073742080')).toBe(1);
+        expect(parseQuality('true')).toBe(0);
+        expect(parseQuality('TRUE')).toBe(0);
+        expect(parseQuality('false')).toBe(2);
+        expect(parseRows([{ t: 1e12, v: 1, q: '192' }, { t: 2e12, v: 2, q: 'false' }]).data.q).toEqual([0, 2]);
+    });
+
+    test('a dataset as Perspective hands it to a component: one object per row keyed by its column names', () => {
+        // (PropertyTree.read of a dataset prop, 8.3.6: its columns' data row by row, in column order.)
+        const rows = [{ sampled_at: 2e12, ntu: 0.42 }, { sampled_at: 1e12, ntu: 0.4 }];
+        const { data, skipped } = parseRows(rows);
+        expect(skipped).toBe(0);
+        expect(data.t).toEqual([1e12, 2e12]);
+        expect(data.v).toEqual([0.4, 0.42]);
+        // A known value name is the value wherever it is, the time the first column of another name.
+        expect(parseRows([{ value: 7, sampled_at: 1e12, approved: 192 }]).data).toEqual({ mode: 'raw', t: [1e12], v: [7] });
+        expect(parseRows([{ sampled_at: '2026-11-25T10:00:00Z', reading: 3, quality: 'Bad' }]).data)
+            .toEqual({ mode: 'raw', t: [Date.UTC(2026, 10, 25, 10)], v: [3], q: [2] });
+        // And as { columns, rows } by the same rule.
+        expect(parseRows({ columns: [{ name: 'sampled_at' }, { name: 'ntu' }], rows: [[1e12, 0.4]] }).data.v).toEqual([0.4]);
+    });
+
     test('rows as objects with any common key, sorted, bad rows skipped', () => {
         const { data, skipped } = parseRows([
             { t_stamp: '2026-11-25T10:00:00Z', value: '7.25', quality: 192 },
@@ -413,7 +597,7 @@ describe('bound pens', () => {
     });
 
     test('pairs, bands and quality', () => {
-        expect(parseRows([[2000, 1], [1000, 2, 'Bad']]).data).toEqual({ mode: 'raw', t: [1000000, 2000000], v: [2, 1], q: [2, 0] });
+        expect(parseRows([[2000, 1], [1000, 2, 'Bad']]).data).toEqual({ mode: 'raw', t: [1000, 2000], v: [2, 1], q: [2, 0] });
         const band = parseRows([{ t: 1e12, v: 5, min: 4, max: 6 }, { t: 2e12, v: 7 }]).data;
         expect(band.mode).toBe('agg');
         expect(band.min).toEqual([4, 7]);
@@ -471,3 +655,45 @@ describe('comparison resolution and edges', () => {
 });
 
 
+
+describe('bound colours and annotations', () => {
+    test('a bound pen\'s and a bound annotation\'s colour pass the chart\'s colour check (as a chart state\'s)', () => {
+        const pen = (color: unknown) => parseBoundPens([{ id: 'x', color, data: [] }])[0].color;
+        expect(pen('#2f6fb0')).toBe('#2f6fb0');
+        expect(pen(' rgb(10, 20, 30) ')).toBe('rgb(10, 20, 30)');
+        expect(pen('teal')).toBe('teal');
+        expect(pen('url(javascript:alert(1))')).toBeUndefined();
+        expect(pen('red; background: url(x)')).toBeUndefined();
+        expect(pen(42)).toBeUndefined();
+        const note = (color: unknown) => parseAnnotations([{ time: 1000, text: 'a', color }])[0].color;
+        expect(note('#0a0')).toBe('#0a0');
+        expect(note('expression(alert(1))')).toBeUndefined();
+        expect(note('')).toBeUndefined();
+    });
+
+    test('a bound annotation\'s text is cut as a chart note\'s', () => {
+        const [n] = parseAnnotations([{ time: 1000, text: 'x'.repeat(5000) }]);
+        expect(n.text.length).toBe(MAX_NOTE_TEXT);
+    });
+
+    test('the chart shows the newest 1,000 bound annotations touching the range, and says more are left out', () => {
+        const few = parseAnnotations([{ time: 1000, text: 'a' }, { time: 2000, text: 'b' }]);
+        // (Within the cap: the same list, whatever the range.)
+        expect(boundNotesIn(few, 5000, 6000)).toEqual({ notes: few, truncated: false });
+        const raw = Array.from({ length: 3000 }, (_, i) => ({ time: i * 1000, text: `n${i}` }));
+        // One long note from before the range reaching into it.
+        raw.push({ time: -5000, endTime: 1_600_000, text: 'long' } as never);
+        const all = parseAnnotations(raw);
+        // The range 1,500 s to 2,999 s touches 1,500 point notes and the long one.
+        const shown = boundNotesIn(all, 1_500_000, 3_000_000);
+        expect(shown.truncated).toBe(true);
+        expect(shown.notes).toHaveLength(MAX_BOUND_NOTES);
+        expect(shown.notes[0].text).toBe('n2000');
+        expect(shown.notes.at(-1)!.text).toBe('n2999');
+        // Fewer touching than the cap: all of those, nothing said.
+        const narrow = boundNotesIn(all, 1_550_000, 1_700_000);
+        expect(narrow.truncated).toBe(false);
+        // (In the binding's order: the long note came last.)
+        expect(narrow.notes.map((n) => n.text)).toEqual([...Array.from({ length: 151 }, (_, i) => `n${1550 + i}`), 'long']);
+    });
+});

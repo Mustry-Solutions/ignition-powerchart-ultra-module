@@ -1,9 +1,11 @@
 /**
  * The browser end of the component's gateway delegate: requests are "request" events
  * ({ rid, op, ... }) answered by "response" events with the same rid; history arrives per
- * pen as "series" events and live values as "live" events.
+ * pen as "series" events and live values as "live" events. A "configChanged" event (no payload)
+ * says the configuration the chart uses was changed on the gateway: the chart reads it again.
  */
 import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@inductiveautomation/perspective-client';
+import { timeoutText } from './errors';
 
 export class GatewayError extends Error {
     constructor(public code: string, message: string) {
@@ -13,25 +15,37 @@ export class GatewayError extends Error {
 
 type Pending = { resolve: (data: any) => void; reject: (e: GatewayError) => void; timer: number };
 
-export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[]) => void;
-export type SeriesListener = (seq: number, key: string, series: unknown) => void;
+/** A live message: its values per pen, the generation it is for, pens refused or failed, and its number (from 1). */
+export type LiveListener = (series: Record<string, unknown>, gen: number, refused: string[], failed: string[], n?: number, loadId?: string) => void;
+/** One pen's history of a read: the read's number, the pen, its series, and the load of the component that asked (see HistoryLoader). */
+export type SeriesListener = (seq: number, key: string, series: unknown, loadId?: string) => void;
+
+/**
+ * How long a request may take before the browser gives it up: longer than the gateway's own
+ * deadline for a history request (120 s), itself longer than one historian read (90 s), so a pen
+ * the historian does not answer for comes back as that pen's error before the request fails.
+ */
+export const REQUEST_TIMEOUT_MS = 150_000;
+
 
 export class PowerChartDelegate extends ComponentStoreDelegate {
     private seq = 0;
     private pending = new Map<string, Pending>();
     private liveListeners = new Set<LiveListener>();
     private seriesListeners = new Set<SeriesListener>();
+    private configListeners = new Set<() => void>();
 
     constructor(component: AbstractUIElementStore) {
         super(component);
     }
 
-    request<T = any>(op: string, payload: Record<string, unknown> = {}, timeoutMs = 120_000): Promise<T> {
+    request<T = any>(op: string, payload: Record<string, unknown> = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
         const id = `r${++this.seq}`;
         return new Promise<T>((resolve, reject) => {
             const timer = window.setTimeout(() => {
                 this.pending.delete(id);
-                reject(new GatewayError('timeout', 'The gateway did not answer in time.'));
+                // (A write may still have been made: errors.ts WRITES.)
+                reject(new GatewayError('timeout', timeoutText(op)));
             }, timeoutMs);
             this.pending.set(id, { resolve, reject, timer });
             try {
@@ -54,11 +68,22 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
         return () => this.seriesListeners.delete(listener);
     }
 
+    /** The configuration the chart uses was changed on the gateway (its settings, or removed, or made). */
+    onConfigChanged(listener: () => void): () => void {
+        this.configListeners.add(listener);
+        return () => this.configListeners.delete(listener);
+    }
+
     handleEvent(eventName: string, eventObject: JsObject): void {
+        if (eventName === 'configChanged') {
+            this.configListeners.forEach((l) => l());
+            return;
+        }
         if (eventName === 'series') {
             const seq = Number(eventObject.seq);
             const key = String(eventObject.key);
-            this.seriesListeners.forEach((l) => l(seq, key, eventObject.series));
+            const loadId = typeof eventObject.loadId === 'string' ? eventObject.loadId : undefined;
+            this.seriesListeners.forEach((l) => l(seq, key, eventObject.series, loadId));
             return;
         }
         if (eventName === 'response') {
@@ -80,18 +105,9 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
             const gen = Number(eventObject.gen ?? 0);
             const refused = Array.isArray(eventObject.refused) ? (eventObject.refused as unknown[]).map(String) : [];
             const failed = Array.isArray(eventObject.failed) ? (eventObject.failed as unknown[]).map(String) : [];
-            this.liveListeners.forEach((l) => l(series, gen, refused, failed));
+            const n = typeof eventObject.n === 'number' ? eventObject.n : undefined;
+            const loadId = typeof eventObject.loadId === 'string' ? eventObject.loadId : undefined;
+            this.liveListeners.forEach((l) => l(series, gen, refused, failed, n, loadId));
         }
-    }
-
-    /** Rejects everything in flight, when the component goes away. */
-    dispose(): void {
-        this.pending.forEach((p) => {
-            window.clearTimeout(p.timer);
-            p.reject(new GatewayError('closed', 'The chart was closed.'));
-        });
-        this.pending.clear();
-        this.liveListeners.clear();
-        this.seriesListeners.clear();
     }
 }

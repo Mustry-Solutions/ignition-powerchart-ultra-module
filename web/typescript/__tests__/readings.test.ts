@@ -1,0 +1,244 @@
+import { AxisLayout } from '../chart/axes';
+import { CompareCurve } from '../chart/compare';
+import { Geometry } from '../chart/layout';
+import { RenderPen } from '../chart/options';
+import {
+    compareSample, compareValue, gapText, readAt, reading, ReadingContext, ReadingPen, readoutReading, sampleNote, traceView
+} from '../chart/readings';
+import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, mergeBars } from '../chart/bars';
+import { shiftForward } from '../chart/compare';
+import { BAD, GAP, PenData, UNCERTAIN } from '../chart/series';
+
+const MIN = 60_000;
+const H = 60 * MIN;
+const T0 = Date.UTC(2026, 10, 27, 12, 0, 0);
+
+/** A pen as the chart draws it. */
+function pen(data: PenData | undefined, over: Partial<RenderPen> = {}): RenderPen {
+    return { id: 'p1', name: 'Flow', unit: 'm³/h', format: '#,##0.0', color: '#1f77b4', dash: 'solid', visible: true, discrete: false,
+        line: 'linear', data, ...over };
+}
+
+/** A chart of the hour before T0, read to T0, 1,000 px wide. */
+function ctx(over: Partial<ReadingContext> = {}, pens: Record<string, ReadingPen> = {}): ReadingContext {
+    return { tz: 'UTC', chart: { start: T0 - H, end: T0, live: false }, now: T0 + 5 * MIN, readAsOf: T0, lastReadEnd: T0,
+        perPx: H / 1000, pending: false, pen: (id) => pens[id] ?? { bound: false, unit: 'm³/h' }, ...over };
+}
+
+const raw = (t: number[], v: Array<number | string | null>, q?: number[]): PenData => ({ mode: 'raw', t, v, ...(q ? { q } : {}) });
+
+describe('a reading: its value', () => {
+    test('a stored value in the pen\'s unit and format, and where it comes from', () => {
+        const p = pen(raw([T0 - 40 * MIN, T0 - 30 * MIN], [12.34, 15]));
+        const r = reading(p, T0 - 30 * MIN, ctx());
+        expect(r.text).toBe('15.0 m³/h');
+        expect(r.muted).toBe(false);
+        expect(r.note).toMatch(/^A stored value at /);
+    });
+
+    test('between two stored values the line is read, and the note says between which', () => {
+        const p = pen(raw([T0 - 40 * MIN, T0 - 30 * MIN], [10, 20]));
+        const r = reading(p, T0 - 35 * MIN, ctx());
+        expect(r.text).toBe('15.0 m³/h');
+        expect(r.note).toMatch(/^Read off the line between stored values at /);
+    });
+
+    test('far between sparse rows it is an estimate; near a row, that row with its time', () => {
+        const p = pen(raw([T0 - 50 * MIN, T0 - 10 * MIN], [10, 20]), { id: 'lab' });
+        const c = ctx({}, { lab: { bound: true, unit: 'm³/h' } });
+        expect(reading(p, T0 - 30 * MIN, c).text).toBe('15.0 m³/h (interpolated)');
+        // (Within 6 px of the earlier row: that row, said with its time.)
+        expect(reading(p, T0 - 50 * MIN + 10_000, c).text).toBe('10.0 m³/h (stored 11:10)');
+    });
+
+    test('later than the range was read: no reading yet, except a bound pen\'s planned rows', () => {
+        const p = pen(raw([T0 - 30 * MIN, T0 + 30 * MIN], [1, 2]));
+        const c = ctx({ chart: { start: T0 - H, end: T0 + H, live: false } });
+        expect(readAt(p, T0 + 10 * MIN, c).future).toBe(true);
+        expect(reading(p, T0 + 10 * MIN, c).text).toBe('no reading yet');
+        expect(sampleNote(p, T0 + 10 * MIN, c)).toBe('No reading yet at this time');
+        const bound = ctx({ chart: { start: T0 - H, end: T0 + H, live: false } }, { p1: { bound: true, unit: '' } });
+        expect(readAt(p, T0 + 10 * MIN, bound).future).toBeUndefined();
+    });
+
+    test('while a read for the range is on its way, a tag pen says loading; a bound pen reads on', () => {
+        const p = pen(raw([T0 - 30 * MIN], [1]));
+        expect(reading(p, T0 - 20 * MIN, ctx({ pending: true })).text).toBe('loading…');
+        expect(reading(p, T0 - 30 * MIN, ctx({ pending: true }, { p1: { bound: true, unit: '' } })).text).toBe('1.0 m³/h');
+    });
+
+    test('a value from aggregated history says it is an average, and of how long', () => {
+        const t = Array.from({ length: 60 }, (_, i) => T0 - H + i * MIN);
+        const p = pen({ mode: 'agg', t, v: t.map(() => 5) });
+        expect(reading(p, T0 - 30 * MIN, ctx()).text).toBe('5.0 m³/h (avg of 1 minute)');
+        // (After the last read, live values are not averages.)
+        expect(reading(p, T0 - 30 * MIN, ctx({ lastReadEnd: T0 - 40 * MIN })).text).toBe('5.0 m³/h');
+    });
+
+    test('a pen with no sample in the range holds its earlier value, said with its time', () => {
+        const p = pen(raw([T0 - 3 * H], [7]), { line: 'step' });
+        const r = reading(p, T0 - 30 * MIN, ctx());
+        expect(r.text).toMatch(/^7\.0 m³\/h \(held from .*09:00:00\)$/);
+        expect(r.held).toBe(true);
+        expect(r.muted).toBe(true);
+    });
+
+    test('a bar: its value, what it is and its period; one still filling says so far', () => {
+        const p = pen({ mode: 'raw', t: [T0 - 2 * H, T0 - H], v: [120, 30], ends: [T0 - H, T0] }, { style: 'bar' });
+        const c = ctx({ chart: { start: T0 - 2 * H, end: T0, live: true }, now: T0 - 10 * MIN },
+            { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'sum' } } });
+        const done = reading(p, T0 - 90 * MIN, c);
+        expect(done.text).toBe('120.0 m³/h');
+        expect(done.word).toMatch(/^sum of .*10:00 to 11:00$/);
+        const filling = reading(p, T0 - 20 * MIN, c);
+        expect(filling.text).toBe('30.0 m³/h (so far)');
+        expect(filling.muted).toBe(true);
+        expect(filling.note).toMatch(/so far: the period has not ended yet/);
+        expect(reading(p, T0 + 10 * MIN, c).text).toBe('no data');
+    });
+
+    test('a bar made from the historian\'s own aggregates says it may include bad-quality values', () => {
+        const c = ctx({}, { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'sum' } } });
+        const mixed = reading(pen({ mode: 'raw', t: [T0 - H], v: [30], ends: [T0], qualityMixed: true }, { style: 'bar' }), T0 - 30 * MIN, c);
+        expect(mixed.note).toMatch(/may include bad-quality values/);
+        const exact = reading(pen({ mode: 'raw', t: [T0 - H], v: [30], ends: [T0] }, { style: 'bar' }), T0 - 30 * MIN, c);
+        expect(exact.note).not.toMatch(/bad-quality/);
+    });
+
+    test('a bar a refresh read whole says nothing of an older read\'s aggregates kept beside it; that bar still does', () => {
+        // (Sol, round 29) Hourly bars over three hours, first read from the historian's aggregates;
+        // a refresh reads the latest period from its stored values, whole.
+        const hours = (from: number, v: number[]): PenData => ({ mode: 'raw', t: v.map((_, i) => from + i * H),
+            v, ends: v.map((_, i) => from + (i + 1) * H) });
+        const merged = mergeBars({ ...hours(T0 - 3 * H, [1, 2, 3]), qualityMixed: true }, hours(T0 - H, [4]), T0 - H, T0 - 3 * H);
+        const c = ctx({ chart: { start: T0 - 3 * H, end: T0, live: false } },
+            { p1: { bound: false, unit: 'm³/h', bars: { every: 1, unit: 'hour', value: 'sum' } } });
+        const p = pen(merged, { style: 'bar' });
+        expect(reading(p, T0 - 30 * MIN, c).note).not.toMatch(/bad-quality/);
+        expect(reading(p, T0 - 90 * MIN, c).note).toMatch(/may include bad-quality values/);
+        expect(reading(p, T0 - 150 * MIN, c).note).toMatch(/may include bad-quality values/);
+        // The pen as a whole still holds such bars: its flag stays for the legend.
+        expect(merged.qualityMixed).toBe(true);
+    });
+
+    test('beyond a limit: a mark after the value, and the limit in words', () => {
+        const p = pen(raw([T0 - 30 * MIN], [90]), { line: 'step',
+            limits: { levels: [{ level: 'hi', value: 80, typed: true }], draw: 'both', outside: false } });
+        const r = reading(p, T0 - 20 * MIN, ctx());
+        expect(r.limit).toMatchObject({ mark: '▲', name: 'Hi' });
+        expect(r.limit!.words).toMatch(/80\.0 m³\/h/);
+    });
+});
+
+describe('a reading: quality and gaps', () => {
+    test('an uncertain value says so', () => {
+        const p = pen(raw([T0 - 30 * MIN], [3], [UNCERTAIN]), { line: 'step' });
+        expect(reading(p, T0 - 20 * MIN, ctx()).text).toBe('3.0 m³/h (uncertain)');
+    });
+
+    test('a bad value says since when the pen has been bad', () => {
+        const p = pen(raw([T0 - 40 * MIN, T0 - 35 * MIN, T0 - 30 * MIN], [3, null, null], [0, BAD, BAD]), { line: 'step' });
+        const r = reading(p, T0 - 20 * MIN, ctx());
+        expect(r.text).toBe('bad quality since 11:25:00');
+        expect(r.muted).toBe(true);
+    });
+
+    test('in a gap: nothing stored since the last value before it', () => {
+        const p = pen(raw([T0 - 50 * MIN, T0 - 35 * MIN, T0 - 10 * MIN], [3, null, 4], [0, GAP, 0]), { line: 'step' });
+        expect(reading(p, T0 - 20 * MIN, ctx()).text).toBe('nothing stored since 11:10:00');
+    });
+
+    test('a pen with nothing in the range: what it holds, the line through it, a gap or a bad value', () => {
+        const look = { discrete: false, line: 'linear' as const, format: '#,##0.0', unit: 'm³/h' };
+        const d = raw([T0 - 3 * H, T0 + H], [1, 3]);
+        expect(gapText(d, 1, look, 'UTC')).toMatch(/^the line runs from 1\.0 m³\/h at .* to 3\.0 m³\/h at /);
+        expect(gapText(d, 1, { ...look, line: 'step' }, 'UTC')).toMatch(/^holds 1\.0 m³\/h from /);
+        expect(gapText(raw([T0 - 3 * H, T0 - 2 * H], [1, null], [0, GAP]), 2, look, 'UTC')).toMatch(/^nothing stored since /);
+        expect(gapText(raw([T0 - 3 * H], [null], [BAD]), 1, look, 'UTC')).toMatch(/is bad quality$/);
+    });
+});
+
+describe('a reading: comparisons', () => {
+    const day = 24 * H;
+    const cv = (data: PenData, over: Partial<CompareCurve> = {}): CompareCurve =>
+        ({ index: 0, label: 'Previous day', tag: '-1d', data, shift: day, source: 'preset', ...over });
+
+    test('the earlier value at the same time, as an average when its read was aggregated', () => {
+        const p = pen(raw([T0 - 30 * MIN], [1]));
+        const c = cv(raw([T0 - 40 * MIN, T0 - 30 * MIN], [4, 6]));
+        expect(compareValue(p, c, compareSample(p, c, T0 - 35 * MIN))).toBe('5.0 m³/h');
+        const t = Array.from({ length: 60 }, (_, i) => T0 - H + i * MIN);
+        const agg = cv({ mode: 'agg', t, v: t.map(() => 2) });
+        expect(compareValue(p, agg, compareSample(p, agg, T0 - 30 * MIN))).toBe('2.0 m³/h (avg of 1 minute)');
+        // (A gap there: nothing to show for it.)
+        const gap = cv(raw([T0 - 40 * MIN], [null], [GAP]));
+        expect(compareValue(p, gap, compareSample(p, gap, T0 - 35 * MIN))).toBeNull();
+    });
+
+    test('of a bar pen, the earlier period\'s bar that holds the time', () => {
+        const p = pen(undefined);
+        const bars = cv({ mode: 'raw', t: [T0 - H], v: [42], ends: [T0] });
+        expect(compareSample(p, bars, T0 - 10 * MIN)).toMatchObject({ t: T0 - H, v: 42 });
+        expect(compareSample(p, bars, T0 + 10 * MIN)).toBeNull();
+    });
+});
+
+describe('one reading for the x-trace and the phone readout', () => {
+    const g: Geometry = { width: 1100, height: 400, plotLeft: 60, plotWidth: 1000, plots: [{ left: 60, top: 26, width: 1000, height: 200 }],
+        lanes: [{ left: 60, top: 260, width: 1000, height: 24 }], axes: [], timeAxis: { left: 60, top: 300, width: 1000, height: 56 } };
+    const layout: AxisLayout = { axes: [{ key: 'm³/h', unit: 'm³/h', side: 'left', slot: 0, plot: 0, penIds: ['p1'], min: 0, max: 100, manual: false }],
+        plots: 1, lanes: ['mode'] };
+    const flow = pen(raw([T0 - 40 * MIN, T0 - 30 * MIN], [10, 20]),
+        { compare: [{ index: 0, label: 'Previous day', tag: '-1d', data: raw([T0 - 40 * MIN], [8]), shift: 24 * H, source: 'preset' }] });
+    const mode = pen(raw([T0 - 50 * MIN], [2]), { id: 'mode', discrete: true, line: 'step', states: { 2: 'Cleaning' } });
+    const label = (id: string) => ({ name: id, short: id, full: `[default]${id}` });
+
+    test('a box per pen and comparison, the readout saying the same values', () => {
+        const t = T0 - 35 * MIN;
+        const c = ctx();
+        const tv = traceView(t, true, [flow, mode], layout, g, c, { label, phone: false });
+        const box = (id: string) => tv.boxes.find((b) => b.id === id)!;
+        expect(box('p1').value).toBe('15.0 m³/h');
+        expect(box('p1:cmp')).toMatchObject({ value: '8.0 m³/h', tag: 'Previous day', muted: true });
+        expect(box('mode').value).toBe('Cleaning');
+        expect(box('p1').title).toMatch(/^\[default\]p1: 15\.0 m³\/h\nRead off the line/);
+        const row = readoutReading(flow, t, c, '[default]p1');
+        expect(row.value).toBe(box('p1').value);
+        expect(row.compare).toEqual([expect.objectContaining({ id: 'p1:cmp', when: 'Previous day', value: '8.0 m³/h', noReading: false })]);
+        expect(readoutReading(mode, t, c, '[default]mode')).toMatchObject({ value: 'Cleaning', noReading: false });
+    });
+
+    test('an earlier bar made of the historian\'s own sums says so in its box and its readout row, of its own period only', () => {
+        // The current range raw; a day earlier above the raw budget: the bars of 10:00 to 11:00 a day
+        // earlier read whole, the later ones from aggregates (barFlags, as a refresh keeps them).
+        const day = 24 * H;
+        const at = [T0 - H - day, T0 - H / 2 - day];
+        const earlier = shiftForward({ mode: 'agg', t: at, v: [5, 6], ends: at.map((x) => x + H / 2), qualityMixed: true, incomplete: true,
+            barFlags: [{ from: T0 - H / 2 - day, to: T0 - day, qualityMixed: true, incomplete: true }] }, day);
+        const bars = pen({ mode: 'agg', t: [T0 - H, T0 - H / 2], v: [7, 8], ends: [T0 - H / 2, T0] }, {
+            style: 'bar', compare: [{ index: 0, label: 'Previous day', tag: '-1d', data: earlier, shift: day, source: 'preset' }] });
+        const c = ctx({}, { p1: { bound: false, unit: 'm³/h', bars: { every: 30, unit: 'minute', value: 'sum' } } });
+        const boxAt = (t: number) => traceView(t, true, [bars], layout, g, c, { label, phone: false }).boxes.find((b) => b.id === 'p1:cmp')!;
+        expect(boxAt(T0 - 10 * MIN).title).toContain(BARS_QUALITY_MIXED);
+        expect(boxAt(T0 - 10 * MIN).title).toContain(BARS_INCOMPLETE);
+        expect(boxAt(T0 - 50 * MIN).title).not.toContain(BARS_QUALITY_MIXED);
+        expect(readoutReading(bars, T0 - 10 * MIN, c, '[default]p1').compare![0].title).toContain(BARS_QUALITY_MIXED);
+        expect(readoutReading(bars, T0 - 50 * MIN, c, '[default]p1').compare![0].title).not.toContain(BARS_QUALITY_MIXED);
+    });
+
+    test('on a phone a step lane has no box (its state is in the readout); the readout keeps how it was read in the tooltip', () => {
+        const tv = traceView(T0 - 35 * MIN, true, [flow, mode], layout, g, ctx(), { label, phone: true });
+        expect(tv.boxes.map((b) => b.id)).not.toContain('mode');
+        const sparse = pen(raw([T0 - 50 * MIN, T0 - 10 * MIN], [10, 20]), { id: 'lab' });
+        const row = readoutReading(sparse, T0 - 30 * MIN, ctx({}, { lab: { bound: true, unit: '' } }), 'lab');
+        expect(row.value).toBe('15.0 m³/h');
+        expect(row.title).toMatch(/^interpolated\. Read off the line/);
+        expect(readoutReading(pen(undefined), T0, ctx(), 'x')).toMatchObject({ value: 'no data', noReading: true });
+    });
+
+    test('a hidden pen has no box', () => {
+        const tv = traceView(T0 - 35 * MIN, false, [{ ...flow, visible: false }], layout, g, ctx(), { label, phone: false });
+        expect(tv.boxes).toEqual([]);
+        expect(tv.pinned).toBe(false);
+    });
+});

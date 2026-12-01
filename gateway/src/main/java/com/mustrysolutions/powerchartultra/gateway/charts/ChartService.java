@@ -3,13 +3,22 @@ package com.mustrysolutions.powerchartultra.gateway.charts;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.util.LoggerEx;
+
+import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 
@@ -17,11 +26,34 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * Saved-chart actions for one configuration, with every permission check on the gateway.
  * A chart that cannot be opened is reported by status only: its title and state never
  * leave this class for a user who may not read it.
+ *
+ * <p>The one boundary between a request and the chart table. A list reads the user's stars, then
+ * the candidates newest first in bounded pages until it has found one more chart the user may
+ * open than it lists, then the star counts of those and the starred charts, then the rows of those
+ * same charts read again, each once, in statements of at most {@link ChartStore#MAX_IDS} ids: the
+ * one row an answer uses for a chart it lists and has among the favourites ({@link #listing}, read
+ * by {@link ChartList}), so one answer never says two things of one chart. Before every statement
+ * but its first, each batch of the counts and of the rows included, it asks its {@link Scan}: the
+ * deadline and the grant.
+ * A write asks its {@link Guard} when it starts, and again on the connection it writes with,
+ * right before its statement, after every read it made: the chart it changes is checked against
+ * the {@link Rights} given then, and the statement itself holds the row to the revision that was
+ * checked ({@link ChartStore#update}, {@link ChartStore#markDeleted}),
+ * so a chart changed meanwhile, an admin role removed while the chart was looked up, or a request
+ * past its deadline writes nothing.
  */
 public final class ChartService {
 
+    private static final LoggerEx log = LoggerEx.newBuilder().build(PowerChartUltraModule.LOGGER_PREFIX + ".Charts");
+
     public static final int MAX_TITLE = 200;
     public static final int MAX_FOLDER = 200;
+    /**
+     * Most UTF-8 bytes in a title or folder path: what a String column holds on a database that
+     * counts its length in bytes (Oracle's VARCHAR2(255) by default), so a title of 200 characters
+     * with many accented letters or symbols is refused rather than cut short.
+     */
+    public static final int MAX_TEXT_BYTES = StoreSchema.MAX_STRING;
     public static final int MAX_ROLES = 50;
     public static final int MAX_ROLE = 100;
     /**
@@ -31,6 +63,9 @@ public final class ChartService {
      */
     public static final int MAX_STATE = 60_000;
 
+    /** Most charts one user keeps starred in a configuration. */
+    public static final int MAX_FAVOURITES = 500;
+
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] ID_CHARS =
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".toCharArray();
@@ -39,6 +74,45 @@ public final class ChartService {
     public record Access(boolean canEdit, boolean canShare, boolean mine) {}
 
     public record Opened(ReadStatus status, ChartRecord chart, Access access) {}
+
+    /**
+     * A chart in the user's favourites: {@code chart} only when the user may open it, else
+     * the status says why not (removed, no access, not found) and nothing else of it is told,
+     * but for a removed chart when it was deleted ({@code removedAt}, else 0), so the user can
+     * tell two removed stars apart.
+     */
+    public record Favourite(String chartId, ReadStatus status, ChartRecord chart, long starredAt, long removedAt) {}
+
+    /** Who a write is for, and what the configuration in force lets them do. */
+    public record Rights(ChartUser user, ChartPermissions permissions) {}
+
+    /**
+     * What a write may do at this moment: asked when it starts and again right before its
+     * statement, every time afresh. Throws when the request may no longer go on (its configuration,
+     * chart table or user changed, or its deadline passed).
+     */
+    @FunctionalInterface
+    public interface Guard {
+        Rights now() throws ChartException;
+    }
+
+    /**
+     * One answer's view of the chart table ({@link #listing}): the user's stars, the chart rows (the
+     * candidates scanned and every starred chart) and how many stars each chart of the answer has.
+     * {@code favouritesProblem}: why the stars could not be read (then there are none); {@code more}:
+     * the scan stopped with more charts the user may open than were asked for.
+     */
+    public record Listing(List<ChartStore.Star> stars, Map<String, Integer> counts, String favouritesProblem,
+            List<ChartRecord> rows, boolean more) {}
+
+    /**
+     * Whether a chart list may go on reading, asked before each statement after its first: throws
+     * once the request's deadline passed, or what it was allowed when it started changed.
+     */
+    @FunctionalInterface
+    public interface Scan {
+        void check() throws ChartException;
+    }
 
     /** Changes to a chart; null leaves a field as it is. */
     public record Patch(String title, String folder, Visibility visibility, List<String> shareRoles, String state) {}
@@ -63,14 +137,22 @@ public final class ChartService {
         return permissions;
     }
 
-    /** Creates or extends the tables now. */
-    public void ensureStorage() throws Exception {
-        store.ensureSchema();
+    /**
+     * Creates or extends the tables now and claims the chart table; returns the claim as its owner
+     * row holds it then ({@link ChartStore#ensureSchema}).
+     */
+    public Optional<TableClaims.Claim> ensureStorage() throws Exception {
+        return store.ensureSchema();
+    }
+
+    /** Why favourites are unavailable (their table could not be created), null when they work. */
+    public String favouritesProblem() {
+        return store.favouriteProblem();
     }
 
     /** Number of saved charts that are not deleted. */
     public int countLive() throws Exception {
-        return store.listLive().size();
+        return store.countLive();
     }
 
     /** A random 16-character id (about 95 bits), safe in a URL. */
@@ -82,37 +164,62 @@ public final class ChartService {
         return new String(c);
     }
 
-    public Access access(ChartUser user, ChartRecord chart) {
+    /**
+     * The user's stars, the charts they may open, the newest {@code listed} and one more, and the
+     * star counts of those and of the starred charts, with the rows the answer is built from read
+     * last, each chart once ({@link ChartList}: its scan, its second read of the charts saved
+     * meanwhile and its statement budget, {@code scan} asked before every statement but the first).
+     * When favourites are unavailable the charts are read without them and the listing says why.
+     */
+    public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
+        return new ChartList(store, permissions, clock).read(user, listed, scan);
+    }
+
+    /** Of these charts, the newest {@code max} (by when they were last saved, then by id), in the order given. */
+    public static List<ChartRecord> newest(List<ChartRecord> charts, int max) {
+        if (charts.size() <= max) {
+            return charts;
+        }
+        Set<String> kept = new HashSet<>(charts.stream()
+            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
+            .limit(max).map(ChartRecord::id).toList());
+        return charts.stream().filter(r -> kept.contains(r.id())).toList();
+    }
+
+    /** Of these rows, the charts the user may open: their own first, then shared ones, each by folder and title. */
+    public static List<ChartRecord> readable(ChartPermissions permissions, ChartUser user, List<ChartRecord> rows) {
+        List<ChartRecord> out = new ArrayList<>();
+        for (ChartRecord r : rows) {
+            if (permissions.canRead(user, r)) {
+                out.add(r);
+            }
+        }
+        out.sort(Comparator
+            .comparing((ChartRecord r) -> !user.owns(r.ownerSource(), r.ownerUser()))
+            .thenComparing(ChartRecord::folder, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(ChartRecord::title, String.CASE_INSENSITIVE_ORDER));
+        return out;
+    }
+
+    /** What the user may do with a chart, under these permissions. */
+    public static Access access(ChartPermissions permissions, ChartUser user, ChartRecord chart) {
         boolean edit = permissions.canEdit(user, chart);
         return new Access(edit, edit && permissions.canShare(user), user.owns(chart.ownerSource(), chart.ownerUser()));
     }
 
-    /** Charts the user may open: their own first, then shared ones, each by folder and title. */
-    public List<ChartRecord> list(ChartUser user) throws ChartException {
-        try {
-            List<ChartRecord> out = new ArrayList<>();
-            for (ChartRecord r : store.listLive()) {
-                if (permissions.canRead(user, r)) {
-                    out.add(r);
-                }
-            }
-            out.sort(Comparator
-                .comparing((ChartRecord r) -> !user.owns(r.ownerSource(), r.ownerUser()))
-                .thenComparing(ChartRecord::folder, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(ChartRecord::title, String.CASE_INSENSITIVE_ORDER));
-            return out;
-        } catch (Exception e) {
-            throw storage("list the saved charts", e);
-        }
+    public Opened open(ChartUser user, String id) throws ChartException {
+        return open(permissions, user, id);
     }
 
-    public Opened open(ChartUser user, String id) throws ChartException {
+    private Opened open(ChartPermissions permissions, ChartUser user, String id) throws ChartException {
         if (id == null || id.isBlank() || id.length() > 64) {
             return new Opened(ReadStatus.NOT_FOUND, null, null);
         }
         Optional<ChartRecord> found;
         try {
             found = store.find(id.trim());
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("open the chart", e);
         }
@@ -121,52 +228,122 @@ public final class ChartService {
             return new Opened(status, null, null);
         }
         ChartRecord chart = found.get();
-        return new Opened(ReadStatus.OK, chart, access(user, chart));
+        return new Opened(ReadStatus.OK, chart, access(permissions, user, chart));
     }
 
-    /** Saves a new chart owned by the user (also Save a copy). */
-    public ChartRecord create(ChartUser user, String title, String folder, Visibility visibility,
+    /** Saves a new chart owned by the user the guard names, allowed again right before the write. */
+    public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
             List<String> roles, String state) throws ChartException {
-        if (!user.authenticated()) {
-            throw new ChartException(Code.FORBIDDEN, "Sign in to save charts.");
-        }
-        if (!permissions.canSave(user)) {
-            throw new ChartException(Code.FORBIDDEN, "You may not save charts here.");
-        }
+        return create(guard, title, folder, visibility, roles, state, r -> { });
+    }
+
+    /**
+     * As above, {@code made} told the chart the moment its statement succeeded, before the chart
+     * database's connection is closed (a failure closing it is logged, the chart saved all the same).
+     */
+    public ChartRecord create(Guard guard, String title, String folder, Visibility visibility,
+            List<String> roles, String state, Consumer<ChartRecord> made) throws ChartException {
+        Rights first = guard.now();
+        ChartUser user = first.user();
         Visibility v = visibility == null ? Visibility.PRIVATE : visibility;
-        if (!permissions.canSetVisibility(user, v)) {
-            throw new ChartException(Code.FORBIDDEN, "You may not share charts.");
-        }
+        mayCreate(first, v);
+        storable(user);
         long now = clock.getAsLong();
-        ChartRecord r = new ChartRecord(ids.get(), user.source(), user.userName(), user.displayName(),
+        ChartRecord r = new ChartRecord(ids.get(), user.source(), user.userName(), ownerName(user.displayName()),
             cleanTitle(title), cleanFolder(folder), v, v == Visibility.ROLES ? cleanRoles(roles) : List.of(),
             cleanState(state), now, now, user.userName(), 1, 0);
         if (r.visibility() == Visibility.ROLES && r.shareRoles().isEmpty()) {
             throw new ChartException(Code.INVALID, "Pick at least one role to share with.");
         }
         try {
-            store.insert(r);
+            store.insert(r, () -> {
+                Rights n = sameUser(guard.now(), user);
+                mayCreate(n, v);
+            }, () -> made.accept(r));
+        } catch (ChartException e) {
+            throw e;
         } catch (Exception e) {
             throw storage("save the chart", e);
         }
         return r;
     }
 
+    private static void mayCreate(Rights r, Visibility v) throws ChartException {
+        if (!r.user().authenticated()) {
+            throw new ChartException(Code.FORBIDDEN, "Sign in to save charts.");
+        }
+        if (!r.permissions().canSave(r.user())) {
+            throw new ChartException(Code.FORBIDDEN, "You may not save charts here.");
+        }
+        if (!r.permissions().canSetVisibility(r.user(), v)) {
+            throw new ChartException(Code.FORBIDDEN, "You may not share charts.");
+        }
+    }
+
     /**
-     * Applies a patch for an owner or admin. With {@code expectedRevision} > 0 the update is
-     * refused when someone else saved in between.
+     * A user the chart table can name as stored: an identity provider name and a username of at most
+     * {@link StoreSchema#MAX_STRING} characters and as many UTF-8 bytes (what a String column holds on
+     * every database). They are who owns a chart and who changed it, so a longer one is refused,
+     * never cut: cut, two users could be one owner.
      */
-    public ChartRecord update(ChartUser user, String id, Patch patch, long expectedRevision) throws ChartException {
-        ChartRecord current = editable(user, id);
-        if (expectedRevision > 0 && expectedRevision != current.revision()) {
+    static void storable(ChartUser user) throws ChartException {
+        if (!fits(user.source()) || !fits(user.userName())) {
+            throw new ChartException(Code.INVALID, "Your user name or identity provider name is longer than the "
+                + "chart database keeps (" + StoreSchema.MAX_STRING + " characters, fewer with accented letters or "
+                + "symbols), so charts cannot be saved or starred under it.");
+        }
+    }
+
+    private static boolean fits(String s) {
+        return s == null || s.length() <= StoreSchema.MAX_STRING && bytes(s) <= StoreSchema.MAX_STRING;
+    }
+
+    /**
+     * The owner's name as it is shown (its display name), cut to what its column holds: at most
+     * {@link StoreSchema#MAX_STRING} characters and as many UTF-8 bytes, never in the middle of a
+     * character. Only shown, so a long one is cut rather than refused.
+     */
+    static String ownerName(String name) {
+        if (fits(name)) {
+            return name;
+        }
+        int end = Math.min(name.length(), StoreSchema.MAX_STRING);
+        while (end > 0 && (!fits(name.substring(0, end)) || Character.isHighSurrogate(name.charAt(end - 1)))) {
+            end--;
+        }
+        return name.substring(0, end);
+    }
+
+    /** The rights given right before a write are still for the user it started for. */
+    private static Rights sameUser(Rights r, ChartUser user) throws ChartException {
+        r.user().requireSame(user);
+        return r;
+    }
+
+    /**
+     * Applies a patch for an owner or admin: the chart looked up, then allowed again right before
+     * the write under the rights given then, and written only while its stored revision is the one
+     * looked up. The update is refused as a conflict unless the stored revision is
+     * {@code expectedRevision}, the one the user's chart was read at (0 for a chart stored before
+     * revisions were kept, compared like any other).
+     */
+    public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision) throws ChartException {
+        return update(guard, id, patch, expectedRevision, r -> { });
+    }
+
+    /** As above, {@code made} told the chart as written the moment its statement succeeded (as {@link #create}). */
+    public ChartRecord update(Guard guard, String id, Patch patch, long expectedRevision, Consumer<ChartRecord> made)
+            throws ChartException {
+        Rights first = guard.now();
+        ChartUser user = first.user();
+        storable(user);
+        ChartRecord current = editable(first, id);
+        if (expectedRevision != current.revision()) {
             throw new ChartException(Code.CONFLICT, "Someone else changed this chart. Open it again to see their version.");
         }
         Visibility v = patch.visibility() == null ? current.visibility() : patch.visibility();
-        if (v != current.visibility() || patch.shareRoles() != null) {
-            if (!permissions.canSetVisibility(user, v)) {
-                throw new ChartException(Code.FORBIDDEN, "You may not share charts.");
-            }
-        }
+        boolean sharing = v != current.visibility() || patch.shareRoles() != null;
+        mayUpdate(first, current, v, sharing);
         List<String> roles = v == Visibility.ROLES
             ? (patch.shareRoles() == null ? current.shareRoles() : cleanRoles(patch.shareRoles()))
             : List.of();
@@ -181,7 +358,8 @@ public final class ChartService {
             patch.state() == null ? current.state() : cleanState(patch.state()),
             current.createdAt(), clock.getAsLong(), user.userName(), current.revision() + 1, 0);
         try {
-            if (!store.update(next, current.revision())) {
+            if (!store.update(next, current.revision(), () -> mayUpdate(sameUser(guard.now(), user), current, v, sharing),
+                    () -> made.accept(next))) {
                 throw new ChartException(Code.CONFLICT,
                     "Someone else changed or deleted this chart. Open it again to see its current version.");
             }
@@ -193,27 +371,245 @@ public final class ChartService {
         return next;
     }
 
-    public void delete(ChartUser user, String id) throws ChartException {
-        editable(user, id);
-        try {
-            store.markDeleted(id, clock.getAsLong(), user.userName());
-        } catch (Exception e) {
-            throw storage("delete the chart", e);
+    private static void mayUpdate(Rights r, ChartRecord current, Visibility v, boolean sharing) throws ChartException {
+        mayEdit(r, current);
+        if (sharing && !r.permissions().canSetVisibility(r.user(), v)) {
+            throw new ChartException(Code.FORBIDDEN, "You may not share charts.");
         }
     }
 
-    private ChartRecord editable(ChartUser user, String id) throws ChartException {
-        Opened o = open(user, id);
+    /**
+     * Deletes the chart at the revision the user confirmed ({@code expectedRevision}): looked up,
+     * refused as a conflict when someone saved it since, allowed again right before the write, and
+     * written only while its stored revision is still that one.
+     */
+    public void delete(Guard guard, String id, long expectedRevision) throws ChartException {
+        delete(guard, id, expectedRevision, () -> { });
+    }
+
+    /**
+     * As above, {@code made} run the moment the chart is deleted (its statement succeeded, before the
+     * connection is closed), before the user's own star is taken off.
+     */
+    public void delete(Guard guard, String id, long expectedRevision, Runnable made) throws ChartException {
+        Rights first = guard.now();
+        ChartUser user = first.user();
+        storable(user);
+        ChartRecord current = editable(first, id);
+        if (expectedRevision != current.revision()) {
+            throw new ChartException(Code.CONFLICT, "This chart was saved again since you asked to delete it: nothing "
+                + "was deleted. Open it again to see that version.");
+        }
+        try {
+            if (!store.markDeleted(current.id(), current.revision(), clock.getAsLong(), user.userName(),
+                    () -> mayEdit(sameUser(guard.now(), user), current), made)) {
+                throw new ChartException(Code.CONFLICT,
+                    "Someone else changed or deleted this chart meanwhile. Open it again to see its current version.");
+            }
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("delete the chart", e);
+        }
+        // The one who deleted it knows it is gone: their own star goes with it. Everyone else
+        // keeps theirs, which says the chart was removed. (The chart is deleted either way: a
+        // star that could not be taken off stays and can be taken off by hand.)
+        try {
+            store.unstar(user.source(), user.userName(), current.id(), ChartStore.Check.NONE, () -> { });
+        } catch (Exception ignored) {
+            // Favourites unavailable: their own problem is shown in the chart list.
+        }
+    }
+
+    /** The chart as stored now, for a user who may change it under these rights. */
+    private ChartRecord editable(Rights r, String id) throws ChartException {
+        Opened o = open(r.permissions(), r.user(), id);
         switch (o.status()) {
             case NOT_FOUND -> throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
             case REMOVED -> throw new ChartException(Code.REMOVED, "This chart was deleted.");
             case NO_ACCESS -> throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
             default -> { }
         }
-        if (!permissions.canEdit(user, o.chart())) {
+        mayEdit(r, o.chart());
+        return o.chart();
+    }
+
+    private static void mayEdit(Rights r, ChartRecord chart) throws ChartException {
+        if (!r.permissions().canRead(r.user(), chart)) {
+            throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
+        }
+        if (!r.permissions().canEdit(r.user(), chart)) {
             throw new ChartException(Code.FORBIDDEN, "Only the owner or an admin can change this chart.");
         }
-        return o.chart();
+    }
+
+    // ----- favourites -----
+
+    /** How often a star is tried again when its chart changed while it was allowed. */
+    static final int STAR_ATTEMPTS = 3;
+
+    /**
+     * Stars a chart the user may open, or takes the star off. Anonymous sessions cannot star.
+     * Taking a star off needs no access to the chart: a star on a chart that was deleted or
+     * is no longer shared with the user is theirs to remove. A star is allowed on the chart as it
+     * was read and written only while the chart is still at that revision and not deleted; when it
+     * moved on meanwhile (made private, say), it is read and allowed again.
+     */
+    public String star(Guard guard, String id, boolean on) throws ChartException {
+        return star(guard, id, on, own -> { });
+    }
+
+    /**
+     * As above, {@code made} told the chart's own id the moment the star is as asked (stored, taken
+     * off, or there already; a write's statement succeeded, before its connection is closed), before
+     * anything else is read or written.
+     */
+    public String star(Guard guard, String id, boolean on, Consumer<String> made) throws ChartException {
+        Rights first = guard.now();
+        ChartUser user = first.user();
+        if (!user.authenticated()) {
+            throw new ChartException(Code.FORBIDDEN, "Sign in to star charts.");
+        }
+        storable(user);
+        if (id == null || id.isBlank() || id.length() > 64) {
+            throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
+        }
+        String chartId = id.trim();
+        ChartStore.Check same = () -> sameUser(guard.now(), user);
+        if (!on) {
+            try {
+                // The star is on the chart's own id; a database that compares ids without case
+                // finds the chart by another spelling too.
+                String own = store.find(chartId).map(ChartRecord::id).orElse(chartId);
+                store.unstar(user.source(), user.userName(), own, same, () -> made.accept(own));
+                if (!own.equals(chartId)) {
+                    store.unstar(user.source(), user.userName(), chartId, same, () -> { });
+                }
+                return own;
+            } catch (ChartException e) {
+                throw e;
+            } catch (Exception e) {
+                throw storage("take the star off", e);
+            }
+        }
+        for (int attempt = 0; attempt < STAR_ATTEMPTS; attempt++) {
+            Rights r = attempt == 0 ? first : sameUser(guard.now(), user);
+            Opened o = open(r.permissions(), user, chartId);
+            switch (o.status()) {
+                case NOT_FOUND -> throw new ChartException(Code.NOT_FOUND, "This chart does not exist.");
+                case REMOVED -> throw new ChartException(Code.REMOVED, "This chart was deleted.");
+                case NO_ACCESS -> throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
+                default -> { }
+            }
+            // (The chart's own id: one star per person, whichever spelling the database matched.)
+            ChartRecord chart = o.chart();
+            String own = chart.id();
+            ChartStore.Starred done;
+            try {
+                if (store.isStarred(user.source(), user.userName(), own)) {
+                    made.accept(own);
+                    return own;
+                }
+                if (store.stars(user.source(), user.userName()).size() >= MAX_FAVOURITES) {
+                    throw new ChartException(Code.INVALID, "You have " + MAX_FAVOURITES
+                        + " favourites already: take the star off one first.");
+                }
+                // (A star is the user's own row and tells nothing of the chart: the user may still open
+                // the chart as it was read, under the rights in force right before the write, and the
+                // statement writes it only while the chart is still that revision.)
+                done = store.star(user.source(), user.userName(), own, chart.revision(), clock.getAsLong(), () -> {
+                    Rights n = sameUser(guard.now(), user);
+                    if (!n.permissions().canRead(n.user(), chart)) {
+                        throw new ChartException(Code.NO_ACCESS, "You do not have access to this chart.");
+                    }
+                }, () -> made.accept(own));
+            } catch (ChartException e) {
+                throw e;
+            } catch (Exception e) {
+                throw storage("star the chart", e);
+            }
+            if (done != ChartStore.Starred.MOVED) {
+                return own;
+            }
+        }
+        throw new ChartException(Code.CONFLICT, "This chart kept changing while it was starred. Try again.");
+    }
+
+    /**
+     * The favourites of a listing under these permissions: the charts the user may open by title,
+     * then the stars whose chart they can no longer open, the newest first. Reads nothing.
+     */
+    public static List<Favourite> favourites(ChartPermissions permissions, ChartUser user, Listing listing) {
+        if (!user.authenticated()) {
+            return List.of();
+        }
+        Map<String, ChartRecord> charts = new HashMap<>();
+        for (ChartRecord r : listing.rows()) {
+            charts.put(r.id(), r);
+        }
+        List<Favourite> open = new ArrayList<>();
+        List<Favourite> closed = new ArrayList<>();
+        for (ChartStore.Star star : listing.stars()) {
+            ChartRecord r = charts.get(star.chartId());
+            ReadStatus status = permissions.readStatus(user, r);
+            if (status == ReadStatus.OK) {
+                open.add(new Favourite(star.chartId(), status, r, star.createdAt(), 0));
+            } else {
+                closed.add(new Favourite(star.chartId(), status, null, star.createdAt(),
+                    status == ReadStatus.REMOVED && r != null ? r.deletedAt() : 0));
+            }
+        }
+        open.sort(Comparator.comparing((Favourite f) -> f.chart().title(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(Favourite::chartId));
+        open.addAll(closed);
+        return open;
+    }
+
+    /** The chart's own id, as stored (a database that compares ids without case finds it by another spelling too); the id as given when there is none. */
+    public String ownId(String id) throws ChartException {
+        String trimmed = id == null ? "" : id.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 64) {
+            return trimmed;
+        }
+        try {
+            return store.find(trimmed).map(ChartRecord::id).orElse(trimmed);
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("open the chart", e);
+        }
+    }
+
+    public boolean isStarred(ChartUser user, String id) throws ChartException {
+        if (!user.authenticated()) {
+            return false;
+        }
+        try {
+            String own = store.find(id).map(ChartRecord::id).orElse(id);
+            return store.isStarred(user.source(), user.userName(), own);
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("read your favourites", e);
+        }
+    }
+
+    public int starCount(String id) throws ChartException {
+        try {
+            return store.starCount(id);
+        } catch (ChartException e) {
+            throw e;
+        } catch (Exception e) {
+            throw storage("count the stars", e);
+        }
+    }
+
+    /**
+     * The star count to show with a chart: only for a shared chart, where it says how many
+     * people keep it; null for a private one. Never who starred it.
+     */
+    public static Integer shownStars(ChartRecord chart, int count) {
+        return chart.visibility() == Visibility.PRIVATE ? null : count;
     }
 
     static String cleanTitle(String title) throws ChartException {
@@ -221,8 +617,9 @@ public final class ChartService {
         if (t.isEmpty()) {
             throw new ChartException(Code.INVALID, "Give the chart a title.");
         }
-        if (t.length() > MAX_TITLE) {
-            throw new ChartException(Code.INVALID, "A title has at most " + MAX_TITLE + " characters.");
+        if (t.length() > MAX_TITLE || bytes(t) > MAX_TEXT_BYTES) {
+            throw new ChartException(Code.INVALID, "This title is too long: a title has at most " + MAX_TITLE
+                + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES + " bytes as stored).");
         }
         return t;
     }
@@ -240,10 +637,16 @@ public final class ChartService {
             }
         }
         String f = String.join("/", parts);
-        if (f.length() > MAX_FOLDER) {
-            throw new ChartException(Code.INVALID, "A folder path has at most " + MAX_FOLDER + " characters.");
+        if (f.length() > MAX_FOLDER || bytes(f) > MAX_TEXT_BYTES) {
+            throw new ChartException(Code.INVALID, "This folder path is too long: a folder path has at most "
+                + MAX_FOLDER + " characters, fewer with accented letters or symbols (" + MAX_TEXT_BYTES
+                + " bytes as stored).");
         }
         return f;
+    }
+
+    private static int bytes(String s) {
+        return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
     static List<String> cleanRoles(List<String> roles) throws ChartException {
@@ -269,7 +672,9 @@ public final class ChartService {
             return "{}";
         }
         if (state.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_STATE) {
-            throw new ChartException(Code.INVALID, "This chart is too large to save.");
+            throw new ChartException(Code.INVALID, "This chart is too large to save (at most " + MAX_STATE / 1000
+                + " kB as stored). Charts grow mostly with many chart notes or many long tag paths: remove chart "
+                + "notes or pens it no longer needs.");
         }
         try {
             if (!JsonParser.parseString(state).isJsonObject()) {
@@ -281,8 +686,8 @@ public final class ChartService {
         return state;
     }
 
-    private static ChartException storage(String what, Exception e) {
-        String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-        return new ChartException(Code.STORAGE, "Could not " + what + ": " + reason, e);
+    /** A failure of the chart database: its own text in the gateway log, a plain message with a reference to it. */
+    static ChartException storage(String what, Exception e) {
+        return new ChartException(Code.STORAGE, Errors.logged(log, "Could not " + what + " on the chart database", e), e);
     }
 }

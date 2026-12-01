@@ -1,4 +1,7 @@
 import { Browser, BrowserContext, expect, Locator, Page, test as base } from '@playwright/test';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 export const SESSION = '/data/perspective/client/powerchart';
 export const PASSWORD = 'Trend-Demo-2026';
@@ -33,15 +36,16 @@ export async function openChart(page: Page, route = '/trends'): Promise<Locator>
 }
 
 /** Signs in through the gateway's identity provider from the sample project's header. */
-export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD): Promise<void> {
-    await page.getByRole('button', { name: 'Sign in' }).click();
+export async function signIn(page: Page, user: string, password = user === 'admin' ? 'password' : PASSWORD,
+    shownAs = user): Promise<void> {
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL(/\/idp\//, { timeout: 30_000 });
     await page.locator('input').first().fill(user);
     await page.getByText(/^continue$/i).first().click();
     await page.locator('input[name="password"]').fill(password);
     await page.getByText(/^(continue|log in|sign in)$/i).last().click();
     await page.waitForURL(/\/data\/perspective\/client\//, { timeout: 30_000 });
-    await expect(page.getByText(`Signed in as ${user}`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`Signed in as ${shownAs}`)).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
 }
 
@@ -61,6 +65,8 @@ export async function sessionAs(browser: Browser, user: string | null, route = '
 }
 
 export async function openTab(page: Page, tab: 'tags' | 'pens' | 'charts'): Promise<void> {
+    // On a phone the panel starts closed.
+    if (!(await page.getByTestId(`pcu-tab-${tab}`).isVisible())) await page.getByTestId('pcu-panel-toggle').click();
     await page.getByTestId(`pcu-tab-${tab}`).click();
 }
 
@@ -77,16 +83,94 @@ export async function toggleTag(page: Page, path: string): Promise<void> {
         }
         await expect(f).toHaveAttribute('aria-expanded', 'true');
     }
-    await page.locator(`[data-testid=pcu-tag][data-path="${path}"]`).click();
+    await page.locator(`[data-testid=pcu-tag][data-path="${path}"]`).getByTestId("pcu-tag-check").click();
+}
+
+/**
+ * Runs `body` while no other test on this gateway runs one under the same name, in any worker: for
+ * tests whose state belongs to a user rather than to the test, such as Bob's removed stars, which
+ * Clear removed takes off all at once, also those of a copy of the test running beside it
+ * (`--repeat-each` with more than one worker). A holder that has gone frees it at once.
+ */
+export async function exclusive<T>(name: string, body: () => Promise<T>): Promise<T> {
+    const gateway = (process.env.E2E_BASE_URL ?? 'http://localhost:9188').replace(/[^A-Za-z0-9]+/g, '-');
+    const file = path.join(os.tmpdir(), `pcu-e2e-${gateway}-${name}.lock`);
+    for (;;) {
+        try {
+            fs.writeFileSync(file, String(process.pid), { flag: 'wx' });
+            break;
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        }
+        let holder = 0;
+        try {
+            holder = Number(fs.readFileSync(file, 'utf8'));
+            if (holder) process.kill(holder, 0);
+        } catch (e) {
+            // (Its holder has gone, or wrote nothing yet: read again after the wait.)
+            if (holder && (e as NodeJS.ErrnoException).code === 'ESRCH') fs.rmSync(file, { force: true });
+        }
+        await new Promise((r) => setTimeout(r, 200));
+    }
+    try {
+        return await body();
+    } finally {
+        fs.rmSync(file, { force: true });
+    }
 }
 
 export function unique(prefix: string): string {
     return `${prefix} ${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 }
 
-/** The chart's From field as epoch ms, read back through its text (YYYY-MM-DD HH:mm:ss). */
+/** The chart's start as text (YYYY-MM-DD HH:mm:ss in its time zone). */
 export async function fromText(page: Page): Promise<string> {
-    return page.getByTestId('pcu-start').inputValue();
+    return (await page.getByTestId('pcu-root').getAttribute('data-start')) ?? '';
+}
+
+/** The visible span in ms. */
+export async function spanMs(page: Page): Promise<number> {
+    return Number(await page.getByTestId('pcu-root').getAttribute('data-span'));
+}
+
+const QUICK: Record<string, string> = {
+    '15m': 'Last 15 minutes', '1h': 'Last 1 hour', '8h': 'Last 8 hours', '1d': 'Last 24 hours', '7d': 'Last 7 days',
+    '30d': 'Last 30 days', '1y': 'Last 1 year'
+};
+
+/** Picks a quick range in the time picker: 15m, 1h, 8h, 1d, 7d, 30d or 1y (or a label). */
+export async function preset(page: Page, key: string): Promise<void> {
+    await page.getByTestId('pcu-range').click();
+    await page.getByTestId('pcu-tp-quick-item').filter({ hasText: new RegExp(`^${QUICK[key] ?? key}$`) }).click();
+    await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+}
+
+/** The time picker's expression fields (From and To as text), from its date and time fields. */
+export async function expressionMode(page: Page): Promise<void> {
+    if (!(await page.getByTestId('pcu-tp-from').isVisible())) await page.getByTestId('pcu-tp-mode').click();
+    await expect(page.getByTestId('pcu-tp-from')).toBeVisible();
+}
+
+/** Types From and To as expressions in the time picker and applies them. */
+export async function setRange(page: Page, from: string, to: string): Promise<void> {
+    await page.getByTestId('pcu-range').click();
+    await expressionMode(page);
+    await page.getByTestId('pcu-tp-from').fill(from);
+    await page.getByTestId('pcu-tp-to').fill(to);
+    await page.getByTestId('pcu-tp-apply').click();
+    await expect(page.getByTestId('pcu-tp-panel')).toHaveCount(0);
+}
+
+/** Runs a chart action that lives in the More menu (save a copy, rename, revert, new, delete). */
+export async function chartAction(page: Page, testId: string): Promise<void> {
+    await page.getByTestId('pcu-chart-menu').click();
+    await page.getByTestId(testId).click();
+}
+
+/** Arranges the plots: single, unit, pen. */
+export async function plots(page: Page, layout: 'single' | 'unit' | 'pen'): Promise<void> {
+    await page.getByTestId('pcu-plots').click();
+    await page.getByTestId(`pcu-plots-${layout}`).click();
 }
 
 /** Signs in to the gateway web UI as the dev admin. */
@@ -99,4 +183,24 @@ export async function gatewayLogin(page: Page): Promise<void> {
     await page.locator('input[name="password"]').fill('password');
     await page.getByText(/^(continue|log in|sign in)$/i).last().click();
     await page.waitForURL(/\/app\//);
+}
+
+/**
+ * Changes a configuration's settings through the platform's resource API, from a page signed in to
+ * the gateway (gatewayLogin); answers its settings as they were, to put back.
+ */
+export async function editConfiguration(page: Page, name: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return page.evaluate(async ({ name, patch }) => {
+        const type = 'com.mustrysolutions.powerchartultra/configuration';
+        const session = await fetch('/data/app/session').then((r) => r.json());
+        const now = await fetch(`/data/api/v1/resources/find/${type}/${name}`).then((r) => r.json());
+        const r = await fetch(`/data/api/v1/resources/${type}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+            body: JSON.stringify([{ name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+                config: { ...now.config, ...patch } }])
+        });
+        if (r.status !== 200) throw new Error(`The configuration ${name} was not changed: ${r.status} ${await r.text()}`);
+        return now.config;
+    }, { name, patch });
 }

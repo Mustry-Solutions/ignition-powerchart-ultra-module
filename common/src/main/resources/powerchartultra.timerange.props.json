@@ -1,0 +1,111 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "from": {
+            "type": "string",
+            "description": "Start of the range, as in the chart's time picker: relative such as now-8h or now/d, or absolute such as 2026-11-26 08:00. Written back when the user picks a range.",
+            "default": "now-8h"
+        },
+        "to": {
+            "type": "string",
+            "description": "End of the range: now (the range follows the clock), relative such as now/d, or absolute. Written back when the user picks a range.",
+            "default": "now"
+        },
+        "quickRanges": {
+            "type": "array",
+            "description": "The time picker's quick ranges, in order: each a label and the From and To it sets, as typed in the picker (now-8h, now/d, now-1d/d, 2026-11-26 08:00). A To of now follows the clock (Live). New components start with the built-in list; empty: no quick ranges. Unset (a component made before this property): the built-in list.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "type": "string",
+                        "description": "What the picker and the range button say, such as \"Last shift\". Empty: said from the range itself."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "The start: now-8h, now/d (today 00:00), now-1d/d, or a time such as 2026-11-26 06:00."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "The end: now (follows the clock), now/d (the end of today), or a time."
+                    }
+                },
+                "required": [
+                    "from",
+                    "to"
+                ]
+            }
+        },
+        "timeZone": {
+            "type": "string",
+            "description": "Time zone the range is shown and read in, such as Europe/Brussels. Empty: the browser's.",
+            "default": ""
+        },
+        "maxRangeDays": {
+            "type": "number",
+            "description": "Longest range that can be picked, in days (1 to 36,600). A chart that shows less, by its configuration's maximum range, shows the last part of it.",
+            "default": 366
+        },
+        "refreshSeconds": {
+            "type": "number",
+            "description": "While the range follows the clock: how often start and end are written again, in seconds (1 to 3,600).",
+            "default": 10
+        },
+        "start": {
+            "type": "number",
+            "description": "Written by the component: start of the range, epoch milliseconds."
+        },
+        "end": {
+            "type": "number",
+            "description": "Written by the component: end of the range, epoch milliseconds."
+        },
+        "live": {
+            "type": "boolean",
+            "description": "Written by the component: the range follows the clock."
+        },
+        "label": {
+            "type": "string",
+            "description": "Written by the component: the range in words, such as Last 8 hours."
+        },
+        "value": {
+            "type": "object",
+            "description": "Written by the component: from, to, timeZone, start, end, live, label and source together. Bind a PowerChart Ultra chart's range prop to it, so the chart follows this time range. It starts as from and to, so a binding to it has a value from the first moment the view shows.",
+            "default": {"from": "now-8h", "to": "now"},
+            "properties": {
+                "from": {
+                    "type": "string"
+                },
+                "to": {
+                    "type": "string"
+                },
+                "timeZone": {
+                    "type": "string",
+                    "description": "The zone from and to are said in: a chart bound to this value works them out there too."
+                },
+                "start": {
+                    "type": "number"
+                },
+                "end": {
+                    "type": "number"
+                },
+                "live": {
+                    "type": "boolean"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string",
+                    "description": "This component's id, new each time it shows: a chart bound to this value writes its time back here, and to no other Time Range."
+                }
+            }
+        },
+        "style": {
+            "$ref": "urn:ignition-schema:schemas/style-properties.schema.json",
+            "default": {
+                "classes": ""
+            }
+        }
+    }
+}

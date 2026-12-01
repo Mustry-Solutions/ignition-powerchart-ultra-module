@@ -5,23 +5,48 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
-### First version
+## [1.0.0] - 2026-12-01
 
-- Perspective trend component on Apache ECharts: tag pens from any 8.3
-  historian (raw, aggregated to the chart width with a min/max band), bound pens
-  from props, calculated pens, period comparison.
-- One time model: span presets, typed 24-hour range in the chart's time zone,
-  span lock, Go to now, live appends without re-querying.
-- Per-unit axes left and right with axis drag and scroll scaling, stack per
-  unit, step lanes with state text, bad-quality bands, data point markers.
-- Box zoom, pan, wheel and pinch zoom with Back and Reset; x-trace and hover
-  readouts in each pen's unit and format, laid out without overlap.
-- Saved charts with folders, private or shared with everyone or roles, owner and
-  admin permissions checked on the gateway; save a copy, rename, revert, delete,
-  a Changed mark; the full chart in the URL.
-- CSV and Excel export of every stored point with pen names and real timestamps.
-- Alarm overlay from an alarm journal, notes and bound annotations.
-- Gateway page with named configurations: database connection, table prefix,
-  roles, allowed historians, browse roots and limits, applied without restart.
-- Sample project with `/trends` and `/trends/:chartId`, demo data and a bound-pen
-  example from PostgreSQL.
+First release: a Perspective trend component for Ignition 8.3, free and open source
+(Apache-2.0), with a gateway page for its configurations. The README describes every
+feature and setting; this is what v1.0.0 holds.
+
+### Added
+
+- **Trend component** (`PowerChart Ultra`) on Apache ECharts, and a **Time Range**
+  component whose range charts follow.
+- **Tag tree and search** inside the configured browse roots, with an "on the chart"
+  mark; tags added by ticking or dragging them onto the chart.
+- **Any historian**: tag pens read through the 8.3 tag history API (Core, SQL
+  Historian, TimescaleDB, Factry and others), raw as stored, aggregated to the chart's
+  width with a min/max band when a range holds more than the chart can show.
+- **Bound pens**: SQL, LIMS, lab or calculated data bound into a pen, as rows or a
+  dataset, with quality, min and max, and pen settings in the binding.
+- **Calculated pens** (derivative, delta, offset, scale, sum and more) and **period
+  comparison** (a day, week or year earlier, or from starts of your own).
+- **Plots and axes**: one plot, a plot per unit, a plot per pen or plots set by hand;
+  per-unit axes left and right, auto-ranged on the visible pens, with manual scales.
+- **One time model**: quick ranges, relative expressions (`now-6h`, `now/d`), a
+  calendar, live mode that appends without resampling, zoom, pan and their history.
+- **X-trace** with values in each pen's unit and format, a phone readout, and a legend
+  under the chart.
+- **Step lanes** for Boolean, string and state pens with state colours; **bars per
+  period**; **limits** (HiHi, Hi, Lo, LoLo) from the tag, the binding or the chart.
+- **Data quality and gaps** shown clearly: bad quality as a red band, nothing stored
+  as a break, live values that never jitter.
+- **Alarms and notes**: alarm periods from an alarm journal, and notes stored as
+  historian annotations that scripts and other charts see too.
+- **Saved charts** with folders, sharing (private, everyone, roles), favourites, a
+  "changed" mark, revert and delete; the whole chart also in the link.
+- **Export** to CSV and Excel: every stored point over the range with real timestamps.
+- **Synchronised charts** on one page, a **clean display** for dashboards and a
+  layout that works on a phone.
+- **Gateway page** (Services > PowerChart Ultra) on the platform's own resource
+  components: named configurations with database connection, table prefix, roles,
+  browse roots, allowed historians and limits, a status per configuration and Test
+  Connection. Tables are created and kept up to date on any database Ignition supports,
+  and a change applies to open charts without a restart.
+- **Access checked on the gateway** for every request: the user from the session, tag
+  paths inside the roots, the tag's own read permissions, and chart titles never told
+  to someone who may not read the chart.
+- A **sample project** with trend, dashboard, batch and synchronised-chart pages.

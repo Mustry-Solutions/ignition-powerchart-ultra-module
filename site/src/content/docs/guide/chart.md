@@ -1,0 +1,65 @@
+---
+title: The chart at a glance
+description: The parts of the chart and what each control does.
+---
+
+![The chart with its side panel, toolbar, plots and legend](../../../assets/trend.png)
+
+## Title bar
+
+- **Side panel button** (left): shows or hides the side panel.
+- **Title**: "Unsaved chart", or the saved chart's title with its star. **Changed** appears while
+  the chart on screen differs from the saved one.
+- **Save**: saves the chart, or the changes to a saved chart. See
+  [Saved charts and favourites](/guide/saved-charts/).
+- **Share** (a saved chart you may share): who may open it. See [Sharing and links](/guide/sharing/).
+- **⋯** (more chart actions): **Copy link**, **Save a copy…**, **Rename…**, **Revert to saved**,
+  **New chart** and **Delete…**. Only the actions you may use are shown.
+
+## Toolbar
+
+On the left, things that change what the chart shows:
+
+- **Plots**: one plot, a plot per unit or a plot per pen. See [Plots and axes](/guide/plots-and-axes/).
+- **Note**: click the chart where a note goes. See [Notes and alarms](/guide/notes-and-alarms/).
+- **View**: comparisons, data point markers, the min/max band, notes, alarms, whether a click adds a
+  trace, and **Chart settings…**, which holds all of these in one place.
+- **Export**: CSV or Excel. See [Export](/guide/export/).
+
+On the right, things that move through time:
+
+- **Back** (curved arrow): the previous range. Double-clicking the plot does the same.
+- **Reset**: the first range and automatic axes.
+- **Box zoom or pan**: what dragging on the plot does. Shift-drag does the other.
+- **‹ Range ›**: the time picker, with back and forward by half the range.
+- **Zoom out** (magnifier) and **Live**. See [Time range and live](/guide/time/).
+
+## Side panel
+
+- **Tags**: the tag tree and search, the bound pens of the view, and **+ Calculated pen**. See
+  [Adding pens](/guide/pens/).
+- **Pens**: the pens on the chart, plot by plot, with their point counts, and the notes in the range.
+  Click a pen's name to open its settings; drag pens between plots.
+- **Charts**: your favourites, your charts and the charts shared with you. See
+  [Saved charts and favourites](/guide/saved-charts/).
+
+## Plot area and legend
+
+- The plots, each with value axes on the left and right; step lanes for state pens under them; the
+  time axis at the bottom.
+- Note flags and note periods at the top, alarm periods when alarms are on.
+- The legend under the time axis names every pen. Point at a pen to bring it forward, click to hide
+  or show it, Alt-click to show only that pen. The pencil opens its settings. See the
+  [legend reference](/reference/legend/) for the details.
+
+## States you may see
+
+| What you see | Meaning |
+|---|---|
+| Loading | History is being read. |
+| No data in this range | Nothing was stored for the pens in the range. |
+| A red band | Bad quality was stored for that time. |
+| A break in the line | Nothing was stored for longer than the tag stores at least. See [Historians, gaps and quality](/admin/historians/). |
+| ⚠ on a legend item | The pen has an error; its tooltip says what. |
+| A hollow legend swatch | The pen has no data in the range. |
+| "limited by configuration" | The range is longer than the configuration allows; the chart shows the latest part. |

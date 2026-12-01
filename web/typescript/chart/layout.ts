@@ -4,7 +4,7 @@
  * axis drag, box zoom) use the same numbers, so pointer positions map to times and values
  * without asking the chart. Pure.
  */
-import { Axis, AxisLayout, AxisPen, layoutAxes } from './axes';
+import { Axis, AxisLayout, AxisPen, layoutAxes, PlotMode } from './axes';
 import { AxisScale } from './state';
 
 export interface Rect {
@@ -36,26 +36,42 @@ export interface Geometry {
 export const AXIS_WIDTH = 58;
 export const LANE_HEIGHT = 24;
 export const LANE_GAP = 4;
+/** Room above each lane for its pen's name. */
+export const LANE_LABEL = 13;
+/** Tallest lane, when a chart has only lanes and room to spare. */
+export const MAX_LANE = 96;
 export const PLOT_GAP = 14;
 export const TOP = 26;
-export const BOTTOM = 40;
+/** The time axis strip: tick labels, the date under them, and a row for pinned trace times. */
+export const BOTTOM = 56;
 export const SIDE_PAD = 10;
 /** Smallest analog plot; with more plots and lanes than fit, the chart grows and scrolls. */
 export const MIN_PLOT = 60;
+/** Smallest analog plot on a dashboard tile, which does not scroll: its plots fit its height. */
+export const TILE_MIN_PLOT = 24;
 
-export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0): Geometry {
+/**
+ * minPlot: the smallest analog plot. A dashboard tile, which does not scroll, passes a smaller one
+ * than MIN_PLOT so its plots fit its height and the time axis keeps the row with the date.
+ */
+export function geometry(width: number, height: number, layout: AxisLayout, laneLabelWidth = 0, minPlot = MIN_PLOT): Geometry {
     const leftCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'left').map((a) => a.slot + 1));
     const rightCount = Math.max(0, ...layout.axes.filter((a) => a.side === 'right').map((a) => a.slot + 1));
     const left = SIDE_PAD + Math.max(leftCount * AXIS_WIDTH, laneLabelWidth, layout.axes.length ? 0 : 8);
-    const right = SIDE_PAD + rightCount * AXIS_WIDTH;
+    // (No right axis: room for the last time label to stay whole.)
+    const right = SIDE_PAD + (rightCount ? rightCount * AXIS_WIDTH : 18);
     const plotWidth = Math.max(40, width - left - right);
-    const lanesHeight = layout.lanes.length * (LANE_HEIGHT + LANE_GAP);
     const analog = layout.axes.length > 0 ? layout.plots : 0;
+    // Lanes only: they share the height (up to MAX_LANE each) instead of leaving it empty.
+    const laneH = analog || !layout.lanes.length ? LANE_HEIGHT
+        : Math.max(LANE_HEIGHT, Math.min(MAX_LANE, Math.floor((height - TOP - BOTTOM) / layout.lanes.length) - LANE_GAP - LANE_LABEL));
+    const lanesHeight = layout.lanes.length * (laneH + LANE_GAP + LANE_LABEL);
     const avail = Math.max(0, height - TOP - BOTTOM - lanesHeight - Math.max(0, analog - 1) * PLOT_GAP
         - (analog && layout.lanes.length ? PLOT_GAP / 2 : 0));
-    const plotHeight = analog ? Math.max(MIN_PLOT, Math.floor(avail / analog)) : 0;
+    const plotHeight = analog ? Math.max(minPlot, Math.floor(avail / analog)) : 0;
     const plots: Rect[] = [];
-    let y = TOP;
+    // Lanes only: the block of lanes in the middle of the height, not stuck at the top.
+    let y = analog || !layout.lanes.length ? TOP : TOP + Math.max(0, Math.floor((height - TOP - BOTTOM - lanesHeight) / 2));
     for (let i = 0; i < analog; i++) {
         plots.push({ left, top: y, width: plotWidth, height: plotHeight });
         y += plotHeight + PLOT_GAP;
@@ -66,8 +82,8 @@ export function geometry(width: number, height: number, layout: AxisLayout, lane
     }
     const lanes: Rect[] = [];
     for (let i = 0; i < layout.lanes.length; i++) {
-        lanes.push({ left, top: y + LANE_GAP / 2, width: plotWidth, height: LANE_HEIGHT });
-        y += LANE_HEIGHT + LANE_GAP;
+        lanes.push({ left, top: y + LANE_LABEL + LANE_GAP / 2, width: plotWidth, height: laneH });
+        y += laneH + LANE_GAP + LANE_LABEL;
     }
     const axes: AxisBox[] = layout.axes.map((axis) => {
         const plot = plots[axis.plot] ?? plots[0];
@@ -108,19 +124,45 @@ export function hit(rects: Rect[], x: number, y: number): number {
     return rects.findIndex((r) => x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height);
 }
 
+/** Why the chart shows a plot per unit although one plot was asked for. */
+export type AutoStacked = 'narrow' | 'many';
+
 /**
  * Axis layout and geometry for a chart of the given size. Unit axes side by side that would
  * leave too little room to plot (many units on a phone) are stacked instead, one plot per
- * unit with its own readable axis; drawing and pointer use this one result.
+ * unit with its own readable axis ('narrow': one plot cannot be shown). More than three units
+ * are stacked too, a plot per unit reading better than two scales a side ('many'), unless one
+ * plot was picked by hand (`keepOne`). Drawing and pointer use this one result.
  */
 export function arrange(pens: AxisPen[], start: number, end: number, stacked: boolean,
-    manual: Record<string, AxisScale>, width: number, height: number): { layout: AxisLayout; geometry: Geometry } {
-    let layout = layoutAxes(pens, start, end, stacked, manual);
+    manual: Record<string, AxisScale>, width: number, height: number,
+    mode: PlotMode = 'unit', keepOne = false, minPlot = MIN_PLOT): { layout: AxisLayout; geometry: Geometry; autoStacked?: AutoStacked } {
+    let layout = layoutAxes(pens, start, end, stacked, manual, mode);
     const laneLabel = layout.lanes.length ? 8 : 0;
-    let g = geometry(width, height, layout, laneLabel);
-    if (!stacked && layout.axes.length > 1 && g.plotWidth < Math.max(120, width * 0.45)) {
-        layout = layoutAxes(pens, start, end, true, manual);
-        g = geometry(width, height, layout, laneLabel);
+    let g = geometry(width, height, layout, laneLabel, minPlot);
+    if (!stacked && layout.axes.length > 1) {
+        // (Also more than two axes on a phone: each unit gets its own plot and the plot its width.)
+        const narrow = g.plotWidth < Math.max(120, width * 0.45) || (width < 640 && layout.axes.length > 2);
+        const reason: AutoStacked | undefined = narrow ? 'narrow' : layout.axes.length > 3 && !keepOne ? 'many' : undefined;
+        if (reason) {
+            layout = layoutAxes(pens, start, end, true, manual);
+            g = geometry(width, height, layout, laneLabel, minPlot);
+            return { layout, geometry: g, autoStacked: reason };
+        }
     }
     return { layout, geometry: g };
+}
+
+/**
+ * The one rule the Plots menu and the chart settings show: whether One plot can be picked, and
+ * the note under the choices. Too narrow: it cannot. Many units: it can, and is then kept.
+ */
+export function plotChoice(autoStacked: AutoStacked | undefined): { singleDisabled: boolean; note: string | null } {
+    if (autoStacked === 'narrow') {
+        return { singleDisabled: true, note: 'Too narrow for the unit axes side by side: shown a plot per unit.' };
+    }
+    if (autoStacked === 'many') {
+        return { singleDisabled: false, note: 'More than three units: shown a plot per unit. Pick One plot to keep them together.' };
+    }
+    return { singleDisabled: false, note: null };
 }

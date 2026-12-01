@@ -1,0 +1,561 @@
+{
+  "custom": {
+    "configuration": "default"
+  },
+  "params": {
+    "chartId": ""
+  },
+  "propConfig": {
+    "params.chartId": {
+      "paramDirection": "input",
+      "persistent": true
+    }
+  },
+  "props": {
+    "defaultSize": {
+      "width": 1280,
+      "height": 900
+    }
+  },
+  "root": {
+    "type": "ia.container.flex",
+    "version": 0,
+    "meta": {
+      "name": "root"
+    },
+    "props": {
+      "direction": "column",
+      "style": {
+        "backgroundColor": "#fcfcfb"
+      }
+    },
+    "children": [
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
+          "name": "header"
+        },
+        "position": {
+          "shrink": 0,
+          "basis": "auto"
+        },
+        "props": {
+          "direction": "row",
+          "alignItems": "center",
+          "wrap": "wrap",
+          "style": {
+            "padding": "6px 12px",
+            "borderBottom": "1px solid #e0dfd9",
+            "gap": "4px 12px",
+            "backgroundColor": "#ffffff",
+            "minHeight": "44px"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "title"
+            },
+            "props": {
+              "style": {
+                "fontSize": "16px",
+                "fontWeight": "600"
+              },
+              "text": "PowerChart Ultra: two charts, each with its own urlKey"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "trends"
+            },
+            "props": {
+              "text": "Trends",
+              "url": "/trends",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "overview"
+            },
+            "props": {
+              "text": "Overview",
+              "url": "/overview",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "restricted"
+            },
+            "props": {
+              "text": "Restricted",
+              "url": "/restricted",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "timescale"
+            },
+            "props": {
+              "text": "Timescale",
+              "url": "/timescale",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "dashboard"
+            },
+            "props": {
+              "text": "Dashboard",
+              "url": "/dashboard",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "batches"
+            },
+            "props": {
+              "text": "Batches",
+              "url": "/batches",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "sync"
+            },
+            "props": {
+              "text": "Synchronised",
+              "url": "/sync",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.container.flex",
+            "version": 0,
+            "meta": {
+              "name": "spacer"
+            },
+            "position": {
+              "grow": 1
+            },
+            "props": {}
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "user"
+            },
+            "props": {
+              "style": {
+                "fontSize": "12px",
+                "color": "#52514e"
+              }
+            },
+            "position": {
+              "shrink": 0
+            },
+            "propConfig": {
+              "props.text": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "if({session.props.auth.authenticated}, 'Signed in as ' + {session.props.auth.user.userName}, 'Not signed in')"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "signIn"
+            },
+            "props": {
+              "text": "Sign in",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "90px"
+            },
+            "propConfig": {
+              "position.display": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "!{session.props.auth.authenticated}"
+                  }
+                }
+              }
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "login",
+                  "scope": "C",
+                  "config": {}
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "signOut"
+            },
+            "props": {
+              "text": "Sign out",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "90px"
+            },
+            "propConfig": {
+              "position.display": {
+                "binding": {
+                  "type": "expr",
+                  "config": {
+                    "expression": "{session.props.auth.authenticated}"
+                  }
+                }
+              }
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "logout",
+                  "scope": "C",
+                  "config": {}
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "type": "ia.container.flex",
+        "version": 0,
+        "meta": {
+          "name": "bar"
+        },
+        "position": {
+          "shrink": 0
+        },
+        "props": {
+          "direction": "row",
+          "alignItems": "center",
+          "style": {
+            "gap": "8px",
+            "padding": "6px 12px",
+            "borderBottom": "1px solid #e0dfd9"
+          }
+        },
+        "children": [
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "label"
+            },
+            "props": {
+              "style": {
+                "fontSize": "13px"
+              },
+              "text": "Main chart's configuration:"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "useDefault"
+            },
+            "props": {
+              "text": "Default",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "110px"
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "script",
+                  "scope": "G",
+                  "config": {
+                    "script": "\tself.view.custom.configuration = 'default'"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.input.button",
+            "version": 0,
+            "meta": {
+              "name": "useRestricted"
+            },
+            "props": {
+              "text": "Restricted",
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0,
+              "basis": "110px"
+            },
+            "events": {
+              "component": {
+                "onActionPerformed": {
+                  "type": "script",
+                  "scope": "G",
+                  "config": {
+                    "script": "\tself.view.custom.configuration = 'restricted'"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "current"
+            },
+            "props": {
+              "style": {
+                "fontSize": "13px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            },
+            "propConfig": {
+              "props.text": {
+                "binding": {
+                  "type": "property",
+                  "config": {
+                    "path": "view.custom.configuration"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "ia.display.label",
+            "version": 0,
+            "meta": {
+              "name": "sideLabel"
+            },
+            "props": {
+              "style": {
+                "fontSize": "13px"
+              },
+              "text": "Side chart:"
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.input.text-field",
+            "version": 0,
+            "meta": {
+              "name": "sideId"
+            },
+            "position": {
+              "basis": "240px"
+            },
+            "props": {
+              "text": "",
+              "placeholder": "Saved chart id for the side chart"
+            }
+          }
+        ]
+      },
+      {
+        "type": "mustrysolutions.powerchartultra.chart",
+        "version": 0,
+        "meta": {
+          "name": "main"
+        },
+        "position": {
+          "grow": 1,
+          "shrink": 1,
+          "basis": "300px"
+        },
+        "props": {
+          "configuration": "default",
+          "chartUrl": "/pair/{chartId}",
+          "newChartUrl": "/pair",
+          "urlKey": "main",
+          "panel": {
+            "open": false,
+            "width": 320
+          },
+          "initial": {
+            "pens": [
+              {
+                "path": "[default]PowerChartDemo/Line1/Flow"
+              },
+              {
+                "path": "[default]PowerChartDemo/Line1/Temperature"
+              },
+              {
+                "path": "[default]PowerChartDemo/Line1/Pressure"
+              },
+              {
+                "path": "[default]PowerChartDemo/Line1/Mode"
+              }
+            ],
+            "span": "8h",
+            "live": true,
+            "stacked": false
+          }
+        },
+        "propConfig": {
+          "props.chartId": {
+            "binding": {
+              "type": "property",
+              "config": {
+                "path": "view.params.chartId"
+              }
+            }
+          },
+          "props.configuration": {
+            "binding": {
+              "type": "property",
+              "config": {
+                "path": "view.custom.configuration"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "mustrysolutions.powerchartultra.chart",
+        "version": 0,
+        "meta": {
+          "name": "side"
+        },
+        "position": {
+          "grow": 1,
+          "shrink": 1,
+          "basis": "300px"
+        },
+        "props": {
+          "configuration": "default",
+          "chartUrl": "/pair/{chartId}",
+          "newChartUrl": "/pair",
+          "urlKey": "side",
+          "panel": {
+            "open": false,
+            "width": 320
+          },
+          "initial": {
+            "pens": [
+              {
+                "path": "[default]PowerChartDemo/Tank/Level"
+              }
+            ],
+            "span": "8h",
+            "live": true,
+            "stacked": false
+          }
+        },
+        "propConfig": {
+          "props.chartId": {
+            "binding": {
+              "type": "property",
+              "config": {
+                "path": "/root/bar/sideId.props.text"
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

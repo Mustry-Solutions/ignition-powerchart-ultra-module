@@ -4,10 +4,19 @@
   "adminRole": "Administrator",
   "saveRoles": [],
   "shareRoles": [],
-  "historianProviders": [],
-  "browseRoots": ["[default]PowerChartDemo"],
-  "maxPens": 20,
-  "maxRangeDays": 366,
+  "historianProviders": [
+    "Core"
+  ],
+  "browseRoots": [
+    "[default]PowerChartDemo"
+  ],
   "alarmJournal": "Journal",
-  "maxExportPoints": 2000000
+  "noteRoles": [],
+  "stateColors": [
+    "Auto = #2e7d32",
+    "Cleaning = #2f6fb0",
+    "Manual = #b26a00",
+    "True = #6a3fc1",
+    "False = #b9b8b2"
+  ]
 }

@@ -1,13 +1,15 @@
 package com.mustrysolutions.powerchartultra.gateway.history;
 
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 import com.inductiveautomation.ignition.common.QualifiedPath;
-import com.inductiveautomation.ignition.common.QualifiedPathUtils;
 import com.inductiveautomation.ignition.common.StreamingDatasetWriter;
 import com.inductiveautomation.ignition.common.model.values.QualityCode;
 import com.inductiveautomation.ignition.common.sqltags.history.Aggregate;
@@ -18,7 +20,8 @@ import com.inductiveautomation.ignition.common.sqltags.history.TagHistoryQueryFl
 import com.inductiveautomation.ignition.common.util.Flags;
 import com.inductiveautomation.ignition.gateway.historian.TagHistoryManager;
 
-import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
+import com.mustrysolutions.powerchartultra.gateway.Errors;
+import com.mustrysolutions.powerchartultra.gateway.tags.PathRules.TagRef;
 
 /**
  * Reads one pen's history through the platform's tag history manager, so any historian
@@ -29,76 +32,193 @@ import com.mustrysolutions.powerchartultra.gateway.history.PathRules.TagRef;
  * the range than the chart can show ({@code rawLimit}, sized to the chart width by the
  * component), it asks the historian for {@code buckets} slices of mean, minimum and
  * maximum instead; a historian that cannot aggregate gets its raw data bucketed here.
+ *
+ * <p>A platform read is never stopped once it runs: a writer that throws makes the platform log
+ * "Error executing historical tag read". A read with more points than wanted is drained (the rest
+ * read and left out, so memory stays bounded), and a read given up ({@code cancelled}: a newer
+ * range, the chart closed) drains and drops what comes, or is not started at all. A read past
+ * its request's deadline is not started either, and one that runs past it drops what comes and
+ * ends with {@link TimedOut}.
  */
 public final class HistoryService {
 
-    private static final long TIMEOUT_S = 120;
+    /**
+     * Longest wait for one platform read: shorter than a request's own deadline
+     * ({@link HistoryRequests#REQUEST_TIMEOUT_MS}), which is shorter than the browser's, so the
+     * chart hears which pen did not answer instead of only that the request failed.
+     */
+    static final long TIMEOUT_S = 90;
 
     private final TagHistoryManager history;
+    private final BooleanSupplier cancelled;
+    /** No platform read starts after this time (ms); a running one gives up its rows. */
+    private final long deadline;
+    private final Threads threads;
 
-    public HistoryService(TagHistoryManager history) {
-        this.history = history;
-    }
+    /**
+     * Where a platform read takes its place on the query threads (see {@link QueryThreads}): by
+     * the historian of its tag. It may refuse the read with {@link Busy}.
+     */
+    public interface Threads {
+        Threads NONE = (tag, deadline) -> () -> { };
 
-    /** Thrown inside the writer to stop a raw read that has more points than wanted. */
-    static final class LimitReached extends RuntimeException {
-        LimitReached() {
-            super("limit reached", null, false, false);
+        AutoCloseable enter(TagRef tag, long deadline);
+
+        /**
+         * A place by the historian already read for the tag ({@code historian}, null when it was not
+         * read): taken at once, nothing read. By the tag when no historian is given.
+         */
+        default AutoCloseable enter(TagRef tag, String historian, long deadline) {
+            return enter(tag, deadline);
         }
     }
 
+    public HistoryService(TagHistoryManager history) {
+        this(history, () -> false);
+    }
+
+    /**
+     * With {@code cancelled}, asked before every platform read and for every row: once it says
+     * true no new read starts and a running one drains without keeping anything, and the read in
+     * progress ends with {@link Superseded}.
+     */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled) {
+        this(history, cancelled, Long.MAX_VALUE);
+    }
+
+    /** With a {@code deadline} (ms since the epoch) checked before every platform read and for every row. */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled, long deadline) {
+        this(history, cancelled, deadline, Threads.NONE);
+    }
+
+    /** With each platform read taking its place on the query threads through {@code threads}. */
+    public HistoryService(TagHistoryManager history, BooleanSupplier cancelled, long deadline, Threads threads) {
+        this.history = history;
+        this.cancelled = cancelled;
+        this.deadline = deadline;
+        this.threads = threads;
+    }
+
+    /**
+     * A read that ended for a reason of its own, not a historian's error: passed on as it is,
+     * never taken for a historian that cannot do something (and then read another way).
+     */
+    public abstract static class Stop extends RuntimeException {
+        Stop(String message) {
+            super(message, null, false, false);
+        }
+    }
+
+    /** The request's deadline passed: the read was not started or its rows were dropped, nothing logged. */
+    public static final class TimedOut extends Stop {
+        public TimedOut() {
+            super("The historian did not answer in time.");
+        }
+
+        public TimedOut(String message) {
+            super(message);
+        }
+    }
+
+    /** The read was not started: its historian holds too many reads that never ended (see {@link QueryThreads}). */
+    public static final class Busy extends Stop {
+        public Busy(String message) {
+            super(message);
+        }
+    }
+
+    private boolean pastDeadline() {
+        return deadline != Long.MAX_VALUE && System.currentTimeMillis() >= deadline;
+    }
+
+    /** The read was given up (a newer range, the chart closed): nothing to answer, nothing logged. */
+    public static final class Superseded extends Stop {
+        Superseded() {
+            super("A newer request replaced this one.");
+        }
+    }
+
+    /**
+     * The history path of a tag: through its tag provider ({@code prov:default:/tag:Plant/Flow}), so
+     * the platform reads the history of that provider's tag from the historian the tag names. Not
+     * {@code QualifiedPathUtils.toPathFromHistoricalString("[default]Plant/Flow")}: that puts the
+     * provider in a historian's place ({@code histprov:default:/tag:Plant/Flow}), and once a historian
+     * has the tag provider's name the platform reads that historian, another tag's history maybe
+     * (8.3.6, checked).
+     */
     public static QualifiedPath qualified(TagRef tag) {
-        return QualifiedPathUtils.toPathFromHistoricalString(tag.full());
+        return new QualifiedPath.Builder().setProvider(tag.provider()).setTag(tag.path()).build();
     }
 
     /**
      * One pen over [start, end]: raw when it has at most {@code rawLimit} points, else
      * aggregated into {@code buckets} slices. Discrete pens are never averaged. The last
      * stored value before the start always leads, so a held value draws from the left edge.
+     * With {@code gapAfter} (from the tag's history settings, see {@link Gaps}) a time longer
+     * than that without a stored value is a gap. On a historian of this {@code type} (how its
+     * share of good is given, see {@link HistorianType}).
      */
-    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete)
-            throws Exception {
+    public Series query(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type) throws Exception {
+        Read r = read(tag, start, end, rawLimit, buckets, discrete, gapAfter, type);
+        long width = r.bucketed() ? Math.max(1, (end - start) / Math.max(1, buckets))
+            : type.lineSlices(start, end, buckets).slice();
+        // (A slice's point stands for values anywhere in its slice; the fallback's lies at its middle.)
+        long slack = r.series().mode() == Series.Mode.RAW ? 0 : r.bucketed() ? 2 * width : width;
+        // (A discrete pen bucketed here kept only its changes: its gaps were found from every stored value.)
+        boolean between = !(r.bucketed() && r.series().mode() == Series.Mode.RAW);
+        return Gaps.mark(r.series(), gapAfter, slack, end, r.storedAt() == 0 ? null : r.storedAt(), between);
+    }
+
+    /** A pen's series as read, whether it was bucketed here, and its last stored value's time (0: none). */
+    record Read(Series series, boolean bucketed, long storedAt) {}
+
+    Read read(TagRef tag, long start, long end, int rawLimit, int buckets, boolean discrete, long gapAfter,
+            HistorianType type) throws Exception {
         // Ask for the number of stored points first, so a pen with too many is not read raw
         // at all (stopping a raw read early makes the platform log an error).
         // What the historian holds up to the end, taken before the data is read: a value
         // committed later (store and forward catching up) then counts as not held, so the
         // browser keeps its live copy rather than losing it.
-        Point lastStored = lastBefore(tag, end + 1);
+        Point lastStored = lastBefore(tag, end + 1, type);
         long storedAt = lastStored == null ? 0L : lastStored.t();
-        long count = countPoints(tag, start, end);
+        long count = countPoints(tag, start, end, type);
         if (count < 0 || count <= rawLimit) {
             Series raw = new Series(Series.Mode.RAW);
             // Room for the bounding value on each side, so a pen of exactly rawLimit points
-            // is not cut off (and the read not stopped).
+            // is not cut off. (More than that, values stored since the count or a historian that
+            // cannot count: read and left out, never stopped for.)
             if (readRaw(tag, start, end, rawLimit + 2, raw)) {
                 raw.storedUntil(storedAt);
-                return withPrior(tag, start, raw);
+                return new Read(withPrior(tag, start, raw, type), false, storedAt);
             }
         }
         if (!discrete) {
             try {
-                Series agg = readAggregated(tag, start, end, buckets);
+                Series agg = readAggregated(tag, start, end, buckets, type);
                 if (agg.size() > 0) {
                     // The last value the historian holds: its slices cover up to there only.
                     endOnBad(start, agg, lastStored);
                     agg.storedUntil(storedAt);
-                    return withPrior(tag, start, agg);
+                    return new Read(withPrior(tag, start, agg, type), false, storedAt);
                 }
+            } catch (Stop e) {
+                throw e;
             } catch (Exception e) {
                 // Not every historian aggregates: fall back to bucketing the raw data here.
             }
         }
         // Stream every stored point of the range into the slices; nothing is held in memory.
-        Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete);
-        Point prior = lastBefore(tag, start);
+        Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete, gapAfter);
+        Point prior = lastBefore(tag, start, type);
         if (prior != null) {
             slices.add(prior.t(), prior.v(), prior.q());
         }
         BucketWriter w = new BucketWriter(slices);
-        run(rawParams(tag, start, end, false), w);
+        run(tag, rawParams(tag, start, end, false), w);
         Series out = slices.result();
         out.storedUntil(storedAt);
-        return out;
+        return new Read(out, true, storedAt);
     }
 
     /**
@@ -109,11 +229,17 @@ public final class HistoryService {
 
     /**
      * A range that ends while a bad value is held: its last slice is only partly bad, so
-     * nothing later would start the gap. The last stored value before the end decides.
+     * nothing later would start the gap. The last stored value before the end decides. When a
+     * slice after it already starts the gap (an empty slice whose held value was bad, as a whole
+     * edge slice beyond the fault can be), the gap starts at that bad value, not at the slice.
      */
     static void endOnBad(long start, Series agg, Point last) {
         int k = agg.size() - 1;
         if (agg.quality(k) == Series.BAD) {
+            if (last != null && last.q() == Series.BAD && agg.value(k) == null && k > 0
+                    && agg.quality(k - 1) != Series.BAD && last.t() > agg.time(k - 1) && last.t() < agg.time(k)) {
+                agg.replaceLast(last.t(), null, Series.BAD);
+            }
             return;
         }
         if (last != null && last.q() == Series.BAD && last.t() >= start) {
@@ -123,6 +249,31 @@ public final class HistoryService {
 
     /** Stored points in [start, end] from the historian's Count aggregate, or -1 when it cannot say. */
     public long countPoints(TagRef tag, long start, long end) {
+        return countPoints(tag, start, end, HistorianType.UNKNOWN);
+    }
+
+    /**
+     * As {@link #countPoints(TagRef, long, long)} on a historian of this type: one that leaves out
+     * a slice with nothing stored ({@link HistorianType#omitsEmptySlices}) and answers no row has
+     * nothing stored in the range, 0.
+     */
+    public long countPoints(TagRef tag, long start, long end, HistorianType type) {
+        long n = counted(tag, start, end, type);
+        return n == NONE_STORED ? 0 : n;
+    }
+
+    /** What {@link #counted} answers for a range a historian that omits empty slices gave no Count row for. */
+    private static final long NONE_STORED = -2;
+
+    /**
+     * As {@link #countPoints(TagRef, long, long, HistorianType)}, with a range that has no Count row
+     * on a historian that omits empty slices told apart from a count of 0 ({@link #NONE_STORED}):
+     * there a slice of only bad samples has a row of Count 0, so only no row says nothing is stored.
+     * (Through the platform, a slice its historian gave no row for comes as a row of no value and
+     * {@code Bad_NotFound}: no row with a value is no row. The TimescaleDB historian's Count leaves
+     * a value stored at {@code end} itself out, 8.3.6, measured.)
+     */
+    private long counted(TagRef tag, long start, long end, HistorianType type) {
         int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
         try {
             BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
@@ -134,17 +285,18 @@ public final class HistoryService {
                 .returnFormat(ReturnFormat.Wide)
                 .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
                 .build();
-            Series out = new Series(Series.Mode.AGGREGATED);
-            run(params, new WideWriter(out));
-            long total = 0;
-            for (int i = 0; i < out.size(); i++) {
-                if (out.value(i) instanceof Number n) {
-                    total += n.longValue();
-                } else {
-                    return -1;
-                }
+            CountWriter w = new CountWriter();
+            run(tag, params, w);
+            if (w.unknown) {
+                return -1;
             }
-            return out.size() == 0 ? -1 : total;
+            if (type.omitsEmptySlices() && w.valued == 0) {
+                // (No slice the historian gave a row for: the platform answers each with no value.)
+                return NONE_STORED;
+            }
+            return w.rows > 0 ? w.total : -1;
+        } catch (Stop e) {
+            throw e;
         } catch (Exception e) {
             return -1;
         }
@@ -163,15 +315,15 @@ public final class HistoryService {
      * not change in the range still draws, and step lanes start at the left edge. Not every
      * historian returns this bounding value itself.
      */
-    Series withPrior(TagRef tag, long start, Series data) throws Exception {
+    Series withPrior(TagRef tag, long start, Series data, HistorianType type) throws Exception {
         if (data.size() > 0 && data.time(0) <= start) {
             return data;
         }
-        Point p = lastBefore(tag, start);
+        Point p = lastBefore(tag, start, type);
         if (p == null) {
             return data;
         }
-        Series out = new Series(data.mode());
+        Series out = new Series(data.mode(), data.texts());
         double d = Buckets.toDouble(p.v());
         Double band = Double.isNaN(d) ? null : d;
         out.add(p.t(), p.v(), band, band, p.q());
@@ -188,11 +340,14 @@ public final class HistoryService {
         return out;
     }
 
-    /** The last stored point before {@code before}, searching back at most a year; null when none. */
-    public Point lastBefore(TagRef tag, long before) throws Exception {
+    /**
+     * The last stored point before {@code before}, searching back at most a year, on a historian of
+     * this {@code type} (see {@link #lastIn}); null when none.
+     */
+    public Point lastBefore(TagRef tag, long before, HistorianType type) throws Exception {
         long searched = 0;
         for (long window : PRIOR_WINDOWS) {
-            Point p = lastIn(tag, before - window, before - 1 - searched, 0);
+            Point p = lastIn(tag, before - window, before - 1 - searched, 0, type);
             if (p != null) {
                 return p;
             }
@@ -206,42 +361,83 @@ public final class HistoryService {
 
     /**
      * The last point in [from, to]: a read that is cut off is split, the later half first,
-     * so the answer is exact however dense the data is.
+     * so the answer is exact however dense the data is. On a historian that omits empty slices
+     * ({@link HistorianType#omitsEmptySlices}) a window its Count gives no row for has nothing
+     * stored: null, nothing read raw.
      */
-    Point lastIn(TagRef tag, long from, long to, int depth) throws Exception {
+    Point lastIn(TagRef tag, long from, long to, int depth, HistorianType type) throws Exception {
         if (to < from) {
             return null;
         }
         // A count of 0 is not taken as empty: some historians count only good samples, and
-        // a window of bad samples alone is exactly the value that must come before a range.
-        long count = countPoints(tag, from, to);
+        // a window of bad samples alone is exactly the value that must come before a range. (No
+        // Count row at all is empty, on a historian that leaves empty slices out.)
+        // (Counted through to + 1: a Count leaves a value stored at its end out, as the TimescaleDB
+        // historian's does, and one stored on the window's last millisecond is not nothing stored.)
+        long count = counted(tag, from, to + 1, type);
+        if (count == NONE_STORED) {
+            return null;
+        }
         if (count > LAST_READ && depth <= 40 && to - from >= 2) {
             // Too many to read whole: split before reading, so no read is ever stopped.
             long mid = from + (to - from) / 2;
-            Point later = lastIn(tag, mid + 1, to, depth + 1);
-            return later != null ? later : lastIn(tag, from, mid, depth + 1);
+            Point later = lastIn(tag, mid + 1, to, depth + 1, type);
+            return later != null ? later : lastIn(tag, from, mid, depth + 1, type);
         }
-        Series s = new Series(Series.Mode.RAW);
-        boolean complete = readExport(tag, from, to, LAST_READ, s);
-        if (complete || depth > 40 || to - from < 2) {
-            if (s.size() == 0) {
-                return null;
+        if (count < 0 && to - from >= UNCOUNTED_FIRST_PART) {
+            return lastUncounted(tag, from, to);
+        }
+        // At most LAST_READ points: read through, keeping only the last.
+        LastWriter w = new LastWriter();
+        run(tag, rawParams(tag, from, to, false), w);
+        return w.last;
+    }
+
+    /** First part read from the newest end when the historian cannot count; each next one twice as long. */
+    static final long UNCOUNTED_FIRST_PART = 3_600_000L;
+    /** Longest part read at once when the historian cannot count. */
+    static final long UNCOUNTED_MAX_PART = 7 * 86_400_000L;
+
+    /**
+     * The last point in [from, to] on a historian that cannot count: read in parts from the newest
+     * end (an hour, then twice as long each time, at most a week), stopping at the first part that
+     * has a point, so a year of dense values long before the range is never read whole.
+     */
+    private Point lastUncounted(TagRef tag, long from, long to) throws Exception {
+        long part = UNCOUNTED_FIRST_PART;
+        for (long end = to; end >= from;) {
+            long begin = Math.max(from, end - part + 1);
+            LastWriter w = new LastWriter();
+            run(tag, rawParams(tag, begin, end, false), w);
+            if (w.last != null) {
+                return w.last;
             }
-            int i = s.size() - 1;
-            return new Point(s.time(i), s.value(i), s.quality(i));
+            end = begin - 1;
+            part = Math.min(part * 2, UNCOUNTED_MAX_PART);
         }
-        long mid = from + (to - from) / 2;
-        Point later = lastIn(tag, mid + 1, to, depth + 1);
-        return later != null ? later : lastIn(tag, from, mid, depth + 1);
+        return null;
+    }
+
+    /** Tall rows, of which only the last is kept. */
+    private static final class LastWriter extends TallRows {
+        Point last;
+
+        @Override
+        void point(long t, Object v, int q) {
+            if (last == null || t >= last.t()) {
+                last = new Point(t, v, q);
+            }
+        }
     }
 
     /**
      * Reads raw points into {@code out}; false when there were more than {@code limit}
-     * (then {@code out} holds the first {@code limit}).
+     * (then {@code out} holds the first {@code limit}). The read is never stopped (that makes the
+     * platform log an error): the rest is read and left out.
      */
     public boolean readRaw(TagRef tag, long start, long end, int limit, Series out) throws Exception {
         TallWriter w = new TallWriter(out, limit);
-        run(rawParams(tag, start, end, true), w);
+        run(tag, rawParams(tag, start, end, true), w);
         return !w.limited;
     }
 
@@ -263,50 +459,32 @@ public final class HistoryService {
     }
 
     /**
-     * Raw points for an export: only what is stored in [start, end], no bounding or seed
-     * values. False when there were more than {@code limit}.
-     */
-    public boolean readExport(TagRef tag, long start, long end, int limit, Series out) throws Exception {
-        TallWriter w = new TallWriter(out, limit);
-        run(rawParams(tag, start, end, false), w);
-        return !w.limited;
-    }
-
-    /**
-     * The end of the next export page from {@code from}: the whole range when it holds at
-     * most {@code limit} points, else halved until it does, so each page is read whole and
-     * never stopped (a stopped read makes the platform log an error). The range end when
-     * the historian cannot count.
-     */
-    public long pageEnd(TagRef tag, long from, long end, int limit) {
-        long to = end;
-        for (int i = 0; i < 48; i++) {
-            long count = countPoints(tag, from, to);
-            if (count < 0 || count <= limit || to - from < 2) {
-                return to;
-            }
-            to = from + (to - from) / 2;
-        }
-        return to;
-    }
-
-    /**
      * Mean, minimum and maximum per slice, with the count and share of good samples, in one
      * wide query. The mean is the plain mean of the stored samples, as the fallback computes
      * it, and nothing is interpolated. A slice with nothing stored is left out, so the line
      * runs between its neighbours as raw data draws (a value that did not change is not
-     * stored again); a slice of only bad samples is a gap, a partly bad one uncertain.
+     * stored again); a slice of only bad samples is a gap, a partly bad one uncertain. Where the
+     * historian's Count leaves samples out ({@link HistorianType#zeroCountIsEmpty}), a slice it
+     * counts as 0 beside a mean is drawn uncertain: values whose quality its aggregates cannot tell.
      */
     public Series readAggregated(TagRef tag, long start, long end, int buckets) throws Exception {
+        return readAggregated(tag, start, end, buckets, HistorianType.UNKNOWN);
+    }
+
+    /** As {@link #readAggregated}, its share of good read on the historian's own scale (see {@link HistorianType}). */
+    public Series readAggregated(TagRef tag, long start, long end, int buckets, HistorianType type) throws Exception {
         try {
-            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage);
+            return readAggregated(tag, start, end, buckets, AggregationMode.SimpleAverage, type);
+        } catch (Stop e) {
+            throw e;
         } catch (Exception e) {
             // A historian without the simple mean: its own (time-weighted) average.
-            return readAggregated(tag, start, end, buckets, AggregationMode.Average);
+            return readAggregated(tag, start, end, buckets, AggregationMode.Average, type);
         }
     }
 
-    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean) throws Exception {
+    private Series readAggregated(TagRef tag, long start, long end, int buckets, Aggregate mean, HistorianType type)
+            throws Exception {
         QualifiedPath p = qualified(tag);
         // The count tells an empty slice (nothing stored: the value did not change) from
         // one whose samples were bad.
@@ -317,58 +495,146 @@ public final class HistoryService {
         // nothing until it recovers) has a share of 0.
         List<Aggregate> modes = List.of(mean, AggregationMode.Minimum, AggregationMode.Maximum, AggregationMode.Count,
             AggregationMode.PctGood);
+        // (Slices the historian aggregates whole, the two at the edges too: see HistorianType.)
+        HistorianType.Slices plan = type.lineSlices(start, end, buckets);
         BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
             .paths(List.of(p, p, p, p, p))
             .aliases(List.of("avg", "min", "max", "count", "pctgood"))
             .aggregationModes(modes)
             .aggregationMode(mean)
-            .startDate(new Date(start))
-            .endDate(new Date(end))
-            .returnSize(Math.max(1, buckets))
+            .startDate(new Date(plan.from()))
+            .endDate(new Date(plan.to()))
+            .returnSize(plan.count())
             .returnFormat(ReturnFormat.Wide)
             .queryFlags(Flags.of(TagHistoryQueryFlags.NO_INTERPOLATION))
             .build();
         Series out = new Series(Series.Mode.AGGREGATED);
         // The last slice starts about one slice width before the end (half a width of margin
         // for the historian's rounding of slice times).
-        long width = Math.max(1, (end - start) / Math.max(1, buckets));
+        long width = plan.slice();
         // Only a slice still filling (one that reaches now) has part of it in the future; a
         // past range's last slice is judged like any other.
         long now = System.currentTimeMillis();
-        boolean open = end > now - width;
-        run(params, new WideWriter(out, open ? Math.min(end, now) - width - width / 2 : Long.MAX_VALUE));
+        boolean open = plan.to() > now - width;
+        WideWriter w = new WideWriter(out, open ? Math.min(plan.to(), now) - width - width / 2 : Long.MAX_VALUE, type,
+            width, plan.to());
+        run(tag, params, w);
+        return w.unsure.isEmpty() ? out : settle(tag, out, w.unsure, SETTLE_LIMIT);
+    }
+
+    /** Most stored values read one by one to tell the quality of slices the aggregates leave unsure. */
+    static final long SETTLE_LIMIT = 200_000;
+    /** Most reads made for them (one per run of such slices side by side). */
+    static final int SETTLE_READS = 50;
+
+    /**
+     * The series with its unsure slices (a zero count beside a mean, see {@link WideWriter}) told
+     * by their stored values, read one by one within {@code limit} values ({@link #SETTLE_LIMIT}) and
+     * {@link #SETTLE_READS} reads: a slice with nothing stored is left out as any empty one, one of
+     * only bad values is a gap, any other drawn from its good and uncertain values (uncertain when
+     * some were not good). A slice not read within the budget stays as it was: drawn, uncertain.
+     */
+    Series settle(TagRef tag, Series agg, List<WideWriter.Unsure> unsure, long limit) throws Exception {
+        Map<Integer, SettleWriter.Tally> told = new HashMap<>();
+        long budget = limit;
+        int reads = 0;
+        for (int i = 0; i < unsure.size() && budget > 0 && reads < SETTLE_READS;) {
+            int j = i + 1;
+            while (j < unsure.size() && unsure.get(j).from() == unsure.get(j - 1).to()) {
+                j++;
+            }
+            List<WideWriter.Unsure> part = unsure.subList(i, j);
+            SettleWriter sw = new SettleWriter(part, budget);
+            reads++;
+            try {
+                run(tag, rawParams(tag, part.get(0).from(), part.get(part.size() - 1).to() - 1, false), sw);
+            } catch (Stop e) {
+                throw e;
+            } catch (Exception e) {
+                // (Not told: these slices stay drawn as uncertain.)
+                sw.over = true;
+            }
+            budget -= sw.rows;
+            if (!sw.over) {
+                for (int k = 0; k < part.size(); k++) {
+                    told.put(part.get(k).index(), sw.tallies[k]);
+                }
+            }
+            i = j;
+        }
+        if (told.isEmpty()) {
+            return agg;
+        }
+        Series out = new Series(agg.mode(), agg.texts());
+        Map<Integer, WideWriter.Unsure> byIndex = new HashMap<>();
+        unsure.forEach(u -> byIndex.put(u.index(), u));
+        for (int i = 0; i < agg.size(); i++) {
+            SettleWriter.Tally t = told.get(i);
+            if (t == null) {
+                out.add(agg.time(i), agg.value(i), agg.min(i), agg.max(i), agg.quality(i));
+            } else if (t.good + t.uncertain > 0) {
+                out.add(agg.time(i), t.sum / (t.good + t.uncertain), t.lo, t.hi,
+                    t.bad + t.uncertain > 0 ? Series.UNCERTAIN : Series.GOOD);
+            } else if (t.bad > 0 || byIndex.get(i).noShare() && out.size() > 0
+                    && out.quality(out.size() - 1) != Series.BAD) {
+                // (Only bad values: a gap. Nothing stored with a share of good of 0: the gap starts, as WideWriter says.)
+                out.add(agg.time(i), null, null, null, Series.BAD);
+            }
+        }
         return out;
     }
 
-    private void run(BasicTagHistoryQueryParams params, Writer w) throws Exception {
-        try {
-            history.queryHistory(params, w);
-        } catch (LimitReached e) {
-            w.done.countDown();
-            return;
-        } catch (RuntimeException e) {
-            if (hasCause(e, LimitReached.class)) {
-                w.done.countDown();
-                return;
+    /**
+     * One platform read, not started when the read was given up already; the writer drains it and
+     * drops the rows once it is given up, so it ends quietly with {@link Superseded}.
+     */
+    void run(TagRef tag, BasicTagHistoryQueryParams params, Writer w) throws Exception {
+        if (cancelled.getAsBoolean()) {
+            throw new Superseded();
+        }
+        if (pastDeadline()) {
+            throw new TimedOut();
+        }
+        w.cancelled = deadline == Long.MAX_VALUE ? cancelled : () -> cancelled.getAsBoolean() || pastDeadline();
+        boolean finished;
+        // (Its place on the query threads for as long as the historian has it, past the deadline too.)
+        try (AutoCloseable place = threads.enter(tag, deadline)) {
+            // (Taking the place may read the tag's historian, until the deadline at most.)
+            if (pastDeadline()) {
+                throw new TimedOut();
             }
+            history.queryHistory(params, w);
+            long wait = TimeUnit.SECONDS.toMillis(TIMEOUT_S);
+            if (deadline != Long.MAX_VALUE) {
+                wait = Math.max(1, Math.min(wait, deadline - System.currentTimeMillis()));
+            }
+            finished = w.done.await(wait, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            // (The read goes on: what it still writes is dropped.)
+            w.abandoned = true;
+            Thread.currentThread().interrupt();
             throw e;
         }
-        if (!w.done.await(TIMEOUT_S, TimeUnit.SECONDS)) {
-            throw new IllegalStateException("The historian did not answer within " + TIMEOUT_S + " s.");
+        if (!finished) {
+            w.abandoned = true;
+            if (pastDeadline()) {
+                throw new TimedOut();
+            }
+            throw new Errors.Told("The historian did not answer within " + TIMEOUT_S + " s.");
         }
         Exception e = w.error.get();
-        if (e != null && !hasCause(e, LimitReached.class)) {
+        if (e != null) {
             throw e;
         }
-    }
-
-    private static boolean hasCause(Throwable t, Class<?> type) {
-        for (Throwable c = t; c != null; c = c.getCause()) {
-            if (type.isInstance(c)) {
-                return true;
-            }
+        if (cancelled.getAsBoolean()) {
+            throw new Superseded();
         }
-        return false;
+        if (pastDeadline()) {
+            throw new TimedOut();
+        }
+        if (w.failed != null) {
+            throw w.failed;
+        }
     }
 
     static int quality(QualityCode q) {
@@ -395,10 +661,40 @@ public final class HistoryService {
         return v;
     }
 
-    private abstract static class Writer implements StreamingDatasetWriter {
+    /**
+     * A platform read's rows. A writer never throws (the platform would log the read as an error):
+     * past its limit, or once the read is given up or abandoned, it reads on and keeps nothing.
+     */
+    abstract static class Writer implements StreamingDatasetWriter {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Exception> error = new AtomicReference<>();
         String[] columns = new String[0];
+        volatile BooleanSupplier cancelled = () -> false;
+        /** The reader stopped waiting (timed out): rows still coming are dropped. */
+        volatile boolean abandoned;
+
+        /** A row that could not be taken: the read is drained and fails with it afterwards. */
+        volatile RuntimeException failed;
+
+        /** Whether rows are only read through now, nothing kept. */
+        boolean dropping() {
+            return abandoned || failed != null || cancelled.getAsBoolean();
+        }
+
+        @Override
+        public final void write(Object[] row, QualityCode[] qualities) {
+            if (dropping()) {
+                return;
+            }
+            try {
+                row(row, qualities);
+            } catch (RuntimeException e) {
+                failed = e;
+            }
+        }
+
+        /** Takes one row. */
+        abstract void row(Object[] row, QualityCode[] qualities);
 
         @Override
         public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
@@ -426,14 +722,11 @@ public final class HistoryService {
         }
     }
 
-    /** Tall rows: path, value, quality, timestamp. */
-    private static final class TallWriter extends Writer {
+    /** Tall rows: path, value, quality, timestamp; the first {@code limit} kept, the rest read through. */
+    static final class TallWriter extends TallRows {
         private final Series out;
         private final int limit;
         boolean limited;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         TallWriter(Series out, int limit) {
             this.out = out;
@@ -441,49 +734,30 @@ public final class HistoryService {
         }
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        public void write(Object[] row, QualityCode[] qualities) {
+        void point(long t, Object v, int q) {
             if (out.size() >= limit) {
                 limited = true;
-                throw new LimitReached();
+                return;
             }
-            out.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+            out.add(t, v, q);
         }
     }
 
-    private static int column(QualityCode[] qualities, int i) {
+    static int column(QualityCode[] qualities, int i) {
         return qualities != null && qualities.length > i ? quality(qualities[i]) : Series.GOOD;
     }
 
     /** Tall rows streamed into slices, nothing kept. */
-    private static final class BucketWriter extends Writer {
+    private static final class BucketWriter extends TallRows {
         private final Buckets slices;
-        private int vi = 1;
-        private int qi = 2;
-        private int ti = 3;
 
         BucketWriter(Buckets slices) {
             this.slices = slices;
         }
 
         @Override
-        public void initialize(String[] columnNames, Class<?>[] columnTypes, boolean hasQualityData, int expectedRows) {
-            super.initialize(columnNames, columnTypes, hasQualityData, expectedRows);
-            vi = index("value", 1);
-            qi = index("quality", 2);
-            ti = index("timestamp", 3);
-        }
-
-        @Override
-        public void write(Object[] row, QualityCode[] qualities) {
-            slices.add(time(row[ti]), value(row[vi]), quality(rowQuality(row, qi, vi, qualities)));
+        void point(long t, Object v, int q) {
+            slices.add(t, v, q);
         }
     }
 
@@ -498,69 +772,12 @@ public final class HistoryService {
         return qualities != null && vi < qualities.length ? qualities[vi] : null;
     }
 
-    /** A share as a fraction: some historians give a percentage. NaN stays NaN. */
+    /**
+     * A share as a fraction: some historians give a percentage. NaN stays NaN. Only a guess for a
+     * historian of unknown type: 1 may be all or one percent (see {@link HistorianType#fraction}).
+     */
     static double fraction(double x) {
         return x > 1.0001 && x <= 100.0001 ? x / 100 : x;
     }
 
-    /** Wide rows: timestamp, avg, min, max, count, share of good samples. */
-    private static final class WideWriter extends Writer {
-        private final Series out;
-        /** Slices starting after this one reach the range's end (and maybe beyond now). */
-        private final long lastSliceFrom;
-
-        WideWriter(Series out) {
-            this(out, Long.MAX_VALUE);
-        }
-
-        WideWriter(Series out, long lastSliceFrom) {
-            this.out = out;
-            this.lastSliceFrom = lastSliceFrom;
-        }
-
-        @Override
-        public void write(Object[] row, QualityCode[] qualities) {
-            // A slice with nothing stored is left out (the line runs from the slice before
-            // to the one after, as raw data draws). The count decides, not the values: the
-            // Core historian returns arbitrary numbers marked good for an empty slice.
-            // (The Core historian counts bad samples too; its share of bad samples is no help
-            // here, as it reports one for empty slices as well.)
-            if (row.length > 4 && row[4] instanceof Number c && c.longValue() == 0) {
-                // Nothing stored here. After the series has begun, a share of good of exactly 0
-                // means the value held through the slice was bad: the gap starts (once).
-                if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
-                        && row[5] instanceof Number pg && fraction(pg.doubleValue()) == 0.0) {
-                    out.add(time(row[0]), null, null, null, Series.BAD);
-                }
-                return;
-            }
-            long t = time(row[0]);
-            int q = column(qualities, 1);
-            Object avg = q == Series.BAD ? null : value(row[1]);
-            // A slice with bad data has no trustworthy minimum or maximum either.
-            Double lo = row.length > 2 && row[2] instanceof Number n && column(qualities, 2) != Series.BAD
-                ? n.doubleValue() : null;
-            Double hi = row.length > 3 && row[3] instanceof Number n && column(qualities, 3) != Series.BAD
-                ? n.doubleValue() : null;
-            // The share of good samples (a fraction; some historians give a percentage):
-            // none good is a gap, some bad makes the slice uncertain.
-            if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())) {
-                double good = fraction(pg.doubleValue());
-                if (good <= 0.0005) {
-                    avg = null;
-                } else if (good < 0.9995 && q == Series.GOOD && t < lastSliceFrom) {
-                    // (Not for the last slice: the share is weighted by time over the whole
-                    // slice, and on a live chart part of it has not happened yet.)
-                    q = Series.UNCERTAIN;
-                }
-            }
-            if (avg == null) {
-                // Samples, but none good: a gap.
-                q = Series.BAD;
-                lo = null;
-                hi = null;
-            }
-            out.add(t, avg, lo, hi, q);
-        }
-    }
 }

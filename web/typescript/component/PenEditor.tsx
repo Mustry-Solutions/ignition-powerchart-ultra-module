@@ -1,0 +1,253 @@
+import * as React from 'react';
+import { barsHelp, barValueChoices, everyFor, MAX_EVERY, startBars, unitChoice } from '../chart/bars';
+import { withStateColor } from '../chart/discrete';
+import { EditorBox } from '../chart/editor';
+import { LimitSource, ResolvedLimits } from '../chart/limits';
+import { SHOW_AS, ShowAs, showAsPatch } from '../chart/showAs';
+import { AxisSide, BAR_UNITS, BarSpec, BarUnit, BarValue, PenState } from '../chart/state';
+import { LimitsEditor } from './LimitsEditor';
+import { EditorSheet, SheetSection } from './Sheet';
+import { penStat, stateStripes, toHex } from './SidePanel';
+import type { PenRow } from '../chart/penRows';
+
+export interface PenEditorProps {
+    row: PenRow;
+    /** Where the pen is in the chart's list (the legend's order), and how many there are. */
+    index: number;
+    count: number;
+    /** Plots on the chart now. */
+    plotCount: number;
+    /** Why the pen cannot go to a new plot below, if so (axes.newPlotRefusal). */
+    newPlotRefusal?: string | null;
+    tz: string;
+    box: EditorBox;
+    /** What the pen's tag or binding offers as limits (undefined while a tag's info is read). */
+    limitSource?: LimitSource;
+    /** Its limits as drawn now, or null when it shows none. */
+    limits: ResolvedLimits | null;
+    /** Limits were switched on: their tag is read again now. */
+    onLimitsShown(): void;
+    /** Why the pen's limits are not drawn on it as it is drawn now, if so. */
+    limitsNotApplied?: string;
+    /** The chart's range does not reach now: limits read from the tag are its setpoints now (see LimitsEditor). */
+    limitsInPast?: boolean;
+    /** Limits typed out of order were dropped as the editor closed: says so. */
+    onLimitsDiscarded?(text: string): void;
+    onChange(patch: Partial<PenState>): void;
+    onPlot(plot: number): void;
+    onMove(dir: -1 | 1): void;
+    onRemove(): void;
+    /** A calculated pen: opens its expression in the calculated pen editor. */
+    onEditExpression(): void;
+    onStep(dir: -1 | 1): void;
+    onClose(): void;
+}
+
+/**
+ * A pen's settings, every change applied at once so the chart shows it: colour, how it is shown
+ * (with its bars or state colours), its name, unit and format, its plot, axis and place in the
+ * list, its limits and, for a calculated pen, its expression.
+ */
+export class PenEditor extends React.Component<PenEditorProps, { stateRefusal: string | null }> {
+    state = { stateRefusal: null as string | null };
+
+    /** A state's colour set, or taken away (undefined), by the one rule a saved chart keeps (withStateColor). */
+    private stateColor(st: NonNullable<PenRow['states']>[number], color: string | undefined) {
+        const r = withStateColor(this.props.row.pen.stateColors, st, color);
+        if ('refusal' in r) {
+            this.setState({ stateRefusal: r.refusal });
+            return;
+        }
+        if (this.state.stateRefusal) this.setState({ stateRefusal: null });
+        this.props.onChange({ stateColors: r.stateColors });
+    }
+
+    componentDidUpdate(prev: PenEditorProps) {
+        if (prev.row.pen.id !== this.props.row.pen.id && this.state.stateRefusal) this.setState({ stateRefusal: null });
+    }
+
+    render() {
+        const p = this.props;
+        const r = p.row;
+        const id = r.pen.id;
+        const lane = r.discrete && !!r.states?.length;
+        const head = (
+            <div className="pcu-pened__who" data-testid="pcu-pen-editor-who">
+                {lane
+                    ? <span className="pcu-pened__swatch" style={{ background: stateStripes(r.states!.map((s) => s.color)) }} aria-hidden="true" />
+                    : <span className="pcu-pened__swatch" style={{ background: r.pen.color }} aria-hidden="true" />}
+                <span className="pcu-pened__text">
+                    <span className="pcu-pened__name" data-testid="pcu-pen-editor-name">{r.name}{r.unit && <span className="pcu-tree__unit"> {r.unit}</span>}</span>
+                    {r.source !== r.name && r.pen.kind !== 'calc' && <span className="pcu-pened__src" title={r.source}><bdi>{r.source}</bdi></span>}
+                    {/* (A calculated pen's expression where a tag pen shows its path: "= Line1/Flow / 60".) */}
+                    {r.pen.kind === 'calc' && r.source !== r.name && (
+                        <span className="pcu-pened__src pcu-pened__src--calc" data-testid="pcu-pen-editor-src" title={r.source}>= {r.source.replace(/^Calculated: /, '')}</span>
+                    )}
+                    {r.error
+                        ? <span className="pcu-error pcu-pened__stat" data-testid="pcu-pen-editor-stat">{r.error}</span>
+                        : <span className="pcu-pened__stat" data-testid="pcu-pen-editor-stat">{penStat(r)}</span>}
+                </span>
+            </div>
+        );
+        const limits = this.renderLimits();
+        return (
+            <EditorSheet title="Pen settings" box={p.box} onClose={p.onClose} testId="pcu-pen-editor" head={head}
+                nav={{ index: p.index, count: p.count, noun: 'pen', onPrev: () => p.onStep(-1), onNext: () => p.onStep(1) }}
+                returnFocus={(opener) => {
+                    // Back to the pen now edited, where the editor was opened from: its row or legend entry.
+                    const root = opener?.closest('.pcu');
+                    if (opener?.closest('.pcu-legend')) return root?.querySelector<HTMLElement>(`.pcu-legend [data-testid=pcu-legend-edit][data-id="${id}"]`)
+                        ?? root?.querySelector<HTMLElement>(`.pcu-legend [data-testid=pcu-legend-item][data-id="${id}"]`);
+                    if (opener?.closest('.pcu-panel')) return root?.querySelector<HTMLElement>(`[data-testid=pcu-pen][data-id="${id}"] .pcu-pen__name`);
+                    return opener;
+                }}
+                footer={<>
+                    <button type="button" className="pcu-btn pcu-btn--quiet-danger" data-testid="pcu-pen-editor-remove" onClick={p.onRemove}>Remove from chart</button>
+                    <span className="pcu-spacer" />
+                    <span className="pcu-muted pcu-small pcu-flush pcu-sheet__cue" data-testid="pcu-pen-editor-cue">Changes show on the chart at once.</span>
+                    <button type="button" className="pcu-btn pcu-btn--primary" data-testid="pcu-pen-editor-done" onClick={p.onClose}>Done</button>
+                </>}>
+                <SheetSection title="Appearance">
+                    <div className="pcu-pened__pair">
+                        {!lane && (
+                            <label className="pcu-pened__field pcu-pened__field--color">Colour
+                                <span className="pcu-pened__color">
+                                    <input type="color" value={toHex(r.pen.color)} data-testid="pcu-pen-editor-color"
+                                        onChange={(e) => p.onChange({ color: e.target.value })} />
+                                    <span className="pcu-mono pcu-small">{toHex(r.pen.color)}</span>
+                                </span>
+                            </label>
+                        )}
+                        <label className="pcu-pened__field pcu-pened__shown">
+                            <span className="pcu-check"><input type="checkbox" checked={r.pen.visible} data-testid="pcu-pen-editor-visible"
+                                onChange={(e) => p.onChange({ visible: e.target.checked })} /> Shown on the chart</span>
+                        </label>
+                    </div>
+                    <label className="pcu-pened__field">Show as
+                        <select className="pcu-input" value={r.showAs ?? (r.discrete ? 'lane' : 'line')} data-testid="pcu-pen-show-as"
+                            onChange={(e) => p.onChange(showAsPatch(e.target.value as ShowAs, r.pen.kind))}>
+                            {SHOW_AS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                        </select></label>
+                    {r.showAs === 'bar' && this.renderBars()}
+                    {/* A step lane's states, each with its colour: set here for this chart, or as the configuration or binding says. */}
+                    {lane && (
+                        <fieldset className="pcu-states" data-testid="pcu-pen-states">
+                            <legend>State colours</legend>
+                            {r.states!.map((st) => (
+                                <div key={st.key} className="pcu-states__row">
+                                    <input type="color" value={st.color} aria-label={`Colour of ${st.label}`} data-testid="pcu-state-color"
+                                        onChange={(e) => this.stateColor(st, e.target.value)} />
+                                    <span className="pcu-states__name">{st.label}</span>
+                                    {st.own && <button type="button" className="pcu-link" title="Back to the configuration's or the automatic colour"
+                                        onClick={() => this.stateColor(st, undefined)}>Reset</button>}
+                                </div>
+                            ))}
+                            {this.state.stateRefusal && <p className="pcu-error" role="alert" data-testid="pcu-state-refusal">{this.state.stateRefusal}</p>}
+                        </fieldset>
+                    )}
+                </SheetSection>
+                <SheetSection title="Label">
+                    <label className="pcu-pened__field">Name
+                        <input className="pcu-input" value={r.pen.name ?? ''} placeholder={r.name} data-testid="pcu-pen-editor-name-input"
+                            onChange={(e) => p.onChange({ name: e.target.value || undefined })} /></label>
+                    <div className="pcu-pened__pair">
+                        <label className="pcu-pened__field">Unit
+                            <input className="pcu-input" value={r.pen.unit ?? ''} placeholder={r.unit || 'None'} data-testid="pcu-pen-editor-unit"
+                                onChange={(e) => p.onChange({ unit: e.target.value || undefined })} /></label>
+                        <label className="pcu-pened__field">Number format
+                            <input className="pcu-input pcu-mono" value={r.pen.format ?? ''} placeholder={r.format || '#,##0.##'} spellCheck={false}
+                                data-testid="pcu-pen-editor-format" onChange={(e) => p.onChange({ format: e.target.value || undefined })} /></label>
+                    </div>
+                    <p className="pcu-pened__help">Left empty, the pen keeps its own (shown in grey).</p>
+                </SheetSection>
+                <SheetSection title="Place">
+                    <div className="pcu-pened__pair">
+                        {!r.discrete && (
+                            <label className="pcu-pened__field">Plot
+                                <select className="pcu-input" value={r.plot || 1} data-testid="pcu-pen-plot"
+                                    onChange={(e) => p.onPlot(parseInt(e.target.value, 10))}>
+                                    {Array.from({ length: Math.max(1, p.plotCount) }, (_, k) => <option key={k + 1} value={k + 1}>Plot {k + 1}</option>)}
+                                    <option value={Math.max(1, p.plotCount) + 1} disabled={!!p.newPlotRefusal}>New plot below</option>
+                                </select>
+                                {p.newPlotRefusal && <span className="pcu-pened__help" data-testid="pcu-pen-plot-full">{p.newPlotRefusal}</span>}</label>
+                        )}
+                        <label className="pcu-pened__field">Axis
+                            <select className="pcu-input" value={r.pen.axis} data-testid="pcu-pen-axis"
+                                onChange={(e) => p.onChange({ axis: e.target.value as AxisSide })}>
+                                <option value="auto">Automatic</option><option value="left">Left</option><option value="right">Right</option>
+                            </select></label>
+                    </div>
+                    <div className="pcu-pened__order">
+                        <span className="pcu-pened__label">In the legend</span>
+                        <button type="button" className="pcu-btn" disabled={p.index === 0} data-testid="pcu-pen-up" onClick={() => p.onMove(-1)}>Move up</button>
+                        <button type="button" className="pcu-btn" disabled={p.index === p.count - 1} data-testid="pcu-pen-down" onClick={() => p.onMove(1)}>Move down</button>
+                    </div>
+                </SheetSection>
+                {limits && <SheetSection title="Limits" testId="pcu-pen-limits">{limits}</SheetSection>}
+                {r.pen.kind === 'calc' && (
+                    <SheetSection title="Calculation">
+                        {/* (Its pens by name: the stored expression names them by id.) */}
+                        <code className="pcu-pened__expr" data-testid="pcu-pen-editor-expr">{r.source.replace(/^Calculated: /, '')}</code>
+                        <button type="button" className="pcu-btn" data-testid="pcu-pen-editor-expression" onClick={p.onEditExpression}>Edit the expression…</button>
+                    </SheetSection>
+                )}
+            </EditorSheet>
+        );
+    }
+
+    /**
+     * The pen's limits (HiHi, Hi, Lo, LoLo), between Place and Calculation. None for a step lane:
+     * its states have no levels.
+     */
+    private renderLimits(): React.ReactNode {
+        const p = this.props;
+        const r = p.row;
+        if (r.discrete) return null;
+        return <LimitsEditor key={r.pen.id} pen={r.pen} kind={r.pen.kind} source={p.limitSource} resolved={p.limits} format={r.format || undefined}
+            unit={r.unit} onChange={p.onChange} onShown={p.onLimitsShown} notApplied={p.limitsNotApplied} inPast={p.limitsInPast}
+            onDiscarded={(why) => p.onLimitsDiscarded?.(`Limits of ${r.name} not changed: ${why}.`)} />;
+    }
+
+    /**
+     * A pen shown as bars: one bar per so many minutes, hours, ... (or Automatic: a bar per point
+     * as the chart reads the pen), and what each bar is of the values stored in its period.
+     */
+    private renderBars() {
+        const p = this.props;
+        const r = p.row;
+        const spec = r.pen.bars;
+        const set = (next: Partial<BarSpec> | null) => p.onChange({
+            bars: next === null ? undefined : { ...(spec ?? startBars(next.unit ?? 'hour', next.every ?? 1)), ...next }
+        });
+        // (Bars per period are read from a tag's history; a bound or calculated pen has bars per point.)
+        if (r.pen.kind !== 'tag') return null;
+        return (
+            <fieldset className="pcu-bars" data-testid="pcu-pen-bars">
+                <legend>Bars</legend>
+                <label htmlFor={`pcu-bars-unit-${r.pen.id}`}>One bar per</label>
+                <span className="pcu-bars__per">
+                    {spec && <input className="pcu-input pcu-bars__every" type="number" min={1} max={MAX_EVERY[spec.unit]} value={spec.every}
+                        aria-label="How many per bar" data-testid="pcu-bars-every"
+                        onChange={(e) => {
+                            const n = Math.round(Number(e.target.value));
+                            if (Number.isFinite(n) && n >= 1 && n <= MAX_EVERY[spec.unit]) set({ every: n });
+                        }} />}
+                    <select id={`pcu-bars-unit-${r.pen.id}`} className="pcu-input" value={spec?.unit ?? 'auto'} data-testid="pcu-bars-unit"
+                        onChange={(e) => set(e.target.value === 'auto' ? null
+                            : { unit: e.target.value as BarUnit, every: everyFor(e.target.value as BarUnit, spec?.every ?? 1) })}>
+                        <option value="auto">Automatic</option>
+                        {BAR_UNITS.map((u) => <option key={u} value={u}>{spec?.every === 1 ? u : unitChoice(u)}</option>)}
+                    </select>
+                </span>
+                <span className="pcu-bars__label">Each bar is</span>
+                {spec ? (
+                    <select className="pcu-input" value={spec.value} aria-label="Each bar is" data-testid="pcu-bars-value"
+                        onChange={(e) => set({ value: e.target.value as BarValue })}>
+                        {barValueChoices(r.unit).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    </select>
+                ) : <span className="pcu-bars__auto">the average of its slice</span>}
+                <p className="pcu-bars__help" data-testid="pcu-bars-help">{barsHelp(spec, r.unit, p.tz)}</p>
+            </fieldset>
+        );
+    }
+}

@@ -1,0 +1,69 @@
+name: Docs
+
+# Builds the documentation site (site/) and deploys it to GitHub Pages at
+# https://powerchart-ultra.mustrysolutions.com/, on every push to main that
+# changes the site or the files it copies from, and when started by hand. The
+# repository's Pages settings use "GitHub Actions" as the source and hold the
+# custom domain; the site's address is set in site/site.config.mjs (SITE_URL).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "common/src/main/resources/*.props.json"
+      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/config/ChartConfiguration.java"
+      - "gateway/src/main/java/com/mustrysolutions/powerchartultra/gateway/charts/TablePrefix.java"
+      - ".github/workflows/docs.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v5
+      # At least the `engines` version of site/package.json (Astro checks it).
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      # Copies README sections, the changelog, the props schemas and the
+      # configuration settings into pages, then builds.
+      - run: npm run build
+      # Every internal link and image of the built site resolves.
+      - run: npm run check-links
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+  deploy:
+    name: deploy
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

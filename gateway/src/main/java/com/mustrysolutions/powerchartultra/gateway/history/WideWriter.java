@@ -1,0 +1,134 @@
+package com.mustrysolutions.powerchartultra.gateway.history;
+
+import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService.column;
+import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService.time;
+import static com.mustrysolutions.powerchartultra.gateway.history.HistoryService.value;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.inductiveautomation.ignition.common.model.values.QualityCode;
+
+/**
+ * Wide rows: timestamp, avg, min, max, count, share of good samples, the count read as
+ * {@link SliceCount} reads it. Where the historian's Count leaves samples out
+ * ({@link HistorianType#zeroCountIsEmpty} false), a slice counted as 0 beside a mean is unsure,
+ * and so is a mean beside a count that is not usable: drawn uncertain and listed ({@link #unsure})
+ * for its stored values to tell.
+ */
+final class WideWriter extends HistoryService.Writer {
+    private final Series out;
+    /** Slices starting after this one reach the range's end (and maybe beyond now). */
+    private final long lastSliceFrom;
+    private final HistorianType type;
+    private final long width;
+    /** Slices whose quality the aggregates cannot tell, in order. */
+    final List<Unsure> unsure = new ArrayList<>();
+
+    /**
+     * A slice [from, to) drawn as point {@code index} of the series, uncertain; {@code noShare}:
+     * its share of good was 0 and not marked bad (nothing stored then starts a gap).
+     */
+    record Unsure(int index, long from, long to, boolean noShare) {}
+
+    WideWriter(Series out, long lastSliceFrom) {
+        this(out, lastSliceFrom, HistorianType.UNKNOWN, 1, Long.MAX_VALUE);
+    }
+
+    /** @param until rows stamped at or after it are of no slice read (the TimescaleDB historian's one more) */
+    WideWriter(Series out, long lastSliceFrom, HistorianType type, long width, long until) {
+        this.out = out;
+        this.lastSliceFrom = lastSliceFrom;
+        this.type = type;
+        this.width = Math.max(1, width);
+        this.until = until;
+    }
+
+    private final long until;
+
+    @Override
+    void row(Object[] row, QualityCode[] qualities) {
+        if (row.length > 0 && row[0] != null && time(row[0]) >= until) {
+            return;
+        }
+        // A slice with nothing stored is left out (the line runs from the slice before
+        // to the one after, as raw data draws). The count decides, not the values, where the
+        // historian's Count counts every sample (see HistorianType): the Core historian
+        // returns arbitrary numbers marked good for an empty slice. (It counts bad samples
+        // too; its share of bad samples is no help here, as it reports one for empty slices
+        // as well.)
+        // (The count read as every read reads it, see SliceCount.)
+        long count = SliceCount.of(row, qualities, 4);
+        boolean mean = row.length > 1 && row[1] instanceof Number avg && Double.isFinite(avg.doubleValue())
+            && column(qualities, 1) != Series.BAD;
+        if (count == SliceCount.UNUSABLE && mean) {
+            // A count the historian does not vouch for (marked bad or uncertain): whether the
+            // slice holds anything, and of what quality, its aggregates cannot tell. Unsure, as below.
+            unsure(row, qualities);
+            return;
+        }
+        if (count == SliceCount.EMPTY) {
+            if (!type.zeroCountIsEmpty() && mean) {
+                // Values its Count left out (the TimescaleDB historian's leaves out bad samples
+                // and Good codes below 192): of a quality the slice's aggregates cannot tell.
+                // Drawn uncertain, never dropped as empty, until its stored values tell (see settle).
+                unsure(row, qualities);
+                return;
+            }
+            // Nothing stored here. After the series has begun, a share of good of exactly 0
+            // means the value held through the slice was bad: the gap starts (once). A share
+            // that is itself marked bad is no share at all (the TimescaleDB historian gives 0,
+            // Bad_Stale, for a slice with nothing in it): the line runs on, as raw data draws.
+            if (out.size() > 0 && out.quality(out.size() - 1) != Series.BAD && row.length > 5
+                    && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
+                    && column(qualities, 5) != Series.BAD) {
+                out.add(time(row[0]), null, null, null, Series.BAD);
+            }
+            return;
+        }
+        long t = time(row[0]);
+        int q = column(qualities, 1);
+        Object avg = q == Series.BAD ? null : value(row[1]);
+        // A slice with bad data has no trustworthy minimum or maximum either.
+        Double lo = number(row, 2, qualities);
+        Double hi = number(row, 3, qualities);
+        // The share of good samples (a fraction; some historians give a percentage): only a
+        // share of exactly 0 (one the historian does not mark bad itself) is a slice of no
+        // good sample, a gap. Any share above it holds good data (one good reading among
+        // thousands is still one): drawn, and uncertain while it falls short of the whole by
+        // more than the historian's rounding (a second of a bad value in an hour does).
+        if (row.length > 5 && row[5] instanceof Number pg && Double.isFinite(pg.doubleValue())
+                && column(qualities, 5) != Series.BAD) {
+            double good = type.fraction(pg.doubleValue());
+            if (good <= 0.0) {
+                avg = null;
+            } else if (type.shareFallsShort(good, width) && q == Series.GOOD && t < lastSliceFrom) {
+                // (Not for the last slice: the share is weighted by time over the whole
+                // slice, and on a live chart part of it has not happened yet.)
+                q = Series.UNCERTAIN;
+            }
+        }
+        if (avg == null) {
+            // Samples, but none good: a gap.
+            q = Series.BAD;
+            lo = null;
+            hi = null;
+        }
+        out.add(t, avg, lo, hi, q);
+    }
+
+    /** The row drawn uncertain and listed for its stored values to tell (see {@link HistoryService#settle}). */
+    private void unsure(Object[] row, QualityCode[] qualities) {
+        long t = time(row[0]);
+        boolean noShare = row.length > 5 && row[5] instanceof Number pg && type.fraction(pg.doubleValue()) == 0.0
+            && column(qualities, 5) != Series.BAD;
+        unsure.add(new Unsure(out.size(), t, t + width, noShare));
+        out.add(t, value(row[1]), number(row, 2, qualities), number(row, 3, qualities), Series.UNCERTAIN);
+    }
+
+    /** A column's number, null when it has none or its quality is bad. */
+    private static Double number(Object[] row, int i, QualityCode[] qualities) {
+        return row.length > i && row[i] instanceof Number n && column(qualities, i) != Series.BAD
+            ? n.doubleValue() : null;
+    }
+}

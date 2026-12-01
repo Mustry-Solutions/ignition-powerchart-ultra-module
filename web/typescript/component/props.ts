@@ -1,5 +1,20 @@
 /** The component's props, read from the property tree. */
 import { PropertyTree } from '@inductiveautomation/perspective-client';
+import { BoundRange, parseQuickRanges, QuickRange } from '../chart/timeRange';
+
+/**
+ * Whether the component is drawn in the Designer (design mode or preview). There it writes none
+ * of its props: when a view is saved, the Designer exports every prop each component holds in its
+ * browser (8.3.6, `exportPropertyTreeForSave`), so what a component wrote as it showed (the
+ * Time Range's range with a source new each time, the chart's output) would be saved into the view.
+ */
+export function inDesigner(store: unknown): boolean {
+    try {
+        return !!(store as { view: { page: { parent: { isDesigner: boolean } } } }).view.page.parent.isDesigner;
+    } catch {
+        return false;
+    }
+}
 
 export interface InitialPen {
     path?: string;
@@ -7,6 +22,8 @@ export interface InitialPen {
     color?: string;
     unit?: string;
     format?: string;
+    /** Its limits from the start (as a pen's limits in the chart state). */
+    limits?: unknown;
 }
 
 export interface PowerChartProps {
@@ -16,12 +33,24 @@ export interface PowerChartProps {
     newChartUrl: string;
     urlState: boolean;
     urlKey: string;
+    /** Charts with the same group on a page share their time (range, Live, x-traces, hover); empty: none. */
+    syncGroup: string;
     timeZone: string;
     initial: { pens: InitialPen[]; span: string; live: boolean; stacked: boolean };
     boundPens: unknown;
     annotations: unknown;
+    /** Earlier starts to compare with (epoch ms or ISO text), each lined up with the chart's start. */
+    compareTo: unknown;
     panel: { open: boolean; width: number };
     readOnly: boolean;
+    /** "clean": only the chart (for dashboards), no toolbar, panel or range controls. */
+    display: 'full' | 'clean';
+    /** Clean display: the legend with the pen names under the plot (the values show on hover). */
+    legend: boolean;
+    /** A range to follow (a Time Range component's value): from and to (in its time zone), or start and end. */
+    range: BoundRange;
+    /** The time picker's quick ranges; undefined: the built-in list. */
+    quickRanges?: QuickRange[];
 }
 
 function plain(x: unknown): unknown {
@@ -36,7 +65,42 @@ function plain(x: unknown): unknown {
     }
 }
 
+/** Per property tree, each prop read with plainProp: its JSON text and the plain copy handed out for it. */
+const lastProps = new WeakMap<object, Map<string, { text: string; value: unknown }>>();
+
+/**
+ * A prop as plain data (see plain), the same copy as the last read of it from this tree while its
+ * JSON text is the same: the props are read again on every change of any prop (a followed range
+ * every few seconds), and the chart parses bound pens and annotations again for a new copy.
+ */
+export function plainProp(tree: object, name: string, raw: unknown): unknown {
+    if (raw === null || raw === undefined || typeof raw !== 'object') return raw;
+    let text: string;
+    try {
+        text = JSON.stringify(raw);
+    } catch {
+        return raw;
+    }
+    let byName = lastProps.get(tree);
+    if (!byName) {
+        byName = new Map();
+        lastProps.set(tree, byName);
+    }
+    const last = byName.get(name);
+    if (last && last.text === text) return last.value;
+    const value = JSON.parse(text);
+    byName.set(name, { text, value });
+    return value;
+}
+
 export function readProps(tree: PropertyTree): PowerChartProps {
+    const props = readAll(tree);
+    // A clean chart on a dashboard: read only, no side panel, and it neither reads nor writes
+    // the address bar (several on one page would fight over it).
+    return props.display === 'clean' ? { ...props, readOnly: true, urlState: false, panel: { ...props.panel, open: false } } : props;
+}
+
+function readAll(tree: PropertyTree): PowerChartProps {
     const initial = (plain(tree.read('initial', {})) ?? {}) as Record<string, unknown>;
     const panel = (plain(tree.read('panel', {})) ?? {}) as Record<string, unknown>;
     return {
@@ -46,6 +110,7 @@ export function readProps(tree: PropertyTree): PowerChartProps {
         newChartUrl: tree.readString('newChartUrl', '/trends') ?? '',
         urlState: tree.readBoolean('urlState', true),
         urlKey: (tree.readString('urlKey', 'pcu') || 'pcu').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'pcu',
+        syncGroup: (tree.readString('syncGroup', '') ?? '').trim(),
         timeZone: tree.readString('timeZone', '') ?? '',
         initial: {
             pens: Array.isArray(initial.pens) ? (initial.pens as InitialPen[]) : [],
@@ -53,12 +118,31 @@ export function readProps(tree: PropertyTree): PowerChartProps {
             live: initial.live !== false,
             stacked: initial.stacked === true
         },
-        boundPens: plain(tree.read('boundPens', [])),
-        annotations: plain(tree.read('annotations', [])),
+        boundPens: plainProp(tree, 'boundPens', tree.read('boundPens', [])),
+        annotations: plainProp(tree, 'annotations', tree.read('annotations', [])),
+        compareTo: plainProp(tree, 'compareTo', tree.read('compareTo', [])),
         panel: {
             open: panel.open !== false,
             width: typeof panel.width === 'number' && panel.width > 150 ? panel.width : 320
         },
-        readOnly: tree.readBoolean('readOnly', false)
+        readOnly: tree.readBoolean('readOnly', false),
+        display: tree.readString('display', 'full') === 'clean' ? 'clean' : 'full',
+        legend: tree.readBoolean('legend', true),
+        range: rangeOf(plain(tree.read('range', {}))),
+        quickRanges: parseQuickRanges(plain(tree.read('quickRanges', undefined)))
     };
+}
+
+/** A range prop as the chart can use it: from and to as text, start and end as finite numbers. */
+function rangeOf(x: unknown): PowerChartProps['range'] {
+    if (!x || typeof x !== 'object') return {};
+    const o = x as Record<string, unknown>;
+    const out: PowerChartProps['range'] = {};
+    if (typeof o.from === 'string' && o.from.trim()) out.from = o.from.trim();
+    if (typeof o.to === 'string' && o.to.trim()) out.to = o.to.trim();
+    if (typeof o.start === 'number' && Number.isFinite(o.start)) out.start = o.start;
+    if (typeof o.end === 'number' && Number.isFinite(o.end)) out.end = o.end;
+    if (typeof o.timeZone === 'string' && o.timeZone.trim()) out.timeZone = o.timeZone.trim();
+    if (typeof o.source === 'string' && o.source) out.source = o.source;
+    return out;
 }

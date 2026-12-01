@@ -27,3 +27,7 @@ CREATE TABLE batches (
 INSERT INTO batches (batch_id, started_at, ended_at)
 SELECT 'B' || to_char(ts, 'YYMMDDHH24'), ts, ts + interval '5 hours'
 FROM generate_series(date_trunc('day', now()) - interval '30 days', now(), interval '12 hours') AS ts;
+
+-- The Mustry TimescaleDB historian's database (historian provider "Timescale"). The
+-- historian creates the timescaledb extension and its tables itself.
+CREATE DATABASE historian;

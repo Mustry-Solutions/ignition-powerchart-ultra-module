@@ -29,16 +29,18 @@
         },
         "position": {
           "shrink": 0,
-          "basis": "44px"
+          "basis": "auto"
         },
         "props": {
           "direction": "row",
           "alignItems": "center",
+          "wrap": "wrap",
           "style": {
-            "padding": "0 12px",
+            "padding": "6px 12px",
             "borderBottom": "1px solid #e0dfd9",
-            "gap": "10px",
-            "backgroundColor": "#ffffff"
+            "gap": "4px 12px",
+            "backgroundColor": "#ffffff",
+            "minHeight": "44px"
           }
         },
         "children": [
@@ -104,6 +106,78 @@
             "props": {
               "text": "Restricted",
               "url": "/restricted",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "timescale"
+            },
+            "props": {
+              "text": "Timescale",
+              "url": "/timescale",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "dashboard"
+            },
+            "props": {
+              "text": "Dashboard",
+              "url": "/dashboard",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "batches"
+            },
+            "props": {
+              "text": "Batches",
+              "url": "/batches",
+              "style": {
+                "fontSize": "13px",
+                "marginLeft": "12px"
+              }
+            },
+            "position": {
+              "shrink": 0
+            }
+          },
+          {
+            "type": "ia.navigation.link",
+            "version": 0,
+            "meta": {
+              "name": "sync"
+            },
+            "props": {
+              "text": "Synchronised",
+              "url": "/sync",
               "style": {
                 "fontSize": "13px",
                 "marginLeft": "12px"

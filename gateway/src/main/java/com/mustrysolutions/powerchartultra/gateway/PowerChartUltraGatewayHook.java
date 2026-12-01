@@ -5,13 +5,14 @@ import static com.mustrysolutions.powerchartultra.common.PowerChartUltraModule.U
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.licensing.LicenseState;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -27,13 +28,16 @@ import com.inductiveautomation.perspective.gateway.api.PerspectiveContext;
 import com.mustrysolutions.powerchartultra.common.PowerChartUltraModule;
 import com.mustrysolutions.powerchartultra.gateway.config.ChartConfiguration;
 import com.mustrysolutions.powerchartultra.gateway.config.Configurations;
+import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
+import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.PowerChartDelegate;
 import com.mustrysolutions.powerchartultra.gateway.perspective.Services;
 import com.mustrysolutions.powerchartultra.gateway.web.ConfigRoutes;
+import com.mustrysolutions.powerchartultra.gateway.web.ConfigurationForm;
 
 /**
  * Gateway hook: registers the component and its model delegate, runs the named
- * configurations, mounts the gateway page (Platform > PowerChart Ultra) and its JSON
+ * configurations, mounts the gateway page (Services > PowerChart Ultra) and its JSON
  * routes, and serves the web bundle.
  */
 public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
@@ -42,34 +46,76 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
     private GatewayContext context;
     private Configurations configurations;
+    /** The gateway page, under /app. */
+    static final String PAGE_PATH = "/services/powerchart-ultra";
+
     private ComponentRegistry componentRegistry;
     private ComponentModelDelegateRegistry delegateRegistry;
     private ExecutorService requests;
     private ExecutorService queries;
+    private ExecutorService work;
+    /** User source role lookups, waited for a bounded time: one that hangs holds one of these, never a work thread. */
+    private ExecutorService lookups;
     private ScheduledExecutorService scheduler;
 
     @Override
     public void setup(GatewayContext context) {
         this.context = context;
         this.configurations = new Configurations(context);
+        // Registered, the type gets the platform's resource REST API (/data/api/v1/resources/...),
+        // which the gateway page's resource grid and form use.
+        try {
+            context.getConfigurationManager().getResourceTypeMetaRegistry().register(ChartConfiguration.META);
+        } catch (RuntimeException e) {
+            log.warn("The configuration resource type could not be registered; the gateway page cannot list "
+                + "configurations until the gateway restarts: " + e.getMessage());
+        }
         var nav = context.getWebResourceManager().getNavigationModel();
-        nav.getPlatform().addCategory("powerchart-ultra", category -> category
+        // Services > PowerChart Ultra, next to Historians. The platform only renders pages of its
+        // own categories by itself, so the page is a small module that puts the platform's resource
+        // grid, create wizard, edit drawer and generated form on our resource type, as IA's own
+        // modules do for theirs (Alarm Rosters, Historians).
+        nav.getServices().addCategory("powerchart-ultra", category -> category
             .label("PowerChart Ultra")
             .addAssociatedResourceType(ChartConfiguration.RESOURCE_TYPE)
-            .addPage("Configurations", page -> page.mount("/powerchart-ultra", "ConfigurationsPage",
+            .mount(PAGE_PATH, "ConfigurationsPage",
                 new SystemJsModule("com.mustrysolutions.powerchartultra.ConfigurationsPage",
-                    "/res/" + URL_ALIAS + "/configurations-page.js"))));
+                    "/res/" + URL_ALIAS + "/configurations-page.js")));
     }
 
     @Override
     public void startup(LicenseState activationState) {
         requests = pool("powerchart-ultra-request", 8, 2000);
-        queries = pool("powerchart-ultra-query", 8, 10_000);
-        scheduler = Executors.newSingleThreadScheduledExecutor(daemon("powerchart-ultra-live"));
+        // (Room for spare threads: a read a historian never ends holds its thread, see QueryThreads.)
+        ThreadPoolExecutor q = new ThreadPoolExecutor(QUERY_THREADS, QUERY_THREADS + QueryThreads.MAX_SPARE, 60,
+            TimeUnit.SECONDS, new LinkedBlockingQueue<>(10_000), daemon("powerchart-ultra-query"));
+        q.allowCoreThreadTimeOut(true);
+        queries = q;
+        QueryThreads queryThreads = new QueryThreads(spare -> q.setCorePoolSize(QUERY_THREADS + spare));
+        work = pool("powerchart-ultra-work", 8, 2000);
+        lookups = pool("powerchart-ultra-lookup", 2, 100);
+        // (A cancelled timer, a deadline answered early say, leaves the queue at once, not at its delay.)
+        ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1, daemon("powerchart-ultra-live"));
+        timers.setRemoveOnCancelPolicy(true);
+        scheduler = timers;
+        ReadQueue.Sessions reads = new ReadQueue.Sessions(queries);
+        ReadQueue.Sessions workQueues = new ReadQueue.Sessions(work, ReadQueue.RUNNING);
+        scheduler.scheduleWithFixedDelay(() -> {
+            try {
+                queryThreads.check();
+                // (A read past its deadline gives its session's place back; its thread stays counted above.
+                // So does work past its deadline.)
+                reads.tick();
+                workQueues.tick();
+            } catch (RuntimeException e) {
+                log.debugf("Query threads check failed: %s", e.toString());
+            }
+        }, 5, 5, TimeUnit.SECONDS);
         configurations.startup();
 
         PerspectiveContext perspective = PerspectiveContext.get(context);
-        Services services = new Services(context, configurations, requests, queries, scheduler);
+        Services services = new Services(context, configurations, requests, scheduler,
+            reads, workQueues, lookups, queryThreads);
         componentRegistry = perspective.getComponentRegistry();
         delegateRegistry = perspective.getComponentModelDelegateRegistry();
         if (componentRegistry != null && delegateRegistry != null) {
@@ -93,7 +139,18 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
         if (configurations != null) {
             configurations.shutdown();
         }
-        for (ExecutorService e : new ExecutorService[] {requests, queries, scheduler}) {
+        // History reads run on the query threads themselves (the platform writes their rows on the
+        // caller's thread): interrupting one makes the platform log the read as an error, so they
+        // get a few seconds to drain first (their charts have shut down, so they keep nothing).
+        if (queries != null) {
+            queries.shutdown();
+            try {
+                queries.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        for (ExecutorService e : new ExecutorService[] {requests, queries, work, lookups, scheduler}) {
             if (e != null) {
                 e.shutdownNow();
             }
@@ -102,39 +159,21 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
 
     @Override
     public void mountRouteHandlers(RouteGroup routes) {
-        new ConfigRoutes(configurations, () -> new ConfigRoutes.Pickers() {
-            @Override
-            public List<String> connections() {
-                return context.getDatasourceManager().getDatasources().stream()
-                    .map(Datasource::getName).sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            }
+        new ConfigRoutes(configurations, () -> new ConfigurationForm.Choices(
+            names(() -> context.getDatasourceManager().getDatasources().stream().map(Datasource::getName).toList()),
+            names(() -> List.copyOf(context.getAlarmManager().getAvailableJournalProfiles())),
+            names(() -> List.copyOf(context.getTagHistoryManager().getTagHistoryProviders())),
+            names(() -> List.copyOf(context.getTagManager().getTagProviderNames())),
+            configurations.resources().stream().map(r -> r.config()).toList())).mount(routes);
+    }
 
-            @Override
-            public List<String> journals() {
-                try {
-                    return context.getAlarmManager().getAvailableJournalProfiles().stream()
-                        .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-                } catch (RuntimeException e) {
-                    return List.of();
-                }
-            }
-
-            @Override
-            public List<String> historians() {
-                try {
-                    return context.getTagHistoryManager().getTagHistoryProviders().stream()
-                        .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-                } catch (RuntimeException e) {
-                    return List.of();
-                }
-            }
-
-            @Override
-            public List<String> tagProviders() {
-                return context.getTagManager().getTagProviderNames().stream()
-                    .sorted(String.CASE_INSENSITIVE_ORDER).toList();
-            }
-        }).mount(routes);
+    /** Sorted names for a picker; none when the service is not available. */
+    private static List<String> names(Supplier<List<String>> source) {
+        try {
+            return source.get().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
     }
 
     @Override
@@ -156,6 +195,9 @@ public class PowerChartUltraGatewayHook extends AbstractGatewayModuleHook {
     public boolean isMakerEditionCompatible() {
         return true;
     }
+
+    /** Threads for historian reads, over every session. */
+    static final int QUERY_THREADS = 8;
 
     private static ExecutorService pool(String name, int threads, int queue) {
         ThreadPoolExecutor p = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,

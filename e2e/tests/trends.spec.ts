@@ -1,15 +1,15 @@
 import { encodeStateForTest } from './state';
-import { expect, fromText, openChart, openTab, test, toggleTag } from './helpers';
+import { expect, fromText, openChart, openTab, plots, preset, setRange, spanMs, test, toggleTag } from './helpers';
 
 test.describe('trend basics', () => {
     test('opens with raw history, units in the legend and a 24-hour time axis', async ({ page }) => {
         await openChart(page);
         const legend = page.getByTestId('pcu-legend');
-        await expect(legend.getByText('Line 1 outlet flow')).toBeVisible();
+        await expect(legend.getByText('Line1/Flow')).toBeVisible();
         await expect(legend).toContainText('m³/h');
         await expect(legend).toContainText('bar');
         await openTab(page, 'pens');
-        await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\), raw/);
+        await expect(page.getByTestId('pcu-pen').first()).toContainText(/points?, raw/);
         expect(await fromText(page)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
     });
@@ -20,7 +20,7 @@ test.describe('trend basics', () => {
             await page.reload();
             await openChart(page, page.url().replace(/^.*\/powerchart/, ''));
             await openTab(page, 'pens');
-            await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]* point\(s\)/);
+            await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]* points?/);
         }
     });
 
@@ -32,13 +32,16 @@ test.describe('trend basics', () => {
         await expect(hit).toHaveAttribute('aria-pressed', 'false');
         await hit.click();
         await expect(hit).toHaveAttribute('aria-pressed', 'true');
-        await expect(page.getByTestId('pcu-legend')).toContainText('Buffer tank level');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Tank/Level');
         await page.getByTestId('pcu-search').fill('');
         await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]').click();
         const flow = page.locator('[data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
         await expect(flow).toHaveAttribute('aria-pressed', 'true');
+        // A click on a tag already on the chart leaves it there; unticking takes it off.
         await flow.click();
-        await expect(page.getByTestId('pcu-legend')).not.toContainText('Line 1 outlet flow');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
+        await flow.getByTestId('pcu-tag-check').click();
+        await expect(page.getByTestId('pcu-legend')).not.toContainText('Line1/Flow');
     });
 
     test('box zoom, back, reset; presets and live', async ({ page }) => {
@@ -54,11 +57,11 @@ test.describe('trend basics', () => {
         expect(await fromText(page)).not.toBe(before);
         await page.getByTestId('pcu-back').click();
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
-        await page.getByTestId('pcu-preset-1h').click();
-        await expect(page.getByTestId('pcu-preset-1h')).toHaveAttribute('aria-pressed', 'true');
+        await preset(page, '1h');
+        await expect(page.getByTestId('pcu-range-label')).toHaveText('Last 1 hour');
         await page.getByTestId('pcu-live').click();
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'false');
-        await page.getByTestId('pcu-now').click();
+        await page.getByTestId('pcu-live').click();
         await expect(page.getByTestId('pcu-root')).toHaveAttribute('data-live', 'true');
     });
 
@@ -70,11 +73,14 @@ test.describe('trend basics', () => {
         const before = await fromText(page);
         await page.mouse.wheel(0, -300);
         await expect.poll(() => fromText(page)).not.toBe(before);
-        await page.getByTestId('pcu-spanlock').click();
-        const span = await page.locator('.pcu-span').innerText();
+        await page.getByTestId('pcu-range').click();
+        await page.getByTestId('pcu-spanlock').check();
+        await page.keyboard.press('Escape');
+        const span = await spanMs(page);
+        await page.mouse.move(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.5);
         await page.mouse.wheel(0, -300);
         await page.waitForTimeout(500);
-        await expect(page.locator('.pcu-span')).toHaveText(span);
+        expect(await spanMs(page)).toBe(span);
     });
 
     test('x-trace shows each pen in its unit and stays at its time', async ({ page }) => {
@@ -83,8 +89,8 @@ test.describe('trend basics', () => {
         await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.4);
         const boxes = page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]');
         await expect(boxes).toHaveCount(2);
-        await expect(boxes.filter({ hasText: 'Line 1 outlet flow' })).toContainText('m³/h');
-        await expect(boxes.filter({ hasText: 'discharge pressure' })).toContainText('bar');
+        await expect(boxes.filter({ hasText: 'Line1/Flow' })).toContainText('m³/h');
+        await expect(boxes.filter({ hasText: 'Line1/Pressure' })).toContainText('bar');
         const time = await page.locator('.pcu-trace--pinned .pcu-trace__label').innerText();
         expect(time).toMatch(/\d{2}:\d{2}:\d{2}/);
         // Panning moves the trace with its timestamp.
@@ -104,36 +110,39 @@ test.describe('trend basics', () => {
         await openChart(page);
         await toggleTag(page, '[default]PowerChartDemo/Line1/Mode');
         await toggleTag(page, '[default]PowerChartDemo/Line1/PumpRunning');
-        await expect(page.getByTestId('pcu-legend')).toContainText(/Line 1 operating mode\s*(Auto|Manual|Cleaning)/);
-        await expect(page.getByTestId('pcu-legend')).toContainText(/pump P-101 running\s*(True|False)/);
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Mode');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/PumpRunning');
         const plot = await page.getByTestId('pcu-plot').boundingBox();
         await page.mouse.click(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.3);
-        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'operating mode' }))
+        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Line1/Mode' }))
             .toContainText(/Auto|Manual|Cleaning/);
-        await page.getByTestId('pcu-stack').click();
-        await expect(page.getByTestId('pcu-stack')).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('.pcu-trace--pinned [data-testid=pcu-trace-box]').filter({ hasText: 'Line1/PumpRunning' }))
+            .toContainText(/True|False/);
+        await plots(page, 'unit');
+        await expect(page.getByTestId('pcu-plots')).toContainText('2 plots');
     });
 
     test('a long range is aggregated to the chart width with a band; no data says so', async ({ page }) => {
         await openChart(page);
-        await page.getByTestId('pcu-preset-30d').click();
+        await preset(page, '30d');
         await openTab(page, 'pens');
         await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
         // Ten years ago there is nothing.
         await page.getByTestId('pcu-live').click();
-        const end = page.getByTestId('pcu-end');
-        await end.fill('2016-01-02 00:00:00');
-        await end.press('Enter');
+        await setRange(page, '2016-01-01 00:00:00', '2016-01-02 00:00:00');
         await expect(page.getByTestId('pcu-nodata')).toBeVisible();
     });
 
     test('mobile width: the panel overlays the chart and closes', async ({ page }) => {
         await page.setViewportSize({ width: 420, height: 800 });
         await openChart(page);
+        // A phone opens on the chart; the panel opens over it and closes again.
+        await expect(page.locator('.pcu-panel')).toHaveCount(0);
+        await page.getByTestId('pcu-panel-toggle').click();
         await expect(page.locator('.pcu-main--narrow')).toBeVisible();
         await page.getByLabel('Close the side panel').click();
         await expect(page.locator('.pcu-panel')).toHaveCount(0);
-        await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+        await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     });
 });
 
@@ -146,8 +155,10 @@ test('x-trace values stay on screen on a phone, also near the left edge', async 
     const width = (await plot.boundingBox())!.width;
     for (const dx of [0.25, 0.5, 0.92]) {
         await plot.click({ position: { x: width * dx, y: 120 } });
-        const boxes = page.getByTestId('pcu-trace-box');
-        await expect(boxes.first()).toBeVisible();
+        // (On a phone a pinned trace's values are in the readout under the chart.)
+        const boxes = page.getByTestId('pcu-readout-row');
+        await expect(boxes).toHaveCount(2);
+        await expect(boxes.first().getByTestId('pcu-readout-value')).toHaveText(/[\d,.]+ m³\/h/);
         const rects = await boxes.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => [r.left, r.right]));
         for (const [left, right] of rects) {
             expect(left).toBeGreaterThanOrEqual(0);
@@ -207,7 +218,7 @@ test('pinned x-traces close together keep every value readable', async ({ page }
     const six = ['Line1/Flow', 'Line1/Pressure', 'Line1/Temperature', 'Tank/Level', 'Line1/Mode', 'Line1/PumpRunning'].map((p) => root + p);
     await openChart(page, `/trends#pcu=${encodeStateForTest(six)}`);
     const plot = page.getByTestId('pcu-plot');
-    await expect(page.getByTestId('pcu-legend')).toContainText('Line 1 outlet flow');
+    await expect(page.getByTestId('pcu-legend')).toContainText('Line1/Flow');
     const width = (await plot.boundingBox())!.width;
     await plot.click({ position: { x: width * 0.5, y: 150 } });
     await plot.click({ position: { x: width * 0.5 + 30, y: 150 }, modifiers: ['Alt'] });
@@ -249,7 +260,7 @@ test('a live chart appends values without querying history again', async ({ page
     await openChart(page, '/restricted');
     await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'true');
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\)/);
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/points?/);
     // Once loaded, ticks and live values must not bring a new history read.
     await page.waitForTimeout(2000);
     const before = history.length;
@@ -258,12 +269,12 @@ test('a live chart appends values without querying history again', async ({ page
 });
 
 test('many stacked pens on a phone scroll, with the time axis reachable', async ({ page }) => {
-    await page.setViewportSize({ width: 420, height: 700 });
+    await page.setViewportSize({ width: 420, height: 480 });
     const root = '[default]PowerChartDemo/';
     const state = encodeStateForTest(['Line1/Flow', 'Line1/Pressure', 'Line1/Temperature', 'Line2/Flow', 'Line2/Pressure',
         'Tank/Level', 'Line1/Mode', 'Line1/PumpRunning'].map((p) => root + p));
     await openChart(page, `/trends#pcu=${state}`);
-    await page.getByTestId('pcu-stack').click();
+    await plots(page, 'unit');
     const canvas = page.getByTestId('pcu-canvas');
     await expect.poll(() => canvas.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(50);
     // Scrolled to the end, the bottom of the chart (the time axis) is in view.
@@ -277,18 +288,18 @@ test('going back to now from yesterday reads the hours in between', async ({ pag
     await openChart(page);
     await page.getByTestId('pcu-live').click();
     await expect(page.getByTestId('pcu-live')).toHaveAttribute('aria-pressed', 'false');
-    const end = page.getByTestId('pcu-end');
+    // Eight hours ending yesterday at noon.
     const yesterday = new Date(Date.now() - 86_400_000);
     const pad = (n: number) => String(n).padStart(2, '0');
-    await end.fill(`${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())} 12:00:00`);
-    await end.press('Enter');
+    const day = `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}`;
+    await setRange(page, `${day} 04:00:00`, `${day} 12:00:00`);
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]{2,} point\(s\)/);
-    await page.getByTestId('pcu-now').click();
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/[1-9][\d,]{2,} points?/);
+    await page.getByTestId('pcu-live').click();
     // Eight hours of one-minute history, not one value from yesterday drawn across the gap.
     await expect.poll(async () => {
         const text = await page.getByTestId('pcu-pen').first().textContent() ?? '';
-        return Number((/([\d,]+) point\(s\)/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
+        return Number((/([\d,]+) points?/.exec(text)?.[1] ?? '0').replace(/,/g, ''));
     }, { timeout: 20_000 }).toBeGreaterThan(400);
 });
 
@@ -315,11 +326,11 @@ test('a live chart refreshes its alarms on their own, without reading history ag
 test('slices without stored values are left out, not drawn as numbers', async ({ page }) => {
     await openChart(page);
     // A year of which only the last month has demo history: about a twelfth of the slices.
-    await page.getByTestId('pcu-preset-1y').click();
+    await setRange(page, 'now-1y', 'now');
     await openTab(page, 'pens');
     const pen = page.getByTestId('pcu-pen').first();
     await expect(pen).toContainText('aggregated to the chart width');
-    const n = Number((/([\d,]+) point\(s\)/.exec(await pen.textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
+    const n = Number((/([\d,]+) points?/.exec(await pen.textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
     expect(n).toBeGreaterThan(20);
     expect(n).toBeLessThan(300);
 });
@@ -332,7 +343,7 @@ test('a sensor fault shows as bad quality in an aggregated month view too', asyn
     }));
     // Line 2 had a two-hour fault three days ago (demo data), stored as bad quality.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Flow'])}`);
-    await page.getByTestId('pcu-preset-30d').click();
+    await preset(page, '30d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
     await expect.poll(() => bad.length).toBeGreaterThan(0);
@@ -346,7 +357,7 @@ test('a bad value stored once and held shows as bad in an aggregated month view'
     }));
     // Line 2 pressure stored one bad sample when its fault began, then nothing for two hours.
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line2/Pressure'])}`);
-    await page.getByTestId('pcu-preset-30d').click();
+    await preset(page, '30d');
     await openTab(page, 'pens');
     await expect(page.getByTestId('pcu-pen').first()).toContainText('aggregated to the chart width');
     await expect.poll(() => bad.length).toBeGreaterThan(0);
@@ -446,9 +457,9 @@ test('switching live off keeps what is on screen, without a history read', async
     }));
     await openChart(page, `/trends#pcu=${encodeStateForTest(['[default]PowerChartDemo/Line1/Flow'])}`);
     await openTab(page, 'pens');
-    await expect(page.getByTestId('pcu-pen').first()).toContainText(/point\(s\)/);
+    await expect(page.getByTestId('pcu-pen').first()).toContainText(/points?/);
     await page.waitForTimeout(5000);
-    const count = async () => Number((/([\d,]+) point\(s\)/.exec(await page.getByTestId('pcu-pen').first().textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
+    const count = async () => Number((/([\d,]+) points?/.exec(await page.getByTestId('pcu-pen').first().textContent() ?? '')?.[1] ?? '0').replace(/,/g, ''));
     const before = await count();
     const from = Date.now();
     await page.getByTestId('pcu-live').click();

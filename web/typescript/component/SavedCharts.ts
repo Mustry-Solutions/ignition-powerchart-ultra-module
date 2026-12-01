@@ -1,0 +1,506 @@
+/**
+ * The saved charts of a chart component: the list and the favourites, the saved chart on screen
+ * (open, save, rename and share, delete, and whether it is still there) and its stars. It makes
+ * the requests and keeps their answers in order: an answer about a chart that is no longer the
+ * one on screen says so (`current`), a list read while a star change was on its way is not shown,
+ * the last star click wins, and a star click not answered yet survives a reload of the tab. The
+ * chart gives it a request function and its state; what an answer does on screen (a dialog, the
+ * address, a toast) stays with the chart. No React and no browser APIs beyond session storage
+ * (handed in), so its races are tested on their own.
+ */
+import { LOST_STATUSES, openChartGone, SavedTarget } from '../chart/actions';
+import {
+    applyStar, Favourite, readWishes, STAR_WISHES_KEY, StarOutcome, StarQueue, StarReply, StarStatus, StarUser, StarWish, wishesFor,
+    withoutWish, withWish
+} from '../chart/favourites';
+import { ReplyOrder } from '../chart/replyOrder';
+import { ChartState } from '../chart/state';
+import { codeOf, errorText } from './errors';
+
+/** A saved chart as the Charts list and Favourites show it (the gateway's summary, without its state). */
+export interface ChartSummary {
+    id: string;
+    title: string;
+    folder: string;
+    visibility: string;
+    roles: string[];
+    owner: string;
+    mine: boolean;
+    canEdit: boolean;
+    /** The user may share it with others (else only make it private). */
+    canShare?: boolean;
+    /** The revision it is stored at. */
+    revision?: number;
+    updatedAt: number;
+    /** The session user starred it. */
+    starred?: boolean;
+    /** How many people starred it: a shared chart only, else null. */
+    stars?: number | null;
+}
+
+/**
+ * The saved chart on screen as a later answer about it tells it (the list, favourites, a check):
+ * its star, and what the user may do with it now (own, change, share), which a role or configuration
+ * changed meanwhile moves, so the toolbar offers what the gateway allows (chartActions). The state and revision it
+ * was saved at, its title and sharing are kept: those follow a save or an open, and the draft on
+ * screen is the chart's, untouched. The roles it is shared with go as the gateway tells them only
+ * to who may change it: none for another reader, the answer's for the same revision.
+ */
+export function withAccess(saved: SavedChart, c: ChartSummary): SavedChart {
+    const tellsRoles = c.canEdit || c.mine;
+    // (Without its star, favourites could not be read: the star stays as it was, as toSaved keeps it.)
+    const known = typeof c.starred === 'boolean';
+    return {
+        ...saved, starred: known ? !!c.starred : saved.starred,
+        stars: typeof c.stars === 'number' ? c.stars : known ? null : saved.stars, mine: c.mine, canEdit: c.canEdit,
+        canShare: typeof c.canShare === 'boolean' ? c.canShare : saved.canShare && c.canEdit,
+        roles: !tellsRoles ? [] : c.revision === saved.revision ? c.roles : saved.roles
+    };
+}
+
+/** A saved chart as the chart keeps it: the gateway's record, with its state ready to show. */
+export interface SavedChart {
+    id: string;
+    title: string;
+    folder: string;
+    visibility: 'private' | 'everyone' | 'roles';
+    roles: string[];
+    owner: string;
+    mine: boolean;
+    canEdit: boolean;
+    canShare: boolean;
+    revision: number;
+    /** The session user starred it. */
+    starred: boolean;
+    /** How many people starred it: a shared chart only, else null. */
+    stars: number | null;
+    state: ChartState;
+}
+
+/** The part of the chart's state saved charts read and write. */
+export interface SavedState {
+    user: { authenticated: boolean; canStar?: boolean; userName: string; source?: string };
+    charts: ChartSummary[] | null;
+    chartsError: string | null;
+    favourites: Favourite<ChartSummary>[] | null;
+    favouritesProblem: string | null;
+    /** The gateway listed fewer charts than there are (the list's `truncated`). */
+    chartsTruncated: boolean;
+    /** Per chart, a star change on its way to the gateway or refused by it (said at the star). */
+    starStatus: Record<string, StarStatus>;
+    saved: SavedChart | null;
+}
+
+/** The roles a chart can be shared with (those of the user source behind the user's identity provider), or why there are none. */
+export interface ShareRoles {
+    roles: string[];
+    problem?: string;
+}
+
+/** Where a star click was: the chart says what it did only for the one beside its title. */
+export type StarFrom = 'list' | 'title' | 'replay';
+
+export interface SavedHost {
+    request<T = unknown>(op: string, payload: Record<string, unknown>): Promise<T>;
+    state(): SavedState;
+    /** Changes the chart's state from its latest value; null: no change. */
+    update(fn: (s: SavedState) => Partial<SavedState> | null): void;
+    /** Changes whenever another chart is put on screen. */
+    generation(): number;
+    mounted(): boolean;
+    /** The configuration the chart uses, by name. */
+    configName(): string;
+    /** A saved state as the chart shows it (normalised, a live one moved to now). */
+    chartState(raw: unknown, now: number): ChartState;
+    toast(text: string): void;
+    /** The saved chart on screen is gone for this user (deleted, unshared): the chart says so. `reload`: read the list again. */
+    lost(id: string, status: string, reload: boolean): void;
+    /** The tab's session storage; null where there is none (private mode). */
+    storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null;
+}
+
+/** How opening a saved chart went: the chart, a status that says why not (no access, removed, not found), or an error. */
+export type OpenOutcome =
+    | { chart: SavedChart; damaged: boolean }
+    | { status: string }
+    | { error: unknown };
+
+/**
+ * A write the gateway made (create, update, rename, share) whose chart this user can no longer open
+ * (a role or the configuration changed meanwhile): the gateway tells its id only, and the chart
+ * shows nothing of it and attaches no saved chart to what is on screen.
+ */
+export interface HiddenWrite {
+    hidden: true;
+    id: string;
+}
+
+/** A write's answer: the saved chart as written, or only that it was made (`HiddenWrite`). */
+export type Written = SavedChart | HiddenWrite;
+
+/** Whether a write's answer says only that it was made. */
+export function isHidden(w: Written): w is HiddenWrite {
+    return (w as HiddenWrite).hidden === true;
+}
+
+/** How a request about a saved chart went, and whether the chart it was made for is still the one on screen. */
+export type Outcome<T> = { ok: true; value: T; current: boolean } | { ok: false; error: unknown; current: boolean };
+
+/** Least time between two checks that the saved chart on screen is still there, when the window comes back. */
+export const CHECK_EVERY_MS = 30_000;
+
+export class SavedCharts {
+    constructor(private host: SavedHost) {}
+
+    /** Counts the configurations the chart switched to: an answer asked under an earlier one is dropped (see reset). */
+    private generation = 0;
+    /** Where each chart's last star click was, and the configuration it was made in (per configuration, as the queue). */
+    private starFrom = new Map<string, { from: StarFrom; config: string }>();
+    /** Star changes, one request at a time per chart, the last click winning (a queue per configuration). */
+    private stars = this.starQueue();
+    private checkedAt = 0;
+    /** The order of the lists asked for: an answer (or failure) to an older one than the list shown is not shown. */
+    private lists = new ReplyOrder();
+    /**
+     * The order of what the gateway says the user may do with the saved chart on screen, from a list
+     * and from a check alike: the newest asked wins (`accessKey`).
+     */
+    private access = new ReplyOrder();
+
+    /**
+     * What an access update asked now is about: the saved chart on screen as this chart generation
+     * shows it (a chart opened again counts anew, its open the newest word on it), or null without one.
+     */
+    private accessKey(): string | null {
+        const saved = this.host.state().saved;
+        return saved ? `${this.host.generation()}:${saved.id}` : null;
+    }
+
+    /** Whether an access update asked under `key` as read `seq` may be taken for the saved chart on screen now. */
+    private takesAccess(key: string | null, seq: number): boolean {
+        return key !== null && key === this.accessKey() && this.access.accept(key, seq);
+    }
+
+    private starQueue(): StarQueue {
+        const generation = this.generation;
+        const clicks = this.starFrom;
+        return new StarQueue((id, on) => this.host.request<StarReply>('charts.star', { id, on }),
+            (id, o) => this.starSettled(id, o, generation, clicks));
+    }
+
+    /**
+     * The chart's configuration changed (another chart database, maybe other charts and stars):
+     * the list, favourites and star marks go, and answers to lists and star clicks asked before
+     * are not shown. A star click still on its way is no longer kept to be sent again.
+     */
+    reset(): void {
+        this.generation++;
+        this.starFrom = new Map();
+        // (The old queue sends nothing more: a click waiting there is not sent under the new configuration.)
+        this.stars.close();
+        this.stars = this.starQueue();
+        this.lists.reset();
+        this.access.reset();
+        this.checkedAt = 0;
+        this.host.update(() => ({ charts: null, chartsError: null, favourites: null, favouritesProblem: null, chartsTruncated: false, starStatus: {} }));
+    }
+
+    // ----- the list -----
+
+    /** The user's charts and favourites, read again. */
+    async load(): Promise<void> {
+        // (A list read while a star change was on its way, or before one, may show an older star:
+        // it is left out, and the list is read again once the change is answered.)
+        const rev = this.stars.revision;
+        const generation = this.generation;
+        const seq = this.lists.issue();
+        const accessKey = this.accessKey();
+        const accessSeq = this.access.issue();
+        try {
+            const r = await this.host.request<{ items: ChartSummary[]; favourites?: Favourite<ChartSummary>[]; favouritesProblem?: string; truncated?: boolean }>(
+                'charts.list', {});
+            if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
+            if (!this.lists.accept('list', seq)) return;
+            // The open chart's star and what the user may do with it follow the list, the gateway's word on
+            // them, unless a check asked after this list has said it already.
+            const saved = this.host.state().saved;
+            const found = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
+            // The list may say that the saved chart on screen is gone (deleted or unshared by someone
+            // else): the same word on it as what the user may do, so it too only from the newest asked.
+            const gone = saved && !found ? openChartGone(saved.id, r.items, r.favourites ?? []) : null;
+            const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
+            const item = found && takes ? found : undefined;
+            this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
+                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
+            if (saved && gone && this.host.state().saved?.id === saved.id) {
+                if (gone === 'ask') void this.check();
+                else if (takes) this.host.lost(saved.id, gone, false);
+            }
+        } catch (e) {
+            if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
+                this.host.update(() => ({ charts: null, favourites: null, chartsTruncated: false, chartsError: errorText(e) }));
+            }
+        }
+    }
+
+    // ----- the saved chart on screen -----
+
+    /**
+     * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
+     * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
+     * neither once a list asked after this check has said it already. One read of that chart,
+     * nothing else.
+     */
+    async check(): Promise<void> {
+        const saved = this.host.state().saved;
+        if (!saved) return;
+        this.checkedAt = Date.now();
+        const gen = this.host.generation();
+        const accessKey = this.accessKey();
+        const accessSeq = this.access.issue();
+        try {
+            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
+            if (!this.host.mounted() || gen !== this.host.generation()) return;
+            const lost = LOST_STATUSES.has(r.status);
+            if (!lost && (r.status !== 'ok' || !r.chart)) return;
+            if (!this.takesAccess(accessKey, accessSeq)) return;
+            if (lost) this.host.lost(saved.id, r.status, true);
+            else if (r.chart) {
+                const c = r.chart;
+                this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
+            }
+        } catch {
+            // (Not reachable now: the next request says so.)
+        }
+    }
+
+    /** Back in the window: whether the saved chart on screen is still there (at most every 30 seconds; no polling meanwhile). */
+    focused(): void {
+        if (this.host.state().saved && Date.now() - this.checkedAt >= CHECK_EVERY_MS) void this.check();
+    }
+
+    /** A request about the open chart failed because it is gone: true when that was said. */
+    lostBy(e: unknown, id: string): boolean {
+        if (!LOST_STATUSES.has(codeOf(e))) return false;
+        this.host.lost(id, codeOf(e), true);
+        return true;
+    }
+
+    /** A chart as the gateway sends it; without its star (favourites could not be read), as it was. */
+    toSaved(c: any, now: number, was?: SavedChart | null): SavedChart {
+        const known = typeof c.starred === 'boolean';
+        return {
+            id: c.id, title: c.title, folder: c.folder, visibility: c.visibility, roles: c.roles ?? [], owner: c.owner,
+            mine: c.mine, canEdit: c.canEdit, canShare: c.canShare, revision: c.revision,
+            starred: known ? c.starred : !!was?.starred,
+            stars: typeof c.stars === 'number' ? c.stars : known ? null : was?.stars ?? null,
+            state: this.host.chartState(c.state, now)
+        };
+    }
+
+    /**
+     * Opens a saved chart. Null: another chart was put on screen while it was asked (the chart
+     * counts a new one before it asks).
+     */
+    async open(id: string): Promise<OpenOutcome | null> {
+        const gen = this.host.generation();
+        const now = Date.now();
+        try {
+            const r = await this.host.request<{ status: string; chart?: any }>('charts.open', { id });
+            if (!this.host.mounted() || gen !== this.host.generation()) return null;
+            if (r.status !== 'ok' || !r.chart) return { status: r.status };
+            return { chart: this.toSaved(r.chart, now), damaged: !!r.chart.damaged };
+        } catch (error) {
+            if (!this.host.mounted() || gen !== this.host.generation()) return null;
+            return { error };
+        }
+    }
+
+    /** A request about the saved chart `id` (null: a new one), with whether that chart is still on screen when it is answered. */
+    private async about<T>(id: string | null, run: () => Promise<T>): Promise<Outcome<T>> {
+        const gen = this.host.generation();
+        const current = () => gen === this.host.generation() && (this.host.state().saved?.id ?? null) === id;
+        try {
+            const value = await run();
+            return { ok: true, value, current: current() };
+        } catch (error) {
+            // (A write that ran out of time may still have been made: the list is read again, so it says.)
+            if (codeOf(error) === 'timeout') void this.load();
+            return { ok: false, error, current: current() };
+        }
+    }
+
+    /** Saved charts whose state is being saved (see save). */
+    private saving = new Set<string>();
+
+    /**
+     * Saves the state on screen onto the saved chart (Save). Null: a save of that chart is on its way
+     * already, so this one is not sent (it would carry the same revision, refused as a conflict).
+     */
+    async save(saved: SavedChart, state: ChartState): Promise<Outcome<Written> | null> {
+        if (this.saving.has(saved.id)) return null;
+        this.saving.add(saved.id);
+        try {
+            return await this.update(saved, { state });
+        } finally {
+            this.saving.delete(saved.id);
+        }
+    }
+
+    /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
+    update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<Written>> {
+        return this.about(saved.id, async () => {
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: saved.id, revision: saved.revision, patch });
+            return this.written(r, (c) => this.toSaved(c, Date.now(), saved));
+        });
+    }
+
+    /** A write's answer: the chart as written, or only its id once the gateway says it is hidden from this user. */
+    private written(r: { chart: any; hidden?: boolean }, saved: (c: any) => SavedChart): Written {
+        // (Nothing else of a hidden chart is read, whatever else came with it.)
+        if (r.hidden === true || r.chart?.hidden === true) return { hidden: true, id: String(r.chart?.id ?? '') };
+        return saved(r.chart);
+    }
+
+    /** Saves a new chart (Save, or Save a copy of the saved one on screen). */
+    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
+        return this.about(this.host.state().saved?.id ?? null, async () => {
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.create', fields);
+            return this.written(r, (c) => this.toSaved(c, Date.now()));
+        });
+    }
+
+    /**
+     * Deletes the saved chart at the revision the confirmation was about (`target` as the dialog
+     * showed it when it opened, not the chart on screen now): the gateway refuses it as a conflict
+     * when the chart was saved since.
+     */
+    remove(target: SavedTarget): Promise<Outcome<void>> {
+        return this.about(target.id, async () => {
+            await this.host.request('charts.delete', { id: target.id, revision: target.revision });
+        });
+    }
+
+    // ----- sharing -----
+
+    /** The roles to share with, asked when a dialog that shares opens. */
+    async shareRoles(): Promise<ShareRoles> {
+        try {
+            const r = await this.host.request<{ roles?: unknown; problem?: unknown }>('charts.shareRoles', {});
+            const roles = Array.isArray(r?.roles) ? r.roles.filter((x): x is string => typeof x === 'string') : [];
+            return typeof r?.problem === 'string' && r.problem ? { roles, problem: r.problem } : { roles };
+        } catch (e) {
+            return { roles: [], problem: `The roles to share with could not be listed: ${errorText(e)}` };
+        }
+    }
+
+    // ----- stars -----
+
+    /**
+     * Stars a chart or takes the star off, at once on screen; the gateway's answer to the last
+     * click then sets the count, and a refusal puts it back as it was. A session that may not
+     * star is told why.
+     */
+    star(id: string, on: boolean, from: StarFrom = 'list'): void {
+        const user = this.host.state().user;
+        if (!user.canStar) {
+            this.host.toast(user.authenticated ? 'Starring needs a chart database in this configuration.' : 'Sign in to star charts.');
+            return;
+        }
+        this.showStar(id, on);
+        this.setStarStatus(id, { pending: true });
+        this.keepWish(id, on);
+        this.starFrom.set(id, { from, config: this.host.configName() });
+        this.stars.set(id, on);
+    }
+
+    /** Sends again the star changes this user asked for in this tab that were not answered (the page was reloaded). */
+    replay(): void {
+        const who = this.who();
+        if (!this.host.state().user.canStar || !who) return;
+        for (const w of wishesFor(this.wishes(), who, this.host.configName())) {
+            if (!this.stars.pending(w.id)) this.star(w.id, w.on, 'replay');
+        }
+    }
+
+    /** A chart's star on screen: in the list, in Favourites and beside the open chart's title. */
+    private showStar(id: string, starred: boolean, stars?: number | null) {
+        this.host.update((s) => {
+            const lists = applyStar(s.charts ?? [], s.favourites ?? [], id, starred, Date.now(), stars);
+            const saved = s.saved;
+            return {
+                charts: s.charts ? lists.charts : null,
+                favourites: s.favourites ? lists.favourites : null,
+                saved: saved && saved.id === id ? { ...saved, starred,
+                    stars: stars !== undefined ? stars : saved.stars == null || saved.starred === starred ? saved.stars
+                        : Math.max(0, saved.stars + (starred ? 1 : -1)) } : saved
+            };
+        });
+    }
+
+    private setStarStatus(id: string, status: StarStatus | null) {
+        this.host.update((st) => {
+            const next = { ...st.starStatus };
+            if (status) next[id] = status;
+            else delete next[id];
+            return { starStatus: next };
+        });
+    }
+
+    private starSettled(id: string, o: StarOutcome, generation: number, clicks: Map<string, { from: StarFrom; config: string }>) {
+        if (!this.host.mounted()) return;
+        const click = clicks.get(id);
+        clicks.delete(id);
+        this.dropWish(id, click?.config);
+        // (Asked under the configuration before: answered, so not sent again, and not shown.)
+        if (generation !== this.generation) return;
+        const from = click?.from;
+        if ('reply' in o) {
+            // (A reply without a count: the star is in, its count could not be read; the list's word follows.)
+            this.showStar(id, o.reply.starred, o.reply.stars);
+            this.setStarStatus(id, null);
+            if (from === 'title') this.host.toast(o.reply.starred ? 'Added to your favourites (Charts tab).' : 'Removed from your favourites.');
+        } else {
+            // (Back as it was, and said at the star itself, until it is clicked again.)
+            this.showStar(id, !o.on);
+            const why = errorText(o.error);
+            this.setStarStatus(id, { failed: /[.!?]$/.test(why) ? why : `${why}.` });
+            this.host.toast(`${o.on ? 'Not starred' : 'The star stays'}: ${why}`);
+        }
+        void this.load();
+    }
+
+    /** The signed-in user as the gateway tells them apart; null when anonymous. */
+    private who(): StarUser | null {
+        const u = this.host.state().user;
+        return u.userName ? { source: u.source ?? '', user: u.userName } : null;
+    }
+
+    // Star changes not answered yet, kept in the tab's session storage, so a reload right after a
+    // click (before Perspective sent it) does not lose it: the chart that starts next sends it again.
+    private wishes(): StarWish[] {
+        try {
+            return readWishes(this.host.storage()?.getItem(STAR_WISHES_KEY), Date.now());
+        } catch {
+            return [];
+        }
+    }
+
+    private storeWishes(list: StarWish[]) {
+        try {
+            const store = this.host.storage();
+            if (list.length) store?.setItem(STAR_WISHES_KEY, JSON.stringify(list));
+            else store?.removeItem(STAR_WISHES_KEY);
+        } catch { /* private mode: nothing kept */ }
+    }
+
+    private keepWish(id: string, on: boolean) {
+        const who = this.who();
+        if (who) this.storeWishes(withWish(this.wishes(), { ...who, config: this.host.configName(), id, on, at: Date.now() }));
+    }
+
+    private dropWish(id: string, config = this.host.configName()) {
+        const who = this.who();
+        if (who) this.storeWishes(withoutWish(this.wishes(), who, config, id));
+    }
+}
