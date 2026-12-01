@@ -245,12 +245,17 @@ Perspective session.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
       the roles a chart is shared with only to who may change it, `summary`;
-      a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more).
+      a list of at most `MAX_LISTED` charts, 5,000, the newest, `truncated: true` when there are more;
+      each answer put together right before it is sent, `Answer.send`, and a write that was made
+      answered as made, its summary without its state once the grant no longer shows it, `hidden`).
     - `ShareRoles`: the roles to share with, looked up on the lookup threads and waited for
       `LOOKUP_MS` (10 s) at most (`within`).
     - `ChartUser`: the session's user as the gateway sees it, never from what the browser sends;
       an empty identity provider name and a NULL one (as Oracle stores it) are one owner (`owns`).
-    - `ChartRecord`: a saved chart as stored. `ReadStatus`: what opening a saved chart came to,
+    - `Visibility`: who may open a saved chart besides its owner and the admin role (private,
+      everyone, roles), an unknown stored value read as private.
+    - `ChartRecord`: a saved chart as stored (its owner's name cut to its column, an identity too
+      long for one refused, `ChartService.ownerName`, `storable`). `ReadStatus`: what opening a saved chart came to,
       none but OK with its title or state. `ChartException`: a refused or failed chart action with
       its code.
     - `StoreSchema`: the module's tables and their columns, only ever added to.
@@ -382,7 +387,8 @@ Perspective session.
       before its `onStartup` has made them is answered "not started yet".
     - `WorkRequests`: a request on the session's work queue with its deadline, answered once: by
       its run, or at its deadline with a timeout while the call still runs, its place given back
-      then (`Once`).
+      then (`Once`); a saved-chart write that started says then that it may still have been made
+      (`SavedChartRequests.MAY_BE_DONE`).
     - `LiveRequests`: a `live` request from arrival to subscription (its permission pass waited for
       by no thread, then the selection, configuration and levels asked again).
     - `PlatformResources`: the platform's historian and identity provider resources as the chart
@@ -804,7 +810,16 @@ Protocol:
   writes with right before its statement, after every read it made, and an update or delete
   only writes the revision it checked. A delete names the revision the user confirmed and is
   a conflict once the chart was saved since; a star is inserted from the chart row only while
-  that row is still the revision allowed and not deleted (else read and allowed again).
+  that row is still the revision allowed and not deleted (else read and allowed again). Every
+  answer is put together right before it is sent, under the grant and the component's selection
+  then, reading nothing (`SavedChartRequests.Answer`): a list or an opened chart whose chart
+  table, configuration or user changed since is refused as `stale`; a write that was made
+  (create, update, rename, share, delete, star) is answered as made, never as failed, the grant
+  then deciding only what it shows (the chart's summary without its state, `hidden: true`, once
+  the user may no longer read it or the grant changed). A configuration's problem is cleared by a
+  list that went through only once its answer has gone, and only while the configuration still
+  runs with the chart service that answered (`Configurations.markHealthy`). A write still running
+  at the request's deadline is answered `timeout` saying it may still have been made.
 - **Notes.** A note is changed or removed only in its turn over the gateway
   (`overlays/NoteMoves`, by the tag's provider path and the note id, so every configuration and
   session takes the same lock: a text edit, a move and a removal alike, each waiting for the one
@@ -821,6 +836,9 @@ Protocol:
   refused as gone (`NOT_FOUND`) when a move or removal on this gateway took it away within those
   5 minutes (the historian may still list it) or its historian does not have it there; so a text
   edit never writes back a note a move took away (the TimescaleDB historian upserts by id). A note
+  whose stored text is longer than 1,000 characters (written elsewhere; the chart shows it cut) is
+  neither changed nor removed: refused with why, as read in its turn (`HistorianNotes.TOO_LONG`;
+  a move asked again keeps the note at its old time when it grew so meanwhile, `LONG_KEPT`). A note
   the historian keeps at the new times with the same type and text is never taken as the
   replacement: the move stores its own beside it. Then each write (an add's too) takes its place on
   the query threads, the tag's permissions and historian are read again, then the grant and the
@@ -853,7 +871,9 @@ Protocol:
   start reads its pens' historians in one tag read, all of it by the request's deadline. A
   live request's permission read holds no thread either: it is awaited until the request's
   deadline (`perspective/LiveRequests`), and the subscription is made once it answers.
-- **Timeouts.** Every chart database statement gives up after 30 s. A tag read made within a
+- **Timeouts.** Every chart database statement asks its driver to give up after 30 s
+  (`setQueryTimeout(30)`, `ChartStore.prepare`; a driver that does not honour it runs the statement
+  as before, so the request's deadline still answers it). A tag read made within a
   read on the query threads (a tag's historian, data type and store rate, and the historian its
   place on the query threads is taken by) waits until that request's deadline at most, so none
   keeps a query thread past it unseen by `QueryThreads`. Every tag read of a tag info request

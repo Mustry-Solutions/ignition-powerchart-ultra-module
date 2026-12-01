@@ -5,6 +5,26 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 29
+
+- A saved-chart answer is put together right before it is sent, under the grant then: a chart list
+  or an opened chart whose chart table, configuration or user changed after it was read is refused
+  as stale. Before, the list was checked before its summaries were put together, and a
+  configuration switched to another chart table meanwhile still sent titles of the old one. A
+  configuration's problem is cleared by a list only after its answer has gone, and only while
+  that configuration still runs with the chart database that answered.
+- A save, rename, share, delete or star that was stored is answered as stored. Before, a change of
+  the configuration or a sign-out right after the write answered it as stale, and a save after
+  which the user could no longer read the chart as a failure; the chart's summary now comes back
+  without its state (`hidden: true`). A save still running at its deadline says that it may still
+  have been made, not "try again".
+- A historian note whose stored text is longer than 1,000 characters (written by a script, say,
+  and shown cut) is neither changed nor removed from a chart: refused with why, read in the note's
+  turn. A move asked again keeps the note at its old time when its text grew so meanwhile.
+- A chart's owner name is cut to its column (255 characters and 255 UTF-8 bytes); a username or
+  identity provider name longer than its column is refused when saving or starring, never cut.
+- The release workflow passes the signing secrets to the build through environment variables.
+
 ### Gateway: review round 28
 
 - A notes answer gives a note stored without an id (by a script, say) the id null; before, every

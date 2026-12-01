@@ -211,7 +211,9 @@ activation, no fee per gateway.
   gateway sends at most 1,000 characters of a note's text (the most a chart writes; a longer
   one, from a script, is marked as cut) and at most 2 MB of note text in one answer, the
   newest notes first; a note stored without an id (by a script) is sent with none. Neither
-  a cut note nor one without an id is edited on the chart. Notes off (View menu) hides every note, the chart's own and bound
+  a cut note nor one without an id is edited on the chart, and the gateway refuses to change or
+  remove a note whose stored text is longer than 1,000 characters, with why, also when it grew
+  after the chart read it. Notes off (View menu) hides every note, the chart's own and bound
   ones too.
 - **Legend** under the chart, naming every pen by its tag path (see *Legend*).
 - **Clean display** for dashboards (`display: "clean"`): only the plot, its
@@ -501,6 +503,12 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   the Charts tab), a save, rename, share or star, and from one read of that chart when its window
   gets the focus back (at most every 30 seconds). It does not poll.
 - At most 500 favourites per user and configuration.
+- A save, rename, share, delete or star the gateway stored is answered as done, also when the
+  configuration or your access changed right after (the chart then says what you may still do with
+  it). One the gateway did not finish in time says that it may still have been saved: look in the
+  Charts tab before saving again, so the chart is not saved twice.
+- A chart's owner name is kept to 255 characters; a username or identity provider name longer
+  than that cannot save or star charts, and is told why.
 - Every check runs on the gateway. The browser only hides buttons that would be
   refused.
 

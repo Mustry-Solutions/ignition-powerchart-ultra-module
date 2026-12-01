@@ -34,7 +34,7 @@ public final class PowerChartUltraModule {
     /** Palette category in the Designer. */
     public static final String COMPONENT_CATEGORY = "Mustry Solutions";
 
-    /** Component id: must match COMPONENT_TYPE in web/typescript/chart/PowerChartUltra.tsx. */
+    /** Component id: must match COMPONENT_TYPE in web/typescript/component/PowerChartUltra.tsx. */
     public static final String COMPONENT_ID = "mustrysolutions.powerchartultra.chart";
 
     /** The time range component's id: must match TIME_RANGE_TYPE in web/typescript/component/TimeRange.tsx. */
