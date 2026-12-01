@@ -68,19 +68,29 @@ public final class StoreSchema {
     private StoreSchema() {
     }
 
-    /** Name of the owner table for a (validated) prefix. */
+    /**
+     * Name of the owner table for a (validated) prefix. The module's tables are named in lower case,
+     * as the installer creates them on every database but those that store unquoted names in upper
+     * case ({@link #cased}), so its unquoted SQL finds them also where table names compare with case
+     * (MySQL and MariaDB on Linux). Where they do not, the name is the same table as before: tables
+     * made from a prefix with capitals keep their charts.
+     */
     public static String ownerTable(String prefix) {
-        return TablePrefix.require(prefix) + "owner";
+        return named(prefix, "owner");
     }
 
-    /** Name of the chart table for a (validated) prefix. */
+    /** Name of the chart table for a (validated) prefix, in lower case as {@link #ownerTable}. */
     public static String chartTable(String prefix) {
-        return TablePrefix.require(prefix) + "chart";
+        return named(prefix, "chart");
     }
 
-    /** Name of the favourite table for a (validated) prefix. */
+    /** Name of the favourite table for a (validated) prefix, in lower case as {@link #ownerTable}. */
     public static String favouriteTable(String prefix) {
-        return TablePrefix.require(prefix) + "favourite";
+        return named(prefix, "favourite");
+    }
+
+    private static String named(String prefix, String table) {
+        return (TablePrefix.require(prefix) + table).toLowerCase(Locale.ROOT);
     }
 
     /** A name in the case the database stores unquoted identifiers in. */

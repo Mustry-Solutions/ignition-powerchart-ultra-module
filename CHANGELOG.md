@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 30
+
+- The module's tables are named in lower case in its SQL, as they are created. A table prefix
+  with capitals (`Line1_`) failed on a database that compares table names with case (MySQL and
+  MariaDB on Linux): the tables were made as `line1_chart` and read as `Line1_chart`. On
+  PostgreSQL, SQL Server, Oracle, H2 and SQLite the name is the same table as before, so an
+  install with such a prefix keeps its charts.
+
 ### Gateway: review round 29
 
 - A saved-chart answer is put together right before it is sent, under the grant then: a chart list
