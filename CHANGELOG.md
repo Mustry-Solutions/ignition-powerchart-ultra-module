@@ -31,6 +31,26 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 27
+
+- A configuration changed in place on the gateway now reaches what a chart open on it read
+  before: its tag tree and search start again and its tags' info is read again (a pen refused
+  before gets its name, unit and limits once the roots allow it), and a change of what may be
+  read (roots, historians, alarm journal; `readRevision` in `init`) reads the history, bars,
+  comparisons, notes and alarms again, the chart's pens and settings kept. Before, a narrowed
+  root left an excluded tag's curve on screen, and a widened one left a refused pen without its
+  name until the chart was opened again.
+- A lower maximum range taken in place cuts only that chart: its sync group and its Time Range
+  keep their range (before, two charts synced on 30 days both went to 7). The cut is worked out
+  from the chart on screen as the change applies.
+- A refresh of a range already loaded that the gateway answered busy or not in time (the final
+  read once a fixed range's end settled) is read again after the backoff, and its warning goes
+  once it comes through; before, what was loaded counted as covering it, so it was never read
+  again and the warning stayed.
+- An xlsx entry whose making fails aborts its CompressionStream at once.
+- The configuration's start, switch and change in place are one class (`ConfigLink`), tested on
+  its own.
+
 ### Browser: review round 26
 
 - Bound annotations (`annotations`) are shown as historian notes are: the newest 1,000 touching
