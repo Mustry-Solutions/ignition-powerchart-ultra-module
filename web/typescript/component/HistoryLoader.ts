@@ -161,6 +161,11 @@ export class HistoryLoader {
      */
     private failure: { span: number; at: number; wait: number } | null = null;
     private failures = 0;
+    /**
+     * The last whole read, when the gateway refused it (not TRANSIENT): its range and pens. The
+     * chart's clock does not ask that again (clockRead); a read that comes through clears it.
+     */
+    private refused: { start: number; end: number; key: string } | null = null;
     /** The host was told the history could not be read (failed), and no read came through since. */
     private failedSaid = false;
     /** Pens of the current read whose series did not come through this time (TRANSIENT, or none came). */
@@ -201,6 +206,7 @@ export class HistoryLoader {
         this.live.reset();
         this.failure = null;
         this.failures = 0;
+        this.refused = null;
         this.clearRetry();
         this.skipped = {};
         this.skippedAsked = false;
@@ -282,6 +288,24 @@ export class HistoryLoader {
         }
         clearTimeout(this.queryTimer);
         this.queryTimer = setTimeout(() => this.query(key), force || keyChanged ? 0 : 200);
+    }
+
+    /**
+     * A read the chart's own clock asks for on a fixed range (one ending later than now, every
+     * 30 s; the final read once its end settled): forced, as schedule(true), but not while the last
+     * read of the same range and pens did not come through and its wait runs (the read again after
+     * the backoff is the loader's own), nor ever for a range and pens the gateway refused (a change
+     * of either, or of the configuration, reads again). True when it read.
+     */
+    clockRead(): boolean {
+        const { chart, pens } = this.host.view();
+        const key = JSON.stringify(pens.map((p) => [p.id, p.path, p.discrete]));
+        const r = this.refused;
+        if (r && r.start === chart.start && r.end === chart.end && r.key === key) return false;
+        const f = this.failure;
+        if (f && (this.retryTimer !== null || Date.now() < f.at + f.wait)) return false;
+        this.schedule(true);
+        return true;
     }
 
     /**
@@ -376,6 +400,7 @@ export class HistoryLoader {
             await reply;
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
             this.lastReadEnd = end;
+            this.refused = null;
             if (this.failedSaid) {
                 this.failedSaid = false;
                 this.host.recovered();
@@ -423,18 +448,33 @@ export class HistoryLoader {
                 // range already loaded (a refresh: the final read once its end settled, a range
                 // ending later than now) stays owed through the wait: read again while the chart
                 // still shows that range for the same pens, though what was loaded before covers it.
+                // Live alike: a refresh asked for values that may have been lost (skipped by the gateway,
+                // a message missed) is read again, forced, for the window then while the chart shows the
+                // same span of the same pens live; the skipped values this read was to bring back stay
+                // owed to the next read (skippedAsked).
                 const passing = TRANSIENT.includes(codeOf(e));
+                this.refused = passing ? null : { start: chart.start, end: chart.end, key };
                 if (passing && gen === this.host.generation()) {
                     this.clearRetry();
-                    const failed = { start: chart.start, end: chart.end, key };
+                    let owed = false;
+                    for (const g of Object.values(this.skipped)) {
+                        if (g.seq === seq) {
+                            g.seq = undefined;
+                            owed = true;
+                        }
+                    }
+                    if (owed) this.skippedAsked = true;
+                    const failed = { start: chart.start, end: chart.end, span: chart.end - chart.start, live: chart.live, liveBreaks, key };
                     this.retryTimer = setTimeout(() => {
                         this.retryTimer = null;
                         if (!this.host.mounted() || gen !== this.host.generation()) return;
                         const v = this.host.view();
-                        if (v.chart.live) return;
-                        const same = v.chart.start === failed.start && v.chart.end === failed.end && this.inFlight === null
-                            && JSON.stringify(v.pens.map((p) => [p.id, p.path, p.discrete])) === failed.key;
-                        this.schedule(same);
+                        const pensSame = JSON.stringify(v.pens.map((p) => [p.id, p.path, p.discrete])) === failed.key;
+                        const range = failed.live ? v.chart.live && Math.abs(v.chart.end - v.chart.start - failed.span) <= 1000
+                            && this.liveBreaks === failed.liveBreaks
+                            : !v.chart.live && v.chart.start === failed.start && v.chart.end === failed.end;
+                        // (Skipped values still owed are read with the window while live, whatever its span.)
+                        this.schedule((range && pensSame && this.inFlight === null) || (this.skippedAsked && v.chart.live));
                     }, wait);
                 }
                 this.failedSaid = true;

@@ -64,6 +64,29 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 28
+
+- Historian notes the historian keeps no id for each show as their own note (before, all had one
+  key: a click on the second opened the first, and a save stored a new note); they cannot be
+  changed or removed on the chart, and say why. A note the gateway cut short (`cut`) ends in an
+  ellipsis, says it is longer than the chart shows and cannot be changed on the chart.
+- A change of a historian note that can no longer be stored there (note permissions gone, its pen
+  left the chart) keeps its draft and says it can no longer be saved; before, Save made it a note
+  of the chart beside the one in the historian. Only a new note falls back to the chart.
+- The saved chart on screen takes what the user may do with it (own, change, share) from the
+  chart list and from the check when the window gets the focus back, its draft and revision kept:
+  after a role or configuration change the toolbar no longer offers Save, Rename, Share and
+  Delete that the gateway refuses.
+- A read for live values the gateway skipped, or a message the chart missed, that came back busy
+  or not in time is read again after the backoff while the chart shows the same live span; before,
+  what was loaded counted as covering it, so the warning said "Trying again" for good.
+- The 5 s clock of a range ending after now reads nothing while a failed read waits for its
+  backoff, and never again a range and pens the gateway refused; before, a busy or refused read
+  was asked again every 5 s.
+- Bars per period keep "made from the historian's aggregates" and "some periods have no bar"
+  only with the bars they were said of: once those are read again or out of view, the legend's
+  warning goes.
+
 ### Browser: review round 27
 
 - A configuration changed in place on the gateway now reaches what a chart open on it read

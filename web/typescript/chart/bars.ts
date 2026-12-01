@@ -1,7 +1,7 @@
 /** Words for bars per period: what a bar holds and for how long. Pure. */
 import { formatBoxDate, startOfDay, wallTime } from './format';
 import { LIMIT_FLAG_ROOM } from './limits';
-import { GOOD, PenData } from './series';
+import { BarFlags, GOOD, PenData } from './series';
 import { BAR_VALUES, BarSpec, BarUnit, BarValue, MAX_EVERY } from './state';
 
 const UNIT_WORDS: Record<BarUnit, [string, string, string]> = {
@@ -316,13 +316,27 @@ export function barsRefreshFrom(d: PenData | undefined, readEnd: number, readAt 
 }
 
 /**
+ * What bars say of their quality (`qualityMixed`, `incomplete`) and over which times: the reads
+ * they were said by. Bars of one read (no barFlags) say it of all of them.
+ */
+function flagsOf(d: PenData): BarFlags[] {
+    if (d.barFlags) return d.barFlags;
+    return d.qualityMixed || d.incomplete
+        ? [{ from: -Infinity, to: Infinity, ...(d.qualityMixed ? { qualityMixed: true } : {}), ...(d.incomplete ? { incomplete: true } : {}) }]
+        : [];
+}
+
+/**
  * The bars kept that ended by `from` followed by the bars a refresh read from there; kept bars
  * whose period ended by `keepFrom` (out of view on the left, a live chart moved on) are left out.
  * The gateway answers a read from the start of the period that holds `from`, which for a pen with
  * longer or other periods than the one the refresh starts for lies before `from`: every kept bar
  * that ends after `from` lies in what was read again, so the refresh's word on it counts (a bar of
  * its own, or none when that period now has no value). What the refresh says of the whole (its
- * value, mode) is taken from it; a flag either part has stays.
+ * value, mode) is taken from it; any other flag either part has stays. `qualityMixed` and
+ * `incomplete` stay only with the times they were said for (barFlags): a kept read's from
+ * `keepFrom` to `from`, the refresh's from where it read; once those bars are read again or out
+ * of view, the flag goes.
  */
 export function mergeBars(kept: PenData, fresh: PenData, from: number, keepFrom = -Infinity): PenData {
     let lo = 0;
@@ -334,7 +348,20 @@ export function mergeBars(kept: PenData, fresh: PenData, from: number, keepFrom 
     const part = <T>(a: T[]) => a.slice(lo, hi);
     const out: PenData = { ...kept, ...fresh, t: [...part(kept.t), ...fresh.t], v: [...part(kept.v), ...fresh.v] };
     for (const [k, v] of Object.entries(kept)) {
-        if (v === true) (out as unknown as Record<string, unknown>)[k] = true;
+        if (v === true && k !== 'qualityMixed' && k !== 'incomplete') (out as unknown as Record<string, unknown>)[k] = true;
+    }
+    const readFrom = Math.min(from, fresh.t[0] ?? from);
+    const flags = [
+        ...flagsOf(kept).map((f) => ({ ...f, from: Math.max(f.from, keepFrom), to: Math.min(f.to, from) })).filter((f) => f.from < f.to),
+        ...flagsOf(fresh).map((f) => ({ ...f, from: Math.max(f.from, readFrom) })).filter((f) => f.from < f.to)
+    ];
+    delete out.qualityMixed;
+    delete out.incomplete;
+    delete out.barFlags;
+    if (flags.length) {
+        out.barFlags = flags;
+        if (flags.some((f) => f.qualityMixed)) out.qualityMixed = true;
+        if (flags.some((f) => f.incomplete)) out.incomplete = true;
     }
     const join = <T>(a: T[] | undefined, b: T[] | undefined, fill: T): T[] | undefined =>
         a || b ? [...(a ? part(a) : new Array<T>(n).fill(fill)), ...(b ?? new Array<T>(m).fill(fill))] : undefined;

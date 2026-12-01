@@ -1,4 +1,4 @@
-import { savedTarget, stillAsked } from '../chart/actions';
+import { chartActions, savedTarget, stillAsked } from '../chart/actions';
 import { STAR_WISHES_KEY } from '../chart/favourites';
 import { ChartState, defaultState } from '../chart/state';
 import { SavedChart, SavedCharts, SavedHost, SavedState } from '../component/SavedCharts';
@@ -288,6 +288,40 @@ describe('the saved chart on screen', () => {
         ask.resolve({ status: 'removed' });
         await settle();
         expect(h.said.lost).toEqual(['gone:removed']);
+    });
+
+    test('a list that says the user may no longer change the chart on screen takes Save, Rename, Share and Delete away; its draft and revision stay', async () => {
+        const h = harness();
+        // A former admin has Carol's chart open, at revision 4, with a draft on screen.
+        h.state.saved = { ...h.charts.toSaved({ ...record('c', 4), owner: 'carol', mine: false, visibility: 'roles', roles: ['Ops'] }, T0) };
+        const before = h.state.saved;
+        const user = { authenticated: true, canSave: true, canShare: true, isAdmin: false };
+        const offered = () => chartActions(user, h.state.saved, true, false);
+        expect(offered()).toMatchObject({ save: true, rename: true, share: true, remove: true });
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [{ ...summary('c'), owner: 'carol', mine: false, canEdit: false, canShare: false,
+            revision: 4, roles: [], visibility: 'roles' }], favourites: [] });
+        await settle();
+        expect(h.state.saved).toMatchObject({ id: 'c', canEdit: false, canShare: false, mine: false, roles: [], revision: 4 });
+        expect(h.state.saved!.state).toBe(before.state);
+        expect(offered()).toMatchObject({ save: false, saveCopy: true, rename: false, share: false, remove: false, revert: true });
+        // Made admin again: back, with the roles the gateway tells for the same revision.
+        void h.charts.load();
+        h.ops('charts.list')[1].resolve({ items: [{ ...summary('c'), owner: 'carol', mine: false, canEdit: true, canShare: true,
+            revision: 4, roles: ['Ops'], visibility: 'roles' }], favourites: [] });
+        await settle();
+        expect(h.state.saved).toMatchObject({ canEdit: true, canShare: true, roles: ['Ops'], revision: 4 });
+        expect(offered()).toMatchObject({ save: true, rename: true, share: true, remove: true });
+    });
+
+    test('a check of the chart on screen that answers it is still there brings what the user may do with it', async () => {
+        const h = harness();
+        h.state.saved = { ...savedOf(h, 'a'), starred: true, stars: 3 };
+        void h.charts.check();
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: { ...record('a', 2), canEdit: false, canShare: false, mine: false, starred: undefined } });
+        await settle();
+        // (Its star stays as it was when the answer does not say it; its revision is the one it was saved at.)
+        expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false, mine: false, starred: true, stars: 3, revision: 1 });
     });
 
     test('back in the window, the chart on screen is checked at most every 30 seconds', () => {

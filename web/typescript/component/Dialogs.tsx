@@ -437,6 +437,8 @@ interface NoteProps {
     hint?: string;
     penId: string | null;
     editing: boolean;
+    /** A historian note being changed that can no longer be stored (`hint` says why): its draft stays, Save is off. */
+    stuck?: boolean;
     busy?: boolean;
     error?: string | null;
     onSubmit(v: NoteValues): void;
@@ -498,7 +500,7 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                     : <button type="button" className="pcu-btn" data-testid="pcu-note-delete" onClick={() => this.setState({ confirmDelete: true })}>Delete…</button>)}
                 <span className="pcu-spacer" />
                 <button type="button" className="pcu-btn" onClick={p.onClose}>Cancel</button>
-                <button type="button" className="pcu-btn pcu-btn--primary" disabled={typeof v === 'string' || p.busy} data-testid="pcu-dialog-ok"
+                <button type="button" className="pcu-btn pcu-btn--primary" disabled={typeof v === 'string' || p.busy || p.stuck} data-testid="pcu-dialog-ok"
                     onClick={submit}>{p.busy ? 'Saving…' : p.editing ? 'Save' : 'Add'}</button>
             </>}>
                 <label className="pcu-form__row">Note
@@ -524,6 +526,8 @@ export class NoteDialog extends React.Component<NoteProps, NoteState> {
                             {pen ? `Stored in the historian of ${pen.path}: every chart and script that reads its annotations sees it.`
                                 : ''}</span>
                     </label>
+                ) : p.stuck ? (
+                    <div className="pcu-error" role="alert" data-testid="pcu-note-stuck">{p.hint}</div>
                 ) : (
                     <>
                         <p className="pcu-muted pcu-small" data-testid="pcu-note-local">{p.hint ?? 'No tag pen to put it on: the note is kept with this chart.'}</p>
