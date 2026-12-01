@@ -30,6 +30,15 @@ class SavedChartRequestsTest {
     /** Connections that fail once a star has been stored (the database went away right after). */
     private final AtomicBoolean down = new AtomicBoolean();
     private final AtomicBoolean failAfterStar = new AtomicBoolean();
+    /**
+     * Closing a statement that wrote, or the connection it wrote on, fails (after it closed): the
+     * write was made, then the driver or pool failed to clean up.
+     */
+    private final AtomicBoolean failCloseAfterWrite = new AtomicBoolean();
+    /** Which closes failed, with whether a write's acknowledgement had been recorded by then. */
+    private final List<String> failedCloses = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private final List<com.mustrysolutions.powerchartultra.gateway.Committed> commits =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private ChartService service() throws Exception {
         TestDb db = TestDb.h2("req" + DB.incrementAndGet());
@@ -38,6 +47,7 @@ class SavedChartRequestsTest {
                 throw new SQLException("Connection refused");
             }
             Connection c = db.open();
+            AtomicBoolean wrote = new AtomicBoolean();
             return (Connection) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {Connection.class},
                 (proxy, m, args) -> {
                     Object out;
@@ -45,6 +55,13 @@ class SavedChartRequestsTest {
                         out = m.invoke(c, args);
                     } catch (java.lang.reflect.InvocationTargetException e) {
                         throw e.getCause();
+                    }
+                    if (m.getName().equals("close") && wrote.get() && failCloseAfterWrite.get()) {
+                        failedCloses.add("connection, acknowledged " + !commits.isEmpty());
+                        throw new SQLException("The pool could not take the connection back");
+                    }
+                    if (m.getName().equals("prepareStatement") && failCloseAfterWrite.get()) {
+                        out = closeFailsAfterWrite((java.sql.PreparedStatement) out, wrote);
                     }
                     if (m.getName().equals("prepareStatement") && String.valueOf(args[0]).startsWith("SELECT")) {
                         if (String.valueOf(args[0]).contains("pcu_favourite")) {
@@ -70,6 +87,29 @@ class SavedChartRequestsTest {
         store = Charts.store("pcu_", source, db);
         return new ChartService(store, new ChartPermissions("Administrator", List.of(), List.of(), List.of()), clock::incrementAndGet,
             () -> "chart" + ids.incrementAndGet());
+    }
+
+    /** A statement whose close fails, once it closed, when it wrote ({@code wrote} set for its connection too). */
+    private java.sql.PreparedStatement closeFailsAfterWrite(java.sql.PreparedStatement ps, AtomicBoolean wrote) {
+        AtomicBoolean mine = new AtomicBoolean();
+        return (java.sql.PreparedStatement) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[] {java.sql.PreparedStatement.class}, (proxy, m, args) -> {
+                Object out;
+                try {
+                    out = m.invoke(ps, args);
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    throw e.getCause();
+                }
+                if (m.getName().equals("executeUpdate")) {
+                    mine.set(true);
+                    wrote.set(true);
+                }
+                if (m.getName().equals("close") && mine.get()) {
+                    failedCloses.add("statement, acknowledged " + !commits.isEmpty());
+                    throw new SQLException("The driver could not close the statement");
+                }
+                return out;
+            });
     }
 
     /** Run once at the next read of the chart database (a change made while a request reads). */
@@ -161,6 +201,50 @@ class SavedChartRequestsTest {
         assertTrue(chart.get("mine").getAsBoolean());
         assertEquals("[default]Line1/Flow", chart.getAsJsonObject("state").getAsJsonArray("pens").get(0)
             .getAsJsonObject().get("path").getAsString());
+    }
+
+    @Test
+    void aWriteWhoseStatementOrConnectionFailsToCloseIsAnsweredAsMadeAndAcknowledgedBeforeTheClose()
+            throws Exception {
+        ChartService s = service();
+        SavedChartRequests r = new SavedChartRequests(
+            () -> new SavedChartRequests.Grant(s, "", ALICE, 5, new PathRules(List.of("[default]Line1"), List.of())),
+            Long.MAX_VALUE, commits::add);
+        failCloseAfterWrite.set(true);
+        // (Save a copy: stored once, answered as stored, not as a storage failure a retry would store twice.)
+        JsonObject created = r.handle("charts.create", json("{\"title\":\"Copy\"}")).getAsJsonObject("chart");
+        assertEquals("Copy", created.get("title").getAsString());
+        assertEquals(List.of("statement, acknowledged true", "connection, acknowledged true"), failedCloses);
+        assertEquals(1, commits.size());
+        assertEquals(created.get("id").getAsString(), commits.get(0).answer().getAsJsonObject("chart")
+            .get("id").getAsString());
+        String id = created.get("id").getAsString();
+        long revision = created.get("revision").getAsLong();
+        // (A rename, a star on and off, a delete: each answered as made.)
+        failedCloses.clear();
+        commits.clear();
+        JsonObject renamed = r.handle("charts.update", json("{\"id\":\"" + id + "\",\"revision\":" + revision
+            + ",\"patch\":{\"title\":\"Renamed\"}}")).getAsJsonObject("chart");
+        assertEquals("Renamed", renamed.get("title").getAsString());
+        assertEquals(1, commits.size());
+        assertTrue(failedCloses.size() == 2 && failedCloses.stream().allMatch(f -> f.endsWith("true")), failedCloses.toString());
+        for (boolean on : new boolean[] {true, false}) {
+            failedCloses.clear();
+            commits.clear();
+            JsonObject star = r.handle("charts.star", json("{\"id\":\"" + id + "\",\"on\":" + on + "}"));
+            assertEquals(on, star.get("starred").getAsBoolean());
+            assertEquals(1, commits.size());
+            assertTrue(failedCloses.size() == 2 && failedCloses.stream().allMatch(f -> f.endsWith("true")),
+                failedCloses.toString());
+        }
+        failedCloses.clear();
+        commits.clear();
+        r.handle("charts.delete", json("{\"id\":\"" + id + "\",\"revision\":" + renamed.get("revision").getAsLong() + "}"));
+        assertEquals(1, commits.size());
+        assertTrue(failedCloses.size() >= 2 && failedCloses.stream().allMatch(f -> f.endsWith("true")), failedCloses.toString());
+        failCloseAfterWrite.set(false);
+        assertEquals(0, Charts.list(s, ALICE).size());
+        assertEquals(ReadStatus.REMOVED, s.open(ALICE, id).status());
     }
 
     @Test
