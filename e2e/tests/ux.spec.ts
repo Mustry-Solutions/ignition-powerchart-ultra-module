@@ -142,6 +142,26 @@ test.describe('plots', () => {
         await expect(hit.locator('.pcu-tree__name')).toContainText('Flow Line 1 outlet flow');
     });
 
+    test('the tag tree and search are as they were after another tab and back', async ({ page }) => {
+        await openChart(page);
+        const line1 = page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Line1"]');
+        await line1.click();
+        await expect(line1).toHaveAttribute('aria-expanded', 'true');
+        const flow = page.locator('.pcu-tree-wrap [data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+        await expect(flow).toBeVisible();
+        await page.getByTestId('pcu-search').fill('outlet');
+        const hit = page.locator('.pcu-tree-results [data-testid=pcu-tag][data-path="[default]PowerChartDemo/Line1/Flow"]');
+        await expect(hit).toBeVisible();
+        await openTab(page, 'pens');
+        await expect(page.getByTestId('pcu-search')).toHaveCount(0);
+        await openTab(page, 'tags');
+        await expect(page.getByTestId('pcu-search')).toHaveValue('outlet');
+        await expect(hit).toBeVisible();
+        await page.getByTestId('pcu-search').fill('');
+        await expect(line1).toHaveAttribute('aria-expanded', 'true');
+        await expect(flow).toBeVisible();
+    });
+
     test('a tag dragged from the tree onto the chart is added', async ({ page }) => {
         await openChart(page);
         await page.locator('[data-testid=pcu-folder][data-path="[default]PowerChartDemo/Tank"]').click();
