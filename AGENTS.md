@@ -277,7 +277,8 @@ Perspective session.
       (`omitsEmptySlices`, the TimescaleDB historian's), so that no Count row is an empty range.
     - `AggregatingHistorian` (tests): answers as the TimescaleDB and the Core historian do, for
       line and bar tests alike.
-    - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods and
+    - `Buckets`: the bucket fallback. `Gaps`: gap points. `Periods`, `PeriodBars`: bar periods
+      (days, weeks and months counted on their dates before each becomes an instant, `nextDate`) and
       values (a count counts text too; the other values take numbers).
     - `ReadAuthorization`: what a chart may read, one rule for history, bars, export pages, notes,
       alarms and live: the read rules and the checks before a read (`checkRange`: also within the

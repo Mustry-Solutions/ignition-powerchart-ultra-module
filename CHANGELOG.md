@@ -12,6 +12,9 @@ All notable changes to PowerChart Ultra. The format follows
   move said it was done. Now a removal of a moved note waits for a move asked again of the note it
   replaced, the other way round too, and the move asked again removes the old note only while the
   historian lists the new one; else it keeps the old note and says the move is not complete.
+- Bars of days, weeks or months counted across a date the time zone skipped (Pacific/Apia,
+  30 December 2011) no longer shift every later period by a day: each period starts on its date
+  counted from the one before, as the browser has it, and only then becomes an instant.
 
 ### Gateway: review round 25
 

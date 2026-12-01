@@ -27,7 +27,10 @@ import com.mustrysolutions.powerchartultra.gateway.Errors;
  *       midnight. A bar is at most a day ({@link #maxEvery}).</li>
  *   <li>Days, weeks and months are counted on the calendar from a fixed start (1 January 1970,
  *       its first Monday, January 1970): every 3 months falls on January, April, July and
- *       October; every 2 weeks on the same Mondays in every year.</li>
+ *       October; every 2 weeks on the same Mondays in every year. They are counted on the dates,
+ *       each period's start date the one before it plus whole periods, and only then made an
+ *       instant (the start of that date in the zone): a date the zone skipped (Pacific/Apia, 30
+ *       December 2011) starts its period when the next day starts and moves no later one.</li>
  * </ul>
  */
 public final class Periods {
@@ -82,7 +85,10 @@ public final class Periods {
      */
     public static long[] edges(long start, long end, ZoneId zone, int every, Unit unit, int max) {
         requireEvery(every, unit);
-        long t = floor(start, zone, every, unit);
+        boolean calendar = unit == Unit.DAY || unit == Unit.WEEK || unit == Unit.MONTH;
+        LocalDate date = calendar ? floorDate(Instant.ofEpochMilli(start).atZone(zone).toLocalDate(), every, unit)
+            : null;
+        long t = calendar ? startOf(date, zone) : floor(start, zone, every, unit);
         long[] out = new long[16];
         int n = 0;
         while (true) {
@@ -98,8 +104,45 @@ public final class Periods {
                 throw new Errors.Invalid("That is more than " + max
                     + " bars over this range: pick a longer period per bar or a shorter range.");
             }
-            t = next(t, zone, every, unit);
+            if (calendar) {
+                date = nextDate(date, every, unit);
+                t = startOf(date, zone);
+            } else {
+                t = next(t, zone, every, unit);
+            }
         }
+    }
+
+    /** The instant {@code date} starts in {@code zone} (a date it skipped: when the next one starts). */
+    private static long startOf(LocalDate date, ZoneId zone) {
+        return date.atStartOfDay(zone).toInstant().toEpochMilli();
+    }
+
+    /** The first date of the period of days, weeks or months that holds {@code day}. */
+    static LocalDate floorDate(LocalDate day, int every, Unit unit) {
+        return switch (unit) {
+            case DAY -> day.minusDays(Math.floorMod(day.toEpochDay(), every));
+            case WEEK -> {
+                LocalDate monday = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+                yield monday.minusWeeks(Math.floorMod(ChronoUnit.WEEKS.between(FIRST_MONDAY, monday), every));
+            }
+            case MONTH -> {
+                LocalDate first = day.withDayOfMonth(1);
+                yield first.minusMonths(Math.floorMod((first.getYear() - 1970L) * 12 + first.getMonthValue() - 1,
+                    every));
+            }
+            default -> throw new Errors.Invalid("Not a unit of the calendar: " + unit);
+        };
+    }
+
+    /** The first date of the period after the one that starts on {@code date}. */
+    static LocalDate nextDate(LocalDate date, int every, Unit unit) {
+        return switch (unit) {
+            case DAY -> date.plusDays(every);
+            case WEEK -> date.plusWeeks(every);
+            case MONTH -> date.plusMonths(every);
+            default -> throw new Errors.Invalid("Not a unit of the calendar: " + unit);
+        };
     }
 
     /** The start of the period holding {@code t}. */
@@ -112,34 +155,20 @@ public final class Periods {
                 long p = periodMillis(every, unit);
                 return midnight + (t - midnight) / p * p;
             }
-            case DAY -> {
-                long d = day.toEpochDay();
-                return day.minusDays(Math.floorMod(d, every)).atStartOfDay(zone).toInstant().toEpochMilli();
-            }
-            case WEEK -> {
-                LocalDate monday = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-                long w = ChronoUnit.WEEKS.between(FIRST_MONDAY, monday);
-                return monday.minusWeeks(Math.floorMod(w, every)).atStartOfDay(zone).toInstant().toEpochMilli();
-            }
-            case MONTH -> {
-                LocalDate first = day.withDayOfMonth(1);
-                long m = (first.getYear() - 1970L) * 12 + first.getMonthValue() - 1;
-                return first.minusMonths(Math.floorMod(m, every)).atStartOfDay(zone).toInstant().toEpochMilli();
+            case DAY, WEEK, MONTH -> {
+                return startOf(floorDate(day, every, unit), zone);
             }
             default -> throw new Errors.Invalid("Unknown unit " + unit);
         }
     }
 
-    /** The start of the period after the one that starts at {@code t}. */
-    static long next(long t, ZoneId zone, int every, Unit unit) {
+    /**
+     * The start of the period of minutes or hours after the one that starts at {@code t} (days,
+     * weeks and months go by their dates, {@link #nextDate}).
+     */
+    private static long next(long t, ZoneId zone, int every, Unit unit) {
         LocalDate day = Instant.ofEpochMilli(t).atZone(zone).toLocalDate();
-        return switch (unit) {
-            case MINUTE, HOUR -> Math.min(t + periodMillis(every, unit),
-                day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli());
-            case DAY -> day.plusDays(every).atStartOfDay(zone).toInstant().toEpochMilli();
-            case WEEK -> day.plusWeeks(every).atStartOfDay(zone).toInstant().toEpochMilli();
-            case MONTH -> day.plusMonths(every).atStartOfDay(zone).toInstant().toEpochMilli();
-        };
+        return Math.min(t + periodMillis(every, unit), startOf(day.plusDays(1), zone));
     }
 
     private static long periodMillis(int every, Unit unit) {

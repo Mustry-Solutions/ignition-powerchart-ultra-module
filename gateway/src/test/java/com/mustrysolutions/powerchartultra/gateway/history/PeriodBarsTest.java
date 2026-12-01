@@ -79,6 +79,26 @@ class PeriodBarsTest {
         assertEquals(H, slice(e));
     }
 
+    @Test
+    void aDateTheZoneSkippedMovesNoLaterPeriod() {
+        // (Pacific/Apia went from 29 December 2011 to 31 December 2011: the 30th was never there.)
+        java.time.ZoneId apia = java.time.ZoneId.of("Pacific/Apia");
+        java.util.function.Function<String, Long> day = d -> java.time.LocalDate.parse(d).atStartOfDay(apia).toInstant()
+            .toEpochMilli();
+        // Two-day bars over the skip: the period of the 30th starts when the 31st does, then the 1st, the 3rd.
+        long[] over = Periods.edges(day.apply("2011-12-28"), day.apply("2012-01-04"), apia, 2, Periods.Unit.DAY, 100);
+        assertArrayEquals(new long[] {day.apply("2011-12-28"), day.apply("2011-12-31"), day.apply("2012-01-01"),
+            day.apply("2012-01-03"), day.apply("2012-01-05")}, over);
+        // The same bars as a read starting on the 1st has them.
+        long[] after = Periods.edges(day.apply("2012-01-01"), day.apply("2012-01-04"), apia, 2, Periods.Unit.DAY, 100);
+        assertArrayEquals(new long[] {day.apply("2012-01-01"), day.apply("2012-01-03"), day.apply("2012-01-05")},
+            after);
+        // Weeks and months go by their dates too.
+        long[] weeks = Periods.edges(day.apply("2011-12-26"), day.apply("2012-01-10"), apia, 1, Periods.Unit.WEEK, 100);
+        assertArrayEquals(new long[] {day.apply("2011-12-26"), day.apply("2012-01-02"), day.apply("2012-01-09"),
+            day.apply("2012-01-16")}, weeks);
+    }
+
     /** The slice the bars are read in, as the gateway picks it. */
     private static long slice(long[] e) {
         long s = BarReader.sliceOf(e);
