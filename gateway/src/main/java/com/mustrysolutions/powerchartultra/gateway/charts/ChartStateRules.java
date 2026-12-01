@@ -21,6 +21,9 @@ public final class ChartStateRules {
     /** Largest time a browser Date holds, in ms. */
     public static final double MAX_TIME = 8.64e15;
 
+    /** The most chart notes a stored chart holds, as the browser's `MAX_NOTES` (`chart/state.ts`). */
+    public static final int MAX_NOTES = 500;
+
     private ChartStateRules() {
     }
 
@@ -51,6 +54,11 @@ public final class ChartStateRules {
                 throw new ChartException(Code.INVALID, "A pen is outside the tags this chart may use: "
                     + str(pen, "path", ""));
             }
+        }
+        JsonElement notesEl = state.get("notes");
+        if (notesEl != null && notesEl.isJsonArray() && notesEl.getAsJsonArray().size() > MAX_NOTES) {
+            throw new ChartException(Code.INVALID, "A chart saves at most " + MAX_NOTES + " notes: remove "
+                + (notesEl.getAsJsonArray().size() - MAX_NOTES) + " in the notes list to save it.");
         }
         for (String k : new String[] {"start", "end"}) {
             JsonElement e = state.get(k);
