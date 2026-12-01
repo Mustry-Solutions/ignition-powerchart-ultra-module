@@ -134,3 +134,35 @@ describe('a switch of configuration', () => {
         expect((h.state.tagInfo['[p]a'] as TagNodeInfo).unit).toBe('bar');
     });
 });
+
+describe('a configuration changed in place', () => {
+    test('every tag is read again, one whose read failed too; what is known stays until its answer replaces it', async () => {
+        const h = harness();
+        void h.tags.read(['[p]A', '[p]B'], ['[p]A']);
+        h.sent[0].resolve({ items: { '[p]A': { ...info('[p]A'), limits: {} }, '[p]B': { error: 'forbidden', message: 'Outside the roots.' } } });
+        await settle();
+        expect(h.state.tagInfo['[p]b']).toEqual({ error: 'Outside the roots.' });
+        // (Known, the failure too: an ordinary read asks nothing.)
+        void h.tags.read(['[p]A', '[p]B'], ['[p]A']);
+        expect(h.sent).toHaveLength(1);
+        // The roots widened: both read again, with A's limits.
+        void h.tags.renew(['[p]A', '[p]B'], ['[p]A']);
+        expect(h.sent).toHaveLength(2);
+        expect(h.sent[1].payload).toEqual({ paths: ['[p]A', '[p]B'], limits: ['[p]A'] });
+        expect((h.state.tagInfo['[p]a'] as TagNodeInfo).unit).toBe('degC');
+        h.sent[1].resolve({ items: { '[p]A': { ...info('[p]A'), limits: {} }, '[p]B': { ...info('[p]B', 'bar'), limits: {} } } });
+        await settle();
+        expect((h.state.tagInfo['[p]b'] as TagNodeInfo).unit).toBe('bar');
+    });
+
+    test('a reply asked before it never lands', async () => {
+        const h = harness();
+        void h.tags.read(['[p]A'], []);
+        void h.tags.renew(['[p]A'], []);
+        h.sent[1].resolve({ items: { '[p]A': { error: 'forbidden', message: 'Outside the roots.' } } });
+        await settle();
+        h.sent[0].resolve({ items: { '[p]A': info('[p]A') } });
+        await settle();
+        expect(h.state.tagInfo['[p]a']).toEqual({ error: 'Outside the roots.' });
+    });
+});

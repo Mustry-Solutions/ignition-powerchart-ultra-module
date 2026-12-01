@@ -59,6 +59,18 @@ export class TagInfoLoader {
         return this.send(paths, paths, true);
     }
 
+    /**
+     * The chart's configuration changed in place: every one of these tags' info is read again
+     * (also a tag whose read failed: it may be allowed now) with these limits. What is known
+     * stays on screen until its answer replaces it; replies to reads before are dropped.
+     */
+    renew(tags: string[], limitPaths: string[]): Promise<void> {
+        this.generation++;
+        this.order.reset();
+        this.asking.clear();
+        return this.send(tags, limitPaths, false);
+    }
+
     /** A tag's info that came with a browse or search answer: kept unless the chart knows it already. */
     learned(path: string, info: TagNodeInfo): void {
         const k = low(path);
@@ -66,8 +78,8 @@ export class TagInfoLoader {
     }
 
     /**
-     * The chart's configuration changed: what was read under the old one goes (it may allow other
-     * tags and historians), and so does every reply still on its way.
+     * The chart's configuration switched, or what it allows to be read changed: what was read
+     * before goes (it may allow other tags and historians), and so does every reply still on its way.
      */
     reset(): void {
         this.generation++;
