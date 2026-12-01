@@ -139,6 +139,21 @@ describe('manual axis scales per plot', () => {
         expect(reset).toEqual({ [before.axes[1].key]: { min: 0, max: 2000 } });
     });
 
+    it('a scale set on a plot goes with that plot when a pen moves and the plots are numbered again', () => {
+        // Plots set by hand: p1 on 1, p2 on 2, p3 on 3, the third scaled; p1 moves to plot 2, so plot 3 becomes 2.
+        const three = [pen(1, { unit: 'bar', plot: 1 }), pen(2, { unit: 'bar', plot: 2 }), pen(3, { unit: 'bar', plot: 3 })];
+        const r = placePen(three, layout(three), 'p1', 2, { 'c:3|bar': { min: 1, max: 2 }, 'c:1|bar': { min: 3, max: 4 }, bar: { min: 0, max: 9 } }, 'custom');
+        expect('pens' in r && r.pens.map((p) => p.plot)).toEqual([1, 1, 2]);
+        expect('axes' in r && r.axes).toEqual({ 'c:2|bar': { min: 1, max: 2 }, bar: { min: 0, max: 9 } });
+        // From a plot per pen: the scale of p3's plot becomes that of the plot p3 is in by hand.
+        const own = placePen(three, layout(three, 'pen'), 'p1', 2, { 'p:p3|bar': { min: 1, max: 2 } }, 'pen');
+        expect('axes' in own && own.axes).toEqual({ 'c:2|bar': { min: 1, max: 2 } });
+        const placed = (own as { pens: PenState[] }).pens;
+        const after = layoutAxes(placed.map((p): AxisPen => ({ id: p.id, unit: 'bar', side: 'auto', visible: true, discrete: false, plot: p.plot })),
+            0, 10, true, (own as { axes: Record<string, { min: number; max: number }> }).axes, 'custom');
+        expect(after.axes.map((a) => [a.penIds, a.manual])).toEqual([[['p1', 'p2'], false], [['p3'], true]]);
+    });
+
     it('one plot and a plot per unit keep their scales under the unit, as charts always did', () => {
         expect(layoutAxes(pens, 0, 10, false, {}).axes.map((a) => a.key)).toEqual(['bar']);
         expect(layoutAxes(pens, 0, 10, true, {}, 'unit').axes.map((a) => a.key)).toEqual(['bar']);

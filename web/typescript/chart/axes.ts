@@ -287,18 +287,20 @@ export function zoomAxis(scale: AxisScale, factor: number, at: number): AxisScal
     return { min: pivot - (pivot - scale.min) * f, max: pivot + (scale.max - pivot) * f };
 }
 
-/** What a pen put in a plot by hand comes to: the chart's pens then, or why it is refused. */
-export type Placed = { pens: PenState[] } | { refusal: string };
+/** What a pen put in a plot by hand comes to: the chart's pens and manual scales then, or why it is refused. */
+export type Placed = { pens: PenState[]; axes: Record<string, AxisScale> } | { refusal: string };
 
 /**
  * A pen put in a plot by hand (the Pens tab, its editor): every pen keeps the plot it is in on
  * screen (plots counted from the top, 1, 2, 3, ...; a pen on no plot now its own number, up to the
  * last), the moved pen goes to `plot` (one past the last: a new plot below), then the plots are
- * numbered 1, 2, 3, ... again. A move that makes more plots than MAX_PLOTS and than the chart shows
+ * numbered 1, 2, 3, ... again, each plot's manual scales with it (`axes`, the chart's, laid out in
+ * `mode`; a scale by unit alone, of one plot or a plot per unit, kept as it is). A move that makes more plots than MAX_PLOTS and than the chart shows
  * now is refused with why: a chart with more (one of a plot per pen, or saved so) keeps them and
  * can still move its pens between them.
  */
-export function placePen(pens: PenState[], layout: Pick<AxisLayout, 'axes' | 'plots'> | null, id: string, plot: number): Placed {
+export function placePen(pens: PenState[], layout: Pick<AxisLayout, 'axes' | 'plots'> | null, id: string, plot: number,
+    axes: Record<string, AxisScale> = {}, mode?: PlotMode): Placed {
     const current = new Map<string, number>();
     layout?.axes.forEach((a) => a.penIds.forEach((pid) => current.set(pid, a.plot + 1)));
     const shown = layout?.plots ?? 1;
@@ -310,7 +312,28 @@ export function placePen(pens: PenState[], layout: Pick<AxisLayout, 'axes' | 'pl
         return { refusal: `A chart is split into at most ${MAX_PLOTS} plots by hand: put the pen in one of them.` };
     }
     const order = [...new Set(numbered.map((p) => p.plot))].sort((a, b) => a - b);
-    return { pens: numbered.map((p) => ({ ...p, plot: order.indexOf(p.plot) + 1 })) };
+    const placed = numbered.map((p) => ({ ...p, plot: order.indexOf(p.plot) + 1 }));
+    // A plot's manual scales go with it (axisKey): from plots set by hand, the plot a pen that
+    // stayed was in to the one it is in now; from a plot per pen, the pen's plot to the one it is
+    // in now. The moved pen's plot of its own, if it had one, is no more, nor its scales.
+    const kept: Record<string, AxisScale> = {};
+    const custom = new Map<number, number>();
+    if (mode === 'custom') {
+        const stayed = pens.map((p, i) => ({ p, to: placed[i].plot })).filter(({ p }) => p.id !== id);
+        for (const { p, to } of [...stayed.filter(({ p }) => current.has(p.id)), ...stayed.filter(({ p }) => !current.has(p.id))]) {
+            const was = Math.max(1, Math.round(p.plot ?? 1));
+            if (!custom.has(was)) custom.set(was, to);
+        }
+    }
+    const perPen = new Map(mode === 'pen' ? placed.filter((p) => p.id !== id).map((p) => [p.id, p.plot] as const) : []);
+    for (const [k, v] of Object.entries(axes)) {
+        const m = /^([cp]):([^|]+)\|/.exec(k);
+        const mine = m && ((m[1] === 'c' && mode === 'custom') || (m[1] === 'p' && mode === 'pen'));
+        const to = !mine ? undefined : m![1] === 'c' ? custom.get(Number(m![2])) : perPen.get(m![2]);
+        if (!mine) kept[k] = v;
+        else if (to !== undefined) kept[`c:${to}|${k.slice(m![0].length)}`] ??= v;
+    }
+    return { pens: placed, axes: kept };
 }
 
 /** Why a pen cannot go to a new plot below, if so (see placePen). */
