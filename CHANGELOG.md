@@ -12,6 +12,9 @@ All notable changes to PowerChart Ultra. The format follows
   characters as a chart's own note. A bound pen's and a bound annotation's colour is kept only
   when it is a colour as a pen's is (`#rrggbb`, `rgb()`, a colour's name); before, any text was
   taken.
+- A live chart whose every pen the gateway refuses (outside the roots, not readable) no longer
+  subscribes again every 20 seconds: the gateway sends no message for it, and the chart now
+  expects none. A subscription that failed for now is still tried again.
 
 ### Gateway: review round 25
 
