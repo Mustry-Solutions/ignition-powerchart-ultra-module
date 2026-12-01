@@ -45,15 +45,30 @@ class AggregateMeaningTest {
         assertNull(new HistoryService(h.manager()).lastBefore(TAG, DAY, h.type()));
         assertEquals(HistoryService.PRIOR_WINDOWS.length, h.countReads.size());
         assertEquals(0, h.rawReads.size());
-        // (Where its type is not known, no Count row may be a Count it could not give: read raw.)
+        // (Where its type is not known, a Count of 0 may leave values out: each window read raw.)
         AggregatingHistorian unknown = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
         assertNull(new HistoryService(unknown.manager()).lastBefore(TAG, DAY, HistorianType.UNKNOWN));
-        assertTrue(unknown.rawReads.size() > 20, unknown.rawReads.size() + " raw reads");
+        assertEquals(HistoryService.PRIOR_WINDOWS.length, unknown.rawReads.size());
         // (A tag with no history at all: its range read raw once, nothing before or after it.)
         AggregatingHistorian none = new AggregatingHistorian(Kind.TIMESCALEDB);
         Series s = new HistoryService(none.manager()).query(TAG, DAY, DAY + H, 100, 10, false, 0, none.type());
         assertEquals(0, s.size());
         assertEquals(1, none.rawReads.size());
+    }
+
+    @Test
+    void onTheTimescaleDbHistorianAValueStoredOnAWindowsLastMillisecondIsFound() throws Exception {
+        // (Its Count leaves a value stored at the read's end out, and answers the slice it gave no row
+        // for with no value: the one value, at a range's end, is still what the range holds up to it.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).add(DAY, 42, GOOD);
+        HistoryService.Point p = new HistoryService(h.manager()).lastBefore(TAG, DAY + 1, h.type());
+        assertEquals(DAY, p.t());
+        assertEquals(42.0, ((Number) p.v()).doubleValue(), 1e-9);
+        assertEquals(1, h.rawReads.size(), "its first window read raw once");
+        // (And a value one millisecond later is not before DAY + 1: nothing is, and nothing read raw.)
+        AggregatingHistorian later = new AggregatingHistorian(Kind.TIMESCALEDB).add(DAY + 1, 42, GOOD);
+        assertNull(new HistoryService(later.manager()).lastBefore(TAG, DAY + 1, later.type()));
+        assertEquals(0, later.rawReads.size());
     }
 
     @Test

@@ -345,7 +345,7 @@ public final class Configurations {
             // (Switch Chart Storage is no setting: see clearSwitchTicks.)
             ChartConfiguration c = r.config().settled();
             Active previous = active.get(lower);
-            boolean same = previous != null && previous.config().equals(c) && Objects.equals(builtKeys.get(lower), key);
+            boolean same = sameAsBuilt(previous, builtKeys.get(lower), name, key, c);
             // Reused when it works as configured, under the same key (one given on upgrade is claimed with).
             if (same && (previous.charts() != null || !c.savesCharts())) {
                 next.put(lower, previous);
@@ -424,6 +424,18 @@ public final class Configurations {
         } else if (started) {
             executor().execute(this::recordKeys);
         }
+    }
+
+    /**
+     * Whether the configuration that runs under a name ({@code previous}, its store built with the
+     * key {@code builtKey}) is the record {@code name} with the key {@code key} and the settings
+     * {@code c} as it is now: its name exactly (a rename in other letters builds its store again,
+     * which claims its table under the new name, so a claim from before keys of exactly that name
+     * takes its key), its settings and its key.
+     */
+    static boolean sameAsBuilt(Active previous, String builtKey, String name, String key, ChartConfiguration c) {
+        return previous != null && previous.name().equals(name) && previous.config().equals(c)
+            && Objects.equals(builtKey, key);
     }
 
     /** The key each running configuration's store was built with, by name in lower case. */
@@ -509,8 +521,7 @@ public final class Configurations {
         String key = a.name().toLowerCase(Locale.ROOT);
         Exception failure = null;
         try {
-            a.charts().ensureStorage();
-            ownership.recorded(builtKeys.get(key), a.config());
+            ownership.recorded(a.name(), builtKeys.get(key), a.config(), a.charts().ensureStorage());
         } catch (Exception e) {
             failure = e;
         }
