@@ -405,7 +405,9 @@ Perspective session.
   - `state.ts`: state, with the cut of a chart to the pen limit (`withinPenLimit`), pen ids only
     of the form `newPenId` makes (`PEN_ID`: another gets a new id, its calculations following
     it, so no `__proto__` keys a record), chart note
-    ids of their own form, used once (`newNoteId`), a tag path as the gateway's `PathRules`
+    ids of their own form, used once (`newNoteId`), the chart's own notes at most `MAX_NOTES` (500)
+    where they are added and saved (`noteLimitRefusal`, `notesRefusal`), never cut on open below
+    `MAX_OPEN_NOTES` (5,000, more than a stored chart holds) and said (`notesNotice`), a tag path as the gateway's `PathRules`
     reads it, held so from where a chart state is built (`tagPath`), a pen of the view's
     `initial.pens` by the same rules as a state's pens (`viewPen`: text only as text, a colour only
     in a colour's form), and the one rule of a
@@ -600,11 +602,14 @@ Perspective session.
   - `SavedCharts.ts`: the same for saved charts and stars (list, open, save, delete, the order
     of their answers, star clicks kept across a reload; a clean display reads no list; the saved
     chart on screen takes what the user may do with it from the list and a check, `withAccess`,
-    the newest asked of either winning, for that chart as its generation shows it, `accessKey`).
+    the newest asked of either winning, for that chart as its generation shows it, `accessKey`,
+    a denial that the chart is there (`noAccess`, `removed`, `notFound`) as much as a confirmation;
+    a write's answer the gateway says is hidden from the user read as its id only, `HiddenWrite`).
   - `SavedChartDialogs.ts`: a plain class with a host for what Save and the dialogs about saved
     charts (Save, Save a copy, Rename, Share, Revert, Delete) and a saved chart found gone do on
     screen; each dialog keeps the chart it opened on (`Asked`), closes once that is no longer the
-    chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused.
+    chart on screen (`changed`, from componentDidUpdate) and a submit of it is refused; a write
+    answered hidden attaches no saved chart, the one on screen detached (`detach`, `hiddenWrite`).
   - `TagInfoLoader.ts`: the same for tag info and limits (what is not known or asked yet,
     limits read again, the order of their answers).
   - `NoteDialogs.ts`: as `SavedChartDialogs`, for what the note dialog does on screen (open, submit
@@ -613,7 +618,7 @@ Perspective session.
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
     write's answer closes or fails only the dialog that asked, a refused one keeping its draft with
     the gateway's message. The historian writes stay `OverlayLoader`'s (a change or removal it
-    refused reads the notes again, `refusedChange`).
+    refused, and any note write that timed out, reads the notes again, `refusedChange`).
   - `ConfigLink.ts`: a plain class with a host for the chart's configuration: the start (`init`,
     made again after the backoff), a switch of configuration (`switchConfiguration`, from a change
     of the `configuration` prop) and a `configChanged` event from the gateway (`gateway.ts`,
@@ -668,7 +673,9 @@ Perspective session.
   - `LimitsEditor.tsx`: a pen's limits section in it.
   - `errors.ts`: a failed request's text and code, and the codes of a read that did not come
     through this time, read again after the backoff all loaders share (`TRANSIENT`, `backoff`),
-    and a chart's start made again after it when it did not come through (`startAgain`).
+    and a chart's start made again after it when it did not come through (`startAgain`); the writes
+    (`WRITES`, beside the gateway's `SavedChartRequests.writes`: saved charts, stars and notes), whose
+    timeout says they may still have been made and where to look (`timeoutText`, used by `gateway.ts`).
   - `measure.ts`: text widths from a canvas for the label fitting in `chart/names.ts`.
   - `pageCover.ts`: how far an element of the page floating over the component's bottom edge
     (the app bar toggle, a chat button) reaches up into a panel or sheet, so its last rows keep

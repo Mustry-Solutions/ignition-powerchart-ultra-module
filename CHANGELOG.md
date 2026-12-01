@@ -84,6 +84,24 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 30
+
+- A save, rename or share the gateway answers as made but hidden from the user (an admin who lost
+  the admin role meanwhile, say) attaches no saved chart and shows nothing of it: a new chart stays
+  unsaved, the saved chart on screen is detached and stays as an unsaved chart, and a toast says it
+  was done but can no longer be opened by this user. Before, its title and owner could show.
+- A chart's own notes are limited where they are added and saved: the note editor adds no 501st
+  note, and Save and Save a copy refuse a chart with more than 500, saying how many to remove. A
+  saved chart or link with more opens with all of them and says so; before, opening it dropped
+  every note past 500, and a Save then overwrote the stored copy without them.
+- A list or a check that says the saved chart on screen is gone (no access, deleted, not found)
+  takes the same reply order as one that says it is there: an older denial answered after a newer
+  confirmation no longer detaches the chart.
+- A star, or a note added, changed or removed, that the browser stopped waiting for says it may
+  still have been made and where to look (the Charts tab, the notes list), as a save already did;
+  a note write that timed out reads the notes again.
+- A hex colour has 3, 4, 6 or 8 digits; `#12345` is no colour and falls back to the default.
+
 ### Browser: review round 29
 
 - An export counts the rows of every bound pen it needs (numbers too, and the hidden inputs of its
