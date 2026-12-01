@@ -283,7 +283,11 @@ built-in pages are: the list with each configuration's status, a create wizard a
 edit drawer with the settings in sections (Limits and Display behind **Show
 Advanced** on a new configuration), and a row menu with Edit, Rename,
 Duplicate, Test Connection, Disable and Delete. A change applies at once,
-without a gateway restart.
+without a gateway restart, also to the charts open on it: they keep what is on
+screen and take the new limits, state colours and permissions (a chart that no
+longer fits is cut, and says so). A change of the database connection or table
+prefix, or a configuration made, removed or renamed, starts those charts again
+as a change of their `configuration` prop does.
 
 - **Status**: RUNNING (with the saved chart count, checked in the background
   about every 15 seconds), NO DATABASE (charts can be explored, not saved),

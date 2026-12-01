@@ -1,7 +1,8 @@
 /**
  * The browser end of the component's gateway delegate: requests are "request" events
  * ({ rid, op, ... }) answered by "response" events with the same rid; history arrives per
- * pen as "series" events and live values as "live" events.
+ * pen as "series" events and live values as "live" events. A "configChanged" event (no payload)
+ * says the configuration the chart uses was changed on the gateway: the chart reads it again.
  */
 import { AbstractUIElementStore, ComponentStoreDelegate, JsObject } from '@inductiveautomation/perspective-client';
 
@@ -30,6 +31,7 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
     private pending = new Map<string, Pending>();
     private liveListeners = new Set<LiveListener>();
     private seriesListeners = new Set<SeriesListener>();
+    private configListeners = new Set<() => void>();
 
     constructor(component: AbstractUIElementStore) {
         super(component);
@@ -63,7 +65,17 @@ export class PowerChartDelegate extends ComponentStoreDelegate {
         return () => this.seriesListeners.delete(listener);
     }
 
+    /** The configuration the chart uses was changed on the gateway (its settings, or removed, or made). */
+    onConfigChanged(listener: () => void): () => void {
+        this.configListeners.add(listener);
+        return () => this.configListeners.delete(listener);
+    }
+
     handleEvent(eventName: string, eventObject: JsObject): void {
+        if (eventName === 'configChanged') {
+            this.configListeners.forEach((l) => l());
+            return;
+        }
         if (eventName === 'series') {
             const seq = Number(eventObject.seq);
             const key = String(eventObject.key);

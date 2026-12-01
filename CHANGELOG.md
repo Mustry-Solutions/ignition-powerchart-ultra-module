@@ -23,6 +23,12 @@ All notable changes to PowerChart Ultra. The format follows
   opened while a saved chart is on its way belongs to the chart still on screen: it closes, and its
   submit is refused, once the saved chart comes. Before, it counted as the incoming chart's, so a
   pen editor opened on one chart could change the pen of the same id on the chart that opened.
+- A chart takes a change of its configuration on the gateway page at once (with the gateway's
+  `configChanged` event): its pen limit, maximum range, state colours, alarms and who may save,
+  share and note, without losing the chart on screen (cut, and said, only when it no longer fits).
+  A configuration that is made or removed, or whose chart database or table prefix changed,
+  starts the chart again as a switch of configuration does. Before, an open chart kept the
+  settings it started with until the page was opened again.
 
 ### Gateway: review round 25
 

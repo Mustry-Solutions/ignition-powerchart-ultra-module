@@ -367,6 +367,16 @@ export function adaptChart(snapshot: ChartState, limits: ChartLimits, now: numbe
     return { state: c, leftOut: pens.leftOut, cutSpan };
 }
 
+/**
+ * The chart on screen under a configuration changed in place: cut as a snapshot is (adaptChart)
+ * only when it has more pens or a longer range than the configuration allows now; null when it
+ * fits, so it stays exactly as it is.
+ */
+export function adaptOnScreen(chart: ChartState, limits: ChartLimits, now: number): AdaptedChart | null {
+    const a = adaptChart(chart, limits, now);
+    return a.leftOut || a.cutSpan !== null ? a : null;
+}
+
 /** What a view asks a chart to start with besides its pens (props.initial). */
 export interface ViewStart {
     span: string;
