@@ -121,6 +121,24 @@ All notable changes to PowerChart Ultra. The format follows
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
+### Browser: review round 31
+
+- A historian note is known by its tag and its storage id, as the gateway knows it. Two notes of
+  one id on two tags (an annotation copied to another historian) were one note to the chart: a
+  click on the first opened the second, and Delete there removed the second.
+- A bound pen's `start` and `end` set to `null` are given, not left out: such a pen shows none of
+  its rows and says why, and an export waits for it and then refuses with why. Before, a binding
+  that cleared both while its next query ran let an export write the rows of the query before.
+  Only a pen without either field is complete as it is.
+- Bound pen time text is read only as a number or ISO 8601 (a date, or a date and time, a space
+  for the `T` too): other text, such as `-5` or a label, is an unreadable row (the browser read
+  `-5` as a day in 2001). A dataset row that is not a list is an unreadable row too, where it
+  stopped the chart from drawing.
+- A change of the `configuration` prop together with another prop (bound pens, URL key, display,
+  sync group, `compareTo`, time zone) in one update no longer loses the other: it is taken once
+  the switch has applied.
+- The README's bound pen example has its times in one year.
+
 ### Browser: review round 30
 
 - A save, rename or share the gateway answers as made but hidden from the user (an admin who lost

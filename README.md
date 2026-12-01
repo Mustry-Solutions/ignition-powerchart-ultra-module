@@ -1009,7 +1009,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
     "gapAfter": "8h",
     "data": [
       { "t": 1764064800000, "v": 7.21 },
-      { "t": "2026-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
+      { "t": "2025-11-25T14:00:00+01:00", "v": 7.18, "q": 192 },
       { "t": 1764079200000, "v": 7.25, "min": 7.20, "max": 7.31 }
     ]
   },
@@ -1043,7 +1043,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
 | `style` | no | How a numeric pen is drawn when the chart has not set it: `line` (default), `area`, `bar` or `points`. A chart's Show as overrides it, Line and Step line too. |
-| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. Epoch milliseconds or dates, whatever `timeUnit` says. |
+| `start`, `end` | no | For a pen that follows the visible range: the range its query asked for (`output.dataStart` and `output.end` as it read them), not the times of its first and last row. Epoch milliseconds, ISO 8601 text or dates, whatever `timeUnit` says. Both or neither; `null` counts as given (see *Following the visible range*). |
 | `timeUnit` | no | The unit of numeric row times: `ms` (default) for epoch milliseconds, `s` for epoch seconds. |
 | `gapAfter` | no | How often the pen has a row at least: milliseconds, or text such as `"90s"`, `"15m"`, `"8h"`, `"1d"`. Rows further apart than that have a gap between them: the line breaks `gapAfter` after the first, and the x-trace says nothing is stored there. An export writes the rows as bound, without those gaps. Without it, rows far apart are a value holding (or a line between samples). |
 | `limits` | no | Its limits, shown until the chart switches them off: `{"lolo": 6.8, "lo": 6.9, "hi": 7.3, "hihi": 7.4, "draw": "both"}`. The levels in any case and also as `high`, `low`, `HH`, `LL`; `draw` is `line` (default), `band` or `both`. See [Limits](#limits). |
@@ -1062,9 +1062,13 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
   dictionaries keep no order, so give their keys the names above.
 
 Times are epoch milliseconds (epoch seconds with `"timeUnit": "s"`), ISO 8601 text
-or dates. The unit of a number is never guessed. Rows are
-sorted by time; rows without a readable time are skipped and counted in the
-side panel. Quality is an Ignition quality code, read as Ignition reads it: a
+or dates. The unit of a number is never guessed. ISO 8601 text is a date
+(`2025-11-25`, midnight UTC) or a date and time (`2025-11-25T14:00`,
+`2025-11-25T14:00:00.250+01:00`, a space for the `T` as SQL writes it; without
+`Z` or an offset, the browser's time zone); other text (`-5`, `Batch 12`,
+`Nov 25 2025`) is no time. Rows are
+sorted by time; rows without a readable time (also a dataset row that is not a
+list) are skipped and counted in the side panel. Quality is an Ignition quality code, read as Ignition reads it: a
 full code (`192` Good, `1073742080` Uncertain, `-2147483136` Bad, as
 `qualityCode.getCode()` gives them) or a subcode (0 to 255 good, 256 to 511
 uncertain, 512 and up bad), also as text (`"192"`), a name (`Good...`,
@@ -1087,10 +1091,11 @@ exports and waits a few seconds until they are exactly that range, `dataStart` t
 read: the rows of an earlier, wider read, before a zoom in, are not taken), and
 otherwise says so instead of writing old rows; the chart on screen allows a
 second either side; and a comparison only uses rows of the earlier period. A pen
-that gives neither is taken as complete. Give both or neither: a pen with only
-one of them (or `null` for one), an end before its start, or a value that is no
-time shows none of its rows and says why, and an export of it is refused with
-why.
+that has neither field is taken as complete. Give both or neither: a pen with
+only one of them, either or both `null` (a binding that clears them while its
+query runs still holds the rows of the one before), an end before its start, or
+a value that is no time shows none of its rows and says why, and an export
+waits for it and then is refused with why.
 
 Include the last row before `dataStart` as well (and, for a line, the first
 after `end`): the chart starts a step or a line at the left edge from it.

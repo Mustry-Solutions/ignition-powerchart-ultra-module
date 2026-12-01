@@ -150,8 +150,8 @@ describe('the notes list', () => {
             label: () => 'Flow'
         });
         expect(rows).toEqual([
-            { id: 'h:7', t: T0 - 2 * H, t2: T0 - H / 2, text: 'Clean', pen: 'Flow', color: '#ff0000', historian: true },
-            { id: 'h:8', t: T0 - H / 4, t2: undefined, text: 'Elsewhere', pen: '[default]Other', color: undefined, historian: true },
+            { id: 'h:[default]line1/flow|7', t: T0 - 2 * H, t2: T0 - H / 2, text: 'Clean', pen: 'Flow', color: '#ff0000', historian: true },
+            { id: 'h:[default]other|8', t: T0 - H / 4, t2: undefined, text: 'Elsewhere', pen: '[default]Other', color: undefined, historian: true },
             { id: 'n1', t: T0 - H / 2, t2: undefined, text: 'Mine', pen: '', color: undefined, historian: false },
             { id: 'bound0', t: T0 - H / 3, t2: undefined, text: 'Batch 12', pen: 'From the view', color: undefined, historian: true, readOnly: true }
         ]);
