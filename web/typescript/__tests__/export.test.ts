@@ -325,6 +325,46 @@ describe('export reads', () => {
         expect(r.maxPoints).toBe(500);
     });
 
+    test('the bound rows an export needs count against the points a browser can hold before anything is read, numbers too', async () => {
+        // (Sol, round 29: a hidden numeric bound input of a visible calculation, with a tag pen of
+        // a few pages beside it. Lengths only: the values are never looked at for numbers.)
+        const big = (n: number) => ({ mode: 'raw' as const, t: new Array<number>(n), v: new Array<number>(n) });
+        const lab: PenState = { id: 'p1', kind: 'bound', ref: 'lab', color: '#000', visible: false, axis: 'auto', line: 'linear' };
+        const flow: PenState = { id: 'p2', kind: 'tag', path: '[default]Flow', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const calc: PenState = { id: 'p3', kind: 'calc', expr: 'offset({#p1}, 0)', color: '#000', visible: true, axis: 'auto', line: 'linear' };
+        const run = async (bound: number, tagPoints: number) => {
+            const g = gateway(tagPoints, 1_000, null);
+            let calculated = 0;
+            const r = exportRequest({
+                kind: 'csv', pens: [lab, flow, calc], visible: [flow, calc], needed: new Set(['p1', 'p2', 'p3']),
+                tags: [{ id: 'p2', path: flow.path! }], bound: [{ id: 'lab', name: 'Lab', rows: big(bound) } as BoundPenDef],
+                column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+                calculate: () => { calculated++; return {}; },
+                info, maxPoints: null, request: g.request, progress: () => undefined
+            });
+            const result = await runExport(r, () => undefined).then(() => null, (e) => e);
+            return { result, sent: g.sent.map((s) => s.op), calculated };
+        };
+        // Over the budget alone: refused before the gateway is asked anything, nothing calculated.
+        const over = await run(MAX_EXPORT_CELLS + 1, 10);
+        expect(over.result).toEqual(new ExportTooLarge(readTooLarge()));
+        expect(over.sent).toEqual([]);
+        expect(over.calculated).toBe(0);
+        // Within it alone, the tag's pages take the export past it: refused on the page that does.
+        const shared = await run(MAX_EXPORT_CELLS - 1_500, 3_000);
+        expect(shared.result).toEqual(new ExportTooLarge(readTooLarge()));
+        expect(shared.sent).toEqual(['export.start', 'export.page', 'export.page']);
+        // Two pens of one binding hold its rows once.
+        const rows = big(MAX_EXPORT_CELLS / 2 + 1);
+        const twice = exportRequest({
+            kind: 'csv', pens: [lab, { ...lab, id: 'p4' }], visible: [lab, { ...lab, id: 'p4' }], needed: new Set(['p1', 'p4']), tags: [],
+            bound: [{ id: 'lab', name: 'Lab', rows } as BoundPenDef], column: (p) => ({ name: p.id, unit: '', source: p.kind }),
+            calculate: () => ({}), info, maxPoints: null, request: async () => { throw new Error('not asked'); }, progress: () => undefined
+        });
+        expect(twice.bound).toEqual([rows]);
+        await expect(readTags(twice)).resolves.toMatchObject({ raw: {} });
+    });
+
     test('the gateway\'s refusal of too many points says so as one', async () => {
         const request = async <T>(op: string): Promise<T> => {
             if (op === 'export.start') return { token: 'x', maxPoints: 1000 } as unknown as T;
