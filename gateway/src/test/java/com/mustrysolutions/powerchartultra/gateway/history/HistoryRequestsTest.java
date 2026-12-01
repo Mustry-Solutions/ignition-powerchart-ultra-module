@@ -139,6 +139,9 @@ class HistoryRequestsTest {
         }
     };
 
+    /** What a write still running at its deadline says. */
+    private static final String LATE_WRITE = "It may still have been made.";
+
     /** The requests with each one's deadline stamped as the gateway does when it arrives: {@code timeoutMs} after. */
     private record Timed(HistoryRequests r, long timeoutMs) {
         long due() {
@@ -168,7 +171,7 @@ class HistoryRequestsTest {
         }
 
         java.util.concurrent.CompletableFuture<Committed> written(HistoryRequests.Write write) {
-            return r.written(due(), write);
+            return r.written(due(), LATE_WRITE, write);
         }
     }
 
@@ -387,11 +390,37 @@ class HistoryRequestsTest {
         });
         var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> late.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        // (Started and not known to be made: it says that it may still be.)
+        assertEquals(LATE_WRITE, e.getCause().getMessage());
         var refused = requests(1, 10_000).written((cancelled, deadline, committed) -> {
             throw new Errors.Refused("not any more");
         });
         e = assertThrows(java.util.concurrent.ExecutionException.class, () -> refused.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof Errors.Refused, e.toString());
+    }
+
+    @Test
+    void aWriteThatNeverStartedByItsDeadlineIsAPlainTimeout() throws Exception {
+        ReadQueue q = new ReadQueue(pool, 1);
+        CountDownLatch busy = new CountDownLatch(1);
+        q.submit(() -> {
+            try {
+                busy.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, () -> { });
+        java.util.concurrent.atomic.AtomicBoolean ran = new java.util.concurrent.atomic.AtomicBoolean();
+        var queued = requests(q, 300).written((cancelled, deadline, committed) -> {
+            ran.set(true);
+            return new Committed(new JsonObject());
+        });
+        var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> queued.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        assertEquals(new HistoryService.TimedOut().getMessage(), e.getCause().getMessage());
+        busy.countDown();
+        Thread.sleep(200);
+        assertFalse(ran.get());
     }
 
     @Test

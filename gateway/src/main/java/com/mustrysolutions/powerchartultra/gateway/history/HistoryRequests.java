@@ -465,7 +465,7 @@ public final class HistoryRequests {
             JsonObject o = read.read(cancelled, deadline);
             access.rules();
             return o;
-        }, new AtomicReference<>());
+        }, new AtomicReference<>(), null);
     }
 
     /**
@@ -475,12 +475,14 @@ public final class HistoryRequests {
      * asked again once it was made: a write asks it right before it writes, and its answer carries
      * only what it did, so a note stored is answered as stored, also when the configuration changed
      * or the user signed out meanwhile (asked to store it again, the chart would store a second
-     * note).
+     * note). One that started but is not known to be made by its deadline is answered as timed out
+     * with {@code late}, which says that it may still be made; one that never started, with the
+     * plain timeout.
      */
-    public CompletableFuture<Committed> written(long deadline, Write write) {
+    public CompletableFuture<Committed> written(long deadline, String late, Write write) {
         AtomicReference<Committed> made = new AtomicReference<>();
         return onQueue(deadline, (cancelled, done) -> write.write(cancelled, deadline, c -> made.compareAndSet(null, c)),
-            made);
+            made, late);
     }
 
     /** A task on the queue: given up when {@code cancelled} says so. */
@@ -491,10 +493,12 @@ public final class HistoryRequests {
     /**
      * Runs {@code task} on the session's queue, answered by its end or at {@code deadline} as timed
      * out, whichever is first; {@code done}, once set, answers in place of a failure or the timeout.
+     * A task that started and has not ended by its deadline times out with {@code late} when given.
      */
-    private <T> CompletableFuture<T> onQueue(long deadline, Task<T> task, AtomicReference<T> done) {
+    private <T> CompletableFuture<T> onQueue(long deadline, Task<T> task, AtomicReference<T> done, String late) {
         CompletableFuture<T> out = new CompletableFuture<>();
         BooleanSupplier cancelled = () -> stopped.getAsBoolean() || out.isDone();
+        AtomicBoolean started = new AtomicBoolean();
         reads.submit(() -> {
             if (cancelled.getAsBoolean()) {
                 return;
@@ -503,6 +507,7 @@ public final class HistoryRequests {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
                 }
+                started.set(true);
                 out.complete(task.run(cancelled, done));
             } catch (Exception e) {
                 failed(out, done.get(), e);
@@ -512,7 +517,8 @@ public final class HistoryRequests {
             () -> out.completeExceptionally(stopped.getAsBoolean() ? new HistoryService.Superseded()
                 : new HistoryService.TimedOut()), deadline);
         ScheduledFuture<?> at = timer.schedule(() -> {
-            failed(out, done.get(), new HistoryService.TimedOut());
+            failed(out, done.get(), late != null && started.get() ? new HistoryService.TimedOut(late)
+                : new HistoryService.TimedOut());
             reads.purge();
         }, Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
         out.whenComplete((v, e) -> at.cancel(false));

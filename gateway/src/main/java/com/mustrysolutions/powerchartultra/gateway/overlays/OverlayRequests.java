@@ -147,7 +147,7 @@ public final class OverlayRequests {
         if (change && noteTime <= 0) {
             throw new ChartException(Code.INVALID, "A change of a note names the note's time.");
         }
-        return requests.written(until, (cancelled, deadline, done) -> {
+        return requests.written(until, MAY_BE_DONE, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             Long end = endTime > 0 ? endTime : null;
@@ -165,6 +165,19 @@ public final class OverlayRequests {
             }
             return noteSaved(saved.id(), saved.type(), saved.incomplete());
         });
+    }
+
+    /**
+     * What the browser is told of a note write still running at the request's deadline: its
+     * historian may still store it, so it is not said to have failed (the browser's own words for a
+     * note write it stopped waiting for).
+     */
+    public static final String MAY_BE_DONE = "The gateway did not answer in time: it may still have been made. "
+        + "Look at the notes list before you try again.";
+
+    /** Whether the request writes a note ({@code notes.save}, {@code notes.delete}). */
+    public static boolean writes(String op) {
+        return "notes.save".equals(op) || "notes.delete".equals(op);
     }
 
     /** A note's save as the browser reads it: its id and type, and for a move not complete, why. */
@@ -190,7 +203,7 @@ public final class OverlayRequests {
             throw new ChartException(Code.INVALID, "Which note to remove: its id and time.");
         }
         // (A write: its grant asked right before it, not again once it is done.)
-        return requests.written(until, (cancelled, deadline, done) -> {
+        return requests.written(until, MAY_BE_DONE, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             try {
