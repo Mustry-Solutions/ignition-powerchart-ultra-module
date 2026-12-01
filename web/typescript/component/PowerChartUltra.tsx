@@ -58,7 +58,7 @@ import { noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
-import { ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
+import { ChartGenerations, ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
 import { errorText, startAgain } from './errors';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
@@ -650,7 +650,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.afterChartChange(first.chart, start.again);
         } else if (from === 'history') {
             this.newChart(false, false);
-        } else if (from !== 'prop' || this.state.saved || this.opening === this.chartGen) {
+        } else if (from !== 'prop' || this.state.saved || this.opening === this.gens.asked) {
             // (For the chartId prop also while a chart asked for is still on its way: it no longer is
             // asked for, so it does not open.)
             this.newChart(false);
@@ -658,17 +658,23 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     }
 
     /**
-     * Another chart goes on screen (a saved chart opening, a link's state, a new chart, a switch of
-     * configuration): the chart generation moves on, and an editor of the chart before (a pen's
-     * settings, a calculated pen's draft, comparisons, chart settings) closes; a submit from one
-     * opened before is refused (editorOn). The dialogs about a saved chart and the note dialog
-     * close by the same generation (savedDialogs.changed, noteDialogs.changed).
+     * Another chart goes on screen at once (a link's state, a new chart, a switch of configuration):
+     * the chart generations move on (shown), and an editor of the chart before (a pen's settings,
+     * a calculated pen's draft, comparisons, chart settings) closes; a submit from one opened before
+     * is refused (editorOn). The dialogs about a saved chart and the note dialog close by the same
+     * generation (savedDialogs.changed, noteDialogs.changed). A saved chart opening asks first and
+     * moves the shown generation on only once it comes (openChart).
      */
-    private newGeneration(): number {
-        const gen = ++this.chartGen;
+    private newGeneration(): void {
+        this.gens.ask();
+        this.shownChanged();
+    }
+
+    /** Another chart is on screen now: the editors of the one before close (see newGeneration). */
+    private shownChanged(): void {
+        const gen = this.gens.show();
         this.setState((s) => (isEditor(s.dialog) && !editorOn(s.dialog, gen)
             ? { dialog: null, dialogBusy: false, dialogError: null, pointPen: null } : null));
-        return gen;
     }
 
     /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
@@ -953,7 +959,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         view: () => this.loaderView(),
         state: () => this.state,
         update: (fn, done) => this.setState((s) => fn(s) as Pick<State, keyof LoaderState> | null, done),
-        generation: () => this.chartGen,
+        generation: () => this.gens.asked,
         mounted: () => this.mounted,
         penName: (id) => {
             const p = this.state.chart.pens.find((x) => x.id === id);
@@ -1003,8 +1009,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.loader.syncLive();
     }
 
-    /** Changes whenever another chart is put on screen; replies for an older one are dropped. */
-    private chartGen = 0;
+    /**
+     * The chart generations (chart/editor.ts): `asked` changes whenever another chart is asked for,
+     * and replies for an older one are dropped; `shown` once another chart is on screen, and the
+     * editors and dialogs opened on the one before close.
+     */
+    private gens = new ChartGenerations();
 
     /** Alarms and notes over the pens: read and kept by their loader, written into this state. */
     private overlays = new OverlayLoader({
@@ -1012,7 +1022,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         view: () => this.overlayView(),
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof OverlayState> | null),
-        generation: () => this.chartGen,
+        generation: () => this.gens.asked,
         mounted: () => this.mounted,
         pathName: (path) => this.pathName(path)
     });
@@ -1053,7 +1063,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private noteDialogs = new NoteDialogs({
         state: () => this.state,
         update: (patch) => this.setState(patch as Pick<State, keyof NoteDialogState>),
-        generation: () => this.chartGen,
+        generation: () => this.gens.shown,
         mounted: () => this.mounted,
         canNote: () => this.canNote(),
         notePens: () => this.notePens(),
@@ -1287,7 +1297,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private submitCalc = (v: CalcValues) => {
         const d = this.state.dialog;
         // (Refused when opened on another chart than the one on screen: its draft names that chart's pens.)
-        if (!d || d.kind !== 'calc' || !editorOn(d, this.chartGen)) return;
+        if (!d || d.kind !== 'calc' || !editorOn(d, this.gens.shown)) return;
         // Names are kept as the ids of the pens they name today, so renaming or removing a pen
         // later never redirects the calculation to another one.
         const expr = this.exprWithIds(v.expr, this.state.chart.pens);
@@ -1312,7 +1322,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     /** Opens a pen's settings (the pen is pointed out on the chart while they are open). */
     private openPenEditor = (id: string) => {
-        this.setState({ dialog: { kind: 'pen', id, gen: this.chartGen }, dialogError: null, pointPen: null });
+        this.setState({ dialog: { kind: 'pen', id, gen: this.gens.shown }, dialogError: null, pointPen: null });
     };
 
     /** The previous or next pen's settings, in the legend's order. */
@@ -1320,7 +1330,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const d = this.state.dialog;
         if (d?.kind !== 'pen') return;
         const next = stepPen(this.state.chart.pens.map((x) => x.id), d.id, dir);
-        if (next && editorOn(d, this.chartGen)) this.setState({ dialog: { kind: 'pen', id: next, gen: d.gen } });
+        if (next && editorOn(d, this.gens.shown)) this.setState({ dialog: { kind: 'pen', id: next, gen: d.gen } });
     };
 
     private closeEditor = () => {
@@ -1572,7 +1582,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         request: (op, payload) => this.request(op, payload),
         state: () => this.state,
         update: (fn) => this.setState((s) => fn(s) as Pick<State, keyof SavedState> | null),
-        generation: () => this.chartGen,
+        generation: () => this.gens.asked,
         mounted: () => this.mounted,
         configName: () => this.state.config?.name ?? this.props.props.configuration,
         chartState: (raw, now) => this.atNow(normalizeState(raw, now), now),
@@ -1593,7 +1603,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private savedDialogs: SavedChartDialogs = new SavedChartDialogs({
         state: () => this.state,
         update: (patch) => this.setState(patch as Pick<State, keyof DialogState>),
-        generation: () => this.chartGen,
+        generation: () => this.gens.shown,
         mounted: () => this.mounted,
         savedCharts: this.savedCharts,
         adapted: (state) => this.adapted(state, 'saved'),
@@ -1628,11 +1638,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
 
     private async openChart(id: string, push: boolean, override: ChartState | null = null): Promise<void> {
         const now = Date.now();
-        const gen = this.newGeneration();
+        // (Asked for: the chart on screen stays, with its editors, until the answer comes.)
+        const gen = this.gens.ask();
         this.opening = gen;
         const r = await this.savedCharts.open(id);
         if (this.opening === gen) this.opening = null;
         if (!r) return;
+        this.shownChanged();
         if (!('chart' in r)) {
             // Nothing of a chart the user may not read stays on screen, not even a state carried
             // in the link next to its id. Only an answer that says why (no access, removed, not
@@ -2107,8 +2119,8 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                     autoStacked={this.optionCache?.autoStacked}
                     compare={chart.compare} compareChip={compareChip(comparisons)} compareCount={comparisons.length}
                     otherCount={comparisons.filter((c) => c.source !== 'preset').length}
-                    onOtherTimes={() => this.setState({ dialog: { kind: 'compare', gen: this.chartGen }, dialogError: null })}
-                    onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.chartGen }, dialogError: null })}
+                    onOtherTimes={() => this.setState({ dialog: { kind: 'compare', gen: this.gens.shown }, dialogError: null })}
+                    onSettings={() => this.setState({ dialog: { kind: 'settings', gen: this.gens.shown }, dialogError: null })}
                     onNoCompare={() => this.setState({ chart: { ...chart, compare: null, compareShifts: undefined } })}
                     markers={chart.markers} band={chart.band} alarms={chart.alarms} notes={s.showNotes}
                     alarmsAvailable={!!s.config?.alarms} panMode={s.panMode} noteMode={s.noteMode}
@@ -2171,7 +2183,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             signedIn={s.user.authenticated}
                             onRevealTag={(path) => this.revealPen(chart.pens.find((x) => x.path?.toLowerCase() === path.toLowerCase()))}
                             onRevealBound={(id) => this.revealPen(chart.pens.find((x) => x.kind === 'bound' && x.ref === id))}
-                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null, gen: this.chartGen } })}
+                            onAddCalc={() => this.setState({ dialog: { kind: 'calc', editId: null, gen: this.gens.shown } })}
                             onPenEdit={this.openPenEditor} editingPen={s.dialog?.kind === 'pen' ? s.dialog.id : null} hidden={!!editor}
                             onPenChange={this.changePen} onPenRemove={(id) => this.updatePens((ps) => ps.filter((x) => x.id !== id))}
                             onPenPlot={this.onPenPlot}
@@ -2305,11 +2317,11 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     private renderEditor(box: ReturnType<typeof editorBox>, rows: PenRow[], plotCount: number, comparisons: Comparison[]): React.ReactElement | null {
         const s = this.state;
         const d = s.dialog;
-        if (!isEditor(d) || s.phase !== 'ready' || !editorOn(d, this.chartGen)) return null;
+        if (!isEditor(d) || s.phase !== 'ready' || !editorOn(d, this.gens.shown)) return null;
         const chart = s.chart;
         const close = this.closeEditor;
         // (What it does lands only on the chart it was opened on.)
-        const live = () => this.state.dialog === d && editorOn(d, this.chartGen);
+        const live = () => this.state.dialog === d && editorOn(d, this.gens.shown);
         if (d.kind === 'pen') {
             const i = chart.pens.findIndex((x) => x.id === d.id);
             const row = rows.find((r) => r.pen.id === d.id);

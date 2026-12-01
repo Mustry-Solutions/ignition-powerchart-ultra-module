@@ -466,7 +466,10 @@ Perspective session.
     and the one rule of a dialog about a saved chart: the chart generation and saved chart (id,
     revision) it opened on, `Asked`, still on screen (`stillAsked`).
   - `editor.ts`: where an editor opens and its step from pen to pen, and the chart generation it
-    edits (`ChartScoped`, `editorOn`).
+    edits (`ChartScoped`, `editorOn`): a component's generations (`ChartGenerations`), `asked`
+    moved on by every chart asked for (replies for the chart before dropped), `shown` only once
+    another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
+    chart is on its way is the chart's still on screen).
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
   - `layout.ts`: the pixel geometry of plots, lanes and axes.
   - `marks.ts`: bars and points at one spacing.
@@ -580,9 +583,10 @@ Perspective session.
     that same range), and the end a range-bound pen should cover (`coverWanted`).
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render
     (what it draws kept while its inputs are the same, `chart/chartModel.ts`); the one chart
-    transition of `Address`'s `Navigation` (`go`), and the chart generation, moved on for every
-    chart put on screen (`newGeneration`), which closes the editors of the chart before (a
-    calculated pen's draft too) and refuses their submits.
+    transition of `Address`'s `Navigation` (`go`), and the chart generations (`gens`): a chart
+    put on screen at once moves both on (`newGeneration`), a saved chart opening asks first and
+    moves `shown` on only once it comes (`shownChanged`), which closes the editors of the chart
+    before (a calculated pen's draft too) and refuses their submits.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every
