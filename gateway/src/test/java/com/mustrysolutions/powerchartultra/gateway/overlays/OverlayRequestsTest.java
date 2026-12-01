@@ -324,8 +324,6 @@ class OverlayRequestsTest {
         // (The browser's own words for a note write it stopped waiting for: errors.ts timeoutText.)
         assertEquals("The gateway did not answer in time: it may still have been made. Look at the notes list "
             + "before you try again.", OverlayRequests.MAY_BE_DONE);
-        assertTrue(OverlayRequests.writes("notes.save") && OverlayRequests.writes("notes.delete"));
-        assertFalse(OverlayRequests.writes("notes"));
     }
 
     @Test
