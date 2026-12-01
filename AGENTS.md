@@ -187,7 +187,7 @@ Perspective session.
     page and its routes, the components and the delegate; the thread pools (`requests` 8 threads,
     `work` 8, each with a queue of 2,000; `queries` 8 plus `QueryThreads.MAX_SPARE` spare, a queue
     of 10,000; `lookups` 2, a queue of 100, for user source role lookups), the one `scheduler`
-    (live batches, history reads and work answered at their deadline, and every 5 s
+    (a timer cancelled leaves it at once; live batches, history reads and work answered at their deadline, and every 5 s
     `QueryThreads.check` and both read queues' `tick`) and the two `ReadQueue.Sessions` (reads on `queries`, work on `work`), handed
     to each chart in `Services`; `shutdown` lets the query threads drain 5 s before it stops them.
   - `config/`:
@@ -320,8 +320,8 @@ Perspective session.
       limits once read). `TagLimits`: a tag's limits. `StoreRate`: how often a tag stores at most.
     - `TagAccess`: whether the session may read a tag by its own read permissions, granted only
       when the tag's provider answered its name (`PROBE`) under the session's levels (`refusalOf`:
-      Good allows, `Bad_AccessDenied` refuses, `Bad_NotFound` is no refusal, anything else refuses
-      with why, `undecided`), and the lower-case tag key of the tag reads' answers (`key`).
+      Good allows, `Bad_AccessDenied` and `Bad_Unauthorized` refuse, as they stop a live value,
+      `denied`, `Bad_NotFound` is no refusal, anything else refuses with why, `undecided`), and the lower-case tag key of the tag reads' answers (`key`).
   - `overlays/`:
     - `OverlayRequests`: notes reads and writes and alarms reads.
     - `AlarmOverlay`: the alarm journal overlay's platform reads (journal, status, an event by
