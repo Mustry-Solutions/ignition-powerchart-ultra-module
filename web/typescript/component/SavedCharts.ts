@@ -125,6 +125,24 @@ export type OpenOutcome =
     | { status: string }
     | { error: unknown };
 
+/**
+ * A write the gateway made (create, update, rename, share) whose chart this user can no longer open
+ * (a role or the configuration changed meanwhile): the gateway tells its id only, and the chart
+ * shows nothing of it and attaches no saved chart to what is on screen.
+ */
+export interface HiddenWrite {
+    hidden: true;
+    id: string;
+}
+
+/** A write's answer: the saved chart as written, or only that it was made (`HiddenWrite`). */
+export type Written = SavedChart | HiddenWrite;
+
+/** Whether a write's answer says only that it was made. */
+export function isHidden(w: Written): w is HiddenWrite {
+    return (w as HiddenWrite).hidden === true;
+}
+
 /** How a request about a saved chart went, and whether the chart it was made for is still the one on screen. */
 export type Outcome<T> = { ok: true; value: T; current: boolean } | { ok: false; error: unknown; current: boolean };
 
@@ -319,7 +337,7 @@ export class SavedCharts {
      * Saves the state on screen onto the saved chart (Save). Null: a save of that chart is on its way
      * already, so this one is not sent (it would carry the same revision, refused as a conflict).
      */
-    async save(saved: SavedChart, state: ChartState): Promise<Outcome<SavedChart> | null> {
+    async save(saved: SavedChart, state: ChartState): Promise<Outcome<Written> | null> {
         if (this.saving.has(saved.id)) return null;
         this.saving.add(saved.id);
         try {
@@ -330,18 +348,25 @@ export class SavedCharts {
     }
 
     /** Saves a chart's state (or changes its title, folder or sharing) onto the saved chart, at the revision it was read at. */
-    update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<SavedChart>> {
+    update(saved: SavedChart, patch: Record<string, unknown>): Promise<Outcome<Written>> {
         return this.about(saved.id, async () => {
-            const r = await this.host.request<{ chart: any }>('charts.update', { id: saved.id, revision: saved.revision, patch });
-            return this.toSaved(r.chart, Date.now(), saved);
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.update', { id: saved.id, revision: saved.revision, patch });
+            return this.written(r, (c) => this.toSaved(c, Date.now(), saved));
         });
     }
 
+    /** A write's answer: the chart as written, or only its id once the gateway says it is hidden from this user. */
+    private written(r: { chart: any; hidden?: boolean }, saved: (c: any) => SavedChart): Written {
+        // (Nothing else of a hidden chart is read, whatever else came with it.)
+        if (r.hidden === true || r.chart?.hidden === true) return { hidden: true, id: String(r.chart?.id ?? '') };
+        return saved(r.chart);
+    }
+
     /** Saves a new chart (Save, or Save a copy of the saved one on screen). */
-    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<SavedChart>> {
+    create(fields: { title: string; folder: string; visibility: string; roles: string[]; state: ChartState }): Promise<Outcome<Written>> {
         return this.about(this.host.state().saved?.id ?? null, async () => {
-            const r = await this.host.request<{ chart: any }>('charts.create', fields);
-            return this.toSaved(r.chart, Date.now());
+            const r = await this.host.request<{ chart: any; hidden?: boolean }>('charts.create', fields);
+            return this.written(r, (c) => this.toSaved(c, Date.now()));
         });
     }
 
