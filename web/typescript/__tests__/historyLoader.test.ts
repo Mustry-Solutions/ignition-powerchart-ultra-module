@@ -689,6 +689,35 @@ describe('comparisons', () => {
         expect(h.state.compare.day.shift).toBe(day.shift);
     });
 
+    test('the chart\'s history and its comparisons share one count; another chart drops a comparison\'s reply on its way', async () => {
+        const h = harness({ comparisons: [day] });
+        h.state.chart = { ...h.state.chart, live: false };
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [own, cmp] = h.ops('history');
+        expect([own.payload.seq, cmp.payload.seq]).toEqual([1, 2]);
+        expect(cmp.payload.loadId).toBe(own.payload.loadId);
+        // A series of the comparison's number is the comparison's, never the chart's own.
+        h.loader.onSeries(cmp.payload.seq, 'p1', raw([T0 - day.shift - MIN], [4]));
+        h.loader.onSeries(own.payload.seq, 'p1', raw([T0 - MIN], [1]));
+        expect(h.state.data.p1.data!.v).toEqual([1]);
+        // Another chart before the comparison answered: its reply is dropped, and the next reads count on.
+        h.nextChart();
+        cmp.resolve({});
+        await settle();
+        expect(h.state.compare.day).toBeUndefined();
+        h.loader.schedule(true);
+        jest.advanceTimersByTime(0);
+        const [own2, cmp2] = h.ops('history').slice(2);
+        expect(own2.payload.seq).toBeGreaterThan(cmp.payload.seq);
+        expect(cmp2.payload.seq).toBe(own2.payload.seq + 1);
+        h.loader.onSeries(cmp2.payload.seq, 'p1', raw([T0 - day.shift - 2 * MIN], [5]));
+        cmp2.resolve({});
+        await settle();
+        expect(h.state.compare.day.pens.p1.v).toEqual([5]);
+        h.loader.dispose();
+    });
+
     /** A chart with two pens and the previous day, its history answered, and the comparison's first read. */
     async function compared(live: boolean) {
         const h = harness({ comparisons: [day], pens: [{ id: 'p1', path: '[default]A', discrete: false }, { id: 'p2', path: '[default]B', discrete: false }] });
