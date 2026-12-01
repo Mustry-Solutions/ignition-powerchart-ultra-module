@@ -486,7 +486,8 @@ Perspective session.
   - `axes.ts`: axes and plot layouts; each manual scale under its plot and unit (`axisKey`; the
     unit alone, as charts kept it before, read where a plot has none of its own, `Axis.scaleKey`),
     set for one axis only (`withAxisScale`); a pen put in a plot by hand, at most `MAX_PLOTS`
-    plots unless the chart shows more already (`placePen`, `newPlotRefusal`).
+    plots unless the chart shows more already, each plot's scales going with it as the plots are
+    numbered again (`placePen`, `newPlotRefusal`).
   - `traceLayout.ts`: trace layout.
   - `readings.ts`: the readings the x-trace and the phone readout both say, with the chart's
     facts handed in as a `ReadingContext`, and the trace the readout shows; an earlier bar's

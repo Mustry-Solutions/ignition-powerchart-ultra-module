@@ -1590,12 +1590,12 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
     /** Puts a pen in a plot of its own choosing: the chart's plots become "as set per pen" (see placePen). */
     private onPenPlot = (id: string, plot: number) => {
         const c = this.state.chart;
-        const placed = placePen(c.pens, this.optionCache.layout ?? null, id, plot);
+        const placed = placePen(c.pens, this.optionCache.layout ?? null, id, plot, c.axes, c.stacked ? c.plotMode ?? 'unit' : undefined);
         if ('refusal' in placed) {
             this.toast(placed.refusal);
             return;
         }
-        this.setState({ chart: { ...c, pens: placed.pens, stacked: true, plotMode: 'custom', onePlot: undefined } });
+        this.setState({ chart: { ...c, pens: placed.pens, axes: placed.axes, stacked: true, plotMode: 'custom', onePlot: undefined } });
     };
 
     private onRemoveTrace = (t: number) => {
