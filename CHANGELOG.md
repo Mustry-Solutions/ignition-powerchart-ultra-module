@@ -5,6 +5,14 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Browser: review round 26
+
+- Bound annotations (`annotations`) are shown as historian notes are: the newest 1,000 touching
+  the chart's range ("Notes: more not shown" when there are more), each text cut at 1,000
+  characters as a chart's own note. A bound pen's and a bound annotation's colour is kept only
+  when it is a colour as a pen's is (`#rrggbb`, `rgb()`, a colour's name); before, any text was
+  taken.
+
 ### Gateway: review round 25
 
 - A text edit, a move and a removal of one note now each wait for the one before over the whole
