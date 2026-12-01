@@ -1,5 +1,5 @@
 import { barSpecOf, canonical, defaultState, MAX_PENS_IN_STATE, MAX_TIME, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
-    tagPath, withinPenLimit } from '../chart/state';
+    tagPath, viewPen, withinPenLimit } from '../chart/state';
 import { resolveRange } from '../chart/timeRange';
 
 const NOW = Date.UTC(2026, 10, 25, 12);
@@ -171,6 +171,28 @@ describe('chart note ids from a link or a saved state', () => {
         const notes = [{ id: 'n1', t: 0, text: '' }, { id: 'n2', t: 0, text: '' }];
         expect(newNoteId(notes, 1)).toBe('n3');
         expect(newNoteId(notes, 36)).toBe('n10');
+    });
+});
+
+describe('the view\'s own pens (initial.pens)', () => {
+    test('a name, unit, format or colour of another type never reaches the chart: the rules of a chart state\'s pens', () => {
+        const pen = viewPen({ path: '[default]Plant/Flow', color: 123, name: 101, unit: true, format: { x: 1 } }, []);
+        expect(pen).toEqual({ id: 'p1', kind: 'tag', path: '[default]Plant/Flow', color: PALETTE[0], visible: true, axis: 'auto', line: 'linear' });
+        // (What drawing it asks of its colour works: a number there threw.)
+        expect(() => penDash([pen!], pen!)).not.toThrow();
+        // As a link or a saved chart gives the same pen.
+        const linked = normalizeState({ pens: [{ id: 'p1', path: '[default]Plant/Flow', color: 123, name: 101 }] }, NOW).pens[0];
+        expect(pen).toEqual(linked);
+    });
+
+    test('text and colours of their form are kept; a colour of no colour\'s form is the next free one; no path, no pen', () => {
+        const first = viewPen({ path: ' [default]Plant/Flow ', color: ' #ff0000 ', name: 'Flow', unit: 'm³/h', format: '0.0' }, [])!;
+        expect(first).toMatchObject({ path: '[default]Plant/Flow', color: '#ff0000', name: 'Flow', unit: 'm³/h', format: '0.0' });
+        const second = viewPen({ path: '[default]Plant/Level', color: 'not a colour!', name: '' }, [first])!;
+        expect(second.id).toBe('p2');
+        expect(second.color).toBe(nextColor([first]));
+        expect(second.name).toBeUndefined();
+        for (const raw of [null, 5, 'x', {}, { path: 7 }, { path: '   ' }]) expect(viewPen(raw, [])).toBeNull();
     });
 });
 

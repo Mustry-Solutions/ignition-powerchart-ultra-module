@@ -66,3 +66,20 @@ export function editorKey(e: { key: string; altKey: boolean; ctrlKey: boolean; m
     if (e.key === 'ArrowDown') return 'next';
     return null;
 }
+
+/**
+ * An editor with the chart generation it was opened on (a chart opening, a link, a new chart and a
+ * switch of configuration each move it on): it edits that chart only.
+ */
+export interface ChartScoped {
+    gen: number;
+}
+
+/**
+ * Whether an editor is still for the chart on screen (its generation `gen`). One opened on another
+ * chart is closed and what it submits is refused: a calculated pen's draft names that chart's pens,
+ * which another chart may have under the same ids.
+ */
+export function editorOn(editor: { gen?: number } | null | undefined, gen: number): boolean {
+    return !!editor && editor.gen === gen;
+}
