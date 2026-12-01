@@ -34,7 +34,7 @@ function harness(over: { span?: number; comparisons?: Comparison[]; bars?: BarPe
     const barsHost: BarsHost = { request, now: () => Date.now(), view, state: () => state, update, mounted: () => true, toast: (t) => said.toasts.push(t) };
     const historyHost: LoaderHost = {
         request, view, state: () => state, update, generation: () => gen, mounted: () => true, penName: (id) => id,
-        toast: (t) => said.toasts.push(t), failed: () => undefined, afterRead: () => undefined, covered: () => undefined
+        toast: (t) => said.toasts.push(t), failed: () => undefined, recovered: () => undefined, afterRead: () => undefined, covered: () => undefined
     };
     const count = new LoadCount();
     const loader = new BarsLoader(barsHost, count);

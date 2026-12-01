@@ -11,7 +11,7 @@ import { Loaded, needsQuery, planFor } from '../chart/aggregation';
 import { Comparison } from '../chart/compare';
 import { appendLive, emptyData, LIVE_MAX_POINTS, mergePoints, PenData, PenResult, readSeries, sliceData, withLiveTail } from '../chart/series';
 import { CompareHistory } from '../chart/penData';
-import { backoff, errorText, TRANSIENT } from './errors';
+import { backoff, codeOf, errorText, TRANSIENT } from './errors';
 import { CompareLoader } from './CompareLoader';
 import { LiveSubscription } from './LiveSubscription';
 import { LoadCount } from './LoadCount';
@@ -67,6 +67,8 @@ export interface LoaderHost {
     toast(text: string): void;
     /** The history could not be read at all. */
     failed(text: string): void;
+    /** A read came through after `failed`: what it said goes (when it is still on screen). */
+    recovered(): void;
     /** A history read answered (or there are no tag pens): alarms and notes follow it. */
     afterRead(): void;
     /** History is there or on its way: alarms and notes may still want their own read for this end. */
@@ -159,6 +161,8 @@ export class HistoryLoader {
      */
     private failure: { span: number; at: number; wait: number } | null = null;
     private failures = 0;
+    /** The host was told the history could not be read (failed), and no read came through since. */
+    private failedSaid = false;
     /** Pens of the current read whose series did not come through this time (TRANSIENT, or none came). */
     private transient = new Set<string>();
     /** The read again of pens that did not come through (see TRANSIENT), after the backoff. */
@@ -372,6 +376,10 @@ export class HistoryLoader {
             await reply;
             if (!this.host.mounted() || seq !== this.querySeq || gen !== this.host.generation()) return;
             this.lastReadEnd = end;
+            if (this.failedSaid) {
+                this.failedSaid = false;
+                this.host.recovered();
+            }
             // A pen the gateway sent nothing for is an error, not an empty curve.
             const missing = pens.filter((p) => !this.received.has(p.id));
             // Pens that did not come through this time (busy, no answer in time) are not loaded:
@@ -406,9 +414,23 @@ export class HistoryLoader {
             this.host.afterRead();
         } catch (e) {
             if (this.host.mounted() && seq === this.querySeq) {
-                this.failure = { span: end - start, at: Date.now(), wait: backoff(this.failures) };
+                const wait = backoff(this.failures);
+                this.failure = { span: end - start, at: Date.now(), wait };
                 this.failures++;
-                this.host.failed(`Could not load the data: ${errorText(e)}`);
+                // A read that did not come through this time (busy, no answer in time) is made again
+                // after the backoff, also on a fixed range that never loaded (a live chart's clock
+                // reads it again on its own, after the same wait); a refusal is not.
+                const passing = TRANSIENT.includes(codeOf(e));
+                if (passing && gen === this.host.generation()) {
+                    this.clearRetry();
+                    this.retryTimer = setTimeout(() => {
+                        this.retryTimer = null;
+                        if (!this.host.mounted() || gen !== this.host.generation() || this.host.state().chart.live) return;
+                        this.schedule(false);
+                    }, wait);
+                }
+                this.failedSaid = true;
+                this.host.failed(`Could not load the data: ${errorText(e)}${passing ? ' Trying again.' : ''}`);
             }
         } finally {
             if (seq === this.querySeq) this.inFlight = null;
