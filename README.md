@@ -28,11 +28,12 @@ activation, no fee per gateway.
   Zoom in and the raw points come back.
 - **Per-unit axes**, alternating left and right, auto-ranged on the visible pens
   only. Drag an axis to move it, scroll on it to scale it, double-click it to go
-  back to automatic.
+  back to automatic. A scale belongs to its plot: with a plot per pen, or plots
+  set by hand, scaling one plot's axis leaves the other plots of that unit as they are.
 - **Plots**: one plot for every pen, a plot per unit, or a plot per pen, from
   the **Plots** menu in one click. To lay plots out by hand, pick a plot in a
   pen's settings (or drag the pen in the Pens tab onto another plot, or onto
-  "new plot"); the Pens tab lists the pens plot by plot. A fourth unit on one
+  "new plot", up to 12 plots); the Pens tab lists the pens plot by plot. A fourth unit on one
   plot switches the chart to a plot per unit; a message says so, with **Undo**.
   One plot picked by hand stays one plot with any number of units. Where the
   unit axes side by side would leave too little room to plot (a phone), the
@@ -637,7 +638,9 @@ times… or from Chart settings.
   forward once they close.
 - **A pen's settings**: under the pen's name its tag path, or for a calculated pen its
   expression ("= Line1/Flow / 60"); colour and whether it is shown; Show as, with the
-  **Bars** settings or the **State colours** of a step lane; name, unit and
+  **Bars** settings or the **State colours** of a step lane (kept by the state's
+  value, `1234` for a number shown as `1,234`; at most 50 per pen, for states of
+  at most 300 characters); name, unit and
   number format (left empty, the pen keeps its own, shown in grey); plot, axis
   and its place in the legend; its **Limits**; its expression for a calculated pen; and **Remove
   from chart**. The arrows in the header (or Alt+↑ and Alt+↓) step to the
@@ -664,7 +667,7 @@ times… or from Chart settings.
 | `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name), else the default. |
-| `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, or a date and time with `Z` or an offset; other text is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
+| `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO 8601 text (a date, midnight UTC, or a date and time with `Z` or an offset such as `+01:00`, `+0100` or `+01`; a date and time without one, and other text, is ignored). Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
 | `display` | `full` | `clean`: only the chart, for a dashboard. No toolbar, side panel or range controls; the range comes from `initial` (or the saved chart in `chartId`); hovering shows the values. Implies `readOnly` and no URL state. |
@@ -750,7 +753,9 @@ batches from a named query (here 20 Nov 08:00 and 23 Nov 14:30, Brussels time):
 "compareTo": ["2026-11-20T08:00:00+01:00", 1795440600000]
 ```
 
-Its times are lined up with the chart's start when the prop changes and when a
+A date and time names its zone (`Z` or an offset): without one it would be another
+instant in each browser's time zone, so `2026-11-20T08:00:00` is ignored. Its times
+are lined up with the chart's start when the prop changes and when a
 chart opens. They are not saved with a chart (the view supplies them), and the
 dialog lists them as "from the view".
 
@@ -1065,8 +1070,9 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 Times are epoch milliseconds (epoch seconds with `"timeUnit": "s"`), ISO 8601 text
 or dates. The unit of a number is never guessed. ISO 8601 text is a date
 (`2025-11-25`, midnight UTC) or a date and time (`2025-11-25T14:00`,
-`2025-11-25T14:00:00.250+01:00`, a space for the `T` as SQL writes it; without
-`Z` or an offset, the browser's time zone); other text (`-5`, `Batch 12`,
+`2025-11-25T14:00:00.250+01:00`, a space for the `T` as SQL writes it, an offset
+in hours alone as PostgreSQL writes a `timestamptz` as text, `2025-11-25 14:00:00+01`;
+without `Z` or an offset, the browser's time zone); other text (`-5`, `Batch 12`,
 `Nov 25 2025`) is no time. Rows are
 sorted by time; rows without a readable time (also a dataset row that is not a
 list) are skipped and counted in the side panel. Quality is an Ignition quality code, read as Ignition reads it: a

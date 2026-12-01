@@ -5,11 +5,11 @@
  * facts (labels, tag info, the layout drawn); the side panel only draws the result. Pure.
  */
 import { AxisLayout } from './axes';
-import { distinctStates, STATE_PALETTE, stateColor } from './discrete';
+import { distinctStates, ownStateKeys, STATE_PALETTE, stateColor, stateKey } from './discrete';
 import { formatValue } from './format';
 import { PenFacts } from './penFacts';
 import { gapText } from './readings';
-import { GAP, PenData, PenResult, windowOf } from './series';
+import { GAP, PenData, PenResult, Value, windowOf } from './series';
 import { ShowAs } from './showAs';
 import { ChartState, Note, PenState, tagPath } from './state';
 
@@ -18,7 +18,11 @@ export interface PenRow {
     /** How it is drawn now (a step lane, or a numeric style), for the "Show as" choice. */
     showAs?: ShowAs;
     /** A step lane's states with their colour, and whether the chart sets that colour itself. */
-    states?: Array<{ key: string; color: string; own: boolean }>;
+    /**
+     * A step lane's states: the key its colour is kept under (discrete.stateKey), the text the lane
+     * shows, its colour, and the keys of the pen's own colours that name it (none: not set here).
+     */
+    states?: Array<{ key: string; label: string; color: string; own: boolean; ownKeys: string[] }>;
     name: string;
     unit: string;
     format: string;
@@ -129,9 +133,11 @@ export function penRows(input: PenRowInput): PenRow[] {
             ? gapText(d, w[0], { discrete, line: pen.line, format, unit, states: labels }, input.tz) : undefined;
         // A step lane's states (the first 20 seen) with the colour each is drawn in, for its settings.
         const colors = discrete ? facts.stateColors(pen) : undefined;
-        const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v) => v !== null).map((v) => {
-            const key = formatValue(v, format, undefined, labels);
-            return { key, color: stateColor(v, labels, STATE_PALETTE, colors), own: !!pen.stateColors && Object.prototype.hasOwnProperty.call(pen.stateColors, key) };
+        // (Its colour is kept under the state's value, stateKey, and said by the text the lane shows.)
+        const states = discrete && d ? distinctStates(d).slice(0, 20).filter((v): v is Exclude<Value, null> => v !== null).map((v) => {
+            const ownKeys = ownStateKeys(v, labels, pen.stateColors);
+            return { key: stateKey(v), label: formatValue(v, format, undefined, labels), color: stateColor(v, labels, STATE_PALETTE, colors),
+                own: ownKeys.length > 0, ownKeys };
         }) : undefined;
         const style = facts.style(pen);
         const axis = layout?.axes.find((a) => a.penIds.includes(pen.id));

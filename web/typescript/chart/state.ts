@@ -12,8 +12,14 @@ export type LineMode = 'linear' | 'step';
 /** How a numeric pen is drawn: a line (straight or in steps, see LineMode), an area, bars or points. */
 export type PenStyle = 'line' | 'area' | 'bar' | 'points';
 export const PEN_STYLES: PenStyle[] = ['line', 'area', 'bar', 'points'];
-/** Most state colours one pen keeps. */
+/** Most state colours one pen keeps: the editor sets no more, a chart opens with no more. */
 export const MAX_STATE_COLORS = 50;
+/**
+ * The longest state a colour is kept for, in characters: a longer text value is cut as it enters a
+ * chart (`series.chartText`, at most 256 characters with its length and checksum after them), so
+ * every state a lane shows fits. The editor sets no longer one, a chart opens with no longer one.
+ */
+export const MAX_STATE_KEY = 300;
 export type MarkerMode = 'auto' | 'on' | 'off';
 /** The period one bar covers, on the chart's clock and calendar. */
 export type BarUnit = 'minute' | 'hour' | 'day' | 'week' | 'month';
@@ -38,8 +44,14 @@ export type PlotMode = 'unit' | 'pen' | 'custom';
 /** Most comparisons on one chart, the preset counting as one. */
 export const MAX_COMPARISONS = 4;
 
-/** Most plots one chart may be split into by hand. */
+/** Most plots one chart may be split into by hand: the editor makes no more (`axes.placePen`). */
 export const MAX_PLOTS = 12;
+/**
+ * Highest plot number a pen keeps as a chart opens: any a chart was ever given (pens are numbered
+ * from the plots on screen, one past them for a new plot), so a chart with more plots than an
+ * editor makes now opens as it was saved, not merged into its last plot.
+ */
+export const MAX_PLOT_NUMBER = 1000;
 
 export interface PenState {
     /** Stable within the chart; calculated pens refer to other pens by it. */
@@ -243,6 +255,9 @@ function color(x: unknown, dflt: string): string {
 /** Most pens a chart state keeps; also the gateway's limit for a configuration without Maximum Pens. */
 export const MAX_PENS_IN_STATE = 200;
 
+/** Most manual axis scales a chart keeps: as many as it can have axes, one per pen (axes.withAxisScale sets no more). */
+export const MAX_AXIS_SCALES = MAX_PENS_IN_STATE;
+
 /**
  * The most pens a chart may have under a configuration: the gateway's own limit when its init
  * says it (penLimit), else the configuration's Maximum Pens, else the gateway's limit for an
@@ -442,12 +457,12 @@ export function normalizeState(raw: unknown, now: number): ChartState {
             for (const [k, v] of Object.entries(p.stateColors).slice(0, MAX_STATE_COLORS)) {
                 const c = typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined;
                 // (No "__proto__" key, as for the axes below.)
-                if (c && k.length > 0 && k.length <= 100 && k !== '__proto__') colors[k] = c;
+                if (c && k.length > 0 && k.length <= MAX_STATE_KEY && k !== '__proto__') colors[k] = c;
             }
             if (Object.keys(colors).length) pen.stateColors = colors;
         }
         if (typeof p.plot === 'number' && Number.isFinite(p.plot)) {
-            pen.plot = Math.max(1, Math.min(MAX_PLOTS, Math.round(p.plot)));
+            pen.plot = Math.max(1, Math.min(MAX_PLOT_NUMBER, Math.round(p.plot)));
         }
         const limits = limitsOf(p.limits);
         // (Switched off is what a tag or calculated pen is without limits: kept for a bound pen only.)
@@ -462,7 +477,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
     }
     const axes: Record<string, AxisScale> = {};
     if (isObj(raw.axes)) {
-        for (const [k, v] of Object.entries(raw.axes).slice(0, 50)) {
+        for (const [k, v] of Object.entries(raw.axes).slice(0, MAX_AXIS_SCALES)) {
             // (JSON reads 1e999 as Infinity: only finite scales. A "__proto__" key from a link
             // would set the object's prototype instead of a scale: left out.)
             if (k !== '__proto__' && isObj(v) && typeof v.min === 'number' && typeof v.max === 'number' && Number.isFinite(v.min)

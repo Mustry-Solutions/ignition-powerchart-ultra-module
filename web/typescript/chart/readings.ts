@@ -6,7 +6,7 @@
  * what it knows beyond the pen (the range, the time zone, what has been read) as a ReadingContext.
  */
 import { Axis, AxisLayout } from './axes';
-import { BARS_QUALITY_MIXED, barCut, barCutWords, barFlagsAt, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
+import { BARS_INCOMPLETE, BARS_QUALITY_MIXED, barCut, barCutWords, barFlagsAt, barIndexAt, barPeriodWords, barTraceWord, capTraceY } from './bars';
 import { comparedAt, compareColor, CompareCurve, compareTraceTag, compareValueText } from './compare';
 import { STATE_PALETTE, stateColor } from './discrete';
 import { formatBoxTime, formatLong, formatShort, formatValue, shortDateParts } from './format';
@@ -318,6 +318,17 @@ export function compareTitle(cv: CompareCurve, t: number, ctx: Pick<ReadingConte
     return at ? `${cv.label}, ${at}` : cv.label;
 }
 
+/**
+ * What was said of the quality of a comparison's earlier bar at a time, for its tooltip: may include
+ * bad-quality values, periods left out (barFlagsAt, of that bar's read alone); nothing for a line.
+ */
+export function compareBarNote(cv: CompareCurve, t: number): string {
+    const k = cv.data.ends ? barIndexAt(cv.data, t) : -1;
+    if (k < 0) return '';
+    const f = barFlagsAt(cv.data, k);
+    return `${f.qualityMixed ? `\n${BARS_QUALITY_MIXED}` : ''}${f.incomplete ? `\n${BARS_INCOMPLETE}` : ''}`;
+}
+
 /** A comparison's x-trace box id (the first keeps the one it always had). */
 export function compareBoxId(penId: string, c: CompareCurve): string {
     return c.index === 0 ? `${penId}:cmp` : `${penId}:cmp${c.index}`;
@@ -443,7 +454,7 @@ export function traceView(t: number, pinned: boolean, pens: RenderPen[], layout:
                 const lines = boxLines({ value, name: `${tag} · ${name}` });
                 add(axis.plot, { id: compareBoxId(p.id, cv), y: Math.max(r.top, Math.min(r.top + r.height, cy)),
                     height: lines === 2 ? TRACE_BOX_H2 : TRACE_BOX_H, lines,
-                    name: `${tag} · ${name}`, short, value, title: `${compareTitle(cv, t, ctx)} · ${full}: ${value}`,
+                    name: `${tag} · ${name}`, short, value, title: `${compareTitle(cv, t, ctx)} · ${full}: ${value}${compareBarNote(cv, t)}`,
                     color: compareColor(p.color, cv.index), muted: true, tag });
             }
         }
@@ -513,7 +524,7 @@ export function readoutReading(pen: RenderPen, t: number, ctx: ReadingContext, f
         const tag = compareTraceTag(cv, t, ctx.tz, ctx.chart.start);
         const how = /\s*\(([^()]*)\)$/.exec(was);
         return [{ id: compareBoxId(pen.id, cv), index: cv.index, when: tag, value: how ? was.slice(0, how.index) : was,
-            noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}`,
+            noReading: !c || c.v === null, title: `${compareTitle(cv, t, ctx)} · ${full}: ${was}${compareBarNote(cv, t)}`,
             color: compareColor(pen.color, cv.index),
             ...(pen.discrete && c && c.v !== null ? { state: stateColor(c.v, pen.states, STATE_PALETTE, pen.stateColors) } : {}) }];
     });

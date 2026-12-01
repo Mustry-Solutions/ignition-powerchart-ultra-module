@@ -734,7 +734,7 @@ export class ChartCanvas extends React.Component<Props, State> {
                     onKeyDown={this.onPlotKey} onFocus={this.onPlotFocus} onBlur={this.onPlotBlur}
                     data-limits={this.limitsDrawn()} data-bar-caps={this.capsDrawn()} data-emphasis={this.props.emphasis || undefined} data-testid="pcu-plot">
                     {g && g.axes.map((a) => (
-                        <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle"
+                        <div key={`axis-${a.axis.key}-${a.axis.plot}`} className="pcu-axis-handle" data-axis={a.axis.key} data-plot={a.axis.plot}
                             title={this.props.locked ? a.axis.unit || undefined : `${a.axis.unit || 'Axis'}: drag to scale, Shift-drag to move, scroll to scale, double-click for auto`}
                             style={{ left: a.rect.left, top: a.rect.top, width: a.rect.width, height: a.rect.height }}>
                             {a.axis.manual && !this.props.locked && (
