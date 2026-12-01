@@ -1,4 +1,4 @@
-import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
+import { barSpecOf, canonical, defaultState, MAX_NOTES, MAX_OPEN_NOTES, MAX_PENS_IN_STATE, MAX_TIME, noteLimitRefusal, notesRefusal, penLimit, validColor, penLimitNotice, newNoteId, newPenId, nextColor, normalizeState, PALETTE, PEN_ID, penDash, sameChart,
     tagPath, viewPen, withinPenLimit } from '../chart/state';
 import { resolveRange } from '../chart/timeRange';
 import { adaptChart, adaptNotice } from '../chart/timeModel';
@@ -328,5 +328,13 @@ describe('a chart\'s own notes past what it saves (Sol, round 30)', () => {
             + ` remove ${MAX_OPEN_NOTES - 500} or more in the notes list to save it.`);
         // (A stored chart is at most 60 kB, and a note at least 18 bytes of it: every one opens whole.)
         expect(Math.floor(60_000 / JSON.stringify({ t: 0, text: '' }).length)).toBeLessThan(MAX_OPEN_NOTES);
+    });
+});
+
+describe('a colour as a chart keeps one (Fable, round 30)', () => {
+    test('hex of 3, 4, 6 or 8 digits only, as CSS reads it; 5 and 7 digits are no colour', () => {
+        for (const c of ['#abc', '#abcd', '#a1b2c3', '#a1b2c3d4', 'rgb(1, 2, 3)', 'rgba(1,2,3,0.5)', 'teal']) expect(validColor(c)).toBe(c);
+        for (const c of ['#ab', '#abcde', '#a1b2c3d', '#a1b2c3d4e', '#ggg', 'url(x)']) expect(validColor(c)).toBeUndefined();
+        expect(normalizeState({ pens: [{ path: '[x]1', color: '#12345' }] }, NOW).pens[0].color).toBe(PALETTE[0]);
     });
 });

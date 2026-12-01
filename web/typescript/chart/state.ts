@@ -229,9 +229,9 @@ function str(x: unknown, max = 500): string | undefined {
     return typeof x === 'string' && x.length <= max ? x : undefined;
 }
 
-const COLOR = /^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
+const COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
 
-/** A colour as a chart keeps one (hex, rgb() or rgba(), or a colour's name), trimmed; else none. */
+/** A colour as a chart keeps one (hex of 3, 4, 6 or 8 digits, rgb() or rgba(), or a colour's name), trimmed; else none. */
 export function validColor(x: unknown): string | undefined {
     return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : undefined;
 }
