@@ -351,7 +351,9 @@ all are in: a pen whose permissions were tightened while another was slow sends 
 values are checked as each one comes and again right before each batch goes out (a batch whose
 check was read under levels the session no longer holds, or that would go out after a sign-in or
 sign-out or a switch or change of the configuration that no longer allows its tags, is dropped, and
-the chart subscribes again and reads its range); browse and search check what they found once more right before they answer. A tag that no longer exists has no permissions left to check: its stored
+the chart subscribes again and reads its range); browse and search check what they found once more right before they answer. A note
+is added, changed, moved or removed only once its place with the tag's historian is taken and the tag is read
+again after it: permissions tightened while the note waited for that place store nothing. A tag that no longer exists has no permissions left to check: its stored
 history stays readable within the roots.
 
 A read is allowed only when the tag's provider answered. The gateway asks the provider for the

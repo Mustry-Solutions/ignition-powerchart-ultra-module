@@ -194,8 +194,11 @@ Perspective session.
     - `Configurations`: named configurations (NamedResourceHandler, changes apply at once), what
       runs for each (`apply`, `Active`), the database checks of the status and Test Connection
       (`Probes`), each kept only for the very configuration it checked while that one still runs,
-      and the status. `ConfigurationChanges`: the charts that follow a configuration by name, told
-      once what runs under it was replaced (`configChanged`).
+      and the status; what a chart is told of its read policy (`Active.readRevision`) and whether
+      it is told the same of two (`Active.sameForCharts`); a configuration kept from saving by a
+      table another keeps runs on while its rebuilt copy's tables are checked (`afterCheck`).
+      `ConfigurationChanges`: the charts that follow a configuration by name, told once what runs
+      under it was replaced by one they are told something else of (`configChanged`).
     - `TableOwnership`: chart table ownership from every configuration record, disabled ones too,
       by the owner's key, a table passed on only once its owner verifiably left it (`keepsTable`);
       every claim read through `TableClaims.upgradedClaim` (the owner table's columns added, the
@@ -340,9 +343,10 @@ Perspective session.
       historian no longer lists the note it moved) and removes the note it moved only while its
       historian lists that replacement still, read again in the turns of both (else the note is
       kept, `KEPT`), any other reads its note again and is refused
-      as gone, `GONE`, when the gateway took it away, or `NOT_THERE`; then, before each write (a
-      move's two), the tag's permissions and historian read again, `Recheck`, then the grant and
-      the deadline with nothing read in between, `Guard`; a refusal or failure of a move's removal
+      as gone, `GONE`, when the gateway took it away, or `NOT_THERE`; then each write (an add, a
+      change, a move's two, a removal) in one order (`written`): its place on the query threads by
+      its tag's historian (with none named, read from the tag), the tag's permissions and historian
+      read again, `Recheck`, then the grant and the deadline with nothing read in between, `Guard`; a refusal or failure of a move's removal
       an `incomplete` success with the new id, logged under a reference; the new id told once
       stored, `stored`; a note at the new times with the same type and text is never taken for the
       replacement.
@@ -670,10 +674,15 @@ Protocol:
   (outside the roots, or not readable under the session's levels); a pen refused there never
   appears in a batch, so this answer is the only place that says so. Once a change of a
   configuration has applied (its settings edited, enabled, disabled, renamed away or to it, its
-  tables' check failed or recovered: what runs under its name replaced), each chart component
-  whose `configuration` prop names it (ignoring case) gets a `configChanged` event, no payload, and
-  reads `init` again; `init`'s `configuration.chartTable` is another text for another chart table
-  (a hash of its connection and prefix), null when none is set.
+  tables' check failed or recovered: what runs under its name replaced by one its charts are told
+  something else of, so a configuration kept from saving is not reported on every other edit),
+  each chart component whose `configuration` prop names it (ignoring case) gets a `configChanged`
+  event, no payload, and reads `init` again; `init`'s `configuration.chartTable` is another text
+  for another chart table (a hash of its connection and prefix), null when none is set, and its
+  `configuration.readRevision` another text once what decides what the chart may read and see
+  changed (a hash of its browse roots and allowed historians, ignoring case and order, its alarm
+  journal and whether its settings are valid; never a description, limit, state colour or role),
+  null when no configuration runs.
 - **Authorization.** Every request is checked on the gateway: the user comes from the
   session, the configuration from the component's props (read on the session queue), every
   tag path against the configuration's roots and historians. A request keeps one context
@@ -734,8 +743,9 @@ Protocol:
   tag provider (`HistoryService.qualified`, `prov:default:/tag:Plant/Flow`) and finds the tag's
   historian on its own: the guarantee is these names compared around the read, not a read aimed
   at a historian. A note write takes its place on the query threads
-  by the historian its tag was allowed on, then the final check and the deadline, then the
-  write, with nothing read in between. All of this only while the configuration names allowed
+  by the historian its tag was allowed on (with none named, by its tag's historian, which may wait
+  for a tag read), then reads the tag's permissions and historian again, then the final check and
+  the deadline, then the write, with nothing read in between. All of this only while the configuration names allowed
   historians: with none named, `ReadAuthorization.allowedTag` and `allowedTags` read no historian
   for the check (`Allowed.historian` null), nothing is compared around the read, and the final
   check refuses such a read once historians are named meanwhile. Tag info, browse and search
@@ -784,9 +794,10 @@ Protocol:
   5 minutes (the historian may still list it) or its historian does not have it there; so a text
   edit never writes back a note a move took away (the TimescaleDB historian upserts by id). A note
   the historian keeps at the new times with the same type and text is never taken as the
-  replacement: the move stores its own beside it. Then the tag's permissions and historian are
-  read again, then the grant and the deadline asked right before the write, nothing read in
-  between (for a move again before its removal). A notes read keeps the newest 1,000 over every
+  replacement: the move stores its own beside it. Then each write (an add's too) takes its place on
+  the query threads, the tag's permissions and historian are read again, then the grant and the
+  deadline asked right before the write, nothing read in between (for a move again before its
+  removal, in the same place). A notes read keeps the newest 1,000 over every
   tag as it reads (`truncated` says some were left out), those touching `focusStart` to
   `focusEnd` (optional, the range on screen; without them the whole range) first, the margin
   only with room to spare; it reads each tag in windows newest first,
