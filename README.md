@@ -17,7 +17,8 @@ activation, no fee per gateway.
   (the tag's tooltip) in grey beside it, its unit, and a checkbox ticked
   for tags already on the chart. Tick a tag to add it or drag it onto the chart;
   arrow keys move through the tree. Search finds tags by name or path. It starts
-  at the configured browse roots and never shows tags outside them.
+  at the configured browse roots and never shows tags outside them. The open folders
+  and the search stay as they were while another tab of the side panel shows.
 - **Any historian.** Tag pens read through the 8.3 tag history API, so Core,
   SQL Historian, TimescaleDB, Factry and other providers all work. Reads are
   tall and raw: every stored value, not a resampled grid.
@@ -156,8 +157,8 @@ activation, no fee per gateway.
   and no one tag read for it (a hidden input of a calculated pen included) may give
   more; an export reads at most 20,000,000 points in all, and at most 100 MB of
   text values in the browser (text pens, bound and calculated ones too; every bound
-  pen the file needs, a hidden input of a calculated pen too, counts before anything
-  is read). In the CSV a number is a number and a text value is quoted text, also
+  pen the file needs, a hidden input of a calculated pen too, counts against both
+  before anything is read). In the CSV a number is a number and a text value is quoted text, also
   one that looks like a number (`"001"`). An Excel file with a text value longer
   than the 32,767 characters an Excel cell holds is refused before it is written,
   naming the pen and the time; the CSV keeps the whole value. The Excel file is
@@ -764,8 +765,9 @@ too, and the TimescaleDB historian decides what is good by a rule of its own (a 
 historian that cannot count its values, the bars are the historian's own Sum, Count, Minimum and
 Maximum per period, or per slice that fits every period exactly (an hour for days on the days the
 clocks change, ten minutes for 50-minute bars whose last bar of the day is 40 minutes), added up,
-which may count bad values: the pen's legend tooltip and the bar's x-trace then say "These bars
-may include bad-quality values". An average is the Sum over the Count only on the Core historian,
+which may count bad values: the pen's legend tooltip then says "These bars may include
+bad-quality values", and so does the x-trace of each bar whose own period was read so (a bar a
+later refresh read value by value does not). An average is the Sum over the Count only on the Core historian,
 whose Count counts what its Sum adds; on the TimescaleDB historian (its Count leaves out what its
 Sum adds) and on any other historian it is the historian's own average of a period read as one
 slice, and a period read in several slices has no average bar. On the TimescaleDB historian those of 5 minutes or more come from
