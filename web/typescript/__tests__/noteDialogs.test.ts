@@ -134,6 +134,31 @@ describe('the note dialog', () => {
         expect(h.state.dialog).toBeNull();
     });
 
+    test('a change or removal the gateway refuses (a note grown past what a chart is sent meanwhile) keeps the dialog and its draft, with the message', async () => {
+        // (Sol, round 29: an integration extends the note past 1,000 characters while the dialog is
+        // open; the gateway refuses Save and Delete with a message.)
+        const refusal = 'This note is longer than 1,000 characters in the historian now: change or remove it there.';
+        const h = harness();
+        const n = note('n1');
+        h.dialogs.openEdit(n);
+        const dialog = h.state.dialog;
+        const saved = h.dialogs.submit(values({ text: 'Filter changed again' }));
+        expect(h.state.dialogBusy).toBe(true);
+        h.writes[0].reject(new Error(refusal));
+        await saved;
+        // (The same dialog object: the component keeps its draft while it stays on screen.)
+        expect(h.state.dialog).toBe(dialog);
+        expect(h.state.dialogBusy).toBe(false);
+        expect(h.state.dialogError).toBe(refusal);
+        expect(h.state.chart.notes).toEqual([]);
+        const removed = h.dialogs.remove(n);
+        expect(h.state.dialogError).toBeNull();
+        h.writes[1].reject(new Error(refusal));
+        await removed;
+        expect(h.state.dialog).toBe(dialog);
+        expect(h.state.dialogError).toBe(refusal);
+    });
+
     test('a change of a historian note refused once notes may no longer be stored keeps its draft and says why', async () => {
         const h = harness();
         const n = note('n1');
