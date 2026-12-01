@@ -148,6 +148,11 @@ class TagAccessTest {
         assertEquals(Set.of(), access.unreadable(refs, OPERATOR, Long.MAX_VALUE).keySet());
         assertEquals(Set.of("[default]plant/dose"), access.unreadable(refs, Clearance.NONE, Long.MAX_VALUE).keySet());
         assertTrue(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_AccessDenied)));
+        // (The same refusals as a name read's: a subscribed value refused either way stops its pen.)
+        assertTrue(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_Unauthorized)));
+        assertEquals(TagAccess.refusal("[default]Plant/Dose"), TagAccess.refusalOf(ref("[default]Plant/Dose"),
+            new BasicQualifiedValue(null, QualityCode.Bad_Unauthorized)));
+        assertFalse(TagAccess.denied(new BasicQualifiedValue(1.0, QualityCode.Bad_Disabled)));
         assertFalse(TagAccess.denied(new BasicQualifiedValue(null, QualityCode.Bad_NotFound)));
     }
 
