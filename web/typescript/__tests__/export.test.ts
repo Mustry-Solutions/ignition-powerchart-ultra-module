@@ -456,9 +456,24 @@ describe('an export waits for its bound pens', () => {
         await expect(waitForBound([lab], new Set(['p1']), R, given({ start: T0, end: START }))).rejects.toThrow(/its end is before its start/);
         await expect(waitForBound([lab], new Set(['p1']), R, given({ start: 'soon', end: T0 }))).rejects.toThrow(/its start is not a time/);
         await expect(waitForBound([lab], new Set(['p1']), R, given({ start: START, end: {} }))).rejects.toThrow(/its end is not a time/);
-        const none = given({ start: null, end: undefined });
+        const none = given({});
         expect(await waitForBound([lab], new Set(['p1']), R, none)).toBe(true);
         expect(none.waited()).toBe(0);
+    });
+
+    test('a binding that clears start and end (null) while its query runs holds older rows: waited for, then refused with why (Sol, round 31)', async () => {
+        const given = (o: object) => ({ ...host(Infinity), bound: () => parseBoundPens([{ id: 'lab', name: 'Lab', data: [{ t: T0 - 1000, v: 1 }], ...o }]) });
+        const cleared = given({ start: null, end: null });
+        expect(boundAnswers(cleared.bound()[0], R)).toBe(false);
+        await expect(waitForBound([lab], new Set(['p1']), R, cleared)).rejects.toThrow(
+            /^lab: it gives neither a start nor an end for its rows, so the range its rows cover is not known\. Give both start and end, or neither\.$/);
+        expect(cleared.waited()).toBe(BOUND_WAIT_MS);
+        await expect(waitForBound([lab], new Set(['p1']), R, given({ start: null, end: undefined }))).rejects.toThrow(/neither a start nor an end/);
+        // Its query done, the binding gives the range asked: exported.
+        let waited = 0;
+        const done = { ...host(Infinity), sleep: async (ms: number) => { waited += ms; },
+            bound: () => parseBoundPens([{ id: 'lab', data: [], ...(waited >= 500 ? { start: START, end: T0 } : { start: null, end: null }) }]) };
+        expect(await waitForBound([lab], new Set(['p1']), R, done)).toBe(true);
     });
 
     test('a binding whose range becomes whole within the wait is exported', async () => {

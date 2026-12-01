@@ -102,8 +102,30 @@ function columnsOf(names: string[]): Columns {
 export type TimeUnit = 'ms' | 's';
 
 /**
- * A bound time: a number (or numeric text) in `unit` since the epoch, ISO 8601 text or a date.
- * The unit is never guessed: 1 January 1972 in milliseconds is in 1972.
+ * ISO 8601 text a bound time is read from: a date (`2026-11-30`, UTC midnight) or a date and time
+ * to the minute, second or a fraction (`2026-11-30T10:00:00.5`; a space for the `T` as SQL writes
+ * it), with `Z` or an offset (`+01:00`, `+0100`), else the browser's time zone. Groups: year,
+ * month, day, hour, minute, second.
+ */
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** ISO 8601 text as an instant, or null when it is not such text or names a day or time there is not. */
+function isoTime(s: string): number | null {
+    const m = ISO_TIME.exec(s);
+    if (!m) return null;
+    const [y, mo, d, h, mi, sec] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)));
+    // (Date.parse moves 31 February on to March: a day the calendar has not is no time.)
+    const day = new Date(Date.UTC(y, mo - 1, d));
+    if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d || h > 23 || mi > 59 || sec > 59) return null;
+    // (Written in the form every browser reads alike: a `T`, and an offset with its colon.)
+    const n = Date.parse(s.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));
+    return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * A bound time: a number (or numeric text) in `unit` since the epoch, ISO 8601 text (ISO_TIME) or
+ * a date. Any other text is no time (`Date.parse` reads '-5' as a day in 2001). The unit is never
+ * guessed: 1 January 1972 in milliseconds is in 1972.
  */
 export function parseTime(x: unknown, unit: TimeUnit = 'ms'): number | null {
     if (typeof x === 'number' && Number.isFinite(x)) {
@@ -118,8 +140,7 @@ export function parseTime(x: unknown, unit: TimeUnit = 'ms'): number | null {
         if (/^\d+(\.\d+)?$/.test(s)) {
             return parseTime(parseFloat(s), unit);
         }
-        const n = Date.parse(s);
-        return Number.isFinite(n) ? n : null;
+        return isoTime(s);
     }
     if (typeof x === 'object' && x !== null) {
         const o = x as Record<string, unknown>;
@@ -214,9 +235,12 @@ function datasetRows(o: Record<string, unknown>): Row[] | null {
     // Row-major [[...], ...], or column-major [[col0...], [col1...]] when that is the only fit.
     const first = rows[0];
     const rowMajor = !(rows.length === names.length && Array.isArray(first) && first.length !== names.length);
+    // (A row, or a column, that is not an array (null too) holds nothing: such a row has no time, so
+    // it is skipped and counted as unreadable, never thrown while the chart draws.)
     const get = (r: number, c: number): unknown => {
         if (c < 0) return undefined;
-        return rowMajor ? (rows[r] as unknown[])[c] : (rows[c] as unknown[])[r];
+        const line = rowMajor ? rows[r] : rows[c];
+        return Array.isArray(line) ? line[rowMajor ? c : r] : undefined;
     };
     const count = rowMajor ? rows.length : (Array.isArray(rows[0]) ? (rows[0] as unknown[]).length : 0);
     const out: Row[] = [];
@@ -308,17 +332,21 @@ function s(x: unknown): string {
 }
 
 /**
- * The range a binding gives for its rows (`start`, `end`): none when it gives neither (null counts
- * as not given), else the range, or why what it gives is not a range.
+ * The range a binding gives for its rows (a bound pen's `start` and `end`): none only when it has
+ * neither field; once it has either (null too: a binding that clears them while its query runs
+ * still holds the rows of the one before), the range, or why what it gives is not a range.
  */
-export function coverOf(start: unknown, end: unknown): { covers?: { start: number; end: number }; coverProblem?: string } {
+export function coverOf(o: Record<string, unknown>): { covers?: { start: number; end: number }; coverProblem?: string } {
+    // (A field is there when the binding wrote it, null included; JSON has no undefined.)
+    const field = (k: 'start' | 'end') => Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined;
+    if (!field('start') && !field('end')) return {};
     const given = (x: unknown) => x !== undefined && x !== null;
-    if (!given(start) && !given(end)) return {};
-    if (!given(start) || !given(end)) {
-        return { coverProblem: `it gives ${given(start) ? 'a start but no end' : 'an end but no start'} for its rows` };
+    if (!given(o.start) && !given(o.end)) return { coverProblem: 'it gives neither a start nor an end for its rows' };
+    if (!given(o.start) || !given(o.end)) {
+        return { coverProblem: `it gives ${given(o.start) ? 'a start but no end' : 'an end but no start'} for its rows` };
     }
-    const a = parseTime(start);
-    const b = parseTime(end);
+    const a = parseTime(o.start);
+    const b = parseTime(o.end);
     if (a === null || a <= 0) return { coverProblem: 'its start is not a time' };
     if (b === null || b <= 0) return { coverProblem: 'its end is not a time' };
     if (b < a) return { coverProblem: 'its end is before its start' };
@@ -409,7 +437,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             data,
             rows: rows.data,
             skipped,
-            ...coverOf(o.start, o.end),
+            ...coverOf(o),
             ...(gapAfter ? { gapAfter } : {}),
             ...(boundLimitsOf(o.limits) ? { limits: boundLimitsOf(o.limits) } : {})
         });
