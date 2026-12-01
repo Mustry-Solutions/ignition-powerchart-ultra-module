@@ -507,10 +507,9 @@ Perspective session.
     that Time Range's zone, or the chart's for words without one, a change of which moves it
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
-  - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
-    live values merged with them (each comparison read beside the chart's own read, on its own
-    earlier range, whether or not that read succeeds; a range, or a comparison's earlier range,
-    wholly after now empty until it starts, nothing read), with the request function and the chart's view and state handed in (its races
+  - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
+    merged with it (a range wholly after now empty until it starts, nothing read), with the
+    request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
     are drawn or held for a pen's history that is still on its way, `drawn`, held within
@@ -522,9 +521,14 @@ Perspective session.
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
     loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
     while the read still applies, the same pens, range, width and plan, else the whole range,
-    `retry`; a comparison's read on its way kept apart from what the last one that answered
-    covers, its pens that did not come through owed and read again alone over that cover after
-    the same backoff, `CompareSlot`).
+    `retry`).
+  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history, on the
+    same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
+    whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
+    covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
+    on its way; an earlier range wholly after now empty until it starts; a comparison's read on its
+    way kept apart from what the last one that answered covers, its pens that did not come through
+    owed and read again alone over that cover after the same backoff, `CompareSlot`).
   - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
     the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
