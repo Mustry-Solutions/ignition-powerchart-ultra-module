@@ -234,7 +234,9 @@ Perspective session.
       private, the user's own (an empty owner source or NULL for a user of no identity provider
       name, as the stars); an admin all), in pages newest first (`candidates`, `After`), checked
       exactly in `ChartService`; the rows of given charts (`charts`); the star counts of given
-      charts only (`starCounts`).
+      charts only (`starCounts`); each write's `made` run the moment its statement succeeded,
+      before its statement and connection close, a failure closing them then logged, never thrown
+      (`Writing`).
     - `TableClaims`: the chart table's owner row, with an id new for every claim and the owner's
       key (`claimOf`, `ownClaim`: its key, else from before keys its name; `upgradedClaim`, the one
       way to a claim; `claim`, made by a store on every use, a claim from before keys changed only
@@ -269,7 +271,8 @@ Perspective session.
   - `history/`:
     - `HistoryService`: history reads through `TagHistoryManager` and the quiet writer they share
       (`Writer`); a line's slices its aggregates leave unsure told by their stored values within a
-      budget (`settle`).
+      budget (`settle`); the last value before a range by the historian's type (`lastBefore`: a
+      window with no Count row on a historian that `omitsEmptySlices` holds nothing, read no further).
     - `Series`: one pen's points, columnar as they go to the browser, with their qualities (good,
       uncertain, bad, gap); a text value past `MAX_CHART_TEXT` (256) cut with its length and CRC-32
       (`chartText`) as it enters a chart's series, a history read's, a lane's slices or the live
@@ -311,7 +314,8 @@ Perspective session.
       checks (a bars answer's pens read again in one pass once all are in, by the request's own
       deadline, its data a timeout when that pass cannot end by then), any other read on the
       queue (`queued`) and a note write (`written`: its `Committed` once made, at its deadline or
-      a later failure too).
+      a later failure too; one started and not known to be made times out saying that it may still
+      be, `OverlayRequests.MAY_BE_DONE`).
     - `ReadQueue`: each session's share of the query threads with its bounded wait, and of the
       work threads for saved charts, browse, search and tag info, each place given back once at
       its read's end or deadline (a chart that shuts down purges
@@ -396,7 +400,8 @@ Perspective session.
       its run, or at its deadline with a timeout while the call still runs, its place given back
       then (`Once`); a write recorded as made (`Reply.committed`) is answered by its
       acknowledgement then and on any later failure, one that started but is not known to be made
-      says that it may still have been (`SavedChartRequests.MAY_BE_DONE`).
+      says that it may still have been (`SavedChartRequests.MAY_BE_DONE`, a note's
+      `OverlayRequests.MAY_BE_DONE`).
     - `Answers`: how answers go out: a read's through the read publisher (`read`, only while the
       component still selects the configuration it arrived under), a write's `Committed` as it is
       (`written`), a failure as the browser is told it (`failed`).
@@ -851,7 +856,9 @@ Protocol:
   configuration's problem is cleared by a
   list that went through only once its answer has gone, and only while the configuration still
   runs with the chart service that answered (`Configurations.markHealthy`). A write still running
-  at the request's deadline is answered `timeout` saying it may still have been made.
+  at the request's deadline is answered `timeout` saying it may still have been made. A write's
+  acknowledgement is recorded the moment its statement succeeded, before its statement and
+  connection are closed, and a failure closing them is logged under a reference, never answered.
 - **Notes.** A note is changed or removed only in its turn over the gateway
   (`overlays/NoteMoves`, by the tag's provider path and the note id, so every configuration and
   session takes the same lock: a text edit, a move and a removal alike, each waiting for the one
@@ -886,7 +893,10 @@ Protocol:
   time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`). A write
   stored is answered as stored: the grant is asked right before each write, never again once it is
   done, so a configuration change or a sign-out during the store does not turn it into a failure
-  (asked again, the chart would store a second note).
+  (asked again, the chart would store a second note). A write that started and is not known to be
+  stored by its deadline is answered `timeout` saying that it may still have been made and to look
+  at the notes list before trying again (the browser's words for it, `errors.ts` `timeoutText`);
+  one that never started, with the plain timeout.
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on

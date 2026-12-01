@@ -523,8 +523,11 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   star, its count) did not finish in time (the chart then says what you may still do with it; a
   chart you may no longer read is answered by its id alone). One the gateway did not finish storing
   in time says that it may still have been saved: look in the Charts tab before saving again, so the
-  chart is not saved twice. A note stored or removed is answered so too, also when the component
-  switched to another configuration meanwhile.
+  chart is not saved twice. A write the chart database made is answered as made, also when closing
+  its connection fails afterwards (that failure is in the gateway log). A note stored or removed is
+  answered so too, also when the component switched to another configuration meanwhile, and one its
+  historian did not finish in time says that it may still have been made: look at the notes list
+  before you try again.
 - A chart's owner name is kept to 255 characters; a username or identity provider name longer
   than that cannot save or star charts, and is told why.
 - Every check runs on the gateway. The browser only hides buttons that would be
