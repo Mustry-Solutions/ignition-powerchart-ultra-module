@@ -303,6 +303,6 @@ wait_for_demo() {
     fi
     sleep 5
   done
-  warn "The demo setup did not report ready after $((tries * 5))s. Check 'ops/logs.sh'."
+  warn "The demo setup did not report '${ready}' after $((tries * 5))s. Check 'ops/logs.sh'."
   return 1
 }

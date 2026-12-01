@@ -56,7 +56,7 @@ jobs:
       # repository, which is private: checked out with a read-only deploy key of that repository,
       # when this one has it as a secret. (A step's `if` cannot read a secret, only this.)
       HAS_TSDB_KEY: ${{ secrets.TIMESCALEDB_HISTORIAN_DEPLOY_KEY != '' }}
-      TSDB_HISTORIAN_REF: v1.0.21
+      TSDB_HISTORIAN_REF: 99f24b52bde76990d671ab9170300913af9d3c54 # v1.0.21
     steps:
       - uses: actions/checkout@v7
 
@@ -76,13 +76,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # (The historian's own build scripts stay out of the key: the cache is this repository's.)
       - name: Cache Gradle
         uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'web/package-lock.json', '!timescaledb-historian-module/**') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install e2e dependencies
