@@ -359,19 +359,26 @@ describe('bound pens that follow the range', () => {
         expect(boundAnswers(q, { dataStart: 0, end: 1e13 })).toBe(true);
     });
 
-    test('only a binding that gives neither start nor end has no range; part of one, or one that is none, covers nothing', () => {
+    test('only a binding without start and end fields has no range; part of one, or one that is none, covers nothing', () => {
         const T = 1_000_000_000_000;
         const parse = (o: object) => parseBoundPens([{ id: 'x', data: [[T, 1]], ...o }])[0];
-        expect(parse({ start: null, end: null }).coverProblem).toBeUndefined();
-        expect(parse({ start: null, end: null }).covers).toBeUndefined();
+        expect(parse({}).coverProblem).toBeUndefined();
+        expect(parse({}).covers).toBeUndefined();
+        expect(parse({ start: undefined, end: undefined }).coverProblem).toBeUndefined();
+        // (Fields set to null are there: a binding that clears them while its query runs holds older rows; Sol, round 31.)
         const cases: Array<[object, RegExp]> = [
-            [{ start: T, end: null }, /a start but no end/],
+            [{ start: null, end: null }, /^it gives neither a start nor an end for its rows$/],
+            [{ start: null }, /neither a start nor an end/],
+            [{ start: null, end: T }, /an end but no start/],
             [{ start: T }, /a start but no end/],
             [{ end: T }, /an end but no start/],
             [{ start: T + 1, end: T }, /its end is before its start/],
             [{ start: 'later', end: T }, /its start is not a time/],
             [{ start: T, end: NaN }, /its end is not a time/],
-            [{ start: -5, end: T }, /its start is not a time/]
+            [{ start: -5, end: T }, /its start is not a time/],
+            // (Text other than a number or ISO 8601 is no time, where Date.parse reads '-5' as 2001; Fable, round 31.)
+            [{ start: '-5', end: T }, /its start is not a time/],
+            [{ start: T, end: 'Batch 12' }, /its end is not a time/]
         ];
         for (const [o, why] of cases) {
             const p = parse(o);
@@ -473,6 +480,43 @@ describe('bound pens', () => {
         expect(parseTime('2026-11-25T10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
         expect(parseTime(new Date(5e12))).toBe(5e12);
         expect(parseTime('nonsense')).toBeNull();
+    });
+
+    test('time text is a number or ISO 8601 (Fable, round 31): anything else is an unreadable row, never a guess', () => {
+        expect(parseTime('2026-11-25')).toBe(Date.UTC(2026, 10, 25));
+        expect(parseTime('2026-11-25T10:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
+        expect(parseTime('2026-11-25T10:00:00.250+01:00')).toBe(Date.UTC(2026, 10, 25, 9, 0, 0, 250));
+        expect(parseTime('2026-11-25T10:00:00+0100')).toBe(Date.UTC(2026, 10, 25, 9));
+        expect(parseTime('2026-11-25 10:00:00Z')).toBe(Date.UTC(2026, 10, 25, 10));
+        expect(parseTime(' 2026-11-25T10:00:00Z ')).toBe(Date.UTC(2026, 10, 25, 10));
+        // (Without a zone, the browser's own, as Date.parse reads it.)
+        expect(parseTime('2026-11-25T10:00:00')).toBe(new Date(2026, 10, 25, 10).getTime());
+        for (const text of ['-5', '+5', 'Batch 12', 'Nov 25 2026', 'Wed, 25 Nov 2026 10:00:00 GMT', '2026-11', '2026-02-31',
+            '2026-11-25T24:00:00Z', '2026-11-25T10:60Z', '2026-11-25T10:00:00 Z', '2026-11-25T10']) {
+            expect([text, parseTime(text)]).toEqual([text, null]);
+        }
+        const { data, skipped } = parseRows([['-5', 1], ['Batch 12', 2], ['2026-11-25T10:00:00Z', 3], [String(Date.UTC(2026, 10, 25, 11)), 4]]);
+        expect(skipped).toBe(2);
+        expect(data.t).toEqual([Date.UTC(2026, 10, 25, 10), Date.UTC(2026, 10, 25, 11)]);
+        expect(data.v).toEqual([3, 4]);
+    });
+
+    test('a dataset row that is not an array (null too) is an unreadable row, never thrown while the chart draws (Fable, round 31)', () => {
+        const rows = { columns: ['t_stamp', 'value'], rows: [[1e12, 1], null, 'x', { t_stamp: 3e12, value: 3 }, [2e12, 2]] };
+        expect(() => parseRows(rows)).not.toThrow();
+        const r = parseRows(rows);
+        expect(r.skipped).toBe(3);
+        expect(r.data.t).toEqual([1e12, 2e12]);
+        expect(r.data.v).toEqual([1, 2]);
+        const [pen] = parseBoundPens([{ id: 'lab', data: rows }]);
+        expect(pen.skipped).toBe(3);
+        // (Column-major, with a column that is not one: its values are none, its rows still read by their times.)
+        const cols = parseRows({ columns: ['time', 'value'], rows: [[1e12, 2e12, 3e12], null] });
+        expect(cols.data.t).toEqual([1e12, 2e12, 3e12]);
+        expect(cols.data.v).toEqual([null, null, null]);
+        // (A first row that is not an array: rows, the first skipped.)
+        const nullFirst = parseRows({ columns: ['time', 'value'], rows: [null, [1e12, 2]] });
+        expect([nullFirst.data.t, nullFirst.skipped]).toEqual([[1e12], 1]);
     });
 
     test('a pen\'s row times follow its timeUnit; its start and end are milliseconds whatever it says', () => {

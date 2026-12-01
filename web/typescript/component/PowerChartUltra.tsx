@@ -397,6 +397,9 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         this.overlays.dispose();
     }
 
+    /** The props before an update that switched configuration, for the update the switch makes (componentDidUpdate). */
+    private propsBefore: PowerChartProps | null = null;
+
     componentDidUpdate(prev: ComponentProps<PowerChartProps>, prevState: State): void {
         this.applyFocusIntent();
         this.announceAutoStack();
@@ -409,15 +412,24 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             const to = this.address.onChartIdChange();
             if (this.state.phase === 'ready' && to) void this.go(to, 'prop');
         }
+        // (The props to compare with: those before the update a switch of configuration left to this one, see below.)
+        const was = this.propsBefore ?? prev.props;
+        this.propsBefore = null;
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its
             // init answer is not used, and the chart starts again under the new one.)
             this.configLink.switchConfiguration();
+            // The rest waits for the update the switch makes (it always sets the state), so it acts
+            // on the chart as the switch left it, never on reads and a saved chart of the old
+            // configuration. The props that changed with it (bound pens, URL key, display, sync
+            // group, compareTo, time zone) are compared there with those before this update, so
+            // none of their changes is lost (Fable, round 31).
+            this.propsBefore = was;
             return;
         }
-        if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
+        if (was.boundPens !== p.boundPens) this.addLateBoundPens();
         // (A clean tile that gets its controls back reads the list it did not read.)
-        if (prev.props.display === 'clean' && p.display !== 'clean' && this.state.phase === 'ready' && this.listsCharts()) {
+        if (was.display === 'clean' && p.display !== 'clean' && this.state.phase === 'ready' && this.listsCharts()) {
             void this.savedCharts.load();
             this.savedCharts.replay();
         }
@@ -432,17 +444,17 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (pd && pd.kind === 'pen' && this.state.phase === 'ready' && !(qd && qd.kind === 'pen' && qd.id === pd.id)) {
             this.refreshTagInfo(this.state.chart);
         }
-        if (prev.props.urlKey !== p.urlKey || prev.props.urlState !== p.urlState || prev.props.chartUrl !== p.chartUrl
-            || prev.props.display !== p.display || prev.props.readOnly !== p.readOnly) this.address.claim();
+        if (was.urlKey !== p.urlKey || was.urlState !== p.urlState || was.chartUrl !== p.chartUrl
+            || was.display !== p.display || was.readOnly !== p.readOnly) this.address.claim();
         this.sync.follow();
         if (this.state.phase !== 'ready') return;
         // (Browser Back or Forward while it started: taken up now.)
         if (prevState.phase !== 'ready') this.address.started();
-        if (prevState.phase !== 'ready' || prev.props.syncGroup !== p.syncGroup) this.sync.join();
+        if (prevState.phase !== 'ready' || was.syncGroup !== p.syncGroup) this.sync.join();
         else this.sync.share();
         if (prevState.phase === 'ready') this.sync.reflect(prevState.chart);
         const chart = this.state.chart;
-        if (JSON.stringify(prev.props.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
+        if (JSON.stringify(was.compareTo ?? null) !== JSON.stringify(p.compareTo ?? null)) this.applyCompareTo(chart);
         const keys = new Set(this.comparisons().map((c) => c.key));
         if (Object.keys(this.state.compare).some((k) => !keys.has(k)) || Object.keys(this.state.compareBars).some((k) => !keys.has(k))) {
             // Earlier values of a comparison that was removed are not shown under another one's label.
@@ -469,7 +481,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.output.schedule();
             this.address.scheduleUrl();
         }
-        if (prev.props.timeZone !== p.timeZone) {
+        if (was.timeZone !== p.timeZone) {
             // Bars fall on the zone's clock and calendar, and a comparison's shift may follow it:
             // read for the new zone (bars read for another zone are not shown).
             this.scheduleQuery(false);

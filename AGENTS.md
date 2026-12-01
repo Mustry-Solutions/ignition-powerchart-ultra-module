@@ -456,11 +456,13 @@ Perspective session.
     rule (`chartText`, `MAX_CHART_TEXT`, as `Series.chartText`).
   - `boundPens.ts`: bound pens (their rows as bound for an export, gap points and cut text for the chart;
     numeric times in epoch milliseconds, row times in seconds only with `timeUnit: "s"`, never
-    guessed; the range a binding gives for its rows, `coverOf`: none only when it gives neither
-    start nor end, else a range or why it is none, `coverProblem`, which covers nothing; rows an
+    guessed; time text only a number or ISO 8601, `ISO_TIME`, anything else no time; the range a
+    binding gives for its rows, `coverOf`: none only when it has neither a `start` nor an `end`
+    field, else (null too) a range or why it is none, `coverProblem`, which covers nothing; rows an
     export takes only when that range is exactly the one asked, `boundAnswers`; a dataset as
     Perspective hands it, one object per row keyed by its column names, columns of other names
-    taken in their order, `columnsOf`; a quality as text read as its code or boolean) and a
+    taken in their order, `columnsOf`, a row that is not a list unreadable; a quality as text read
+    as its code or boolean) and a
     binding's annotations (`parseAnnotations`).
   - `calc.ts`: calculated pens and the pens a chart needs (`calc.penDependencies`, for exports,
     and `calc.penReads`, its split into history and bar reads).
@@ -481,8 +483,10 @@ Perspective session.
     header, the comparisons its head has room for and the earlier bars that failed, the phone
     readout's rows, the pen an alarm is on by its whole path (`alarmPen`).
   - `penRows.ts`: the Pens tab's rows and the notes list (plot groups, points without gap
-    points, state colours, bar summaries; a historian note's key, `h:` and its id, or for one the
-    historian keeps no id for what it holds, `historianKeys`; whether it can be changed here, not
+    points, state colours, bar summaries; a stored historian note's identity, its tag as `PathRules`
+    reads it and its id, both in lower case as the gateway's `NoteMoves.key`, the one key of its
+    rows, flags, lookup and pending edits, `noteKey`, or for one the historian keeps no id for what
+    it holds, `historianKeys`; whether it can be changed here, not
     without an id nor cut short, `noteFixed`; a cut note's text with an ellipsis, `noteText`).
   - `discrete.ts`: lanes, step-lane segments and state colours.
   - `flags.ts`: note flags.
