@@ -47,6 +47,14 @@ public final class TestDb implements ChartStore.ConnectionSource, ChartStore.Sch
         return new TestDb("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1;IGNORECASE=TRUE", false, true);
     }
 
+    /**
+     * H2 keeping unquoted names as they are written and comparing them with case, as MySQL and
+     * MariaDB do on Linux (a table {@code line1_chart} is not {@code Line1_chart} there).
+     */
+    static TestDb h2CaseSensitive(String name) throws SQLException {
+        return new TestDb("jdbc:h2:mem:" + name + ";DB_CLOSE_DELAY=-1;DATABASE_TO_UPPER=FALSE", false, false);
+    }
+
     /** SQLite with every text column in the NOCASE collation. */
     static TestDb sqliteNoCase(String name) throws SQLException {
         return new TestDb("jdbc:sqlite:file:" + name + "?mode=memory&cache=shared", true, true);
