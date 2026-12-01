@@ -1,5 +1,5 @@
 import { buildTable, calcTooLarge, columnName, CSV_PART_ROWS, csvParts, excelDate, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT, MAX_XLSX_CELL_TEXT, readTooLarge, safeText, SHEET_CHUNK, textSize, textTooLarge, xlsxEntries, xlsxRefusal } from '../chart/exportData';
-import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, runExport, waitForBound } from '../component/exporter';
+import { BOUND_WAIT_MS, BOUND_POLL_MS, BoundWaitHost, ExportCancelled, exportChart, ExportHost, exportRequest, ExportTooLarge, NothingStored, readTags, runExport, waitForBound, xlsxDeflater } from '../component/exporter';
 import { PenState } from '../chart/state';
 import { crc32, Deflater, zip } from '../chart/zip';
 import { toCsv, unzipAll, unzipStored } from './exportFiles';
@@ -48,6 +48,22 @@ describe('zip', () => {
         const files = unzipStored(concat(await zip([{ name: 'a.txt', chunks }], counting)));
         expect(new TextDecoder().decode(files.get('a.txt'))).toBe('part 0;part 1;part 2;part 3;part 4;');
         expect(written).toBe(5);
+    });
+
+    test('an entry whose making fails aborts its deflater, and the failure is the zip\'s as it is', async () => {
+        const aborted: unknown[] = [];
+        const failing = new Error('the sheet could not be made');
+        const deflater = (): Deflater => ({
+            write: async () => undefined,
+            end: async () => ({ body: [], deflated: true }),
+            abort: async (reason) => { aborted.push(reason); }
+        });
+        const chunks = function* () {
+            yield new TextEncoder().encode('row 1');
+            throw failing;
+        };
+        await expect(zip([{ name: 'a.xml', chunks }], deflater)).rejects.toBe(failing);
+        expect(aborted).toEqual([failing]);
     });
 });
 
@@ -824,5 +840,17 @@ describe('a large xlsx file', () => {
         expect(sheet.match(/<row /g)).toHaveLength(ROWS + 1);
         expect(sheet).toContain(`<row r="${ROWS + 1}">`);
         expect(sheet.endsWith('</sheetData></worksheet>')).toBe(true);
+    });
+
+    test('an entry that fails aborts its CompressionStream: nothing more is written through it', async () => {
+        const failing = new Error('the sheet could not be made');
+        const chunks = function* () {
+            yield new TextEncoder().encode('<row r="1"/>');
+            throw failing;
+        };
+        let made: Deflater | null = null;
+        const make = xlsxDeflater();
+        await expect(zip([{ name: 'a.xml', chunks }], () => (made = make()))).rejects.toBe(failing);
+        await expect(made!.write(new Uint8Array([1]))).rejects.toBeDefined();
     });
 });
