@@ -117,16 +117,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     /** The platform's historian and identity provider resources, as the chart reads them. */
     private final PlatformResources platform;
 
-    public PowerChartDelegate(Component component, Services services) {
-        super(component);
-        this.services = services;
-        this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
-            .getNamedResource(type, name));
-        this.answers = new Answers(selection, log);
-        this.authorization = new Authorization(selection, name -> services.configurations().find(name),
-            name -> services.configurations().notRunning(name), this::user, this::clearance, this::noticeActive);
-    }
-
     /**
      * The configuration the component selects, from its {@code configuration} prop: read when
      * the component starts and then followed for changes made on the gateway (bindings,
@@ -139,6 +129,16 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private final Authorization authorization;
     /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
     private final Answers answers;
+
+    public PowerChartDelegate(Component component, Services services) {
+        super(component);
+        this.services = services;
+        this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
+            .getNamedResource(type, name));
+        this.answers = new Answers(selection, log);
+        this.authorization = new Authorization(selection, name -> services.configurations().find(name),
+            name -> services.configurations().notRunning(name), this::user, this::clearance, this::noticeActive);
+    }
 
     @Override
     protected void onStartup() {
