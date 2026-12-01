@@ -148,4 +148,29 @@ describe('a refresh of bars that still grow', () => {
         expect(m.v).toEqual([2, 3, 7]);
         expect(m.truncated).toBe(true);
     });
+
+    it('keeps a quality flag only with the bars it was said of: gone once they are read again or out of view', () => {
+        // A rolling window of hourly bars: the first read gave the historian's aggregates (qualityMixed) and left a period out (incomplete).
+        const first: PenData = { ...hours(T - 3 * H, 4, [1, 2, 3, 4]), qualityMixed: true, incomplete: true };
+        // A refresh from 12:00, a whole raw read: the bars before it still are the first read's.
+        const m1 = mergeBars(first, hours(T, 1, [5]), T, T - 3 * H);
+        expect(m1.qualityMixed).toBe(true);
+        expect(m1.incomplete).toBe(true);
+        // An hour on, the window starts at 12:00: every bar of the first read left the view, the rest came whole.
+        const m2 = mergeBars(m1, hours(T + H, 1, [6]), T + H, T);
+        expect(m2.t).toEqual([T, T + H]);
+        expect(m2.qualityMixed).toBeUndefined();
+        expect(m2.incomplete).toBeUndefined();
+        expect(m2.barFlags).toBeUndefined();
+        // Read again from where the view and the flagged bars start: the refresh's word counts there too.
+        expect(mergeBars(first, hours(T - 3 * H, 5, [1, 2, 3, 4, 5]), T - 3 * H, T - 3 * H).qualityMixed).toBeUndefined();
+        // A refresh that says so itself keeps its flag, also after the bars before it left the view.
+        const m3 = mergeBars(hours(T - 3 * H, 3, [1, 2, 3]), { ...hours(T, 1, [5]), qualityMixed: true }, T, T - 3 * H);
+        expect(m3.qualityMixed).toBe(true);
+        expect(mergeBars(m3, hours(T + H, 1, [6]), T + H, T - H).qualityMixed).toBe(true);
+        expect(mergeBars(m3, hours(T + H, 1, [6]), T + H, T + H).qualityMixed).toBeUndefined();
+        // An empty incomplete answer (every period left out) says so for the time it read.
+        const m4 = mergeBars(hours(T - 3 * H, 3, [1, 2, 3]), { mode: 'raw', t: [], v: [], ends: [], incomplete: true }, T);
+        expect(m4.incomplete).toBe(true);
+    });
 });
