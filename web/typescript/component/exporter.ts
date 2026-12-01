@@ -294,6 +294,11 @@ export function xlsxDeflater(): () => Deflater {
                 await writer.close();
                 await reading;
                 return { body, deflated: true };
+            },
+            // (The stream and what it read so far go: an entry that failed leaves nothing open.)
+            abort: async (reason) => {
+                body.length = 0;
+                await writer.abort(reason);
             }
         };
     };
