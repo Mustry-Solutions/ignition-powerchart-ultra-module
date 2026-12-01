@@ -5,6 +5,16 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 28
+
+- A notes answer gives a note stored without an id (by a script, say) the id null; before, every
+  such note had the empty id, so the chart took one for another, and a save of it stored a new
+  note.
+- A notes answer carries at most 1,000 characters of each note's text (the most a chart writes),
+  a longer one marked `cut: true`, and at most 2 MB of note text in all, the newest notes first
+  (those on screen before the margin), `truncated` saying the rest were left out. Before, a
+  thousand long notes went out whole.
+
 ### Gateway: review round 27
 
 - A note write (an add, a change, a move's two writes, a removal) takes its place with its tag's
