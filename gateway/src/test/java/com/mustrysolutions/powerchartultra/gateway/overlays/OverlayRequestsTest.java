@@ -305,9 +305,27 @@ class OverlayRequestsTest {
         var write = o.deleteNote(access, "[default]Line1/Flow", java.util.UUID.randomUUID().toString(), NOW);
         var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
         assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        // (Never started, so never made: the plain timeout.)
+        assertFalse(OverlayRequests.MAY_BE_DONE.equals(e.getCause().getMessage()));
         hold.countDown();
         Thread.sleep(200);
         assertEquals(0, stored.get());
+    }
+
+    @Test
+    void aNoteStoreStillRunningAtItsDeadlineSaysItMayStillBeMadeAndWhereToLook() throws Exception {
+        // (The historian's store has not returned by the deadline: the note may still be stored.)
+        var out = overlays(new ReadQueue(pool, 1), 300).saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0,
+            "Filter changed");
+        var e = assertThrows(ExecutionException.class, () -> out.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        assertEquals(OverlayRequests.MAY_BE_DONE, e.getCause().getMessage());
+        assertEquals(1, stored.get());
+        // (The browser's own words for a note write it stopped waiting for: errors.ts timeoutText.)
+        assertEquals("The gateway did not answer in time: it may still have been made. Look at the notes list "
+            + "before you try again.", OverlayRequests.MAY_BE_DONE);
+        assertTrue(OverlayRequests.writes("notes.save") && OverlayRequests.writes("notes.delete"));
+        assertFalse(OverlayRequests.writes("notes"));
     }
 
     @Test
