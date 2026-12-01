@@ -144,7 +144,7 @@ class QuietReadsTest {
     void theLastPointBeforeATimeIsReadThroughKeepingOnlyIt() throws Exception {
         FakeHistorian h = new FakeHistorian();
         h.points = 30_000;
-        HistoryService.Point p = service(h, () -> false).lastBefore(FLOW, 25_000);
+        HistoryService.Point p = service(h, () -> false).lastBefore(FLOW, 25_000, HistorianType.UNKNOWN);
         assertEquals(24_000, p.t());
         assertEquals(List.of(), h.logged);
     }
@@ -173,7 +173,7 @@ class QuietReadsTest {
         long before = 1_700_000_000_000L;
         TestHistorian h = new TestHistorian().every(before - 300 * day, before - 60 * day, 60_000);
         h.counting = false;
-        HistoryService.Point p = new HistoryService(h.manager()).lastBefore(FLOW, before);
+        HistoryService.Point p = new HistoryService(h.manager()).lastBefore(FLOW, before, HistorianType.UNKNOWN);
         assertEquals(h.points.get(h.points.size() - 1).t(), p.t());
         // (At most the part that reached the values: a week of them, not 200 days.)
         assertTrue(h.rows.get() <= 7 * 1440 + 1, h.rows.get() + " rows read");

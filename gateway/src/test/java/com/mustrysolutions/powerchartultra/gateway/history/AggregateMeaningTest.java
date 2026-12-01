@@ -39,6 +39,34 @@ class AggregateMeaningTest {
     // ----- lines -----
 
     @Test
+    void onTheTimescaleDbHistorianAWindowWithNoCountRowHasNothingStoredAndIsNotReadRaw() throws Exception {
+        // (Nothing stored in the year before: one Count per window, no raw read.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
+        assertNull(new HistoryService(h.manager()).lastBefore(TAG, DAY, h.type()));
+        assertEquals(HistoryService.PRIOR_WINDOWS.length, h.countReads.size());
+        assertEquals(0, h.rawReads.size());
+        // (Where its type is not known, no Count row may be a Count it could not give: read raw.)
+        AggregatingHistorian unknown = new AggregatingHistorian(Kind.TIMESCALEDB).every(DAY, DAY + H, M, 4, GOOD);
+        assertNull(new HistoryService(unknown.manager()).lastBefore(TAG, DAY, HistorianType.UNKNOWN));
+        assertTrue(unknown.rawReads.size() > 20, unknown.rawReads.size() + " raw reads");
+        // (A tag with no history at all: its range read raw once, nothing before or after it.)
+        AggregatingHistorian none = new AggregatingHistorian(Kind.TIMESCALEDB);
+        Series s = new HistoryService(none.manager()).query(TAG, DAY, DAY + H, 100, 10, false, 0, none.type());
+        assertEquals(0, s.size());
+        assertEquals(1, none.rawReads.size());
+    }
+
+    @Test
+    void onTheTimescaleDbHistorianAWindowOfOnlyBadValuesHasACountRowOfZeroAndIsReadRaw() throws Exception {
+        // (Count 0 for bad samples, but a row: the bad value before the range is found.)
+        AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB).add(DAY - 2 * H, 7, BAD);
+        HistoryService.Point p = new HistoryService(h.manager()).lastBefore(TAG, DAY, h.type());
+        assertEquals(DAY - 2 * H, p.t());
+        assertEquals(Series.BAD, p.q());
+        assertTrue(h.rawReads.size() >= 1);
+    }
+
+    @Test
     void onTheTimescaleDbHistorianASliceOfGoodCodesItsCountLeavesOutIsDrawnFromItsValues() throws Exception {
         // (Good_Unspecified, code 0: its Count and share leave it out, so they say 0 and 0 %.)
         AggregatingHistorian h = new AggregatingHistorian(Kind.TIMESCALEDB)

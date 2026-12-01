@@ -249,7 +249,8 @@ public final class ExportPager {
         try {
             // (The first page of a pen carries the last value before the range too: read first, so its
             // text is charged to the page before any point is kept beside it.)
-            HistoryService.Point prior = first ? history.lastBefore(tag, x.start) : null;
+            HistoryService.Point prior = first ? history.lastBefore(tag, x.start, typeOf(access, x.pinned.get(pen)))
+                : null;
             long priorBytes = prior == null ? 0 : textSize(prior.v());
             if (priorBytes > pageBytes) {
                 exports.remove(token);
@@ -421,6 +422,11 @@ public final class ExportPager {
             + " is " + size + " characters of text, more than one export page holds (" + mib(pageBytes)
             + "), so the export from " + Instant.ofEpochMilli(x.start) + " to " + Instant.ofEpochMilli(x.end)
             + " cannot hold it: choose a range without it.");
+    }
+
+    /** What is known of the aggregates of the historian a pen was allowed on (none named: nothing). */
+    private static HistorianType typeOf(Access access, ReadAuthorization.Allowed pinned) {
+        return pinned.historian() == null ? HistorianType.UNKNOWN : access.historianType(pinned.historian());
     }
 
     /** The end of an export page, and whether the historian counted it. */

@@ -50,6 +50,8 @@ final class AggregatingHistorian {
     final List<long[]> aggregateReads = new CopyOnWriteArrayList<>();
     /** The raw reads asked for: from, to. */
     final List<long[]> rawReads = new CopyOnWriteArrayList<>();
+    /** The Count reads asked for: from, to. */
+    final List<long[]> countReads = new CopyOnWriteArrayList<>();
     /** Rows written by raw reads. */
     final java.util.concurrent.atomic.AtomicLong rawRows = new java.util.concurrent.atomic.AtomicLong();
 
@@ -93,6 +95,7 @@ final class AggregatingHistorian {
                 if (p.getReturnFormat() == ReturnFormat.Wide && p.getAliases() != null && p.getAliases().size() > 1) {
                     aggregates(p.getAliases(), p.getReturnSize(), from, to, w);
                 } else if (p.getReturnFormat() == ReturnFormat.Wide) {
+                    countReads.add(new long[] {from, to});
                     counts(Math.max(1, p.getReturnSize()), from, to, w);
                 } else {
                     rawReads.add(new long[] {from, to});

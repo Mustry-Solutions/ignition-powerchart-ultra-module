@@ -180,7 +180,7 @@ public final class HistoryService {
         // What the historian holds up to the end, taken before the data is read: a value
         // committed later (store and forward catching up) then counts as not held, so the
         // browser keeps its live copy rather than losing it.
-        Point lastStored = lastBefore(tag, end + 1);
+        Point lastStored = lastBefore(tag, end + 1, type);
         long storedAt = lastStored == null ? 0L : lastStored.t();
         long count = countPoints(tag, start, end, type);
         if (count < 0 || count <= rawLimit) {
@@ -190,7 +190,7 @@ public final class HistoryService {
             // cannot count: read and left out, never stopped for.)
             if (readRaw(tag, start, end, rawLimit + 2, raw)) {
                 raw.storedUntil(storedAt);
-                return new Read(withPrior(tag, start, raw), false, storedAt);
+                return new Read(withPrior(tag, start, raw, type), false, storedAt);
             }
         }
         if (!discrete) {
@@ -200,7 +200,7 @@ public final class HistoryService {
                     // The last value the historian holds: its slices cover up to there only.
                     endOnBad(start, agg, lastStored);
                     agg.storedUntil(storedAt);
-                    return new Read(withPrior(tag, start, agg), false, storedAt);
+                    return new Read(withPrior(tag, start, agg, type), false, storedAt);
                 }
             } catch (Stop e) {
                 throw e;
@@ -210,7 +210,7 @@ public final class HistoryService {
         }
         // Stream every stored point of the range into the slices; nothing is held in memory.
         Buckets slices = new Buckets(start, end, Math.max(1, buckets), discrete, gapAfter);
-        Point prior = lastBefore(tag, start);
+        Point prior = lastBefore(tag, start, type);
         if (prior != null) {
             slices.add(prior.t(), prior.v(), prior.q());
         }
@@ -258,6 +258,19 @@ public final class HistoryService {
      * nothing stored in the range, 0.
      */
     public long countPoints(TagRef tag, long start, long end, HistorianType type) {
+        long n = counted(tag, start, end, type);
+        return n == NONE_STORED ? 0 : n;
+    }
+
+    /** What {@link #counted} answers for a range a historian that omits empty slices gave no Count row for. */
+    private static final long NONE_STORED = -2;
+
+    /**
+     * As {@link #countPoints(TagRef, long, long, HistorianType)}, with a range that has no Count row
+     * on a historian that omits empty slices told apart from a count of 0 ({@link #NONE_STORED}):
+     * there a slice of only bad samples has a row of Count 0, so only no row says nothing is stored.
+     */
+    private long counted(TagRef tag, long start, long end, HistorianType type) {
         int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
         try {
             BasicTagHistoryQueryParams params = BasicTagHistoryQueryParams.newBuilder()
@@ -274,7 +287,7 @@ public final class HistoryService {
             if (w.unknown) {
                 return -1;
             }
-            return w.rows > 0 ? w.total : type.omitsEmptySlices() ? 0 : -1;
+            return w.rows > 0 ? w.total : type.omitsEmptySlices() ? NONE_STORED : -1;
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
@@ -295,11 +308,11 @@ public final class HistoryService {
      * not change in the range still draws, and step lanes start at the left edge. Not every
      * historian returns this bounding value itself.
      */
-    Series withPrior(TagRef tag, long start, Series data) throws Exception {
+    Series withPrior(TagRef tag, long start, Series data, HistorianType type) throws Exception {
         if (data.size() > 0 && data.time(0) <= start) {
             return data;
         }
-        Point p = lastBefore(tag, start);
+        Point p = lastBefore(tag, start, type);
         if (p == null) {
             return data;
         }
@@ -320,11 +333,14 @@ public final class HistoryService {
         return out;
     }
 
-    /** The last stored point before {@code before}, searching back at most a year; null when none. */
-    public Point lastBefore(TagRef tag, long before) throws Exception {
+    /**
+     * The last stored point before {@code before}, searching back at most a year, on a historian of
+     * this {@code type} (see {@link #lastIn}); null when none.
+     */
+    public Point lastBefore(TagRef tag, long before, HistorianType type) throws Exception {
         long searched = 0;
         for (long window : PRIOR_WINDOWS) {
-            Point p = lastIn(tag, before - window, before - 1 - searched, 0);
+            Point p = lastIn(tag, before - window, before - 1 - searched, 0, type);
             if (p != null) {
                 return p;
             }
@@ -338,20 +354,26 @@ public final class HistoryService {
 
     /**
      * The last point in [from, to]: a read that is cut off is split, the later half first,
-     * so the answer is exact however dense the data is.
+     * so the answer is exact however dense the data is. On a historian that omits empty slices
+     * ({@link HistorianType#omitsEmptySlices}) a window its Count gives no row for has nothing
+     * stored: null, nothing read raw.
      */
-    Point lastIn(TagRef tag, long from, long to, int depth) throws Exception {
+    Point lastIn(TagRef tag, long from, long to, int depth, HistorianType type) throws Exception {
         if (to < from) {
             return null;
         }
         // A count of 0 is not taken as empty: some historians count only good samples, and
-        // a window of bad samples alone is exactly the value that must come before a range.
-        long count = countPoints(tag, from, to);
+        // a window of bad samples alone is exactly the value that must come before a range. (No
+        // Count row at all is empty, on a historian that leaves empty slices out.)
+        long count = counted(tag, from, to, type);
+        if (count == NONE_STORED) {
+            return null;
+        }
         if (count > LAST_READ && depth <= 40 && to - from >= 2) {
             // Too many to read whole: split before reading, so no read is ever stopped.
             long mid = from + (to - from) / 2;
-            Point later = lastIn(tag, mid + 1, to, depth + 1);
-            return later != null ? later : lastIn(tag, from, mid, depth + 1);
+            Point later = lastIn(tag, mid + 1, to, depth + 1, type);
+            return later != null ? later : lastIn(tag, from, mid, depth + 1, type);
         }
         if (count < 0 && to - from >= UNCOUNTED_FIRST_PART) {
             return lastUncounted(tag, from, to);
