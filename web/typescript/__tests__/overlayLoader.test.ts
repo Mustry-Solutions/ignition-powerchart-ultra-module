@@ -2,9 +2,9 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NoteDialog } from '../component/Dialogs';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
-import { answeredFor, HistorianNote, historianNotes, newNotePen, notesFocus, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
+import { answeredFor, HistorianNote, historianNotes, newNotePen, notesByKey, notesFocus, notesRange, OverlayHost, OverlayLoader, OverlayState, OverlayView, shownNotes } from '../component/OverlayLoader';
 import { parseAnnotations } from '../chart/boundPens';
-import { noteRows } from '../chart/penRows';
+import { noteFixed, noteRows } from '../chart/penRows';
 import { PenState } from '../chart/state';
 
 const MIN = 60_000;
@@ -359,6 +359,38 @@ describe('notes', () => {
         ]);
         const shown = shownNotes(true, { historian: [note('a', T0), { ...note('b', T0), path: '[x]Gone' }], own: [], bound: [] }, pens);
         expect(shown.historian.map((n) => n.id)).toEqual(['a']);
+    });
+
+    test('historian notes without a storage id get keys of their own and offer no change', () => {
+        const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#111', visible: true, axis: 'auto', line: 'linear' };
+        const a = { ...note('', T0), text: 'Shift A' };
+        const b = { ...note('', T0 + MIN), text: 'Shift B' };
+        // (Two alike too: still two keys.)
+        const notes = [a, b, { ...a }, note('n1', T0 + 2 * MIN)];
+        const drawn = historianNotes(notes, [pen]);
+        const keys = drawn.map((n) => n.id);
+        expect(new Set(keys).size).toBe(4);
+        expect(keys[3]).toBe('h:n1');
+        // Each key finds its own note: the second never opens the first.
+        const byKey = notesByKey(notes);
+        expect(byKey.get(keys[1])).toBe(b);
+        expect(byKey.get(keys[2])).toBe(notes[2]);
+        expect(byKey.get(keys[0])).toBe(a);
+        // The notes list keys them the same, and says why they cannot be changed.
+        const rows = noteRows({ chart: { start: T0 - H, end: T0 + H }, historian: notes, own: [], bound: [],
+            penOf: () => pen, label: () => 'Level' });
+        expect(rows.map((r) => r.id)).toEqual(keys);
+        expect(rows.map((r) => !!r.fixed)).toEqual([true, true, true, false]);
+        expect(noteFixed(a)).toMatch(/keeps no id/);
+        expect(noteFixed(notes[3])).toBeNull();
+    });
+
+    test('a note the gateway cut short shows so and offers no change', () => {
+        const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#111', visible: true, axis: 'auto', line: 'linear' };
+        const cut = { ...note('n1', T0), text: 'A long report', cut: true };
+        expect(historianNotes([cut], [pen])[0]).toMatchObject({ id: 'h:n1', text: 'A long report\u2026' });
+        const rows = noteRows({ chart: { start: T0 - H, end: T0 + H }, historian: [cut], own: [], bound: [], penOf: () => pen, label: () => 'Level' });
+        expect(rows[0]).toMatchObject({ text: 'A long report\u2026', fixed: 'Longer than the chart shows: change it where it is stored.' });
     });
 
     test('a move (stored under a new id) replaces the note it was made from at once, whatever the read still holds', async () => {

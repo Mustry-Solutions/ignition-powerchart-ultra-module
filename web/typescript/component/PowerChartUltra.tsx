@@ -26,7 +26,7 @@ import { PenFacts, TagLimitsRead, TagNodeInfo } from '../chart/penFacts';
 import { BarsLoader, BarsState, BarsView } from './BarsLoader';
 import { HistoryLoader, LoaderState, LoaderView } from './HistoryLoader';
 import { LoadCount } from './LoadCount';
-import { HistorianNote, newNotePen, notePen, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
+import { HistorianNote, newNotePen, notePen, notesByKey, OverlayLoader, OverlayState, OverlayView, ShownNotes, shownNotes } from './OverlayLoader';
 import { ChartSummary, SavedChart, SavedCharts, SavedState, ShareRoles } from './SavedCharts';
 import { DialogState, SavedChartDialogs, SavedDialog } from './SavedChartDialogs';
 import { TagInfoLoader, TagInfoState } from './TagInfoLoader';
@@ -54,7 +54,7 @@ import { download, ExportCancelled, exportChart, ExportTooLarge, NothingStored }
 import { GatewayError, PowerChartDelegate } from './gateway';
 import { inDesigner, PowerChartProps, readProps } from './props';
 import { BoundRow, SidePanel, Tab, TagListing, TagNode } from './SidePanel';
-import { noteRows, PenRow, penRows } from '../chart/penRows';
+import { noteFixed, noteRows, PenRow, penRows } from '../chart/penRows';
 import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
@@ -1877,18 +1877,36 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (!g || !layout) return [];
         const c = this.state.chart;
         return noteFlags({ notes: this.shownNotes().drawn, chart: c, geometry: g, layout, tz: this.tz,
-            label: (pen) => this.shortLabel(pen), editable: (id) => id.startsWith('h:') && this.canNote(), source: (id) => this.noteSource(id) });
+            label: (pen) => this.shortLabel(pen), editable: (id) => this.canNote() && this.changeableNote(id) !== undefined,
+            source: (id) => this.noteSource(id) });
+    }
+
+    /** The historian notes shown, by their keys (kept while the notes shown are the same). */
+    private keyedNotes: { notes: HistorianNote[]; byKey: Map<string, HistorianNote> } | null = null;
+
+    /** The historian note shown by this key. */
+    private shownNote(id: string): HistorianNote | undefined {
+        const notes = this.shownNotes().historian;
+        if (this.keyedNotes?.notes !== notes) this.keyedNotes = { notes, byKey: notesByKey(notes) };
+        return this.keyedNotes.byKey.get(id);
+    }
+
+    /** The historian note shown by this key, if it can be changed here (noteFixed). */
+    private changeableNote(id: string): HistorianNote | undefined {
+        const n = this.shownNote(id);
+        return n && !noteFixed(n) ? n : undefined;
     }
 
     /** Where a note that cannot be changed here comes from, and so where to change it. */
     private noteSource(id: string): string {
         if (id.startsWith('bound')) return 'From the view (a binding): change it where the binding reads it.';
-        if (id.startsWith('h:')) return this.state.user.authenticated ? 'From the historian: your role may not change notes here.' : 'From the historian: sign in to change notes.';
+        const n = this.shownNote(id);
+        if (n) return noteFixed(n) ?? (this.state.user.authenticated ? 'From the historian: your role may not change notes here.' : 'From the historian: sign in to change notes.');
         return 'Kept with this chart.';
     }
 
     private openNoteById = (id: string) => {
-        const n = this.state.hnotes.find((x) => `h:${x.id}` === id);
+        const n = this.changeableNote(id);
         if (n) this.noteDialogs.openEdit(n);
     };
 
@@ -2407,12 +2425,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
         const notePens = this.canNote() ? this.notePens() : [];
         const editPen = d.edit ? notePen(d.edit, this.state.chart.pens) : undefined;
+        // (A historian note that can no longer be stored there is never kept with the chart instead.)
+        const stuck = d.edit && !(editPen && notePens.some((x) => x.id === editPen.id));
         return <NoteDialogView t={d.edit?.time ?? d.t} endTime={d.edit?.endTime ?? null} text={d.edit?.text ?? ''} tz={this.tz}
-            hint={notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
+            hint={stuck ? this.noteDialogs.unsaved() : notePens.length ? undefined : this.canNote() ? 'No tag pen to put it on: the note is kept with this chart.'
                 : `${this.noteHint()} in the historian: this note is kept with this chart.`}
-            pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)}
+            pens={notePens} penId={editPen?.id ?? newNotePen(notePens, this.state.chart.pens, d.penId)} stuck={!!stuck}
             editing={!!d.edit} busy={s.dialogBusy} error={s.dialogError} onClose={close} onSubmit={(v) => void this.noteDialogs.submit(v)}
-            onDelete={d.edit ? () => void this.noteDialogs.remove(d.edit!) : undefined} />;
+            onDelete={d.edit && !stuck ? () => void this.noteDialogs.remove(d.edit!) : undefined} />;
     }
 }
 

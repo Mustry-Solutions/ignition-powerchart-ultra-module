@@ -9,17 +9,22 @@
  */
 import { AlarmEvent } from '../chart/options';
 import { Note, PenState } from '../chart/state';
+import { historianKeys, noteText } from '../chart/penRows';
 import { EARLIEST, LATEST, MAX_SPAN } from '../chart/timeModel';
 import { errorText } from './errors';
 
 /** A note in the historian (an annotation on a pen's tag), as the gateway reads it. */
 export interface HistorianNote {
+    /** Its storage id; empty when the historian keeps none for it (it is then shown, never changed). */
     id: string;
     path: string;
     type: string;
     time: number;
     endTime?: number;
+    /** Its text, or the start of it when `cut`. */
     text: string;
+    /** The gateway sent only the start of its text (chart/penRows.ts noteText, noteFixed). */
+    cut?: boolean;
 }
 
 /** A note as the gateway is asked to store it: its text and time (and end, for a range). */
@@ -45,16 +50,24 @@ export function newNotePen(notePens: { id: string }[], pens: PenState[], asked?:
 }
 
 /**
- * Historian notes as the chart draws them: on their tag's pen, in its colour. A note on no tag pen of
- * the chart now (one read for the chart before) is not drawn: it would land on the first plot.
+ * Historian notes as the chart draws them: on their tag's pen, in its colour, by their keys
+ * (historianKeys). A note on no tag pen of the chart now (one read for the chart before) is not
+ * drawn: it would land on the first plot.
  */
 export function historianNotes(notes: HistorianNote[], pens: PenState[]): Note[] {
     const out: Note[] = [];
-    for (const n of notes) {
+    const keys = historianKeys(notes);
+    notes.forEach((n, i) => {
         const pen = notePen(n, pens);
-        if (pen) out.push({ id: `h:${n.id}`, t: n.time, t2: n.endTime, text: n.text, color: pen.color, penId: pen.id });
-    }
+        if (pen) out.push({ id: keys[i], t: n.time, t2: n.endTime, text: noteText(n), color: pen.color, penId: pen.id });
+    });
     return out;
+}
+
+/** The historian notes by the keys they are shown by (historianKeys over the same notes). */
+export function notesByKey(notes: HistorianNote[]): Map<string, HistorianNote> {
+    const keys = historianKeys(notes);
+    return new Map(keys.map((k, i) => [k, notes[i]]));
 }
 
 /** The historian notes on the chart's tag pens now (see historianNotes). */
