@@ -820,7 +820,10 @@ Protocol:
   neither); it reads each tag in windows newest first,
   stops at 50,000 notes handed over and starts no window's read past its deadline. Once a moved
   note is stored at its new time, its id is the answer, also when the request then runs out of
-  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`).
+  time or fails (`incomplete` until its old one is removed, `HistoryRequests.Write`). A write
+  stored is answered as stored: the grant is asked right before each write, never again once it is
+  done, so a configuration change or a sign-out during the store does not turn it into a failure
+  (asked again, the chart would store a second note).
 - **Queues.** A queued request is dropped, never run, once its deadline has passed when a
   thread takes it up, and no saved-chart write happens after it. History, bars, export
   pages, notes (read and written) and alarms never hold a request thread: they are read on
