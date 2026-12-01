@@ -160,6 +160,12 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
             }
         });
+        // (The configuration it names replaced on the gateway: the browser reads it again, `init`.)
+        unfollow = services.configurations().changes().follow(this::configName, () -> {
+            if (!stopped) {
+                fireEvent("configChanged", new JsonObject());
+            }
+        });
         started = true;
         session().queue().runOrSubmit(() -> {
             PropertyTree props = component.getPropertyTreeOf(PropertyType.props);
@@ -183,6 +189,9 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     /** The component has shut down (its page left, its session closed): reads under way are given up. */
     private volatile boolean stopped;
 
+    /** Stops the chart following its configuration's changes. */
+    private volatile Runnable unfollow;
+
     /** Set once {@link #onStartup} has made the chart's readers: a request before that is answered as not started. */
     private volatile boolean started;
 
@@ -198,6 +207,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         PropertyTree.Subscription sub = configSubscription;
         if (sub != null) {
             sub.unsubscribe();
+        }
+        Runnable u = unfollow;
+        if (u != null) {
+            u.run();
         }
         exports.clear();
         // (Its reads and work still waiting leave the queues now, not when the next is queued.)
@@ -633,6 +646,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             ChartConfiguration cfg = a.config();
             ChartPermissions p = a.permissions();
             c.addProperty("savesCharts", a.charts() != null);
+            // (Another for another chart table, null for none set: the browser tells a switch of table.)
+            c.addProperty("chartTable", Configurations.chartTable(cfg));
             if (a.problem() != null) {
                 // (A database's own text, another configuration or chart table: for the gateway page,
                 // where it is shown; the chart says where to look. Why its settings are not valid it says.)

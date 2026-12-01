@@ -283,7 +283,8 @@ built-in pages are: the list with each configuration's status, a create wizard a
 edit drawer with the settings in sections (Limits and Display behind **Show
 Advanced** on a new configuration), and a row menu with Edit, Rename,
 Duplicate, Test Connection, Disable and Delete. A change applies at once,
-without a gateway restart.
+without a gateway restart, also to charts already open: they read their
+configuration again (limits, state colours, permissions).
 
 - **Status**: RUNNING (with the saved chart count, checked in the background
   about every 15 seconds), NO DATABASE (charts can be explored, not saved),

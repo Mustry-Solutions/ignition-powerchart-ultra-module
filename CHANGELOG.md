@@ -15,7 +15,11 @@ All notable changes to PowerChart Ultra. The format follows
 - Bars of days, weeks or months counted across a date the time zone skipped (Pacific/Apia,
   30 December 2011) no longer shift every later period by a day: each period starts on its date
   counted from the one before, as the browser has it, and only then becomes an instant.
-- The chart list's second read of the charts saved meanwhile (a list of more than one page) keeps
+- A chart open on a configuration that is edited, enabled, disabled or renamed is told so
+  (`configChanged`) once the change has applied, and reads its configuration again; before, it kept
+  the settings it started with (state colours, pen limit) until it was opened again. Its `init`
+  answer also says which chart table the configuration uses (`chartTable`, a hash).
+ of the charts saved meanwhile (a list of more than one page) keeps
   at most what it can still list, as it reads, and stops once the rest cannot hold a chart it
   lists. Before, it kept every chart saved in those two minutes (a bulk save of thousands, say)
   and sorted them all.
