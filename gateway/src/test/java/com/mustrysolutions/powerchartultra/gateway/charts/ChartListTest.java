@@ -20,9 +20,9 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 
 /**
- * The chart list on real databases (H2 and SQLite, in memory): the candidates are scanned newest
- * first in pages until one more chart the user may open than is listed, and only the charts of the
- * answer are counted.
+ * The chart list ({@link ChartList}) on real databases (H2 and SQLite, in memory): the candidates
+ * are scanned newest first in pages until one more chart the user may open than is listed, and only
+ * the charts of the answer are counted.
  */
 class ChartListTest {
 
@@ -39,7 +39,7 @@ class ChartListTest {
     }
 
     /** As many charts as three pages hold and some, saved seven at a time so ties cross the pages' edges. */
-    static final int MADE = 2 * ChartService.LIST_PAGE + ChartService.LIST_PAGE / 2;
+    static final int MADE = 2 * ChartList.LIST_PAGE + ChartList.LIST_PAGE / 2;
 
     /** The charts Bob saved, every third for the Lead role only (a candidate Alice may not open), the rest for everyone. */
     private static List<ChartRecord> made(ChartService s) throws Exception {
@@ -55,7 +55,7 @@ class ChartListTest {
         AtomicInteger n = new AtomicInteger();
         AtomicInteger ids = new AtomicInteger();
         // (Seven charts per moment, a thousand seconds apart: the newest first, then by id, across a
-        // page's edge too; each saved longer before a list starts than ChartService.SAVED_MEANWHILE_MS.)
+        // page's edge too; each saved longer before a list starts than ChartList.SAVED_MEANWHILE_MS.)
         return new ChartService(Charts.store("pcu_", db, db), new ChartPermissions("Administrator", List.of(), List.of(),
             List.of()), () -> 1000 + n.getAndIncrement() / 7 * 1_000_000L,
             () -> String.format("c%05d", ids.incrementAndGet()));
@@ -271,7 +271,7 @@ class ChartListTest {
                     closed.add(r.id());
                 }
             }
-            ChartService.Meanwhile merged = new ChartService.Meanwhile(open, keep);
+            ChartList.Meanwhile merged = new ChartList.Meanwhile(open, keep);
             int most = 0;
             for (int from = 0; from < again.size(); from += page) {
                 List<ChartRecord> one = again.subList(from, Math.min(again.size(), from + page));

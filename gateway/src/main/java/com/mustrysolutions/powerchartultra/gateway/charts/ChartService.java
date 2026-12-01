@@ -5,16 +5,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 import com.inductiveautomation.ignition.common.gson.JsonParser;
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -33,9 +30,10 @@ import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
  * the candidates newest first in bounded pages until it has found one more chart the user may
  * open than it lists, then the star counts of those and the starred charts, then the rows of those
  * same charts read again, each once, in statements of at most {@link ChartStore#MAX_IDS} ids: the
- * one row an answer uses for a chart it lists and has among the favourites ({@link #listing}), so
- * one answer never says two things of one chart. Before every statement but its first, each batch
- * of the counts and of the rows included, it asks its {@link Scan}: the deadline and the grant.
+ * one row an answer uses for a chart it lists and has among the favourites ({@link #listing}, read
+ * by {@link ChartList}), so one answer never says two things of one chart. Before every statement
+ * but its first, each batch of the counts and of the rows included, it asks its {@link Scan}: the
+ * deadline and the grant.
  * A write asks its {@link Guard} when it starts, and again on the connection it writes with,
  * right before its statement, after every read it made: the chart it changes is checked against
  * the {@link Rights} given then, and the statement itself holds the row to the revision that was
@@ -162,268 +160,15 @@ public final class ChartService {
         return new String(c);
     }
 
-    /** How many candidates one statement of a list reads at most. */
-    static final int LIST_PAGE = 500;
-
     /**
-     * How long before a list starts a chart saved since is read again once the scan has gone over
-     * more than one page: well past a save's time taken and its statement's 30 s.
-     */
-    static final long SAVED_MEANWHILE_MS = 2 * 60_000;
-
-    /**
-     * The user's stars, then the candidates: for an admin every chart, else only those the user may
-     * be able to open (not private, or their own), scanned newest first in pages of
-     * {@link #LIST_PAGE} until more than {@code listed} of them are ones the user may open (the exact
-     * check, {@link ChartPermissions#canRead}) or none are left, only those kept (the newest
-     * {@code listed} and one more, so a scan of many charts the user may not open keeps nothing of
-     * them); then the star counts of the charts kept and the starred ones, none of any other; then
-     * the rows of those same charts read again, each once, the rows the answer is built from, so
-     * every title, visibility and owner it tells is as stored at that read (a chart made private
-     * while the scan went on is left out by {@link #readable} and {@link #favourites}). The counts
-     * and the rows are read in statements of at most {@link ChartStore#MAX_IDS} ids. {@code scan}
-     * is asked before every statement after the first, before each of those batches too: the
-     * request's deadline, and what it was allowed (stale once that changed), so no batch starts
-     * past the deadline or after the grant changed. When favourites are unavailable (their table
-     * could not be created) the charts are read without them and the listing says why.
-     *
-     * <p>A chart saved while the scan goes on moves to the newest, ahead of where the scan is, so a
-     * scan of more than one page then reads the charts saved since {@link #SAVED_MEANWHILE_MS} before
-     * it started once more, newest first, and keeps the newest of both (each chart once, as last
-     * read): a chart that was there as the list started is never left out because it was saved
-     * meanwhile. (A scan of one page is one statement, which sees each chart once.)
+     * The user's stars, the charts they may open, the newest {@code listed} and one more, and the
+     * star counts of those and of the starred charts, with the rows the answer is built from read
+     * last, each chart once ({@link ChartList}: its scan, its second read of the charts saved
+     * meanwhile and its statement budget, {@code scan} asked before every statement but the first).
+     * When favourites are unavailable the charts are read without them and the listing says why.
      */
     public Listing listing(ChartUser user, int listed, Scan scan) throws ChartException {
-        long started = clock.getAsLong();
-        Statements statements = new Statements(scan);
-        List<ChartStore.Star> stars = List.of();
-        String problem = null;
-        try {
-            if (user.authenticated()) {
-                statements.next();
-                stars = store.stars(user.source(), user.userName());
-            }
-        } catch (Exception e) {
-            if (store.favouriteProblem() == null) {
-                throw e instanceof ChartException c ? c : storage("read your favourites", e);
-            }
-            stars = List.of();
-            problem = e.getMessage();
-        }
-        List<ChartRecord> open = new ArrayList<>();
-        try {
-            ChartUser candidatesOf = permissions.isAdmin(user) ? null : user;
-            ChartStore.After after = null;
-            int pages = 0;
-            while (true) {
-                statements.next();
-                List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE);
-                pages++;
-                // (Newest first: the first ones the user may open are the newest. Nothing else is kept.)
-                for (ChartRecord r : page) {
-                    if (open.size() > listed) {
-                        break;
-                    }
-                    if (permissions.canRead(user, r)) {
-                        open.add(r);
-                    }
-                }
-                if (page.size() < LIST_PAGE || open.size() > listed) {
-                    break;
-                }
-                after = ChartStore.After.of(page.get(page.size() - 1));
-            }
-            if (pages > 1) {
-                open = withSavedMeanwhile(user, candidatesOf, open, listed, started - SAVED_MEANWHILE_MS, statements);
-            }
-        } catch (ChartException e) {
-            throw e;
-        } catch (Exception e) {
-            throw storage("list the saved charts", e);
-        }
-        Set<String> shown = new LinkedHashSet<>();
-        open.forEach(r -> shown.add(r.id()));
-        stars.forEach(st -> shown.add(st.chartId()));
-        Map<String, Integer> counts = Map.of();
-        if (problem == null && !shown.isEmpty()) {
-            try {
-                counts = store.starCounts(shown, statements::next);
-            } catch (Exception e) {
-                if (statements.stoppedBy(e) || store.favouriteProblem() == null) {
-                    throw e instanceof ChartException c ? c : storage("read your favourites", e);
-                }
-                stars = List.of();
-                problem = e.getMessage();
-            }
-        }
-        // (The rows the answer tells, read last: what the scan saw of them may have changed since.)
-        List<ChartRecord> rows = new ArrayList<>();
-        if (!shown.isEmpty()) {
-            try {
-                Map<String, ChartRecord> read = new HashMap<>();
-                store.charts(shown, statements::next).forEach(r -> read.put(r.id(), r));
-                // (In the scan's order, newest first, then the stars.)
-                for (String id : shown) {
-                    ChartRecord r = read.get(id);
-                    if (r != null) {
-                        rows.add(r);
-                    }
-                }
-            } catch (ChartException e) {
-                throw e;
-            } catch (Exception e) {
-                throw storage("list the saved charts", e);
-            }
-        }
-        return new Listing(stars, counts, problem, rows, open.size() > listed);
-    }
-
-    /**
-     * The charts the scan kept ({@code open}, newest first) with those saved after {@code since}
-     * read again, each chart once as last read: the newest {@code listed} the user may open and one
-     * more ({@link Meanwhile}). The pages stop once the rest cannot hold a chart among those.
-     */
-    private List<ChartRecord> withSavedMeanwhile(ChartUser user, ChartUser candidatesOf, List<ChartRecord> open,
-            int listed, long since, Statements statements) throws Exception {
-        Meanwhile merged = new Meanwhile(open, listed + 1);
-        ChartStore.After after = null;
-        while (true) {
-            statements.next();
-            List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE, since);
-            for (ChartRecord r : page) {
-                merged.read(r, permissions.canRead(user, r));
-            }
-            if (page.size() < LIST_PAGE) {
-                break;
-            }
-            ChartRecord last = page.get(page.size() - 1);
-            merged.readTo(last.updatedAt());
-            if (merged.settled(last.updatedAt())) {
-                break;
-            }
-            after = ChartStore.After.of(last);
-        }
-        return merged.newest();
-    }
-
-    /** Newest first, as a list is: by when last saved, then by id. */
-    private static final Comparator<ChartRecord> NEWEST = Comparator.comparingLong(ChartRecord::updatedAt).reversed()
-        .thenComparing(ChartRecord::id);
-
-    /**
-     * The merge of a list's scan ({@code open}) with its second read of the charts saved meanwhile,
-     * newest first, kept bounded: the newest {@code keep} charts the user may open, each as last read.
-     * A chart of the second read is as it stays (that read sees each chart once), and so is one of the
-     * scan saved later than the second read has come to, since a newer save of it would have been read
-     * already; only a chart of the scan at or after that point may still be read again (and left out,
-     * or moved). A chart with {@code keep} settled ones ahead of it is dropped (it can never be among the
-     * newest {@code keep}), so at most {@code keep} settled charts are held, with no more of the scan's
-     * than it kept; and once {@code keep} charts saved later than where the read is are held, nothing
-     * after can be among them.
-     */
-    static final class Meanwhile {
-        private final int keep;
-        private final TreeSet<ChartRecord> held = new TreeSet<>(NEWEST);
-        private final Map<String, ChartRecord> byId = new HashMap<>();
-        /** The charts of the second read held. */
-        private final Set<String> reread = new HashSet<>();
-
-        Meanwhile(List<ChartRecord> open, int keep) {
-            this.keep = keep;
-            open.forEach(r -> {
-                held.add(r);
-                byId.put(r.id(), r);
-            });
-        }
-
-        /** A chart of the second read, newest first: it replaces the scan's, kept only when the user may open it. */
-        void read(ChartRecord r, boolean mayOpen) {
-            ChartRecord was = byId.remove(r.id());
-            if (was != null) {
-                held.remove(was);
-            }
-            if (mayOpen) {
-                held.add(r);
-                byId.put(r.id(), r);
-                reread.add(r.id());
-            }
-        }
-
-        /**
-         * The read has come to charts saved at {@code at}: every chart with {@code keep} settled ones
-         * ahead of it is dropped (a chart of this read is settled, one of the scan saved later than
-         * {@code at} too).
-         */
-        void readTo(long at) {
-            int settled = 0;
-            Iterator<ChartRecord> it = held.iterator();
-            while (it.hasNext()) {
-                ChartRecord r = it.next();
-                if (settled >= keep) {
-                    it.remove();
-                    byId.remove(r.id());
-                    reread.remove(r.id());
-                } else if (reread.contains(r.id()) || r.updatedAt() > at) {
-                    settled++;
-                }
-            }
-        }
-
-        /**
-         * Whether {@code keep} charts saved later than {@code at} are held: every chart the rest of the
-         * read has was saved at {@code at} or before, so it can be none of them, nor move one.
-         */
-        boolean settled(long at) {
-            int later = 0;
-            for (ChartRecord r : held) {
-                if (r.updatedAt() <= at) {
-                    break;
-                }
-                if (++later >= keep) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** The newest {@code keep} held, newest first. */
-        List<ChartRecord> newest() {
-            return held.stream().limit(keep).collect(Collectors.toCollection(ArrayList::new));
-        }
-
-        /** How many charts are held (tests). */
-        int size() {
-            return held.size();
-        }
-    }
-
-    /** The statements of one list: {@code scan} asked before each but the first. */
-    private static final class Statements {
-        private final Scan scan;
-        private boolean first = true;
-        /** What {@code scan} stopped the list with, null while it goes on. */
-        private ChartException stop;
-
-        Statements(Scan scan) {
-            this.scan = scan;
-        }
-
-        void next() throws ChartException {
-            if (!first) {
-                try {
-                    scan.check();
-                } catch (ChartException e) {
-                    stop = e;
-                    throw e;
-                }
-            }
-            first = false;
-        }
-
-        /** Whether {@code e} is {@code scan} stopping the list, never a favourites problem. */
-        boolean stoppedBy(Exception e) {
-            return e != null && e == stop;
-        }
+        return new ChartList(store, permissions, clock).read(user, listed, scan);
     }
 
     /** Of these charts, the newest {@code max} (by when they were last saved, then by id), in the order given. */
@@ -866,7 +611,7 @@ public final class ChartService {
     }
 
     /** A failure of the chart database: its own text in the gateway log, a plain message with a reference to it. */
-    private static ChartException storage(String what, Exception e) {
+    static ChartException storage(String what, Exception e) {
         return new ChartException(Code.STORAGE, Errors.logged(log, "Could not " + what + " on the chart database", e), e);
     }
 }

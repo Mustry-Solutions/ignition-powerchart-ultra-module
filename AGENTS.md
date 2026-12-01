@@ -237,6 +237,9 @@ Perspective session.
       by its owner by `Names`; `Owned`; `exists`, the owner table by its exact name in the
       connection's own catalog and schema); `TableOwnership` decides.
     - `ChartService`: the service, the one boundary to the chart table (see the protocol).
+    - `ChartList`: the chart list's reads for `ChartService.listing`: the candidate scan, the second
+      read of the charts saved meanwhile (`Meanwhile`) and the statement budget (`Statements`,
+      the list's `ChartService.Scan` asked before every statement but the first).
     - `ChartPermissions`: the pure part (who may save, share, edit, note), unit tested.
     - `ChartStateRules`: what a stored chart state may hold.
     - `SavedChartRequests`: the `charts.*` requests and their answers (summary, full chart, stars;
@@ -767,21 +770,22 @@ Protocol:
   likewise judge a tag's history settings only against named historians; then settings that
   cannot be read count as not allowed (`TagInfoReader.History.known`), never as no history.
 - **Chart table.** `charts/ChartService` is the one boundary to the chart table: a list reads
-  the user's stars, then the candidates newest first in pages of 500 (`ChartService.LIST_PAGE`)
+  the user's stars, then the candidates newest first in pages of 500 (`ChartList.LIST_PAGE`)
   until one more chart the user may open than it lists, or none are left, keeping only those,
   then the star counts of those and the starred charts only, then the rows of those same charts
-  read again, each once, the rows its answer is built from (`ChartService.listing`); the counts
+  read again, each once, the rows its answer is built from (`ChartService.listing`, read by
+  `ChartList`); the counts
   and the rows in statements of at most 1,000 ids each (`ChartStore.MAX_IDS`, well under SQL
   Server's 2,100 parameters): every title, visibility and owner it tells is as stored at that
   read, checked against the grant once all are read, and it never says two things of one chart
   (`ChartService.Scan` asked before every statement after the first, before each batch of the
   counts and of the rows too: the deadline, and the grant, stale once the configuration's
   permissions or the user's roles changed, so no batch starts past either); a scan of more than
-  one page then reads the candidates saved since `ChartService.SAVED_MEANWHILE_MS` (2 minutes)
+  one page then reads the candidates saved since `ChartList.SAVED_MEANWHILE_MS` (2 minutes)
   before the list started once more, newest first, and keeps the newest of both, each chart once
   as last read, so a chart saved during the scan, which moves ahead of its cursor, is not skipped;
   that read holds at most what the scan kept and as many charts as it lists and one more that no
-  later row can move (`ChartService.Meanwhile`), and stops once that many were saved later than
+  later row can move (`ChartList.Meanwhile`), and stops once that many were saved later than
   where it is.
   A list or an opened chart tells each chart as it was when its row was last read for that
   request, under the user's grant at that moment; a sharing change (or a delete) committed after
