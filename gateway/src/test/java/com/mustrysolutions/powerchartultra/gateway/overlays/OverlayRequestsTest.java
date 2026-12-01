@@ -457,6 +457,30 @@ class OverlayRequestsTest {
     }
 
     @Test
+    void aNoteStoredWhileTheConfigurationChangesIsAnsweredAsStoredAndStoredOnce() throws Exception {
+        Notes store = new Notes();
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store);
+        // An add: the configuration is edited while the historian stores it.
+        store.onStore = () -> rules.set(null);
+        JsonObject added = o.saveNote(access, "[default]Line1/Level", "", 0, NOW, 0, "Filter changed")
+            .get(5, TimeUnit.SECONDS);
+        assertEquals(1, store.stored.size());
+        assertEquals(store.stored.get(0).getStorageId().toString(), added.get("id").getAsString());
+        rules.set(rules(List.of("[default]Line1"), List.of()));
+        // A change of its text: the user signs out while it is stored.
+        String id = added.get("id").getAsString();
+        store.onStore = () -> signedIn.set(ChartUser.ANONYMOUS);
+        assertEquals(id, o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Filter changed twice")
+            .get(5, TimeUnit.SECONDS).get("id").getAsString());
+        assertEquals("Filter changed twice", store.stored.get(0).getData());
+        signedIn.set(ALICE);
+        // A removal: the configuration is edited while it is made.
+        store.onStore = () -> rules.set(null);
+        o.deleteNote(access, "[default]Line1/Level", id, NOW).get(5, TimeUnit.SECONDS);
+        assertEquals(0, store.stored.size());
+    }
+
+    @Test
     void aNoteIdOfAnotherTagIsNeitherChangedNorRemoved() throws Exception {
         Notes store = new Notes();
         String id = levelNote(store);

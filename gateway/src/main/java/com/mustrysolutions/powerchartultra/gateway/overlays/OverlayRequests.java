@@ -128,7 +128,8 @@ public final class OverlayRequests {
      * turn ({@link HistorianNotes#change}), so a note id is never trusted alone. A tag's historian
      * may store notes by their id alone (the TimescaleDB historian removes a note by its id, and a
      * change by id can move it to another tag), so an id the browser sends is only ever written on
-     * the tag it was found on.
+     * the tag it was found on. A note stored is answered as stored: the grant is asked right before
+     * each write, not again once the write is done ({@link HistoryRequests#queued}).
      */
     public CompletableFuture<JsonObject> saveNote(Access access, String path, String id, long noteTime, long time,
             long endTime, String text, long until) throws ChartException {
@@ -176,14 +177,18 @@ public final class OverlayRequests {
         return out;
     }
 
-    /** Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that id at that time on that tag. */
+    /**
+     * Removes a note from a pen's tag, on the read queue as {@link #saveNote} writes: the note of that
+     * id at that time on that tag. Answered as removed once it is, as a save is answered as stored.
+     */
     public CompletableFuture<JsonObject> deleteNote(Access access, String path, String id, long time, long until)
             throws ChartException {
         mayNote(access.writer());
         if (id == null || id.isBlank() || time <= 0) {
             throw new ChartException(Code.INVALID, "Which note to remove: its id and time.");
         }
-        return requests.queued(access, until, (cancelled, deadline) -> {
+        // (A write: its grant asked right before it, not again once it is done.)
+        return requests.queued(access, until, (cancelled, deadline, done) -> {
             HistorianNotes notes = readers.notes(deadline);
             Allowed tag = ReadAuthorization.allowedTag(access, access.rules(), path, deadline);
             try {

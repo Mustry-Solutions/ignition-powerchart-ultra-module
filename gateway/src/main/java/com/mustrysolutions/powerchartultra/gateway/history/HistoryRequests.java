@@ -461,14 +461,20 @@ public final class HistoryRequests {
      * configuration still allows the chart to read ({@link Access#rules}, asked again at the end).
      */
     public CompletableFuture<JsonObject> queued(Access access, long deadline, Read read) {
-        return queued(access, deadline, (Write) (cancelled, until, done) -> read.read(cancelled, until));
+        return queued(access, deadline, (Write) (cancelled, until, done) -> {
+            JsonObject o = read.read(cancelled, until);
+            access.rules();
+            return o;
+        });
     }
 
     /**
      * As {@link #queued(Access, long, Read)} for a write: once it has handed an answer to its
      * {@code done}, that answer goes out, not a failure, should it fail or its deadline pass before
-     * it ends (its final answer when it ends in time); the configuration is not asked again for it,
-     * since it carries only what the write did.
+     * it ends (its final answer when it ends in time). The configuration is not asked again once it
+     * ends: a write asks it right before it writes, and its answer carries only what it did, so a
+     * note stored is answered as stored, also when the configuration changed or the user signed out
+     * meanwhile (asked to store it again, the chart would store a second note).
      */
     public CompletableFuture<JsonObject> queued(Access access, long deadline, Write write) {
         CompletableFuture<JsonObject> out = new CompletableFuture<>();
@@ -482,11 +488,7 @@ public final class HistoryRequests {
                 if (System.currentTimeMillis() >= deadline) {
                     throw new HistoryService.TimedOut();
                 }
-                JsonObject o = write.write(cancelled, deadline, done::set);
-                if (done.get() == null) {
-                    access.rules();
-                }
-                out.complete(o);
+                out.complete(write.write(cancelled, deadline, done::set));
             } catch (Exception e) {
                 failed(out, done.get(), e);
             }

@@ -17,6 +17,9 @@ All notable changes to PowerChart Ultra. The format follows
 - A bars answer's last permission pass ends by the request's own deadline: a pen that timed out
   there no longer gives the pens read before it 5 s more past the deadline. Data whose pass
   cannot end in time is answered as a timeout.
+- A note added, changed or removed is answered as done once the historian stored it. Before, the
+  configuration was asked again after the store: an edit of it or a sign-out meanwhile answered
+  the stored note as refused, and the chart's next try stored it a second time.
 
 ### Gateway: review round 27
 
