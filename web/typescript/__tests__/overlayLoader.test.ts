@@ -281,16 +281,16 @@ describe('notes', () => {
         await saved;
         expect(h.state.hnotes).toEqual([{ id: 'n1', path: '[default]Tank/Level', type: 'note', time: T0 - MIN, text: 'Valve' }]);
         // A change, picked on another pen: still on the tag the note is on.
-        const was = { ...note('n1', T0 - MIN), path: '[default]Other/Tag' };
-        const changed = h.loader.saveNote(was, '[default]Tank/Level', { text: 'Valve shut', time: T0 - 2 * MIN, endTime: T0 - MIN });
+        const was = h.state.hnotes[0];
+        const changed = h.loader.saveNote(was, '[default]Other/Tag', { text: 'Valve shut', time: T0 - 2 * MIN, endTime: T0 - MIN });
         const change = h.ops('notes.save')[1];
-        expect(change.payload).toMatchObject({ path: '[default]Other/Tag', id: 'n1', noteTime: T0 - MIN, time: T0 - 2 * MIN, endTime: T0 - MIN });
+        expect(change.payload).toMatchObject({ path: '[default]Tank/Level', id: 'n1', noteTime: T0 - MIN, time: T0 - 2 * MIN, endTime: T0 - MIN });
         change.resolve({ id: 'n1' });
         await changed;
         expect(h.state.hnotes.find((n) => n.id === 'n1')).toMatchObject({ type: 'range', endTime: T0 - MIN, text: 'Valve shut' });
         // Removed: by its tag and time; gone at once.
         const removed = h.loader.deleteNote(h.state.hnotes[0]);
-        expect(h.ops('notes.delete')[0].payload).toEqual({ path: '[default]Other/Tag', id: 'n1', time: T0 - 2 * MIN });
+        expect(h.ops('notes.delete')[0].payload).toEqual({ path: '[default]Tank/Level', id: 'n1', time: T0 - 2 * MIN });
         h.ops('notes.delete')[0].resolve({});
         await removed;
         expect(h.state.hnotes).toEqual([]);
@@ -425,7 +425,7 @@ describe('notes', () => {
         const pens = [pen('p1', '[default]Tank/Level', '#111'), pen('p2', '[default]TANK/LEVEL', '#222')];
         // (A note on no tag pen of the chart, one read for the chart before, is not drawn: it would land on the first plot.)
         expect(historianNotes([{ ...note('a', T0), endTime: T0 + MIN }, { ...note('b', T0), path: '[x]Gone' }], pens)).toEqual([
-            { id: 'h:a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' }
+            { id: 'h:[default]tank/level|a', t: T0, t2: T0 + MIN, text: 'a', color: '#111', penId: 'p1' }
         ]);
         const shown = shownNotes(true, { historian: [note('a', T0), { ...note('b', T0), path: '[x]Gone' }], own: [], bound: [] }, pens);
         expect(shown.historian.map((n) => n.id)).toEqual(['a']);
@@ -440,7 +440,7 @@ describe('notes', () => {
         const drawn = historianNotes(notes, [pen]);
         const keys = drawn.map((n) => n.id);
         expect(new Set(keys).size).toBe(4);
-        expect(keys[3]).toBe('h:n1');
+        expect(keys[3]).toBe('h:[default]tank/level|n1');
         // Each key finds its own note: the second never opens the first.
         const byKey = notesByKey(notes);
         expect(byKey.get(keys[1])).toBe(b);
@@ -455,10 +455,53 @@ describe('notes', () => {
         expect(noteFixed(notes[3])).toBeNull();
     });
 
+    test('two notes of one id on two tags (an annotation copied to another historian) are two notes: each opens and is deleted alone', async () => {
+        const level: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#111', visible: true, axis: 'auto', line: 'linear' };
+        const other: PenState = { id: 'p2', kind: 'tag', path: '[Timescale]Other/Tag', color: '#222', visible: true, axis: 'auto', line: 'linear' };
+        const id = '6f1c2b0e-0d6a-4c1e-9a43-2f1d5c7b8e90';
+        const first = { ...note(id, T0 - 5 * MIN, 'On Level') };
+        const second = { ...note(id.toUpperCase(), T0 - 4 * MIN, 'On Other'), path: '[Timescale]Other/Tag' };
+        const keys = historianNotes([first, second], [level, other]).map((n) => n.id);
+        expect(keys).toEqual([`h:[default]tank/level|${id}`, `h:[timescale]other/tag|${id}`]);
+        // The key of each opens its own note (the flag, the list row and the dialog look it up so).
+        const byKey = notesByKey([first, second]);
+        expect(byKey.get(keys[0])).toBe(first);
+        expect(byKey.get(keys[1])).toBe(second);
+        const rows = noteRows({ chart: { start: T0 - H, end: T0 }, historian: [first, second], own: [], bound: [],
+            penOf: (n) => [level, other].find((p) => p.path!.toLowerCase() === n.path.toLowerCase()), label: (p) => p.id });
+        expect(rows.map((r) => [r.id, r.pen])).toEqual([[keys[0], 'p1'], [keys[1], 'p2']]);
+        // Deleting the first asks for the first on its own tag and takes only it away, also from a read that still has it.
+        const h = harness({ notePaths: ['[default]Tank/Level', '[Timescale]Other/Tag'] });
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [first, second], failed: [] });
+        await settle();
+        const deleted = h.loader.deleteNote(h.state.hnotes[0]);
+        expect(h.ops('notes.delete')[0].payload).toEqual({ path: '[default]Tank/Level', id, time: T0 - 5 * MIN });
+        h.ops('notes.delete')[0].resolve({ id });
+        await deleted;
+        expect(h.state.hnotes).toEqual([second]);
+        h.ops('notes').at(-1)!.resolve({ items: [first, second], failed: [] });
+        await settle();
+        expect(h.state.hnotes).toEqual([second]);
+        // A change of the second, saved here, leaves the first as the historian has it.
+        const g = harness({ notePaths: ['[default]Tank/Level', '[Timescale]Other/Tag'] });
+        g.loader.afterRead();
+        g.ops('notes')[0].resolve({ items: [first, second], failed: [] });
+        await settle();
+        const changed = g.loader.saveNote(second, '[default]Tank/Level', { text: 'Changed', time: second.time, endTime: null });
+        expect(g.ops('notes.save')[0].payload).toMatchObject({ path: '[Timescale]Other/Tag', id: second.id });
+        g.ops('notes.save')[0].resolve({ id: second.id, type: 'note' });
+        await changed;
+        expect(g.state.hnotes.map((n) => [n.path, n.text])).toEqual([['[default]Tank/Level', 'On Level'], ['[Timescale]Other/Tag', 'Changed']]);
+        g.ops('notes').at(-1)!.resolve({ items: [first, second], failed: [] });
+        await settle();
+        expect(g.state.hnotes.map((n) => n.text)).toEqual(['On Level', 'Changed']);
+    });
+
     test('a note the gateway cut short shows so and offers no change', () => {
         const pen: PenState = { id: 'p1', kind: 'tag', path: '[default]Tank/Level', color: '#111', visible: true, axis: 'auto', line: 'linear' };
         const cut = { ...note('n1', T0), text: 'A long report', cut: true };
-        expect(historianNotes([cut], [pen])[0]).toMatchObject({ id: 'h:n1', text: 'A long report\u2026' });
+        expect(historianNotes([cut], [pen])[0]).toMatchObject({ id: 'h:[default]tank/level|n1', text: 'A long report\u2026' });
         const rows = noteRows({ chart: { start: T0 - H, end: T0 + H }, historian: [cut], own: [], bound: [], penOf: () => pen, label: () => 'Level' });
         expect(rows[0]).toMatchObject({ text: 'A long report\u2026', fixed: 'Longer than the chart shows: change it where it is stored.' });
     });
@@ -530,14 +573,14 @@ describe('notes', () => {
         expect(bound).toEqual([{ id: 'bound0', t: T0, t2: T0 + MIN, text: 'Batch 12', color: '#0a0' }]);
         const notes = { historian: [note('a', T0)], own, bound };
         const on = shownNotes(true, notes, [pen]);
-        expect(on.drawn.map((n) => n.id)).toEqual(['n1', 'bound0', 'h:a']);
+        expect(on.drawn.map((n) => n.id)).toEqual(['n1', 'bound0', 'h:[default]tank/level|a']);
         const off = shownNotes(false, notes, [pen]);
         expect(off).toEqual({ historian: [], own: [], bound: [], drawn: [] });
         // (The plot and the flags are made from `drawn`, the notes list from the parts.)
         const chart = { start: T0 - MIN, end: T0 + 2 * MIN };
         const rows = (s: typeof on) => noteRows({ chart, historian: s.historian, own: s.own, bound: s.bound,
             penOf: () => pen, label: () => 'Level' }).map((r) => r.id);
-        expect(rows(on)).toEqual(['h:a', 'n1', 'bound0']);
+        expect(rows(on)).toEqual(['h:[default]tank/level|a', 'n1', 'bound0']);
         expect(rows(off)).toEqual([]);
         // The notes themselves are kept: turned on again, all of them are back.
         expect(shownNotes(true, notes, [pen]).drawn).toHaveLength(3);
