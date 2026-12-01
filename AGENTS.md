@@ -729,7 +729,10 @@ Protocol:
   permissions or the user's roles changed, so no batch starts past either); a scan of more than
   one page then reads the candidates saved since `ChartService.SAVED_MEANWHILE_MS` (2 minutes)
   before the list started once more, newest first, and keeps the newest of both, each chart once
-  as last read, so a chart saved during the scan, which moves ahead of its cursor, is not skipped.
+  as last read, so a chart saved during the scan, which moves ahead of its cursor, is not skipped;
+  that read holds at most what the scan kept and as many charts as it lists and one more that no
+  later row can move (`ChartService.Meanwhile`), and stops once that many were saved later than
+  where it is.
   A list or an opened chart tells each chart as it was when its row was last read for that
   request, under the user's grant at that moment; a sharing change (or a delete) committed after
   that read applies from the next request (reading the rows again before the answer only moves

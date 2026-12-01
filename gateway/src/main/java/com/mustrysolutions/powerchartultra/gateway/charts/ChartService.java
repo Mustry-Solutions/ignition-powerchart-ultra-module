@@ -5,12 +5,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -280,30 +281,120 @@ public final class ChartService {
     /**
      * The charts the scan kept ({@code open}, newest first) with those saved after {@code since}
      * read again, each chart once as last read: the newest {@code listed} the user may open and one
-     * more.
+     * more ({@link Meanwhile}). The pages stop once the rest cannot hold a chart among those.
      */
     private List<ChartRecord> withSavedMeanwhile(ChartUser user, ChartUser candidatesOf, List<ChartRecord> open,
             int listed, long since, Statements statements) throws Exception {
-        Map<String, ChartRecord> latest = new LinkedHashMap<>();
-        open.forEach(r -> latest.put(r.id(), r));
+        Meanwhile merged = new Meanwhile(open, listed + 1);
         ChartStore.After after = null;
         while (true) {
             statements.next();
             List<ChartRecord> page = store.candidates(candidatesOf, after, LIST_PAGE, since);
             for (ChartRecord r : page) {
-                latest.remove(r.id());
-                if (permissions.canRead(user, r)) {
-                    latest.put(r.id(), r);
-                }
+                merged.read(r, permissions.canRead(user, r));
             }
             if (page.size() < LIST_PAGE) {
                 break;
             }
-            after = ChartStore.After.of(page.get(page.size() - 1));
+            ChartRecord last = page.get(page.size() - 1);
+            merged.readTo(last.updatedAt());
+            if (merged.settled(last.updatedAt())) {
+                break;
+            }
+            after = ChartStore.After.of(last);
         }
-        return latest.values().stream()
-            .sorted(Comparator.comparingLong(ChartRecord::updatedAt).reversed().thenComparing(ChartRecord::id))
-            .limit((long) listed + 1).collect(Collectors.toCollection(ArrayList::new));
+        return merged.newest();
+    }
+
+    /** Newest first, as a list is: by when last saved, then by id. */
+    private static final Comparator<ChartRecord> NEWEST = Comparator.comparingLong(ChartRecord::updatedAt).reversed()
+        .thenComparing(ChartRecord::id);
+
+    /**
+     * The merge of a list's scan ({@code open}) with its second read of the charts saved meanwhile,
+     * newest first, kept bounded: the newest {@code keep} charts the user may open, each as last read.
+     * A chart of the second read is as it stays (that read sees each chart once), and so is one of the
+     * scan saved later than the second read has come to, since a newer save of it would have been read
+     * already; only a chart of the scan at or after that point may still be read again (and left out,
+     * or moved). A chart with {@code keep} settled ones ahead of it is dropped (it can never be among the
+     * newest {@code keep}), so at most {@code keep} settled charts are held, with no more of the scan's
+     * than it kept; and once {@code keep} charts saved later than where the read is are held, nothing
+     * after can be among them.
+     */
+    static final class Meanwhile {
+        private final int keep;
+        private final TreeSet<ChartRecord> held = new TreeSet<>(NEWEST);
+        private final Map<String, ChartRecord> byId = new HashMap<>();
+        /** The charts of the second read held. */
+        private final Set<String> reread = new HashSet<>();
+
+        Meanwhile(List<ChartRecord> open, int keep) {
+            this.keep = keep;
+            open.forEach(r -> {
+                held.add(r);
+                byId.put(r.id(), r);
+            });
+        }
+
+        /** A chart of the second read, newest first: it replaces the scan's, kept only when the user may open it. */
+        void read(ChartRecord r, boolean mayOpen) {
+            ChartRecord was = byId.remove(r.id());
+            if (was != null) {
+                held.remove(was);
+            }
+            if (mayOpen) {
+                held.add(r);
+                byId.put(r.id(), r);
+                reread.add(r.id());
+            }
+        }
+
+        /**
+         * The read has come to charts saved at {@code at}: every chart with {@code keep} settled ones
+         * ahead of it is dropped (a chart of this read is settled, one of the scan saved later than
+         * {@code at} too).
+         */
+        void readTo(long at) {
+            int settled = 0;
+            Iterator<ChartRecord> it = held.iterator();
+            while (it.hasNext()) {
+                ChartRecord r = it.next();
+                if (settled >= keep) {
+                    it.remove();
+                    byId.remove(r.id());
+                    reread.remove(r.id());
+                } else if (reread.contains(r.id()) || r.updatedAt() > at) {
+                    settled++;
+                }
+            }
+        }
+
+        /**
+         * Whether {@code keep} charts saved later than {@code at} are held: every chart the rest of the
+         * read has was saved at {@code at} or before, so it can be none of them, nor move one.
+         */
+        boolean settled(long at) {
+            int later = 0;
+            for (ChartRecord r : held) {
+                if (r.updatedAt() <= at) {
+                    break;
+                }
+                if (++later >= keep) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** The newest {@code keep} held, newest first. */
+        List<ChartRecord> newest() {
+            return held.stream().limit(keep).collect(Collectors.toCollection(ArrayList::new));
+        }
+
+        /** How many charts are held (tests). */
+        int size() {
+            return held.size();
+        }
     }
 
     /** The statements of one list: {@code scan} asked before each but the first. */
