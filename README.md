@@ -424,7 +424,18 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   opens it sees that it is shared with roles.
 - A title or folder path has at most 200 characters, and at most 255 bytes as
   stored (so fewer with accented letters or symbols). A chart's state is at most
-  60 kB as stored: many chart notes or many long tag paths make it grow.
+  60 kB as stored: many chart notes or many long tag paths make it grow. A chart
+  keeps at most 500 notes of its own: the note editor adds no more, and Save and
+  Save a copy refuse a chart with more and say how many to remove in the notes list.
+  A saved chart or a link with more (made before this limit, or by hand) opens with
+  all of them (up to 5,000) and says so, so no note is lost by opening and saving it.
+- A save, rename or share the gateway made but that you can no longer open (your
+  roles or the configuration changed meanwhile) shows nothing of that chart: a new
+  chart stays unsaved, and the saved chart on screen stays as an unsaved chart. A
+  toast says it was done.
+- A save, rename, share, delete or star, or a note added, changed or removed, that
+  the browser stopped waiting for may still have been made: it says so and where to
+  look (the Charts tab, the notes list) before you try again, and reads that list again.
 - Anyone who can open a chart can **Save a copy** of it as their own.
 - A link to a chart that cannot be opened says why (no access, deleted, does
   not exist) and never shows its title.
