@@ -19,7 +19,8 @@ must pass. Releases are driven by a git tag `vX.Y.Z`.
      prerelease suffix would make a module the gateway rejects;
    - builds and **signs** the `.modl` (which carries `license.html`, the
      install-time EULA) and checks the signature is there;
-   - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`;
+   - zips `sample/project` as `PowerChart-Ultra-Sample-Project-X.Y.Z.zip`, without the
+     views and pages only the e2e suite uses (`ops/sample-zip.py`);
    - creates a draft GitHub Release named after the tag with the signed `.modl`,
      the sample project ZIP and the changelog section as notes, then publishes it.
      A tag whose version has no section (or an empty one) in `CHANGELOG.md`, or

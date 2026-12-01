@@ -248,7 +248,10 @@ activation, no fee per gateway.
 The sample project (`sample/project`) has these pages ready, plus a read-only
 overview trend and a page on a restricted configuration. Each release has it as
 `PowerChart-Ultra-Sample-Project-x.y.z.zip`, ready for the gateway's project
-import. Copy its `Trends` view into your project to start. Its demo script
+import, with the example views (`Trends`, `Timescale`, `Dashboard`, `Overview`,
+`Restricted`, `Batches`, `Sync`, `SyncTile` and `TwoCharts`); the repository's
+sample also has views only its end-to-end tests use (`Late`, `LongText`, `Limited`,
+`OwnRange`, `Pair`, `Pinned` and `Switch`), left out of the ZIP. Copy its `Trends` view into your project to start. Its demo script
 creates demo tags, users and history only on a gateway started with the
 environment variable `PCU_DEMO=1`, as the dev stack is; on any other gateway it
 does nothing, so no demo user with a known password appears.
@@ -1215,10 +1218,11 @@ your own machine, not a public site):
 <http://localhost:9188/data/perspective/client/powerchart/trends> (Core historian, with the
 bound pens Lab pH, Lab turbidity and Batch yield), `/timescale` (TimescaleDB historian), `/dashboard` (clean charts),
 `/overview`, `/restricted`, `/batches`, `/sync` (synchronised charts),
-`/twocharts` (two charts with one `urlKey`), `/limited` (a chart bound to a Time
-Range longer than it allows), `/pinned` (a tile beside a saved chart's page), `/switch`
-(a chart whose configuration two buttons switch), `/pair` (two editable charts, each with its
-own `urlKey`, on one saved chart's page) and the dev gateway's PowerChart Ultra page at
+`/twocharts` (two charts with one `urlKey`); for the end-to-end tests `/limited` (a chart bound
+to a Time Range longer than it allows), `/ownrange`, `/pinned` (a tile beside a saved chart's
+page), `/switch` (a chart whose configuration two buttons switch), `/pair` (two editable charts,
+each with its own `urlKey`, on one saved chart's page), `/late` and `/longtext`; and the dev
+gateway's PowerChart Ultra page at
 <http://localhost:9188/app/services/powerchart-ultra>.
 
 ## Licence

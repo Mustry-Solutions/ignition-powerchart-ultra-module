@@ -502,6 +502,8 @@ views = {
     "Sync": sync_page(),
     "SyncTile": sync_tile_view(),
     "TwoCharts": two_charts_page(),
+    # (Limited to LongText: views only the e2e suite uses, left out of the release's sample ZIP by
+    # ops/sample-zip.py, which names them.)
     "Limited": limited_page(),
     "OwnRange": own_range_page(),
     "Pinned": pinned_page(),
