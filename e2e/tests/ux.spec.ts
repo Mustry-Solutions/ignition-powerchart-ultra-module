@@ -78,6 +78,18 @@ test.describe('time picker', () => {
     });
 });
 
+/** Opens the page again once its address has settled (written 400 ms after a change), and waits until the chart has started. */
+async function reloadSettled(page: import('@playwright/test').Page): Promise<void> {
+    await expect.poll(async () => {
+        const before = await page.evaluate(() => location.hash);
+        await page.waitForTimeout(500);
+        return before === await page.evaluate(() => location.hash);
+    }).toBe(true);
+    await page.reload();
+    await expect(page.getByTestId('pcu-root')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('pcu-starting')).toHaveCount(0, { timeout: 30_000 });
+}
+
 test.describe('plots', () => {
     test('one plot, a plot per unit, a plot per pen, and a pen moved to a plot of its own', async ({ page }) => {
         await openChart(page);
@@ -120,7 +132,7 @@ test.describe('plots', () => {
         await expect(handle.getByTestId('pcu-axis-auto')).toBeVisible();
         // The link keeps it so.
         await expect.poll(() => page.evaluate(() => location.hash)).not.toBe(auto);
-        await page.reload();
+        await reloadSettled(page);
         await expect(page.locator('.pcu-axis-handle[data-plot="2"]').getByTestId('pcu-axis-auto')).toBeVisible({ timeout: 30_000 });
         await expect(page.getByTestId('pcu-axis-auto')).toHaveCount(1);
     });
@@ -351,7 +363,7 @@ test.describe('ways to show a pen', () => {
         await expect(auto.getByRole('button', { name: 'Reset' })).toBeVisible();
         // Kept by the state's value in the link: the colour is the chart's own once it opens again.
         await expect.poll(() => page.evaluate(() => location.hash)).not.toBe(unset);
-        await page.reload();
+        await reloadSettled(page);
         await openTab(page, 'pens');
         await page.getByTestId('pcu-pen').filter({ hasText: 'Line1/Mode' }).getByTestId('pcu-pen-states-swatch').click();
         const again = page.getByTestId('pcu-pen-editor').getByTestId('pcu-pen-states').locator('.pcu-states__row').filter({ hasText: 'Auto' });
