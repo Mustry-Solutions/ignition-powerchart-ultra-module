@@ -184,3 +184,23 @@ export async function gatewayLogin(page: Page): Promise<void> {
     await page.getByText(/^(continue|log in|sign in)$/i).last().click();
     await page.waitForURL(/\/app\//);
 }
+
+/**
+ * Changes a configuration's settings through the platform's resource API, from a page signed in to
+ * the gateway (gatewayLogin); answers its settings as they were, to put back.
+ */
+export async function editConfiguration(page: Page, name: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return page.evaluate(async ({ name, patch }) => {
+        const type = 'com.mustrysolutions.powerchartultra/configuration';
+        const session = await fetch('/data/app/session').then((r) => r.json());
+        const now = await fetch(`/data/api/v1/resources/find/${type}/${name}`).then((r) => r.json());
+        const r = await fetch(`/data/api/v1/resources/${type}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken },
+            body: JSON.stringify([{ name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+                config: { ...now.config, ...patch } }])
+        });
+        if (r.status !== 200) throw new Error(`The configuration ${name} was not changed: ${r.status} ${await r.text()}`);
+        return now.config;
+    }, { name, patch });
+}

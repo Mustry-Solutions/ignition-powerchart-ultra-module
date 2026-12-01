@@ -1,4 +1,4 @@
-import { expect, openChart, openTab, preset, signIn, test, unique } from './helpers';
+import { editConfiguration, expect, gatewayLogin, openChart, openTab, preset, signIn, test, unique } from './helpers';
 
 test('calculated pen: derivative of a tag pen', async ({ page }) => {
     await openChart(page);
@@ -383,3 +383,43 @@ for (const [route, historian] of [['/trends', 'Core'], ['/timescale', 'Timescale
         await expect(ours).toHaveCount(0);
     });
 }
+
+test('a historian note whose change can no longer be stored keeps its draft and says why', async ({ page, browser }) => {
+    await openChart(page);
+    await signIn(page, 'alice');
+    await preset(page, '7d');
+    const base = unique('Kept draft');
+    await page.getByTestId('pcu-note').click();
+    const plot = (await page.getByTestId('pcu-plot').boundingBox())!;
+    await page.mouse.click(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5);
+    await page.getByTestId('pcu-note-text').fill(base);
+    await page.getByTestId('pcu-dialog-ok').click();
+    await openTab(page, 'pens');
+    const ours = page.getByTestId('pcu-note-item').filter({ hasText: base });
+    await expect(ours).toHaveCount(1, { timeout: 30_000 });
+    await ours.locator('button').click();
+    await page.getByTestId('pcu-note-text').fill(`${base} changed`);
+    const gateway = await browser.newPage();
+    await gatewayLogin(gateway);
+    const was = await editConfiguration(gateway, 'default', { noteRoles: ['E2E-nobody'] });
+    try {
+        // The configuration changed in place: the dialog stays with its draft, and says it can no longer be saved.
+        await expect(page.getByTestId('pcu-note-stuck')).toContainText('can no longer be saved', { timeout: 30_000 });
+        await expect(page.getByTestId('pcu-note-text')).toHaveValue(`${base} changed`);
+        await expect(page.getByTestId('pcu-dialog-ok')).toBeDisabled();
+        await expect(page.getByTestId('pcu-note-local')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Cancel' }).click();
+        // Nothing was kept with the chart in its place.
+        await expect(ours).toHaveCount(1);
+        await expect(page.getByTestId('pcu-note-item').filter({ hasText: `${base} changed` })).toHaveCount(0);
+    } finally {
+        await editConfiguration(gateway, 'default', { noteRoles: was.noteRoles ?? [] });
+    }
+    // Removed again, so runs do not pile notes up.
+    await expect(ours.locator('button')).toBeEnabled({ timeout: 30_000 });
+    await ours.locator('button').click();
+    await page.getByTestId('pcu-note-delete').click();
+    await page.getByTestId('pcu-note-delete-confirm').click();
+    await expect(ours).toHaveCount(0);
+    await gateway.close();
+});

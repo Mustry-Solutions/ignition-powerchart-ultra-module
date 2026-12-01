@@ -1,4 +1,4 @@
-import { PASSWORD, SESSION, chartAction, expect, openChart, openTab, preset, sessionAs, signIn, test, unique } from './helpers';
+import { PASSWORD, SESSION, chartAction, editConfiguration, expect, gatewayLogin, openChart, openTab, preset, sessionAs, signIn, test, unique } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -119,6 +119,48 @@ test('a link to a chart that does not exist says so', async ({ browser }) => {
     const { context, page } = await sessionAs(browser, null, '/trends/doesNotExist1234');
     await expect(page.getByTestId('pcu-notice')).toContainText('There is no chart at this link');
     await context.close();
+});
+
+test('a chart left open by an admin who is one no longer offers only what the gateway allows', async ({ browser }) => {
+    const title = unique('E2E admin no longer');
+    const carol = await sessionAs(browser, 'carol');
+    await carol.page.getByTestId('pcu-save').click();
+    await carol.page.getByTestId('pcu-dialog-title').fill(title);
+    await carol.page.getByTestId('pcu-vis-everyone').check();
+    await carol.page.getByTestId('pcu-dialog-ok').click();
+    await expect(carol.page).toHaveURL(/\/trends\/[A-Za-z0-9]{16}/);
+    const id = carol.page.url().split('#')[0].split('/').pop()!;
+    const admin = await sessionAs(browser, 'admin', `/trends/${id}`);
+    await expect(admin.page.getByTestId('pcu-title')).toContainText(title);
+    // A draft on screen, which stays.
+    await preset(admin.page, '1d');
+    await expect(admin.page.getByTestId('pcu-changed')).toBeVisible();
+    await expect(admin.page.getByTestId('pcu-share')).toBeVisible();
+    const gateway = await browser.newPage();
+    await gatewayLogin(gateway);
+    const was = await editConfiguration(gateway, 'default', { adminRole: 'E2E-nobody' });
+    try {
+        // The list read again with the configuration: Share, Rename and Delete go; Save a copy stays.
+        await expect(admin.page.getByTestId('pcu-share')).toHaveCount(0, { timeout: 30_000 });
+        await admin.page.getByTestId('pcu-chart-menu').click();
+        await expect(admin.page.getByTestId('pcu-save-copy')).toBeEnabled();
+        await expect(admin.page.getByTestId('pcu-rename')).toHaveCount(0);
+        await expect(admin.page.getByTestId('pcu-delete')).toHaveCount(0);
+        await admin.page.keyboard.press('Escape');
+        await expect(admin.page.getByTestId('pcu-title')).toContainText(title);
+        await expect(admin.page.getByTestId('pcu-changed')).toBeVisible();
+        await expect(admin.page.getByTestId('pcu-range-label')).toHaveText('Last 24 hours');
+    } finally {
+        await editConfiguration(gateway, 'default', { adminRole: was.adminRole });
+    }
+    // An admin again: Share is back.
+    await expect(admin.page.getByTestId('pcu-share')).toBeVisible({ timeout: 30_000 });
+    await chartAction(carol.page, 'pcu-delete');
+    await carol.page.getByTestId('pcu-dialog-ok').click();
+    await expect(carol.page.getByTestId('pcu-toast')).toContainText('Chart deleted');
+    await gateway.close();
+    await admin.context.close();
+    await carol.context.close();
 });
 
 test('an admin opens and manages a private chart of someone else', async ({ browser }) => {
