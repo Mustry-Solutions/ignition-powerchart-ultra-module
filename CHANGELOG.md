@@ -12,6 +12,9 @@ All notable changes to PowerChart Ultra. The format follows
   keys under its name in other letters (`plant` on a table claimed as `Plant`) could be renamed:
   the check left that claim without its key but noted it as keyed, and the claim was left to a
   name no configuration has. Such a rename is now refused, saying to rename it to `Plant` first.
+- A running configuration renamed in other letters only (`plant` to `Plant`) runs under its new
+  name. Before, it ran on under the old one, so its chart table's claim from before keys never
+  took its key, and the rename that advice asks for did not help a running configuration.
 - On the TimescaleDB historian, the search for the last value before a range reads nothing raw in
   a window with nothing stored, as round 31 meant: through the platform such a window's Count
   comes as a row of no value, not as no row, so each such window was still read raw. Each window
