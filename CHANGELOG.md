@@ -25,6 +25,9 @@ All notable changes to PowerChart Ultra. The format follows
   and sorted them all.
 - A live value refused as `Bad_Unauthorized` now stops its pen as `Bad_AccessDenied` does: the
   same two refusals as the check before the subscription.
+- The release workflow publishes only for a pushed tag that is exactly `vX.Y.Z`, under that
+  tag. A manual run builds and signs only, whatever it is given (its `dry_run` input is gone):
+  before, a manual run with `dry_run` off published, under the branch's name as the tag.
 - A timer cancelled before its time (a request answered before its deadline) leaves the gateway's
   scheduler at once instead of staying queued until its delay.
 
