@@ -758,6 +758,41 @@ class HistoryRequestsTest {
     }
 
     @Test
+    void aBarsAnswersLastPassEndsByTheRequestsOwnDeadlineAndItsDataAnswersAsTimedOut() throws Exception {
+        // (A request of 1.5 s whose pens are read at once: its last pass never answers.)
+        permissionsWait = new CompletableFuture<>();
+        long before = System.currentTimeMillis();
+        JsonObject out = requests(3, 1_500).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"))).get(15, TimeUnit.SECONDS)
+            .getAsJsonObject("pens");
+        long took = System.currentTimeMillis() - before;
+        assertTrue(took < ReadAuthorization.CHECK_MS - 1_000, "answered by its own deadline, not 5 s past it: " + took);
+        for (String k : List.of("b0", "b1")) {
+            assertEquals("timeout", out.getAsJsonObject(k).get("error").getAsString(), out.toString());
+            assertFalse(out.getAsJsonObject(k).has("t"), out.toString());
+        }
+    }
+
+    @Test
+    void aBarsAnswerWhosePenTimedOutAtTheDeadlineGetsNoFreshTimeForItsLastPass() throws Exception {
+        // (b1's read holds past the deadline; b0 is read at once. At the deadline b1 answers as timed
+        // out and the last pass, for b0, has no time left: b0 is not sent either.)
+        historian.hold = new CountDownLatch(1);
+        historian.holdOnly = "Flow1";
+        long before = System.currentTimeMillis();
+        JsonObject out = requests(3, 1_500).bars(access, "", 0, "", START, NOW, "Europe/Brussels", List.of(
+            new HistoryRequests.BarPen("b0", "[default]Line1/Flow0", 1, "hour", "sum"),
+            new HistoryRequests.BarPen("b1", "[default]Line1/Flow1", 1, "hour", "sum"))).get(15, TimeUnit.SECONDS)
+            .getAsJsonObject("pens");
+        assertTrue(System.currentTimeMillis() - before < ReadAuthorization.CHECK_MS - 1_000);
+        for (String k : List.of("b0", "b1")) {
+            assertEquals("timeout", out.getAsJsonObject(k).get("error").getAsString(), out.toString());
+            assertFalse(out.getAsJsonObject(k).has("t"), out.toString());
+        }
+    }
+
+    @Test
     void theLastCheckRefusesATagFoundReadableUnderOtherSecurityLevels() {
         TagRef t = new TagRef("default", List.of("Line1", "Flow"));
         ReadAuthorization.stillAllowed(rules(List.of(), 7).under(OPERATOR), new ReadAuthorization.Allowed(t, null, OPERATOR));

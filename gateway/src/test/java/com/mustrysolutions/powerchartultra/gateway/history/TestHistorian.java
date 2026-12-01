@@ -31,6 +31,8 @@ final class TestHistorian {
     final AtomicInteger running = new AtomicInteger();
     final AtomicInteger mostRunning = new AtomicInteger();
     volatile CountDownLatch hold = new CountDownLatch(0);
+    /** Set: only the reads of a path containing this text wait for {@code hold}. */
+    volatile String holdOnly;
     /** False: a historian that cannot count (its Count is no number). */
     volatile boolean counting = true;
     /** What its Count says of the values it holds (all of them, or fewer: one that leaves some out). */
@@ -63,7 +65,9 @@ final class TestHistorian {
                 int now = running.incrementAndGet();
                 mostRunning.accumulateAndGet(now, Math::max);
                 try {
-                    hold.await(30, TimeUnit.SECONDS);
+                    if (holdOnly == null || String.valueOf(p.getPaths()).contains(holdOnly)) {
+                        hold.await(30, TimeUnit.SECONDS);
+                    }
                     if (fails.test(p)) {
                         throw new IllegalStateException("The historian failed this read.");
                     }

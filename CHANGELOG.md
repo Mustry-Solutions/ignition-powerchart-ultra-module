@@ -14,6 +14,9 @@ All notable changes to PowerChart Ultra. The format follows
   a longer one marked `cut: true`, and at most 2 MB of note text in all, the newest notes first
   (those on screen before the margin), `truncated` saying the rest were left out. Before, a
   thousand long notes went out whole.
+- A bars answer's last permission pass ends by the request's own deadline: a pen that timed out
+  there no longer gives the pens read before it 5 s more past the deadline. Data whose pass
+  cannot end in time is answered as a timeout.
 
 ### Gateway: review round 27
 
