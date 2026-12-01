@@ -447,8 +447,10 @@ Perspective session.
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
-    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`).
-  - `zip.ts`: zip.
+    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`); each
+    xlsx sheet's XML made row by row only as the zip writer reads it, in chunks of `SHEET_CHUNK`.
+  - `zip.ts`: zip, each entry's chunks counted (CRC, size) and written through its `Deflater`
+    (`exporter.ts` `xlsxDeflater`: CompressionStream as they come) before the next is made.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
     too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,

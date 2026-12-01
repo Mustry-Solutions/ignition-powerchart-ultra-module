@@ -29,6 +29,10 @@ All notable changes to PowerChart Ultra. The format follows
   A configuration that is made or removed, or whose chart database or table prefix changed,
   starts the chart again as a switch of configuration does. Before, an open chart kept the
   settings it started with until the page was opened again.
+- An Excel export is compressed as each sheet is written, in chunks of about 1 MB, instead of
+  every sheet's XML being made whole first (about 190 bytes a numeric row, so 5 million rows held
+  about a gigabyte before compression). A browser without `CompressionStream` refuses an Excel file
+  past 256 MB and says to choose a shorter range or export CSV.
 
 ### Gateway: review round 25
 

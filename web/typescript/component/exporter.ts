@@ -8,12 +8,12 @@
 import { boundAnswers, BoundPenDef, coverWords } from '../chart/boundPens';
 import {
     buildTable, calcTooLarge, csvParts, ExportInfo, ExportPen, exportRefusal, exportSize, fileName, fileTooLarge, MAX_EXPORT_CELLS, MAX_EXPORT_TEXT,
-    readTooLarge, textSize, textTooLarge, xlsxEntries, xlsxRefusal
+    MAX_XLSX_STORED, readTooLarge, textSize, textTooLarge, xlsxEntries, xlsxRefusal, xlsxTooLarge
 } from '../chart/exportData';
 import { CalcOptions, CalcTooLarge } from '../chart/penData';
 import { PenData, PenResult, readSeries } from '../chart/series';
 import { PenState } from '../chart/state';
-import { zip, ZipEntry } from '../chart/zip';
+import { Deflater, zip } from '../chart/zip';
 import { OutputRange } from './ChartOutput';
 import { errorText } from './errors';
 
@@ -253,16 +253,50 @@ async function readAll(r: Pick<ExportRequest, 'request' | 'progress'>, token: st
     return { data: out, prior };
 }
 
-async function deflate(chunks: Uint8Array[]): Promise<Uint8Array[] | undefined> {
-    const CS = (globalThis as unknown as { CompressionStream?: new (f: string) => TransformStream }).CompressionStream;
-    if (!CS) return undefined;
-    try {
-        const stream = new Blob(chunks as BlobPart[]).stream().pipeThrough(new CS('deflate-raw'));
-        const buf = new Uint8Array(await new Response(stream).arrayBuffer());
-        return [buf];
-    } catch {
-        return undefined;
+/**
+ * What an xlsx entry is written through: raw deflate as its chunks come (CompressionStream), so an
+ * entry is held only compressed; without CompressionStream stored as it comes, refused once the
+ * file's uncompressed content passes MAX_XLSX_STORED.
+ */
+export function xlsxDeflater(): () => Deflater {
+    const CS = (globalThis as unknown as { CompressionStream?: new (f: string) => TransformStream<Uint8Array, Uint8Array> }).CompressionStream;
+    if (!CS) {
+        let held = 0;
+        return () => {
+            const body: Uint8Array[] = [];
+            return {
+                write: async (chunk) => {
+                    held += chunk.length;
+                    if (held > MAX_XLSX_STORED) throw new ExportTooLarge(xlsxTooLarge());
+                    body.push(chunk);
+                },
+                end: async () => ({ body, deflated: false })
+            };
+        };
     }
+    return () => {
+        const cs = new CS('deflate-raw');
+        const writer = cs.writable.getWriter();
+        const body: Uint8Array[] = [];
+        // (Read as it is written: the stream holds only what it has not handed on yet.)
+        const reading = (async () => {
+            const reader = cs.readable.getReader();
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) return;
+                body.push(value);
+            }
+        })();
+        reading.catch(() => undefined);
+        return {
+            write: (chunk) => writer.write(chunk),
+            end: async () => {
+                await writer.close();
+                await reading;
+                return { body, deflated: true };
+            }
+        };
+    };
 }
 
 /** The gateway's "too much for an export" refusals (points, or a page's bytes), as their own kind so the chart can say what to do. */
@@ -343,11 +377,9 @@ export async function runExport(r: ExportRequest, save: (file: Blob, name: strin
     if (r.kind === 'csv') {
         blob = new Blob(csvParts(table, r.info.timeZone), { type: 'text/csv;charset=utf-8' });
     } else {
-        const entries: ZipEntry[] = xlsxEntries(table, pens, r.info);
-        for (const e of entries) {
-            e.deflated = await deflate(e.data);
-        }
-        blob = new Blob(zip(entries) as BlobPart[], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        // (Each sheet made, deflated and let go of as it is written: none is held uncompressed.)
+        blob = new Blob(await zip(xlsxEntries(table, pens, r.info), xlsxDeflater()) as BlobPart[],
+            { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     }
     save(blob, name);
     return `${name}: ${table.times.length.toLocaleString('en')} row(s)`;
