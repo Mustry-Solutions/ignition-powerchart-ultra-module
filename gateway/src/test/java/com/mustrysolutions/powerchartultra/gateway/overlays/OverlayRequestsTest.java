@@ -453,7 +453,7 @@ class OverlayRequestsTest {
     /** A note on Line1/Level, stored at {@code NOW}: its id. */
     private static String levelNote(Notes store) throws Exception {
         return new HistorianNotes(store, HistoryService.Threads.NONE, Long.MAX_VALUE).add(HistorianNotesTest.at(LEVEL), null,
-            NOW, null, "Level probe cleaned", HistorianNotesTest.ANY).id();
+            NOW, null, "Level probe cleaned", HistorianNotesTest.SAME, HistorianNotesTest.ANY).id();
     }
 
     @Test
@@ -787,6 +787,71 @@ class OverlayRequestsTest {
         }
         assertEquals(List.of("write null", "left"), entered);
         assertEquals(0, store.stored.size());
+    }
+
+    /**
+     * With no historians named, a write's place is taken by the tag's historian as last read from it,
+     * which may wait for a tag read: the tag's read permissions are tightened meanwhile, the session's
+     * levels unchanged. Read again once the place is taken, so nothing is written.
+     */
+    private HistoryService.Threads tightenedWhileThePlaceWaits(List<String> entered) {
+        return waitingPlace(entered, () -> {
+            denied.add("[default]line1/flow");
+            denied.add("[default]line1/level");
+        });
+    }
+
+    @Test
+    void aNoteWhoseTagIsTightenedWhileItsHistorianIsLookedUpForItsPlaceIsNotAdded() throws Exception {
+        Notes store = new Notes();
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, tightenedWhileThePlaceWaits(entered));
+        var write = o.saveNote(access, "[default]Line1/Flow", "", 0, NOW, 0, "Filter changed");
+        var e = assertThrows(ExecutionException.class, () -> write.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(0, store.stored.size());
+        assertEquals(List.of("write null", "left"), entered);
+    }
+
+    @Test
+    void aNoteWhoseTagIsTightenedWhileItsHistorianIsLookedUpForItsPlaceIsNotChanged() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, tightenedWhileThePlaceWaits(entered));
+        var change = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW, 0, "Changed");
+        var e = assertThrows(ExecutionException.class, () -> change.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals("Level probe cleaned", store.stored.get(0).getData());
+        // (The note read in its turn, then the write's place, then refused: nothing written.)
+        assertEquals(List.of("read [default]Line1/Level", "write null", "left"), entered);
+    }
+
+    @Test
+    void aNoteWhoseTagIsTightenedWhileItsHistorianIsLookedUpForItsPlaceIsNotMoved() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, tightenedWhileThePlaceWaits(entered));
+        var move = o.saveNote(access, "[default]Line1/Level", id, NOW, NOW + 1_000, 0, "Moved");
+        var e = assertThrows(ExecutionException.class, () -> move.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(1, store.stored.size(), "nothing stored, nothing removed");
+        assertEquals(id, store.stored.get(0).getStorageId().toString());
+    }
+
+    @Test
+    void aNoteWhoseTagIsTightenedWhileItsHistorianIsLookedUpForItsPlaceIsNotRemoved() throws Exception {
+        Notes store = new Notes();
+        String id = levelNote(store);
+        List<String> entered = new java.util.concurrent.CopyOnWriteArrayList<>();
+        Timed o = overlays(new ReadQueue(pool, 1), 10_000, store, tightenedWhileThePlaceWaits(entered));
+        var remove = o.deleteNote(access, "[default]Line1/Level", id, NOW);
+        var e = assertThrows(ExecutionException.class, () -> remove.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof SecurityException, e.toString());
+        assertEquals(1, store.stored.size());
+        assertEquals(List.of("read [default]Line1/Level", "write null", "left"), entered);
     }
 
     @Test

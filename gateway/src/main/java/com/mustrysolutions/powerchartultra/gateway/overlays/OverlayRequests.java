@@ -29,13 +29,15 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
  * queued (to refuse at once what is not allowed), when its turn comes, and right before its answer
  * goes out or its note is written. That last check reads nothing: the tags' historians are read
  * first (each still the one it was read from), then the session's user, their permissions, the
- * alarm journal and the rules are resolved as they are at that moment. A note write takes its
- * place on the query threads by the historian its tag was allowed on before that last check, so
- * nothing waits between the check and the write. A change or removal of a note is made in the
- * note's turn over the gateway ({@link NoteMoves}): in it, the note read again, then its tag's
- * permissions and historian, and for a move again before it removes the note it moved
- * ({@link HistorianNotes#change}, {@link HistorianNotes#delete}). A note is changed or removed only
- * on the tag its historian has it on.
+ * alarm journal and the rules are resolved as they are at that moment. Every note write (an
+ * add, a change, a move's two writes, a removal) goes in one order: its place on the query threads
+ * taken by the historian its tag was allowed on (with none named, by the tag's historian, which may
+ * wait for a tag read), then its tag's permissions and historian read again, then that last check
+ * and the deadline, then the write, so nothing waits between the check and the write and nothing
+ * the place waited for is missed. A change or removal of a note is made in the note's turn over the
+ * gateway ({@link NoteMoves}), the note read again first ({@link HistorianNotes#change},
+ * {@link HistorianNotes#delete}). A note is changed or removed only on the tag its historian has
+ * it on.
  */
 public final class OverlayRequests {
 
@@ -154,7 +156,7 @@ public final class OverlayRequests {
                     ? notes.change(tag, id, noteTime, time, end, text, t -> again(access, t, deadline),
                         t -> mayWrite(access, t),
                         stored -> done.accept(noteSaved(stored.id(), stored.type(), HistorianNotes.MOVE_UNKNOWN)))
-                    : notes.add(tag, null, time, end, text, t -> mayWrite(access, t));
+                    : notes.add(tag, null, time, end, text, t -> again(access, t, deadline), t -> mayWrite(access, t));
             } catch (Errors.Invalid e) {
                 throw new ChartException(Code.INVALID, e.getMessage());
             }
@@ -206,9 +208,9 @@ public final class OverlayRequests {
     }
 
     /**
-     * Right before a note is written, its place on the query threads taken: the user, their
-     * permissions and the rules as they are now, against the tag and the historian it was allowed
-     * on, with nothing read in between.
+     * Right before a note is written, its place on the query threads taken and its tag read again
+     * ({@link #again}): the user, their permissions and the rules as they are now, against the tag
+     * and the historian it was allowed on, with nothing read in between.
      */
     private static void mayWrite(Access access, Allowed tag) throws ChartException {
         mayNote(access.writer());
@@ -216,10 +218,11 @@ public final class OverlayRequests {
     }
 
     /**
-     * After the last read a change or removal makes before each of its writes (its note read again in
-     * its turn, a move's new note stored): the tag's read permissions under the session's levels now and its historian read
-     * again (one bounded read, by {@code deadline}; the same historian when historians are named).
-     * Then {@link #mayWrite} decides, reading nothing.
+     * Before each note write, in its place on the query threads after every other read it makes (its
+     * note read again in its turn, a move's new note stored, the historian its place was taken by):
+     * the tag's read permissions under the session's levels now and its historian read again (one
+     * bounded read, by {@code deadline}; the same historian when historians are named). Then
+     * {@link #mayWrite} decides, reading nothing.
      */
     private static Allowed again(Access access, Allowed tag, long deadline) throws Exception {
         return ReadAuthorization.pinned(tag,
