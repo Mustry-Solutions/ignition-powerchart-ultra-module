@@ -127,18 +127,25 @@ public final class TagAccess {
         if (q.isGood() || q.is(QualityCode.Bad_NotFound)) {
             return null;
         }
-        if (q.is(QualityCode.Bad_AccessDenied) || q.is(QualityCode.Bad_Unauthorized)) {
+        if (refused(q)) {
             return refusal(tag.full());
         }
         return undecided(tag.full(), q.getName());
     }
 
     /**
-     * Whether a value is the platform's refusal of a read: {@code Bad_AccessDenied}, of the tag or of
-     * its provider. (Of a subscribed value: there a bad value is a value, and a refusal is this.)
+     * Whether a value is the platform's refusal of a read: {@code Bad_AccessDenied} or
+     * {@code Bad_Unauthorized}, of the tag or of its provider, the same refusals as
+     * {@link #refusalOf}. (Of a subscribed value: there a bad value is a value, and a refusal is this.)
      */
     public static boolean denied(QualifiedValue qv) {
-        return qv == null || qv.getQuality() == null || qv.getQuality().is(QualityCode.Bad_AccessDenied);
+        QualityCode q = qv == null ? null : qv.getQuality();
+        return q == null || refused(q);
+    }
+
+    /** The platform's refusal of a read under the session's levels. */
+    private static boolean refused(QualityCode q) {
+        return q.is(QualityCode.Bad_AccessDenied) || q.is(QualityCode.Bad_Unauthorized);
     }
 
     /** What the browser is told of a tag it may not read: the path it sent, never anything read from the tag. */
