@@ -11,7 +11,7 @@ import {
     Clip, clipOf, clipShown, followTime, fullTime, joinPlan, RangeSource, rangeSources, SharedTime, SyncMember, syncGroups, timeKey,
     tracesKey
 } from '../chart/sync';
-import { RangeHistory } from '../chart/timeModel';
+import { adaptOnScreen, AdaptedChart, ChartLimits, RangeHistory } from '../chart/timeModel';
 import { BoundRange, boundRange, boundZone, fixedBound, RangeExpr } from '../chart/timeRange';
 
 /** The part of the chart's state the link reads and writes. */
@@ -100,6 +100,19 @@ export class SyncLink {
     restored(chart: ChartState, full: SharedTime): void {
         this.clipTo(chart, full);
         this.taken = chart.expr && full.zone ? { expr: chart.expr, zone: full.zone } : null;
+    }
+
+    /**
+     * The chart on screen under limits changed in place (its configuration's): cut only when it no
+     * longer fits (adaptOnScreen, null: it fits). Cut to a shorter maximum range, it still stands
+     * for the range it stood for (its group's, a bound Time Range's, its own), so the group and the
+     * Time Range keep their range and only this chart shows less. Worked out from the chart then on
+     * screen (from a state update: it may run twice, with the same outcome).
+     */
+    onLimits(chart: ChartState, limits: ChartLimits, now: number): AdaptedChart | null {
+        const cut = adaptOnScreen(chart, limits, now);
+        if (cut && cut.cutSpan !== null) this.clipTo(cut.state, this.fullOf(chart));
+        return cut;
     }
 
     /** The range shown is cut to the configuration's maximum range (the group's or the Time Range's is longer). */

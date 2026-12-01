@@ -51,6 +51,8 @@ export interface Deflater {
     write(chunk: Uint8Array): Promise<void>;
     /** The entry's body once all of it was written, and whether it is deflated. */
     end(): Promise<{ body: Uint8Array[]; deflated: boolean }>;
+    /** Making the entry failed: what it holds goes, and nothing more is written through it. */
+    abort?(reason: unknown): Promise<void>;
 }
 
 /** Stores an entry's content as it is (every chunk kept). */
@@ -66,7 +68,7 @@ function size(chunks: Uint8Array[]): number {
     return chunks.reduce((s, c) => s + c.length, 0);
 }
 
-function header(sig: number, fields: Array<[number, 2 | 4]>, extra: Uint8Array[]): Uint8Array {
+function header(sig: number, fields: Array<[number, 2 | 4]>): Uint8Array {
     const len = 4 + fields.reduce((s, [, w]) => s + w, 0);
     const b = new Uint8Array(len);
     const dv = new DataView(b.buffer);
@@ -77,7 +79,6 @@ function header(sig: number, fields: Array<[number, 2 | 4]>, extra: Uint8Array[]
         else dv.setUint32(o, v >>> 0, true);
         o += w;
     }
-    void extra;
     return b;
 }
 
@@ -99,25 +100,33 @@ export async function zip(entries: ZipEntry[], deflater: () => Deflater = stored
         const crc = new Crc32();
         let raw = 0;
         const d = deflater();
-        for (const chunk of e.chunks()) {
-            crc.update(chunk);
-            raw += chunk.length;
-            await d.write(chunk);
+        let made: { body: Uint8Array[]; deflated: boolean };
+        try {
+            for (const chunk of e.chunks()) {
+                crc.update(chunk);
+                raw += chunk.length;
+                await d.write(chunk);
+            }
+            made = await d.end();
+        } catch (err) {
+            // (The deflater lets go of what it holds; the failure is the entry's, as it is.)
+            await d.abort?.(err).catch(() => undefined);
+            throw err;
         }
-        const { body, deflated } = await d.end();
+        const { body, deflated } = made;
         const method = deflated ? 8 : 0;
         const comp = size(body);
         const local = header(0x04034b50, [[20, 2], [0x0800, 2], [method, 2], [DOS_TIME, 2], [DOS_DATE, 2], [crc.value(), 4],
-            [comp, 4], [raw, 4], [name.length, 2], [0, 2]], []);
+            [comp, 4], [raw, 4], [name.length, 2], [0, 2]]);
         out.push(local, name, ...body);
         central.push(header(0x02014b50, [[20, 2], [20, 2], [0x0800, 2], [method, 2], [DOS_TIME, 2], [DOS_DATE, 2],
-            [crc.value(), 4], [comp, 4], [raw, 4], [name.length, 2], [0, 2], [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]], []),
+            [crc.value(), 4], [comp, 4], [raw, 4], [name.length, 2], [0, 2], [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]]),
         name);
         offset += local.length + name.length + comp;
     }
     const cdSize = size(central);
     out.push(...central);
     out.push(header(0x06054b50, [[0, 2], [0, 2], [entries.length, 2], [entries.length, 2], [cdSize, 4], [offset, 4],
-        [0, 2]], []));
+        [0, 2]]));
     return out;
 }

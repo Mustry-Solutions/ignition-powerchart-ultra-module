@@ -287,9 +287,13 @@ Advanced** on a new configuration), and a row menu with Edit, Rename,
 Duplicate, Test Connection, Disable and Delete. A change applies at once,
 without a gateway restart, also to the charts open on it: they keep what is on
 screen and take the new limits, state colours and permissions (a chart that no
-longer fits is cut, and says so). A change of the database connection or table
-prefix, or a configuration made, removed or renamed, starts those charts again
-as a change of their `configuration` prop does.
+longer fits is cut, and says so; in a sync group only that chart shows less,
+the group keeps its range). Their tag tree starts again and their tags are read
+again; a change of what may be read (the roots, the historians, the alarm
+journal) also reads their history, bars, comparisons, notes and alarms again,
+keeping the chart's pens and settings. A change of the database connection or
+table prefix, or a configuration made, removed or renamed, starts those charts
+again as a change of their `configuration` prop does.
 
 - **Status**: RUNNING (with the saved chart count, checked in the background
   about every 15 seconds), NO DATABASE (charts can be explored, not saved),

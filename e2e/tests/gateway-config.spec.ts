@@ -680,3 +680,50 @@ test('gateway page: a chart open on a configuration takes a lower pen limit at o
         await chart.context().close();
     }
 });
+
+test('gateway page: a chart open on a configuration follows its roots widened and narrowed: the tag tree and the pens', async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    // A chart on 'restricted' (Line1 only) with a pen of Line1 and one of Line2, which it refuses.
+    const chart = await (await browser.newContext()).newPage();
+    const paths = ['Line1/Flow', 'Line2/Flow'].map((x) => `[default]PowerChartDemo/${x}`);
+    await openChart(chart, `/restricted#pcu=${encodeStateForTest(paths)}`);
+    const pen = (name: string) => chart.getByTestId('pcu-pen').filter({ hasText: name });
+    const folder = (path: string) => chart.locator(`[data-testid=pcu-folder][data-path="[default]PowerChartDemo${path}"]`);
+    await openTab(chart, 'pens');
+    await expect(pen('Line1/Flow').locator('.pcu-pen__stat')).toContainText(/points?/, { timeout: 30_000 });
+    await expect(pen('Line2/Flow').locator('.pcu-error')).toBeVisible({ timeout: 30_000 });
+    await openTab(chart, 'tags');
+    await expect(folder('/Line1')).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 });
+    await expect(folder('/Line2')).toHaveCount(0);
+    await gatewayLogin(page);
+    const find = async () => (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/restricted`)).json;
+    const was = (await find()).config.browseRoots;
+    const put = async (value: unknown) => {
+        const now = await find();
+        const r = await api(page, 'PUT', `/data/api/v1/resources/${TYPE}`, [{
+            name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+            config: { ...now.config, browseRoots: value }
+        }]);
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+    };
+    try {
+        // Widened to the whole demo: the tree starts again from the new root, and Line2's pen is read.
+        await put(['[default]PowerChartDemo']);
+        await expect(folder('')).toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+        await expect(folder('/Line2')).toBeVisible();
+        await openTab(chart, 'pens');
+        await expect(pen('Line2/Flow').locator('.pcu-error')).toHaveCount(0, { timeout: 20_000 });
+        await expect(pen('Line2/Flow').locator('.pcu-pen__stat')).toContainText(/points?/, { timeout: 20_000 });
+        // Narrowed again: Line2's values go, its pen refused, and the tree has no Line2.
+        await put(was);
+        await expect(pen('Line2/Flow').locator('.pcu-error')).toBeVisible({ timeout: 20_000 });
+        await expect(pen('Line2/Flow').locator('.pcu-pen__stat')).toHaveCount(0);
+        await expect(pen('Line1/Flow').locator('.pcu-pen__stat')).toContainText(/points?/, { timeout: 20_000 });
+        await openTab(chart, 'tags');
+        await expect(folder('/Line1')).toHaveAttribute('aria-expanded', 'true', { timeout: 20_000 });
+        await expect(folder('/Line2')).toHaveCount(0);
+    } finally {
+        await put(was);
+        await chart.context().close();
+    }
+});

@@ -530,7 +530,8 @@ Perspective session.
     `LIVE_HELD_PEN` points per pen and `LIVE_HELD_CHART` per chart, past which a pen's held values
     are dropped and read again as skipped ones, `boundHeld`; a live chart whose read failed waits 10 s and up to a minute before it reads
     the same again, and a whole read that said `busy` or `timeout` is made again after that wait
-    on a fixed range too, what the chart said of it taken away once a read comes through
+    on a fixed range too (also a refresh of a range already loaded, while the chart still shows
+    it for the same pens), what the chart said of it taken away once a read comes through
     (`recovered`); a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
@@ -586,15 +587,23 @@ Perspective session.
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
     write's answer closes or fails only the dialog that asked. The historian writes stay
     `OverlayLoader`'s.
-  - A `configChanged` event from the gateway (`gateway.ts`, `onConfigChanged`) reads the
-    configuration again (`init`) and takes it in place (`PowerChartUltra.configChanged`): the
-    user's permissions, its problem, its limits (the chart on screen cut only when it no longer
-    fits, `chart/timeModel.ts` `adaptOnScreen`), state colours, alarms and the saved charts' list;
-    one that came or went, or whose chart table changed (`chartTable` when the gateway names it,
-    else whether it saves charts), is a switch of configuration (`chart/actions.ts` `configChange`).
-  - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
+  - `ConfigLink.ts`: a plain class with a host for the chart's configuration: the start (`init`,
+    made again after the backoff), a switch of configuration (`switchConfiguration`, from a change
+    of the `configuration` prop) and a `configChanged` event from the gateway (`gateway.ts`,
+    `onConfigChanged`, `changed`): `init` read again, the newest read taken, a read that did not
+    come through made again after the backoff, and taken in place (the component's `takeConfig`:
+    the user's permissions, its problem, its limits, the chart on screen cut only when it no
+    longer fits and only for itself, `SyncLink.onLimits` from the chart then on screen; state
+    colours, alarms and the saved charts' list); one that came or went, or whose chart table
+    changed (`chartTable` when the gateway names it, else whether it saves charts), is a switch of
+    configuration (`chart/actions.ts` `configChange`). Every change taken in place starts the tag
+    tree and search again (`treeGeneration`) and reads the tag info again, a failed one too
+    (`TagInfoLoader.renew`); one whose `readRevision` moved, or not said (`readPolicyChanged`),
+    first clears history, bars, comparisons, notes, alarms and tag info (`clearReads`), the chart
+    and its settings kept, and reads them again.
+  - A switch of configuration (`ConfigLink.generation`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
-    opens again), and `SidePanel` starts its tag tree and search again on the same generation.
+    opens again), and `SidePanel` starts its tag tree and search again (`treeGeneration`).
   - `ChartOutput.ts`: a plain class with a host for props.output: the range bindings read
     (`outputRange`, from as far back as a comparison needs), sampled while live (`liveStep`), held
     at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
@@ -682,7 +691,7 @@ Protocol:
   `configuration.readRevision` another text once what decides what the chart may read and see
   changed (a hash of its browse roots and allowed historians, ignoring case and order, its alarm
   journal and whether its settings are valid; never a description, limit, state colour or role),
-  null when no configuration runs.
+  null when no configuration runs; the chart then reads what it shows again.
 - **Authorization.** Every request is checked on the gateway: the user comes from the
   session, the configuration from the component's props (read on the session queue), every
   tag path against the configuration's roots and historians. A request keeps one context

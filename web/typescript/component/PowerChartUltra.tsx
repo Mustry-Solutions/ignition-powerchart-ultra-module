@@ -2,7 +2,7 @@ import * as React from 'react';
 import {
     AbstractUIElementStore, Component, ComponentMeta, ComponentProps, PComponent, PropertyTree, Size2d
 } from '@inductiveautomation/perspective-client';
-import { chartActions, configChange, configProblem, openRefused, startNotice, UserInfo } from '../chart/actions';
+import { chartActions, openRefused, startNotice, UserInfo } from '../chart/actions';
 import { Loaded, noDataShown } from '../chart/aggregation';
 import { AxisLayout, dragAxis, zoomAxis } from '../chart/axes';
 import { BoundPenDef, boundNotesIn, parseAnnotations, parseBoundPens } from '../chart/boundPens';
@@ -36,7 +36,7 @@ import {
     Note, penLimit, PenLimitSource, PenState, sameChart, viewPen
 } from '../chart/state';
 import {
-    adaptChart, adaptNotice, adaptOnScreen, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
+    adaptChart, adaptNotice, ChartLimits, emptyChart, emptyHistory, finalReadDue, followClock, goToNow, pan, pickRange, popHistory,
     pushHistory, RangeHistory, restore, setLive, setRange, shiftHalf, viewBlank, zoom, zoomOut
 } from '../chart/timeModel';
 import { RangeExpr, rangeLabel } from '../chart/timeRange';
@@ -59,28 +59,11 @@ import { PlotLayout, Toolbar } from './Toolbar';
 import { ChartSettings } from './ChartSettings';
 import { PenEditor } from './PenEditor';
 import { ChartGenerations, ChartScoped, editorBox, editorOn, stepPen } from '../chart/editor';
-import { errorText, startAgain } from './errors';
+import { errorText } from './errors';
+import { ConfigInfo, ConfigLink, ConfigNotice, Init } from './ConfigLink';
 
 // Must match PowerChartUltraModule.COMPONENT_ID on the Java side.
 export const COMPONENT_TYPE = 'mustrysolutions.powerchartultra.chart';
-
-interface ConfigInfo {
-    name: string;
-    exists: boolean;
-    savesCharts: boolean;
-    /** The chart table configured, as an opaque text (null: none; see configChange). */
-    chartTable?: string | null;
-    problem?: string;
-    /** The configuration's limits; null: no limit (pens: the gateway's limit, see penLimit). */
-    maxPens: number | null;
-    /** The most pens a chart may have here, as the gateway counts. */
-    penLimit: number;
-    maxRangeMs: number | null;
-    maxExportPoints: number | null;
-    alarms: boolean;
-    /** State colours for every chart of the configuration, as "Cleaning = #2f6fb0" lines. */
-    stateColors?: string[];
-}
 
 interface Me extends UserInfo {
     /** May add, change and remove notes on the pens' tags (historian annotations). */
@@ -300,13 +283,13 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             this.delegate = d;
             this.unsubscribe.push(d.onLive((s, g, r, f, n, l) => this.loader.onLive(s, g, r, f, n, l)),
                 d.onSeries((seq, key, s, loadId) => this.loader.onSeries(seq, key, s, loadId)),
-                d.onConfigChanged(() => void this.configChanged()));
+                d.onConfigChanged(() => void this.configLink.changed()));
         }
         window.addEventListener('hashchange', this.address.onHashChange);
         window.addEventListener('popstate', this.address.onPopState);
         window.addEventListener('pagehide', this.address.flushUrl);
         this.address.claim();
-        this.start();
+        void this.configLink.start();
     }
 
     /** Bound pen ids seen so far: one that appears later and is marked visible joins the chart. */
@@ -404,8 +387,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         window.clearInterval(this.ticker);
         window.clearInterval(this.futureTicker);
         window.clearInterval(this.limitsTicker);
-        window.clearTimeout(this.startTimer);
-        window.clearTimeout(this.configTimer);
+        this.configLink.dispose();
         this.areaObserver?.disconnect();
         this.loader.dispose();
         this.bars.dispose();
@@ -427,7 +409,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         if (prev.props.configuration !== p.configuration) {
             // (Also while starting or after a failed start: the start under the old one ends, its
             // init answer is not used, and the chart starts again under the new one.)
-            this.switchConfiguration();
+            this.configLink.switchConfiguration();
             return;
         }
         if (prev.props.boundPens !== p.boundPens) this.addLateBoundPens();
@@ -498,28 +480,53 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         }
     }
 
-    /** Counts the configurations the chart switched to: a reply for one before is dropped (see switchConfiguration). */
-    private configGen = 0;
     /** What stops each export running (exportChart's onSwitch). */
     private exportStops = new Set<() => void>();
 
     /**
-     * The component's configuration changed. Nothing read from the gateway under the old one stays,
-     * replies on their way neither (the new one may allow other tags, historians and ranges, and
-     * have another chart database): tag info and limits, history, bars and the range they cover,
-     * comparisons, alarms and notes, the roles to share with, the saved charts' list, favourites
-     * and stars, and the saved chart on screen with its title (the side panel's tag tree and
-     * search start again too, see its generation). A new chart generation drops the replies; the
-     * chart on screen stays, unsaved, and is read again under the new configuration once its init
-     * is in (start). A saved chart the view asks for (its chartId, or the page's path) opens again
-     * there, with its access checked under the new configuration. A chart that had not started yet
-     * (its init on its way) or could not start starts anew.
+     * The chart's configuration: its start, a switch of configuration and a change taken in place
+     * (ConfigLink.ts), carried out here.
      */
-    private switchConfiguration() {
-        this.configGen++;
-        // (A start made again after a failure is this start now.)
-        window.clearTimeout(this.startTimer);
-        this.startFailures = 0;
+    private configLink: ConfigLink<Me> = new ConfigLink<Me>({
+        request: (op) => this.request(op),
+        mounted: () => this.mounted,
+        ready: () => this.state.phase === 'ready',
+        config: () => this.state.config,
+        started: (init, notice, current) => this.started(init, notice, current),
+        startFailed: (failure) => this.setState({ phase: 'failed', failure }),
+        startingAgain: (start) => this.setState({ phase: 'starting', failure: null }, start),
+        switched: (start) => this.switched(start),
+        take: (init, notice, said, done) => this.takeConfig(init, notice, said, done),
+        clearReads: () => this.clearReads(),
+        readTagInfo: () => {
+            const chart = this.state.chart;
+            void this.tags.renew(chart.pens.filter((p) => p.kind === 'tag' && p.path).map((p) => p.path!), this.limitPaths(chart));
+        },
+        readData: (force) => {
+            this.scheduleQuery(force);
+            this.scheduleBars(force);
+            this.syncLive();
+        },
+        alarmsSwitched: () => this.overlays.alarmsSwitched(),
+        loadCharts: () => {
+            if (this.listsCharts()) void this.savedCharts.load();
+        }
+    });
+
+    /**
+     * The component's configuration changed (ConfigLink.switchConfiguration). Nothing read from the
+     * gateway under the old one stays, replies on their way neither (the new one may allow other
+     * tags, historians and ranges, and have another chart database): tag info and limits, history,
+     * bars and the range they cover, comparisons, alarms and notes, the roles to share with, the
+     * saved charts' list, favourites and stars, and the saved chart on screen with its title (the
+     * side panel's tag tree and search start again too, see its generation). A new chart
+     * generation drops the replies; the chart on screen stays, unsaved, and is read again under
+     * the new configuration once its init is in (`start`). A saved chart the view asks for (its
+     * chartId, or the page's path) opens again there, with its access checked under the new
+     * configuration. A chart that had not started yet (its init on its way) or could not start
+     * starts anew.
+     */
+    private switched(start: () => void) {
         // (An export running stops: nothing more is asked or saved under the old configuration.)
         [...this.exportStops].forEach((stop) => stop());
         this.newGeneration();
@@ -532,7 +539,39 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
         const phase = this.state.phase === 'ready' ? 'ready' : 'starting';
         // (A dialog about the chart as a saved chart closes with the new chart generation, see savedDialogs.)
         this.setState({ phase, failure: null, data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null, shareRoles: null, saved: null },
-            () => this.start());
+            start);
+    }
+
+    /**
+     * A change of the configuration taken in place (ConfigLink.changed): the user's permissions,
+     * the configuration and its problem, said first; its limits, the chart on screen cut only when
+     * it no longer fits (worked out from the chart then on screen, through the sync link, so a
+     * group keeps its range, SyncLink.onLimits) and what was cut said after. A notice of something
+     * else stays, unless one of these replaces it.
+     */
+    private takeConfig(init: Init<Me>, configNotice: ConfigNotice | null, said: ConfigNotice | null, done: () => void) {
+        const config = init.configuration;
+        const limits = this.limitsOf(config);
+        const now = Date.now();
+        this.setState((s) => {
+            const cut = this.sync.onLimits(s.chart, limits, now);
+            const cutText = cut ? adaptNotice('chart', s.chart, cut, limits) : null;
+            const notice = configNotice ?? (cutText ? { kind: 'info' as const, text: cutText } : s.notice === said ? null : s.notice);
+            return { user: init.user, config, notice, ...(cut ? { chart: cut.state } : {}) } as Pick<State, 'user' | 'config' | 'notice' | 'chart'>;
+        }, done);
+    }
+
+    /**
+     * What the configuration allows to be read changed in place (ConfigLink): what was read under
+     * it before goes, replies on their way too (history, bars, comparisons, notes, alarms, tag
+     * info and limits), the chart and its settings kept; ConfigLink then reads it all again.
+     */
+    private clearReads() {
+        this.tags.reset();
+        this.loader.reset();
+        this.bars.reset();
+        this.overlays.reset();
+        this.setState({ data: {}, barData: {}, compare: {}, compareBars: {}, loaded: null });
     }
 
     private request<T = any>(op: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -681,108 +720,14 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
             ? { dialog: null, dialogBusy: false, dialogError: null, pointPen: null } : null));
     }
 
-    /** What the chart said of its configuration's problem (start, configChanged), while it says it. */
-    private configNotice: Notice | null = null;
-    /** Counts the reads of the configuration after the gateway said it changed: only the newest is taken. */
-    private configReads = 0;
-    private configTimer = 0;
-    private configFailures = 0;
-
     /**
-     * The gateway says the configuration the chart uses changed (`configChanged`): its init is read
-     * again and taken in place (configChange): the user's permissions, the configuration's problem,
-     * its limits (the chart on screen cut only when it no longer fits, adaptOnScreen, and said),
-     * state colours, alarms and the saved charts' list, the chart on screen kept. A configuration
-     * that came or went, or whose chart table changed, is taken as a switch of configuration. A
-     * chart still starting starts again; a read that did not come through is made again after the
-     * backoff.
+     * The start, once its init is in (ConfigLink.start): the user and configuration, then the chart
+     * the address and the view ask for put on screen under it (go). `current`: false once a switch
+     * of configuration took over from this start.
      */
-    private async configChanged(): Promise<void> {
-        if (!this.mounted) return;
-        window.clearTimeout(this.configTimer);
-        if (this.state.phase !== 'ready') {
-            this.switchConfiguration();
-            return;
-        }
-        const configGen = this.configGen;
-        const read = ++this.configReads;
-        const current = () => this.mounted && configGen === this.configGen && read === this.configReads;
-        let init: { user: Me; configuration: ConfigInfo };
-        try {
-            init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
-        } catch (e) {
-            if (!current()) return;
-            const again = startAgain(e, this.configFailures);
-            if (again) {
-                this.configFailures++;
-                this.configTimer = window.setTimeout(() => void this.configChanged(), again.wait);
-            }
-            return;
-        }
-        if (!current()) return;
-        this.configFailures = 0;
-        const before = this.state.config;
+    private async started(init: Init<Me>, configNotice: Notice | null, current: () => boolean): Promise<void> {
         const config = init.configuration;
-        if (configChange(before, config) === 'switch') {
-            this.switchConfiguration();
-            return;
-        }
-        const problem = configProblem(config);
-        const configNotice: Notice | null = problem ? { kind: 'error', text: problem } : null;
-        const limits = this.limitsOf(config);
-        const shown = this.state.chart;
-        const cut = adaptOnScreen(shown, limits, Date.now());
-        const cutText = cut ? adaptNotice('chart', shown, cut, limits) : null;
-        const said = this.configNotice;
-        this.configNotice = configNotice;
-        this.setState((s) => {
-            // (A problem of the configuration is said first; what was cut of the chart after. A notice
-            // of something else stays, unless one of these replaces it.)
-            const notice = configNotice ?? (cutText ? { kind: 'info' as const, text: cutText } : s.notice === said ? null : s.notice);
-            return { user: init.user, config, notice, ...(cut && s.chart === shown ? { chart: cut.state } : {}) } as Pick<State, 'user' | 'config' | 'notice' | 'chart'>;
-        }, () => {
-            if (!this.mounted) return;
-            if (before?.alarms !== config.alarms) this.overlays.alarmsSwitched();
-            // (Its limits may allow more or less: what is read follows the configuration now.)
-            this.scheduleQuery(false);
-            this.scheduleBars(false);
-            if (this.listsCharts()) void this.savedCharts.load();
-        });
-    }
-
-    /** Starts in a row that did not come through, for the backoff, and the start made again after it. */
-    private startFailures = 0;
-    private startTimer = 0;
-
-    private async start(): Promise<void> {
-        let config: ConfigInfo | null = null;
-        let configNotice: Notice | null = null;
-        // (A switch to another configuration while this one starts starts again: this start ends.)
-        const configGen = this.configGen;
-        const current = () => this.mounted && configGen === this.configGen;
-        try {
-            const init = await this.request<{ user: Me; configuration: ConfigInfo }>('init');
-            if (!current()) return;
-            config = init.configuration;
-            const problem = configProblem(config);
-            configNotice = problem ? { kind: 'error', text: problem } : null;
-            this.configNotice = configNotice;
-            this.setState({ user: init.user, config, notice: configNotice });
-        } catch (e) {
-            if (!current()) return;
-            // (A start that did not come through this time is made again after the backoff, and says so.)
-            const retry = startAgain(e, this.startFailures);
-            this.setState({ phase: 'failed', failure: retry ? retry.text : errorText(e) });
-            if (retry) {
-                this.startFailures++;
-                window.clearTimeout(this.startTimer);
-                this.startTimer = window.setTimeout(() => {
-                    if (current()) this.setState({ phase: 'starting', failure: null }, () => this.start());
-                }, retry.wait);
-            }
-            return;
-        }
-        this.startFailures = 0;
+        this.setState({ user: init.user, config, notice: configNotice });
         const now = Date.now();
         // The page's own chart again, now that the pen limit is known (on the first start
         // only: a later configuration change keeps the chart on screen, within its limit).
@@ -2244,7 +2189,7 @@ export class PowerChartUltra extends Component<ComponentProps<PowerChartProps>, 
                             notesError={s.showNotes ? s.notesError : null} canNote={this.canNote()} plotCount={layout?.plots ?? 1}
                             charts={s.config?.savesCharts ? s.charts : []} chartsError={s.config?.savesCharts ? s.chartsError
                                 : (s.config?.problem ?? 'Saving is off: this configuration has no database connection.')}
-                            currentChartId={s.saved?.id ?? null} generation={this.configGen}
+                            currentChartId={s.saved?.id ?? null} generation={this.configLink.treeGeneration}
                             favourites={s.config?.savesCharts ? s.favourites : []} canStar={!!s.user.canStar} favouritesProblem={s.favouritesProblem}
                             chartsTruncated={!!s.config?.savesCharts && s.chartsTruncated}
                             starStatus={s.starStatus}
