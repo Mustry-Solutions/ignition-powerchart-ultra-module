@@ -2,7 +2,8 @@ import { parseBoundPens } from '../chart/boundPens';
 import { PenFacts } from '../chart/penFacts';
 import { barSummary, noteRows, PenRowInput, penRows, plotGroups, pointsIn, unitsOf } from '../chart/penRows';
 import { GAP, PenData } from '../chart/series';
-import { PenState } from '../chart/state';
+import { STATE_PALETTE, stateColor, withStateColor } from '../chart/discrete';
+import { normalizeState, PenState } from '../chart/state';
 
 const H = 3_600_000;
 const T0 = Date.UTC(2026, 10, 30, 12);
@@ -93,13 +94,41 @@ describe('a step lane\'s states and how a pen is shown', () => {
         const pen = tag('s', '[default]Pump/Running', { stateColors: { True: '#00aa00' } });
         const [row] = penRows(input([pen], { s: { data: pts([T0 - 50 * 60_000, T0 - 30 * 60_000, T0 - 10 * 60_000], [0, 1, 0]) } }));
         expect(row.showAs).toBe('lane');
-        expect(row.states).toEqual([{ key: 'False', color: expect.any(String), own: false }, { key: 'True', color: '#00aa00', own: true }]);
+        // (Kept under the state's value, said by its text; the chart's own "True" names the state 1.)
+        expect(row.states).toEqual([{ key: '0', label: 'False', color: expect.any(String), own: false, ownKeys: [] },
+            { key: '1', label: 'True', color: '#00aa00', own: true, ownKeys: ['True'] }]);
+    });
+
+    test('a numeric state shown as 1,234 keeps its colour under 1234, which the lane reads', () => {
+        const step = { path: '[default]Line1/Step', name: 'Step', friendlyName: '', unit: '', format: '#,##0', dataType: 'Int4',
+            discrete: true, history: true, historyProvider: 'Core' };
+        const f = facts({ tagInfo: { '[default]line1/step': step } });
+        const pen = tag('s', '[default]Line1/Step');
+        const rows = (p: PenState) => penRows(input([p], { s: { data: pts([T0 - 50 * 60_000, T0 - 10 * 60_000], [1234, 7]) } }, { facts: f }))[0];
+        const st = rows(pen).states![0];
+        expect([st.key, st.label, st.own]).toEqual(['1234', '1,234', false]);
+        const set = withStateColor(pen.stateColors, st, '#123456');
+        expect(set).toEqual({ stateColors: { 1234: '#123456' } });
+        const coloured = { ...pen, stateColors: (set as { stateColors: Record<string, string> }).stateColors };
+        // The lane draws it so, and the editor says it is the chart's own, also once saved and opened again.
+        expect(stateColor(1234, f.states(coloured), STATE_PALETTE, f.stateColors(coloured))).toBe('#123456');
+        // (Opened again it gets a pen id of its own form: read under the same one here.)
+        const reopened = { ...normalizeState(JSON.parse(JSON.stringify({ pens: [coloured] })), T0).pens[0], id: 's' };
+        expect(rows(reopened).states![0]).toMatchObject({ key: '1234', color: '#123456', own: true });
+        // An older chart's label key gives way to the value's as the colour is set again, and Reset takes it away.
+        const old = { ...pen, stateColors: { '1,234': '#00ff00', '7': '#0000ff' } };
+        expect(rows(old).states![0].own).toBe(false);
+        const own = { ...pen, stateColors: { ' 1234 ': '#00ff00', '7': '#0000ff' } };
+        const r = rows(own).states![0];
+        expect(r.ownKeys).toEqual([' 1234 ']);
+        expect(withStateColor(own.stateColors, r, '#111111')).toEqual({ stateColors: { 7: '#0000ff', 1234: '#111111' } });
+        expect(withStateColor(own.stateColors, r, undefined)).toEqual({ stateColors: { 7: '#0000ff' } });
     });
 
     test('the configuration\'s state colours apply where the chart sets none', () => {
         const pen = tag('s', '[default]Pump/Running');
         const [row] = penRows(input([pen], { s: { data: pts([T0 - 50 * 60_000], [0]) } }, { facts: facts({ stateColors: ['False = #123456'] }) }));
-        expect(row.states).toEqual([{ key: 'False', color: '#123456', own: false }]);
+        expect(row.states).toEqual([{ key: '0', label: 'False', color: '#123456', own: false, ownKeys: [] }]);
     });
 
     test('a numeric pen: a line, a step line or its style', () => {

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { PenState } from '../chart/state';
+import { MAX_PLOTS, PenState } from '../chart/state';
 import type { TagNodeInfo } from '../chart/penFacts';
 import { barQualifier } from '../chart/bars';
 import type { NoteRow, PenRow } from '../chart/penRows';
@@ -276,7 +276,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
                 })}
                 {!p.readOnly && p.pens.some((r) => !r.discrete) && (
                     <div className="pcu-plotgroup pcu-plotgroup--new" data-testid="pcu-plot-new" {...drop(Math.max(1, p.plotCount) + 1)}>
-                        Drop a pen here for a new plot below
+                        {p.plotCount >= MAX_PLOTS ? `At most ${MAX_PLOTS} plots: drop a pen on one of them` : 'Drop a pen here for a new plot below'}
                     </div>
                 )}
                 {this.renderNotes()}
