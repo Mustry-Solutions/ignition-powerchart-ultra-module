@@ -385,6 +385,68 @@ describe('the saved chart on screen', () => {
         expect(h.state.saved).toMatchObject({ canEdit: false, canShare: false });
     });
 
+    test('a denial from a check asked before a list that still lists the chart does nothing (Sol, round 30)', async () => {
+        // Older check, newer list: the list answers first, the check's noAccess after.
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        h.charts.focused();
+        void h.charts.load();
+        h.ops('charts.list')[0].resolve({ items: [summary('a')], favourites: [] });
+        await settle();
+        h.ops('charts.open')[0].resolve({ status: 'noAccess' });
+        await settle();
+        expect(h.said.lost).toEqual([]);
+        expect(h.state.saved).toMatchObject({ id: 'a' });
+        // The same reply order the other way round: the newer check's denial is taken.
+        const k = harness();
+        k.state.saved = savedOf(k, 'a');
+        void k.charts.load();
+        k.charts.focused();
+        k.ops('charts.list')[0].resolve({ items: [summary('a')], favourites: [] });
+        await settle();
+        k.ops('charts.open')[0].resolve({ status: 'noAccess' });
+        await settle();
+        expect(k.said.lost).toEqual(['a:noAccess']);
+    });
+
+    test.each(['noAccess', 'removed', 'notFound'])('a list whose favourite says %s, asked before a check that found the chart, does nothing', async (status) => {
+        const gone = { items: [summary('x')], favourites: [{ id: 'a', status, chart: null }] };
+        // Older list, newer check: the check confirms first, the list's denial comes after.
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        void h.charts.load();
+        void h.charts.check();
+        h.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
+        await settle();
+        h.ops('charts.list')[0].resolve(gone);
+        await settle();
+        expect(h.said.lost).toEqual([]);
+        expect(h.state.saved).toMatchObject({ id: 'a' });
+        // (The list itself is still shown.)
+        expect(h.state.charts!.map((c) => c.id)).toEqual(['x']);
+        // The other way round: a list asked after the check that confirmed it says it is gone.
+        const k = harness();
+        k.state.saved = savedOf(k, 'a');
+        void k.charts.check();
+        void k.charts.load();
+        k.ops('charts.open')[0].resolve({ status: 'ok', chart: record('a') });
+        await settle();
+        k.ops('charts.list')[0].resolve(gone);
+        await settle();
+        expect(k.said.lost).toEqual([`a:${status}`]);
+    });
+
+    test('a denial asked about the chart on screen before it was opened again is not taken', async () => {
+        const h = harness();
+        h.state.saved = savedOf(h, 'a');
+        h.charts.focused();
+        h.nextChart();
+        h.state.saved = savedOf(h, 'a');
+        h.ops('charts.open')[0].resolve({ status: 'removed' });
+        await settle();
+        expect(h.said.lost).toEqual([]);
+    });
+
     test('back in the window, the chart on screen is checked at most every 30 seconds', () => {
         const h = harness();
         h.state.saved = savedOf(h, 'a');

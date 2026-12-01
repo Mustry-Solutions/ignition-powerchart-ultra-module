@@ -207,14 +207,16 @@ export class SavedCharts {
             // them, unless a check asked after this list has said it already.
             const saved = this.host.state().saved;
             const found = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
-            const item = found && this.takesAccess(accessKey, accessSeq) ? found : undefined;
+            // The list may say that the saved chart on screen is gone (deleted or unshared by someone
+            // else): the same word on it as what the user may do, so it too only from the newest asked.
+            const gone = saved && !found ? openChartGone(saved.id, r.items, r.favourites ?? []) : null;
+            const takes = (!!found || (!!gone && gone !== 'ask')) && this.takesAccess(accessKey, accessSeq);
+            const item = found && takes ? found : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
                 chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
-            // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
-            if (saved && this.host.state().saved?.id === saved.id) {
-                const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
+            if (saved && gone && this.host.state().saved?.id === saved.id) {
                 if (gone === 'ask') void this.check();
-                else if (gone) this.host.lost(saved.id, gone, false);
+                else if (takes) this.host.lost(saved.id, gone, false);
             }
         } catch (e) {
             if (this.host.mounted() && generation === this.generation && this.lists.accept('list', seq)) {
@@ -227,8 +229,9 @@ export class SavedCharts {
 
     /**
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
-     * longer shared), it says so; when it can, what the user may do with it follows (withAccess),
-     * unless a list asked after this check has said it already. One read of that chart, nothing else.
+     * longer shared), it says so; when it can, what the user may do with it follows (withAccess);
+     * neither once a list asked after this check has said it already. One read of that chart,
+     * nothing else.
      */
     async check(): Promise<void> {
         const saved = this.host.state().saved;
@@ -240,8 +243,11 @@ export class SavedCharts {
         try {
             const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
             if (!this.host.mounted() || gen !== this.host.generation()) return;
-            if (LOST_STATUSES.has(r.status)) this.host.lost(saved.id, r.status, true);
-            else if (r.status === 'ok' && r.chart && this.takesAccess(accessKey, accessSeq)) {
+            const lost = LOST_STATUSES.has(r.status);
+            if (!lost && (r.status !== 'ok' || !r.chart)) return;
+            if (!this.takesAccess(accessKey, accessSeq)) return;
+            if (lost) this.host.lost(saved.id, r.status, true);
+            else if (r.chart) {
                 const c = r.chart;
                 this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
             }
