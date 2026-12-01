@@ -27,11 +27,35 @@ export interface ChartSummary {
     owner: string;
     mine: boolean;
     canEdit: boolean;
+    /** The user may share it with others (else only make it private). */
+    canShare?: boolean;
+    /** The revision it is stored at. */
+    revision?: number;
     updatedAt: number;
     /** The session user starred it. */
     starred?: boolean;
     /** How many people starred it: a shared chart only, else null. */
     stars?: number | null;
+}
+
+/**
+ * The saved chart on screen as a later answer about it tells it (the list, favourites, a check):
+ * its star, and what the user may do with it now (own, change, share), which a role or configuration
+ * changed meanwhile moves, so the toolbar offers what the gateway allows (chartActions). The state and revision it
+ * was saved at, its title and sharing are kept: those follow a save or an open, and the draft on
+ * screen is the chart's, untouched. The roles it is shared with go as the gateway tells them only
+ * to who may change it: none for another reader, the answer's for the same revision.
+ */
+export function withAccess(saved: SavedChart, c: ChartSummary): SavedChart {
+    const tellsRoles = c.canEdit || c.mine;
+    // (Without its star, favourites could not be read: the star stays as it was, as toSaved keeps it.)
+    const known = typeof c.starred === 'boolean';
+    return {
+        ...saved, starred: known ? !!c.starred : saved.starred,
+        stars: typeof c.stars === 'number' ? c.stars : known ? null : saved.stars, mine: c.mine, canEdit: c.canEdit,
+        canShare: typeof c.canShare === 'boolean' ? c.canShare : saved.canShare && c.canEdit,
+        roles: !tellsRoles ? [] : c.revision === saved.revision ? c.roles : saved.roles
+    };
 }
 
 /** A saved chart as the chart keeps it: the gateway's record, with its state ready to show. */
@@ -157,11 +181,11 @@ export class SavedCharts {
                 'charts.list', {});
             if (!this.host.mounted() || generation !== this.generation || this.stars.busy || rev !== this.stars.revision) return;
             if (!this.lists.accept('list', seq)) return;
-            // The open chart's star follows the list, the gateway's word on it.
+            // The open chart's star and what the user may do with it follow the list, the gateway's word on them.
             const saved = this.host.state().saved;
             const item = saved ? r.items.find((c) => c.id === saved.id) ?? r.favourites?.find((f) => f.id === saved.id)?.chart : undefined;
             this.host.update((s) => ({ charts: r.items, favourites: r.favourites ?? [], favouritesProblem: r.favouritesProblem ?? null,
-                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? { ...s.saved, starred: !!item.starred, stars: item.stars ?? null } : s.saved }));
+                chartsTruncated: r.truncated === true, chartsError: null, saved: s.saved && item && s.saved.id === item.id ? withAccess(s.saved, item) : s.saved }));
             // The list may say that the saved chart on screen is gone (deleted or unshared by someone else).
             if (saved && this.host.state().saved?.id === saved.id) {
                 const gone = openChartGone(saved.id, r.items, r.favourites ?? []);
@@ -179,7 +203,8 @@ export class SavedCharts {
 
     /**
      * Whether the saved chart on screen can still be opened by this user; when not (deleted, or no
-     * longer shared), it says so. One read of that chart, nothing else.
+     * longer shared), it says so; when it can, what the user may do with it follows (withAccess).
+     * One read of that chart, nothing else.
      */
     async check(): Promise<void> {
         const saved = this.host.state().saved;
@@ -187,8 +212,13 @@ export class SavedCharts {
         this.checkedAt = Date.now();
         const gen = this.host.generation();
         try {
-            const r = await this.host.request<{ status: string }>('charts.open', { id: saved.id });
-            if (this.host.mounted() && gen === this.host.generation() && LOST_STATUSES.has(r.status)) this.host.lost(saved.id, r.status, true);
+            const r = await this.host.request<{ status: string; chart?: ChartSummary }>('charts.open', { id: saved.id });
+            if (!this.host.mounted() || gen !== this.host.generation()) return;
+            if (LOST_STATUSES.has(r.status)) this.host.lost(saved.id, r.status, true);
+            else if (r.status === 'ok' && r.chart) {
+                const c = r.chart;
+                this.host.update((s) => (s.saved && s.saved.id === c.id ? { saved: withAccess(s.saved, c) } : null));
+            }
         } catch {
             // (Not reachable now: the next request says so.)
         }
