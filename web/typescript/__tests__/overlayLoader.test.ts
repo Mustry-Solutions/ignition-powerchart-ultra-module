@@ -365,6 +365,31 @@ describe('notes', () => {
         expect(h.state.hnotes.map((n) => n.id)).toEqual(['n2']);
     });
 
+    test('a move answered as stored after a switch of configuration (also not complete) lands nothing on the new chart (Sol, round 30)', async () => {
+        const h = harness();
+        h.loader.afterRead();
+        h.ops('notes')[0].resolve({ items: [note('n1', T0 - 5 * MIN, 'Valve')], failed: [] });
+        await settle();
+        const moved = h.loader.saveNote(h.state.hnotes[0], '[default]Tank/Level', { text: 'Valve', time: T0 - 2 * MIN, endTime: null });
+        h.loader.reset();
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n9', T0 - 3 * MIN)], failed: [] });
+        await settle();
+        const reads = h.ops('notes').length;
+        // The gateway answers a write it stored as stored, whatever the configuration is now.
+        const why = 'The note was stored at its new time, but the move is not complete: the note at its old time was not removed.';
+        h.ops('notes.save')[0].resolve({ id: 'n2', type: 'note', incomplete: why });
+        // (What the write says still goes back to the dialog that asked.)
+        expect(await moved).toBe(why);
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n9']);
+        expect(h.ops('notes')).toHaveLength(reads);
+        // Nor is it laid over a read under the new configuration.
+        h.loader.notesAgain();
+        h.ops('notes').at(-1)!.resolve({ items: [note('n9', T0 - 3 * MIN)], failed: [] });
+        await settle();
+        expect(h.state.hnotes.map((n) => n.id)).toEqual(['n9']);
+    });
+
     test('a note saved for the chart that was on screen before is not shown on the next one', async () => {
         const h = harness();
         const saved = h.loader.saveNote(undefined, '[default]Tank/Level', { text: 'Other chart', time: T0 - MIN, endTime: null });
