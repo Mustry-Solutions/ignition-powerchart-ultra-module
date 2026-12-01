@@ -1,4 +1,4 @@
-import { lostChart, LOST_STATUSES, openChartGone, openRefused, startNotice } from '../chart/actions';
+import { configChange, configProblem, lostChart, LOST_STATUSES, openChartGone, openRefused, startNotice } from '../chart/actions';
 
 describe('an open chart that someone else deleted', () => {
     test('says so as a deleted link does, and that the view stays as an unsaved chart', () => {
@@ -57,5 +57,35 @@ describe('what a chart says as it starts', () => {
         expect(startNotice({ link: null, config: null, chart }, true)).toBeNull();
         expect(startNotice({ link: null, config, chart }, true)).toBe(config);
         expect(startNotice({ link, config, chart }, true)).toBe(link);
+    });
+});
+
+describe('a configuration the gateway says changed', () => {
+    const saves = { exists: true, savesCharts: true };
+    test('settings changed in place are taken in place; a configuration that came or went, or another chart table, is a switch', () => {
+        const t = (chartTable: string | null, savesCharts = true) => ({ exists: true, savesCharts, chartTable });
+        expect(configChange(t('a1'), t('a1'))).toBe('apply');
+        expect(configChange(t('a1'), t('b2'))).toBe('switch');
+        // (Its table out of use for a moment, a database down: the same table, taken in place, and back.)
+        expect(configChange(t('a1'), t('a1', false))).toBe('apply');
+        expect(configChange(t('a1', false), t('a1'))).toBe('apply');
+        // A database connection set or cleared: another table.
+        expect(configChange(t(null, false), t('a1'))).toBe('switch');
+        expect(configChange(t('a1'), t(null, false))).toBe('switch');
+        expect(configChange(t(null, false), t(null, false))).toBe('apply');
+        // Made or removed (no chart table said then).
+        expect(configChange(t('a1'), { exists: false, savesCharts: false })).toBe('switch');
+        expect(configChange({ exists: false, savesCharts: false }, t('a1'))).toBe('switch');
+        expect(configChange(null, t('a1'))).toBe('switch');
+        // A gateway that does not name the chart table: whether it saves charts decides.
+        expect(configChange(saves, saves)).toBe('apply');
+        expect(configChange(saves, { exists: true, savesCharts: false })).toBe('switch');
+        expect(configChange({ exists: true, savesCharts: false }, saves)).toBe('switch');
+    });
+
+    test('what the chart says of its configuration', () => {
+        expect(configProblem({ name: 'Plant', exists: true })).toBeNull();
+        expect(configProblem({ name: 'Plant', exists: false })).toBe("No configuration named 'Plant'.");
+        expect(configProblem({ name: 'Plant', exists: true, problem: 'Maximum Pens must be at least 1.' })).toBe('Maximum Pens must be at least 1.');
     });
 });

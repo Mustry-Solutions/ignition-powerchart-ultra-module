@@ -1,4 +1,4 @@
-import { editorBox, editorKey, PHONE_WIDTH, SHEET_DOCKS, SHEET_MAX, SHEET_MIN, stepPen } from '../chart/editor';
+import { ChartGenerations, editorBox, editorKey, editorOn, PHONE_WIDTH, SHEET_DOCKS, SHEET_MAX, SHEET_MIN, stepPen } from '../chart/editor';
 
 const key = (k: string, mods: Partial<{ altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }> = {}) =>
     ({ key: k, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...mods });
@@ -62,5 +62,42 @@ describe('keys in an editor', () => {
         expect(editorKey(key('ArrowDown', { altKey: true, ctrlKey: true }), 'INPUT')).toBeNull();
         expect(editorKey(key('ArrowDown', { altKey: true }), 'SELECT')).toBeNull();
         expect(editorKey(key('ArrowDown', { altKey: true }), 'select')).toBeNull();
+    });
+});
+
+describe('the chart an editor belongs to while another chart is on its way', () => {
+    test('a pen editor opened on chart A during a slow open of chart B (both with a pen p1 on other tags) is A\'s: closed and refused once B is on screen', () => {
+        const gens = new ChartGenerations();
+        // Chart A on screen, its p1 on [default]A/Flow.
+        gens.replace();
+        const before = { kind: 'pen', id: 'p1', gen: gens.shown };
+        // Chart B is asked for (its answer slow): A stays on screen, and its editors stay A's.
+        const opening = gens.ask();
+        expect(editorOn(before, gens.shown)).toBe(true);
+        // An editor (a pen's, a calculated pen's draft) opened during the wait belongs to A.
+        const during = { kind: 'pen', id: 'p1', gen: gens.shown };
+        const draft = { kind: 'calc', editId: null, gen: gens.shown };
+        expect(editorOn(during, gens.shown)).toBe(true);
+        // B comes (its p1 on [default]B/Level), as asked: every editor of A closes, its submit refused.
+        expect(gens.asked).toBe(opening);
+        gens.show();
+        expect(editorOn(before, gens.shown)).toBe(false);
+        expect(editorOn(during, gens.shown)).toBe(false);
+        expect(editorOn(draft, gens.shown)).toBe(false);
+        // An editor opened on B is B's.
+        const onB = { kind: 'pen', id: 'p1', gen: gens.shown };
+        expect(editorOn(onB, gens.shown)).toBe(true);
+    });
+
+    test('an open that never comes (another chart asked for meanwhile) leaves the editors of the chart on screen', () => {
+        const gens = new ChartGenerations();
+        gens.replace();
+        const editor = { kind: 'settings', gen: gens.shown };
+        gens.ask();
+        gens.ask();
+        expect(editorOn(editor, gens.shown)).toBe(true);
+        // A chart put on screen at once (New, a link, a switch of configuration) closes them at once.
+        gens.replace();
+        expect(editorOn(editor, gens.shown)).toBe(false);
     });
 });

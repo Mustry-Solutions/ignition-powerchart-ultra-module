@@ -149,6 +149,17 @@ export function exportRefusal(size: ExportSize, maxPoints: number | null): strin
     return null;
 }
 
+/**
+ * Most bytes of an xlsx file's content a browser without CompressionStream writes, stored as it
+ * comes (with it, each sheet is deflated as it is made and never held whole).
+ */
+export const MAX_XLSX_STORED = 256 * 1024 * 1024;
+
+/** Why an xlsx file is refused where it cannot be compressed as it is written (see MAX_XLSX_STORED). */
+export function xlsxTooLarge(): string {
+    return 'This xlsx file would be larger than this browser can write: choose a shorter range or export CSV.';
+}
+
 /** Most characters an Excel cell holds: a longer text value makes a file Excel repairs or refuses. */
 export const MAX_XLSX_CELL_TEXT = 32_767;
 
@@ -324,8 +335,14 @@ export const MAX_XLSX_ROWS = 1_048_575;
 
 const enc = new TextEncoder();
 
-function sheetXml(rows: Iterable<string>, widths: number[]): Uint8Array[] {
-    const chunks: Uint8Array[] = [];
+/** Most characters of a sheet's XML made before they are encoded and handed on (see sheetXml). */
+export const SHEET_CHUNK = 1 << 20;
+
+/**
+ * A sheet's XML, made row by row as it is read and handed on in chunks of about SHEET_CHUNK
+ * characters: no sheet is held whole.
+ */
+function* sheetXml(rows: Iterable<string>, widths: number[]): Generator<Uint8Array> {
     let buf = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
         + '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
@@ -334,14 +351,13 @@ function sheetXml(rows: Iterable<string>, widths: number[]): Uint8Array[] {
         + '</cols><sheetData>';
     for (const r of rows) {
         buf += r;
-        if (buf.length > 1 << 20) {
-            chunks.push(enc.encode(buf));
+        if (buf.length > SHEET_CHUNK) {
+            yield enc.encode(buf);
             buf = '';
         }
     }
     buf += '</sheetData></worksheet>';
-    chunks.push(enc.encode(buf));
-    return chunks;
+    yield enc.encode(buf);
 }
 
 function* dataRows(table: Table, tz: string, from: number, to: number): Generator<string> {
@@ -417,17 +433,21 @@ const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
     + '</styleSheet>';
 
-/** The xlsx parts: sheet "Chart" first, then "Data" (more sheets past Excel's row limit). */
+/**
+ * The xlsx parts: sheet "Chart" first, then "Data" (more sheets past Excel's row limit). Each
+ * sheet's XML is made only as the zip writer reads it (zip.ts), so none is held whole.
+ */
 export function xlsxEntries(table: Table, pens: ExportPen[], info: ExportInfo): ZipEntry[] {
     const tz = info.timeZone;
     const widths = [24, 26, ...table.header.slice(1).map((h) => Math.min(60, Math.max(12, h.length + 2)))];
-    const sheets: Array<{ name: string; data: Uint8Array[] }> = [
-        { name: 'Chart', data: sheetXml(infoRows(info, pens), [18, 40, 40, 12]) }
+    const sheets: Array<{ name: string; chunks: () => Iterable<Uint8Array> }> = [
+        { name: 'Chart', chunks: () => sheetXml(infoRows(info, pens), [18, 40, 40, 12]) }
     ];
     const total = table.times.length;
     for (let from = 0, n = 1; from < total || n === 1; from += MAX_XLSX_ROWS, n++) {
         const to = Math.min(total, from + MAX_XLSX_ROWS);
-        sheets.push({ name: n === 1 ? 'Data' : `Data ${n}`, data: sheetXml(dataRows(table, tz, from, to), widths) });
+        const start = from;
+        sheets.push({ name: n === 1 ? 'Data' : `Data ${n}`, chunks: () => sheetXml(dataRows(table, tz, start, to), widths) });
         if (to >= total) break;
     }
     const workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -443,13 +463,14 @@ export function xlsxEntries(table: Table, pens: ExportPen[], info: ExportInfo): 
         + `<Relationship Id="rId${sheets.length + 1}" `
         + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
         + '</Relationships>';
+    const text = (name: string, x: string): ZipEntry => ({ name, chunks: () => [enc.encode(x)] });
     return [
-        { name: '[Content_Types].xml', data: [enc.encode(CONTENT_TYPES(sheets.length))] },
-        { name: '_rels/.rels', data: [enc.encode(ROOT_RELS)] },
-        { name: 'xl/workbook.xml', data: [enc.encode(workbook)] },
-        { name: 'xl/_rels/workbook.xml.rels', data: [enc.encode(wbRels)] },
-        { name: 'xl/styles.xml', data: [enc.encode(STYLES)] },
-        ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.data }))
+        text('[Content_Types].xml', CONTENT_TYPES(sheets.length)),
+        text('_rels/.rels', ROOT_RELS),
+        text('xl/workbook.xml', workbook),
+        text('xl/_rels/workbook.xml.rels', wbRels),
+        text('xl/styles.xml', STYLES),
+        ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, chunks: s.chunks }))
     ];
 }
 

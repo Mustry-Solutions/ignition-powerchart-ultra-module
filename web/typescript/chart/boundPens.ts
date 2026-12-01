@@ -19,7 +19,7 @@
  */
 import { boundLimitsOf, LimitSource } from './limits';
 import { BAD, chartTexts, GOOD, markGaps, PenData, UNCERTAIN, Value } from './series';
-import { Note } from './state';
+import { MAX_NOTE_TEXT, Note, validColor } from './state';
 
 export interface BoundPenDef {
     id: string;
@@ -400,7 +400,7 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
             name: s(o.name) || id,
             unit: s(o.unit),
             format: s(o.format),
-            color: typeof o.color === 'string' && o.color ? o.color : undefined,
+            color: validColor(o.color),
             discrete: o.discrete === true || Object.keys(states).length > 0 || textValues,
             states,
             stateColors,
@@ -417,10 +417,14 @@ export function parseBoundPens(raw: unknown): BoundPenDef[] {
     return out;
 }
 
+/** Most annotations of a binding the chart shows: the newest touching the range, as the gateway keeps historian notes. */
+export const MAX_BOUND_NOTES = 1000;
+
 /**
  * The annotations a binding on the view gives (props.annotations: time, optional endTime, text,
  * colour), as notes with ids of their own (`bound0`, `bound1`, ...); an entry without a time is
- * left out, an end not after its time ignored.
+ * left out, an end not after its time ignored, its text cut as a chart note's (`MAX_NOTE_TEXT`)
+ * and a colour kept only as a chart's colour (`validColor`).
  */
 export function parseAnnotations(raw: unknown): Note[] {
     if (!Array.isArray(raw)) return [];
@@ -431,8 +435,21 @@ export function parseAnnotations(raw: unknown): Note[] {
         const t = parseTime(o.time);
         if (t === null) return;
         const t2 = parseTime(o.endTime);
-        out.push({ id: `bound${i}`, t, t2: t2 !== null && t2 > t ? t2 : undefined, text: String(o.text ?? ''),
-            color: typeof o.color === 'string' ? o.color : undefined });
+        out.push({ id: `bound${i}`, t, t2: t2 !== null && t2 > t ? t2 : undefined, text: String(o.text ?? '').slice(0, MAX_NOTE_TEXT),
+            color: validColor(o.color) });
     });
     return out;
+}
+
+/**
+ * The bound annotations a chart shows over a range: those touching it, the newest
+ * `MAX_BOUND_NOTES` when there are more (`truncated`), in the binding's order. The same list
+ * while none is left out.
+ */
+export function boundNotesIn(notes: Note[], start: number, end: number, max = MAX_BOUND_NOTES): { notes: Note[]; truncated: boolean } {
+    if (notes.length <= max) return { notes, truncated: false };
+    const touching = notes.filter((n) => n.t <= end && (n.t2 ?? n.t) >= start);
+    if (touching.length <= max) return { notes: touching, truncated: false };
+    const kept = new Set([...touching].sort((a, b) => b.t - a.t).slice(0, max));
+    return { notes: touching.filter((n) => kept.has(n)), truncated: true };
 }

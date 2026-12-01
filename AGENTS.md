@@ -454,8 +454,10 @@ Perspective session.
   - `exportData.ts`: export (a CSV in parts of 50,000 rows, `csvParts`, a text value quoted as
     text, a number's exact digits a number, `Exact`; the xlsx without characters XML does not
     allow) and its size checks (points, cells, and the text values over the whole export,
-    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`).
-  - `zip.ts`: zip.
+    `MAX_EXPORT_TEXT`; an xlsx with a text value longer than a cell holds, `xlsxRefusal`); each
+    xlsx sheet's XML made row by row only as the zip writer reads it, in chunks of `SHEET_CHUNK`.
+  - `zip.ts`: zip, each entry's chunks counted (CRC, size) and written through its `Deflater`
+    (`exporter.ts` `xlsxDeflater`: CompressionStream as they come) before the next is made.
   - `chartModel.ts`: what the chart draws from what it shows, every input handed in (the clock
     too): the axis layout and geometry (`layout.arrange`), each step lane's header and the option.
   - `options.ts`: the ECharts option, with its bar and comparison-bar series in `barSeries.ts`,
@@ -473,7 +475,10 @@ Perspective session.
     and the one rule of a dialog about a saved chart: the chart generation and saved chart (id,
     revision) it opened on, `Asked`, still on screen (`stillAsked`).
   - `editor.ts`: where an editor opens and its step from pen to pen, and the chart generation it
-    edits (`ChartScoped`, `editorOn`).
+    edits (`ChartScoped`, `editorOn`): a component's generations (`ChartGenerations`), `asked`
+    moved on by every chart asked for (replies for the chart before dropped), `shown` only once
+    another chart is on screen (the editors and dialogs belong to it, so one opened while a saved
+    chart is on its way is the chart's still on screen).
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
   - `layout.ts`: the pixel geometry of plots, lanes and axes.
   - `marks.ts`: bars and points at one spacing.
@@ -513,29 +518,36 @@ Perspective session.
     that Time Range's zone, or the chart's for words without one, a change of which moves it
     (`keyOf`); an expression taken from the group, or brought back by Back and
     Reset, moves on in the zone it was kept with, `restored`).
-  - `HistoryLoader.ts`: a plain class (no React) that reads history and comparisons and keeps
-    live values merged with them (each comparison read beside the chart's own read, on its own
-    earlier range, whether or not that read succeeds; a range, or a comparison's earlier range,
-    wholly after now empty until it starts, nothing read), with the request function and the chart's view and state handed in (its races
+  - `HistoryLoader.ts`: a plain class (no React) that reads history and keeps live values
+    merged with it (a range wholly after now empty until it starts, nothing read), with the
+    request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
     are drawn or held for a pen's history that is still on its way, `drawn`, held within
     `LIVE_HELD_PEN` points per pen and `LIVE_HELD_CHART` per chart, past which a pen's held values
     are dropped and read again as skipped ones, `boundHeld`; a live chart whose read failed waits 10 s and up to a minute before it reads
-    the same again; a pen the live subscription refused says so; a `truncated` live batch reads
+    the same again, and a whole read that said `busy` or `timeout` is made again after that wait
+    on a fixed range too, what the chart said of it taken away once a read comes through
+    (`recovered`); a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
     `skipped`, `holdsGap`; pens whose series said `busy` or `timeout`, or came not at all, are not
     loaded and are read again after the same backoff, live or not, `TRANSIENT`: those pens alone
     while the read still applies, the same pens, range, width and plan, else the whole range,
-    `retry`; a comparison's read on its way kept apart from what the last one that answered
-    covers, its pens that did not come through owed and read again alone over that cover after
-    the same backoff, `CompareSlot`).
+    `retry`).
+  - `CompareLoader.ts`: a plain class beside it for each comparison's earlier history, on the
+    same `LoadCount` (each comparison read beside the chart's own read, on its own earlier range,
+    whether or not that read succeeds, `readAll`; read again when the chart's range leaves what it
+    covers, `follow`, which `HistoryLoader.schedule` asks once the chart's own history is there or
+    on its way; an earlier range wholly after now empty until it starts; a comparison's read on its
+    way kept apart from what the last one that answered covers, its pens that did not come through
+    owed and read again alone over that cover after the same backoff, `CompareSlot`).
   - `LiveSubscription.ts`: a plain class for the live subscription that `HistoryLoader` hands
     the pens to subscribe: its generations and the pens a batch is for (`owns`), the numbered
     messages and their heartbeat (a number skipped or a silence past `LIVE_LATE_MS`: the history
-    is read again, `heard`), and subscribing again after a silence or a failure (10 s, then up to
-    a minute; a refusal is said and not retried).
+    is read again, `heard`; none expected once the gateway answers that no pen is subscribed),
+    and subscribing again after a silence or a failure (10 s, then up to a minute; a refusal is
+    said and not retried).
   - `BarsLoader.ts`: the same for bars per period and each comparison's bars (a stream's range
     wholly after now empty until it starts, nothing read; a bar read names
     its stream, `bars` or `compare0bars` to `compare3bars`; while the newest period grows it
@@ -571,6 +583,12 @@ Perspective session.
     opened on, closes once another chart is on screen (`changed`) and a submit of it is refused; a
     write's answer closes or fails only the dialog that asked. The historian writes stay
     `OverlayLoader`'s.
+  - A `configChanged` event from the gateway (`gateway.ts`, `onConfigChanged`) reads the
+    configuration again (`init`) and takes it in place (`PowerChartUltra.configChanged`): the
+    user's permissions, its problem, its limits (the chart on screen cut only when it no longer
+    fits, `chart/timeModel.ts` `adaptOnScreen`), state colours, alarms and the saved charts' list;
+    one that came or went, or whose chart table changed (`chartTable` when the gateway names it,
+    else whether it saves charts), is a switch of configuration (`chart/actions.ts` `configChange`).
   - A switch of configuration (the chart's `configGen`) resets each loader: nothing asked under
     the old one lands, the saved chart on screen and its list go (a chart the view asks for
     opens again), and `SidePanel` starts its tag tree and search again on the same generation.
@@ -580,9 +598,10 @@ Perspective session.
     that same range), and the end a range-bound pen should cover (`coverWanted`).
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render
     (what it draws kept while its inputs are the same, `chart/chartModel.ts`); the one chart
-    transition of `Address`'s `Navigation` (`go`), and the chart generation, moved on for every
-    chart put on screen (`newGeneration`), which closes the editors of the chart before (a
-    calculated pen's draft too) and refuses their submits.
+    transition of `Address`'s `Navigation` (`go`), and the chart generations (`gens`): a chart
+    put on screen at once moves both on (`newGeneration`), a saved chart opening asks first and
+    moves `shown` on only once it comes (`shownChanged`), which closes the editors of the chart
+    before (a calculated pen's draft too) and refuses their submits.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every

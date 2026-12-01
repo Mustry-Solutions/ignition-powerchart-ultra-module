@@ -231,8 +231,13 @@ function str(x: unknown, max = 500): string | undefined {
 
 const COLOR = /^#[0-9a-fA-F]{3,8}$|^rgba?\([\d\s.,%]+\)$|^[a-zA-Z]{3,20}$/;
 
+/** A colour as a chart keeps one (hex, rgb() or rgba(), or a colour's name), trimmed; else none. */
+export function validColor(x: unknown): string | undefined {
+    return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : undefined;
+}
+
 function color(x: unknown, dflt: string): string {
-    return typeof x === 'string' && COLOR.test(x.trim()) ? x.trim() : dflt;
+    return validColor(x) ?? dflt;
 }
 
 /** Most pens a chart state keeps; also the gateway's limit for a configuration without Maximum Pens. */
@@ -286,6 +291,9 @@ function exprOf(x: unknown, now: number): { from: string; to: string } | undefin
     return parseTime(time(from), 'UTC', now) !== null && parseTime(time(to), 'UTC', now, true) !== null ? { from, to } : undefined;
 }
 export const MAX_NOTES = 500;
+
+/** Most characters a note's text keeps, a chart's own and a binding's alike. */
+export const MAX_NOTE_TEXT = 1000;
 export const MAX_TRACES = 10;
 
 /**
@@ -437,7 +445,7 @@ export function normalizeState(raw: unknown, now: number): ChartState {
                 // (Only an id of a chart note's own form, used once: the chart tells notes apart by id, a
                 // historian note's "h:" and a bound note's "bound" included.)
                 const id = typeof n.id === 'string' && NOTE_ID.test(n.id) && !notes.some((x) => x.id === n.id) ? n.id : newNoteId(notes, notes.length + 1);
-                const note: Note = { id, t: n.t, text: n.text.slice(0, 1000) };
+                const note: Note = { id, t: n.t, text: n.text.slice(0, MAX_NOTE_TEXT) };
                 if (typeof n.t2 === 'number' && Number.isFinite(n.t2) && n.t2 > n.t && n.t2 < MAX_TIME) {
                     note.t2 = n.t2;
                 }

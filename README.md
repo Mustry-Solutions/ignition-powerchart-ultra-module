@@ -160,7 +160,9 @@ activation, no fee per gateway.
   is read). In the CSV a number is a number and a text value is quoted text, also
   one that looks like a number (`"001"`). An Excel file with a text value longer
   than the 32,767 characters an Excel cell holds is refused before it is written,
-  naming the pen and the time; the CSV keeps the whole value. The gateway
+  naming the pen and the time; the CSV keeps the whole value. The Excel file is
+  compressed as each sheet is written, so the browser never holds a sheet whole (a
+  browser without `CompressionStream` refuses one past 256 MB: export CSV). The gateway
   sends the points in pages of at most 20,000 points and about 8 MiB of value text,
   and refuses an export past 512 MiB of value text (a text value counts its length,
   any other value 16 bytes), naming the range. It works out only the
@@ -283,8 +285,11 @@ built-in pages are: the list with each configuration's status, a create wizard a
 edit drawer with the settings in sections (Limits and Display behind **Show
 Advanced** on a new configuration), and a row menu with Edit, Rename,
 Duplicate, Test Connection, Disable and Delete. A change applies at once,
-without a gateway restart, also to charts already open: they read their
-configuration again (limits, state colours, permissions).
+without a gateway restart, also to the charts open on it: they keep what is on
+screen and take the new limits, state colours and permissions (a chart that no
+longer fits is cut, and says so). A change of the database connection or table
+prefix, or a configuration made, removed or renamed, starts those charts again
+as a change of their `configuration` prop does.
 
 - **Status**: RUNNING (with the saved chart count, checked in the background
   about every 15 seconds), NO DATABASE (charts can be explored, not saved),
@@ -615,7 +620,7 @@ times… or from Chart settings.
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
 | `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
-| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
+| `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. The chart shows the newest 1,000 touching its range ("Notes: more not shown" when there are more), each text cut at 1,000 characters; `color` is a colour as a pen's (`#rgb`, `#rrggbb`, `rgb()`, `rgba()` or a colour's name), else the default. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
 | `panel` | open, 320 px | The side panel: `open`, `width`. |
 | `readOnly` | `false` | Hide the chart actions and the tag browser: a fixed trend for an overview screen. A layout choice, not a permission: what a user may read and save is decided by the configuration. |
@@ -989,7 +994,7 @@ results, calculations in scripts. Bind `props.boundPens` to a list of pens:
 | `name` | no | Shown in the legend, x-trace and export. Default: the id. |
 | `unit` | no | Engineering unit; pens with the same unit share an axis. |
 | `format` | no | Number format such as `#,##0.0`, `0.00`, `0.0%`. |
-| `color` | no | CSS colour. Default: the next palette colour. |
+| `color` | no | A colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` or a colour's name. Default (also for anything else): the next palette colour. |
 | `visible` | no | Default `true`: on the chart when it opens. `false`: it waits in the side panel under *Bound pens*. |
 | `discrete` | no | Draw as a step lane (booleans, states, text). Text values make a pen discrete on their own. With `discrete: true`, text values stay text as written, so `"001"` and `"1"` are different states. |
 | `states` | no | Text per value of a discrete pen, such as `{"0": "Stopped", "1": "Running"}`. A value is looked up as written first, then as the number it writes (`"1.0"` is state `1`), so `"001"` and `"01"` can be named apart. A state can also be an object with a label and a colour: `{"2": {"label": "Cleaning", "color": "#2f6fb0"}}` (`#rgb` or `#rrggbb`). |
