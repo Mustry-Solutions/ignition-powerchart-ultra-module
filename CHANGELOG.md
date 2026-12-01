@@ -19,6 +19,10 @@ All notable changes to PowerChart Ultra. The format follows
   read again after 10 seconds (then longer, up to a minute), also on a fixed range that never
   loaded; before, only a live chart tried again and a fixed range stayed empty. The message says
   it is trying again, and goes once the data comes.
+- An editor (a pen's settings, a calculated pen's draft, comparisons, chart settings) or a dialog
+  opened while a saved chart is on its way belongs to the chart still on screen: it closes, and its
+  submit is refused, once the saved chart comes. Before, it counted as the incoming chart's, so a
+  pen editor opened on one chart could change the pen of the same id on the chart that opened.
 
 ### Gateway: review round 25
 

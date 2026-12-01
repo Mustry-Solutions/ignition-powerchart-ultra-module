@@ -83,3 +83,32 @@ export interface ChartScoped {
 export function editorOn(editor: { gen?: number } | null | undefined, gen: number): boolean {
     return !!editor && editor.gen === gen;
 }
+
+/**
+ * A component's chart generations. `asked` moves on with every chart asked for (a saved chart
+ * opening, a link, New, browser Back and Forward, a switch of configuration): replies read for the
+ * chart before are dropped from then on. `shown` moves on only once another chart is on screen
+ * (`show`; at once for a chart put on screen at once, `replace`): the editors and dialogs belong to
+ * it, so one opened while a saved chart is on its way belongs to the chart still on screen, and is
+ * closed and refused once the one asked for comes.
+ */
+export class ChartGenerations {
+    asked = 0;
+    shown = 0;
+
+    /** Another chart is asked for; the one on screen stays until it comes. */
+    ask(): number {
+        return ++this.asked;
+    }
+
+    /** Another chart is on screen. */
+    show(): number {
+        return ++this.shown;
+    }
+
+    /** Another chart is asked for and on screen at once. */
+    replace(): number {
+        this.ask();
+        return this.show();
+    }
+}
