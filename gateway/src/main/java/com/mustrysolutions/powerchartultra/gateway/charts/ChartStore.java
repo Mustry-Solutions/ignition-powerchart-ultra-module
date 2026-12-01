@@ -119,9 +119,11 @@ public final class ChartStore {
     /**
      * Creates or extends the tables now; also runs before the first query. The chart and owner
      * tables must be there; a favourite table that cannot be created leaves saved charts
-     * working and is told by {@link #favouriteProblem()}.
+     * working and is told by {@link #favouriteProblem()}. Returns the claim as its owner row holds
+     * it once claimed, read again on the same connection (a claim whose update failed is told as it
+     * stayed); empty when there is none.
      */
-    public synchronized void ensureSchema() throws Exception {
+    public synchronized Optional<TableClaims.Claim> ensureSchema() throws Exception {
         try (Connection c = connections.open()) {
             boolean upper = c.getMetaData().storesUpperCaseIdentifiers();
             installer.ensure(c, table, StoreSchema.CHART_COLUMNS, upper);
@@ -133,6 +135,7 @@ public final class ChartStore {
                 TableClaims.claim(c, prefix, owner, ownerKey, otherExists);
             }
             schemaReady = true;
+            return TableClaims.claimOf(c, prefix);
         }
     }
 

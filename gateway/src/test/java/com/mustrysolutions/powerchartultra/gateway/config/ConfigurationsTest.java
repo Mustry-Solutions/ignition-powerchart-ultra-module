@@ -261,6 +261,20 @@ class ConfigurationsTest {
             java.util.Map.of("plant", other), Configurations.Active::sameForCharts));
     }
 
+    @Test
+    void aRenameInOtherLettersBuildsTheStoreAgainUnderTheNewName() throws Exception {
+        // (Its store claims as the name it was built with: a claim from before keys of exactly the new
+        // name takes its key only from a store built under it.)
+        Configurations.Active running = plant("db", null);
+        ChartConfiguration c = running.config();
+        String key = "1d7f3c52-0b1e-4a8e-9b61-2f4c5d6e7a80";
+        assertTrue(Configurations.sameAsBuilt(running, key, "Plant", key, c));
+        assertFalse(Configurations.sameAsBuilt(running, key, "PLANT", key, c));
+        assertFalse(Configurations.sameAsBuilt(running, key, "Plant", "other", c));
+        assertFalse(Configurations.sameAsBuilt(running, key, "Plant", key, plant("otherDb", null).config()));
+        assertFalse(Configurations.sameAsBuilt(null, key, "Plant", key, c));
+    }
+
     // ----- a database check is kept only for the configuration it checked -----
 
     /** A configuration named Plant on {@code db}, with a chart store that is never used here. */

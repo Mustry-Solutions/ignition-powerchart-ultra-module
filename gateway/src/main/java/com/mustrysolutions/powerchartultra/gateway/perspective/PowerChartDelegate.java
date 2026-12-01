@@ -370,10 +370,10 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 }
             }
         };
-        // (A saved-chart or note write still running at its deadline may still be stored: said so, so
-        // that a save is not simply made again.)
-        String late = SavedChartRequests.writes(op) ? SavedChartRequests.MAY_BE_DONE
-            : OverlayRequests.writes(op) ? OverlayRequests.MAY_BE_DONE : WorkRequests.LATE;
+        // (A saved-chart write still running at its deadline may still be stored: said so, so that a
+        // save is not simply made again. A note write never comes here: it goes on the session's read
+        // queue, which says the same at its deadline, HistoryRequests.written.)
+        String late = SavedChartRequests.writes(op) ? SavedChartRequests.MAY_BE_DONE : WorkRequests.LATE;
         new WorkRequests(work, services.scheduler(), System::currentTimeMillis).submit(r.deadline(), late, quiet,
             out -> run(op, req, r, search, out),
             () -> stopped || replaced.getAsBoolean(),

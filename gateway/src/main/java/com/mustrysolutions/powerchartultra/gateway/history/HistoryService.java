@@ -269,6 +269,9 @@ public final class HistoryService {
      * As {@link #countPoints(TagRef, long, long, HistorianType)}, with a range that has no Count row
      * on a historian that omits empty slices told apart from a count of 0 ({@link #NONE_STORED}):
      * there a slice of only bad samples has a row of Count 0, so only no row says nothing is stored.
+     * (Through the platform, a slice its historian gave no row for comes as a row of no value and
+     * {@code Bad_NotFound}: no row with a value is no row. The TimescaleDB historian's Count leaves
+     * a value stored at {@code end} itself out, 8.3.6, measured.)
      */
     private long counted(TagRef tag, long start, long end, HistorianType type) {
         int slices = (int) Math.max(1, Math.min(10_000, (end - start + COUNT_SLICE_MS - 1) / COUNT_SLICE_MS));
@@ -287,7 +290,11 @@ public final class HistoryService {
             if (w.unknown) {
                 return -1;
             }
-            return w.rows > 0 ? w.total : type.omitsEmptySlices() ? NONE_STORED : -1;
+            if (type.omitsEmptySlices() && w.valued == 0) {
+                // (No slice the historian gave a row for: the platform answers each with no value.)
+                return NONE_STORED;
+            }
+            return w.rows > 0 ? w.total : -1;
         } catch (Stop e) {
             throw e;
         } catch (Exception e) {
@@ -365,7 +372,9 @@ public final class HistoryService {
         // A count of 0 is not taken as empty: some historians count only good samples, and
         // a window of bad samples alone is exactly the value that must come before a range. (No
         // Count row at all is empty, on a historian that leaves empty slices out.)
-        long count = counted(tag, from, to, type);
+        // (Counted through to + 1: a Count leaves a value stored at its end out, as the TimescaleDB
+        // historian's does, and one stored on the window's last millisecond is not nothing stored.)
+        long count = counted(tag, from, to + 1, type);
         if (count == NONE_STORED) {
             return null;
         }

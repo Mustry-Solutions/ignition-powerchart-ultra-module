@@ -5,6 +5,24 @@ All notable changes to PowerChart Ultra. The format follows
 
 ## [Unreleased]
 
+### Gateway: review round 32
+
+- A rename reads the configuration's chart table again and judges its owner row as stored then.
+  Before, once its tables were checked, an enabled configuration whose table was claimed before
+  keys under its name in other letters (`plant` on a table claimed as `Plant`) could be renamed:
+  the check left that claim without its key but noted it as keyed, and the claim was left to a
+  name no configuration has. Such a rename is now refused, saying to rename it to `Plant` first.
+- A running configuration renamed in other letters only (`plant` to `Plant`) runs under its new
+  name. Before, it ran on under the old one, so its chart table's claim from before keys never
+  took its key, and the rename that advice asks for did not help a running configuration.
+- On the TimescaleDB historian, the search for the last value before a range reads nothing raw in
+  a window with nothing stored, as round 31 meant: through the platform such a window's Count
+  comes as a row of no value, not as no row, so each such window was still read raw. Each window
+  is counted through its last millisecond, since the historian's Count leaves a value stored at
+  the read's end out, so a value stored exactly at a range's end still counts as held.
+- Internal: the dead late answer for note writes on the work queue is gone (note writes go on the
+  read queue, which already says that a note may still be stored).
+
 ### Gateway: review round 31
 
 - A note store or removal still running at the gateway's deadline is answered with a timeout that

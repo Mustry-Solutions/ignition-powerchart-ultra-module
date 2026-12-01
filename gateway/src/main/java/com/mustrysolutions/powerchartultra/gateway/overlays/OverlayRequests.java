@@ -175,11 +175,6 @@ public final class OverlayRequests {
     public static final String MAY_BE_DONE = "The gateway did not answer in time: it may still have been made. "
         + "Look at the notes list before you try again.";
 
-    /** Whether the request writes a note ({@code notes.save}, {@code notes.delete}). */
-    public static boolean writes(String op) {
-        return "notes.save".equals(op) || "notes.delete".equals(op);
-    }
-
     /** A note's save as the browser reads it: its id and type, and for a move not complete, why. */
     private static Committed noteSaved(String id, String type, String incomplete) {
         JsonObject out = new JsonObject();
