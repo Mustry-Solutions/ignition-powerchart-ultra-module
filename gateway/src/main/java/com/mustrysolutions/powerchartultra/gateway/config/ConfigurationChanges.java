@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 
 import com.inductiveautomation.ignition.common.util.LoggerEx;
@@ -55,11 +56,21 @@ public final class ConfigurationChanges {
 
     /** The names (lower case) whose running configuration is another one {@code after} than {@code before}, or none. */
     static <T> Set<String> changedNames(Map<String, T> before, Map<String, T> after) {
+        return changedNames(before, after, (a, b) -> false);
+    }
+
+    /**
+     * As above, leaving out a name whose configuration {@code after} is another one that its
+     * charts are told the same of ({@code same}, asked only when both are there).
+     */
+    static <T> Set<String> changedNames(Map<String, T> before, Map<String, T> after, BiPredicate<T, T> same) {
         Set<String> names = new HashSet<>();
         Set<String> all = new HashSet<>(before.keySet());
         all.addAll(after.keySet());
         for (String n : all) {
-            if (before.get(n) != after.get(n)) {
+            T was = before.get(n);
+            T now = after.get(n);
+            if (was != now && (was == null || now == null || !same.test(was, now))) {
                 names.add(n);
             }
         }

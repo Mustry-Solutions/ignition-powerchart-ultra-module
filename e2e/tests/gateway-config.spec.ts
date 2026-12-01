@@ -589,6 +589,69 @@ test('gateway page: an edit of a configuration tells the charts on it, and no ot
     await other.p.context().close();
 });
 
+test('gateway page: a configuration kept from saving tells its charts only when what they are told changes', async ({ page, browser }) => {
+    test.setTimeout(150_000);
+    // (A chart counting the configChanged events its session gets.)
+    const counted = async (route: string) => {
+        const p = await (await browser.newContext()).newPage();
+        const seen = { n: 0 };
+        p.on('websocket', (ws) => ws.on('framereceived', (f) => {
+            seen.n += (String(f.payload).match(/configChanged/g) || []).length;
+        }));
+        await openChart(p, route);
+        return { p, seen };
+    };
+    const restricted = await counted('/restricted');
+    const timescale = await counted('/timescale');
+    const id = Date.now().toString(36).slice(-6);
+    const twin = `e2e-twin-${id}`;
+    const dir = `/usr/local/bin/ignition/data/config/resources/core/${TYPE}`;
+    const container = `${process.env.PCU_STACK || 'pcu'}-ignition`;
+    const shell = (script: string) => execFileSync('docker', ['exec', '-u', '0', container, 'sh', '-c', script],
+        { encoding: 'utf8' });
+    await gatewayLogin(page);
+    const scan = () => api(page, 'POST', '/data/api/v1/scan/config');
+    const find = async () => (await api(page, 'GET', `/data/api/v1/resources/find/${TYPE}/timescale`)).json;
+    const was = (await find()).config.maxExportPoints;
+    const put = async (value: unknown) => {
+        const now = await find();
+        const r = await api(page, 'PUT', `/data/api/v1/resources/${TYPE}`, [{
+            name: now.name, signature: now.signature, enabled: now.enabled, description: now.description,
+            config: { ...now.config, maxExportPoints: value }
+        }]);
+        expect(r.status, JSON.stringify(r.json)).toBe(200);
+    };
+    try {
+        // A record put on disk by hand on restricted's chart table: both are kept from saving, and told so.
+        shell(`mkdir -p ${dir}/${twin} && printf '%s' '{"scope":"A","version":1,"restricted":false,`
+            + `"overridable":true,"files":["config.json"],"attributes":{"enabled":true}}' > ${dir}/${twin}/resource.json && `
+            + `printf '%s' '{"databaseConnection":"powerchart","tablePrefix":"pcr_"}' > ${dir}/${twin}/config.json && `
+            + `chown -R $(stat -c %u:%g ${dir}/default) ${dir}/${twin}`);
+        expect((await scan()).status).toBe(200);
+        await expect.poll(() => restricted.seen.n, { timeout: 30_000 }).toBeGreaterThan(0);
+        // (The key the module gives the record is written in a change of its own: let it settle.)
+        await restricted.p.waitForTimeout(5000);
+        const settled = restricted.seen.n;
+        const otherBefore = timescale.seen.n;
+        // An edit of another configuration builds restricted again, still kept from saving as before:
+        // its charts are told nothing.
+        await put(123_456);
+        await expect.poll(() => timescale.seen.n, { timeout: 20_000 }).toBeGreaterThan(otherBefore);
+        await restricted.p.waitForTimeout(2000);
+        expect(restricted.seen.n).toBe(settled);
+        // The record gone, restricted saves again: told.
+        shell(`rm -rf ${dir}/${twin}`);
+        expect((await scan()).status).toBe(200);
+        await expect.poll(() => restricted.seen.n, { timeout: 30_000 }).toBeGreaterThan(settled);
+    } finally {
+        shell(`rm -rf ${dir}/${twin}`);
+        await scan();
+        await put(was ?? null);
+        await restricted.p.context().close();
+        await timescale.p.context().close();
+    }
+});
+
 test('gateway page: a chart open on a configuration takes a lower pen limit at once, keeping what fits', async ({ page, browser }) => {
     // A chart on 'restricted' (at most 3 pens) with 3 pens; Maximum Pens set to 2 on the gateway.
     const chart = await (await browser.newContext()).newPage();
