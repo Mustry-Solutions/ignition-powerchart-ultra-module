@@ -263,7 +263,7 @@ are renamed or deleted; the gateway page says so. Each has:
 | Setting | Meaning |
 |---|---|
 | Database connection | Where saved charts are stored. Blank: charts can be explored but not saved. Any database Ignition supports; titles, folders and tag paths outside ASCII need a database whose text columns hold Unicode (see below). |
-| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
+| Table prefix | Put in front of every table name (`pcu_` gives `pcu_chart`), which is lower case (`Line1_` gives `line1_chart`). A letter, then letters, digits and underscores, at most 20. Each configuration needs its own tables: the tables record which configuration they belong to by its key (the `uuid` in its `resource.json`, which a rename keeps and the gateway page's copy makes new), also while it is disabled, so a renamed configuration keeps them; one that is deleted, or that now names another table prefix, hands them on to the next configuration that uses them (one moved to another connection with the same prefix only once that connection shows its own tables claimed, since two connection names can reach one database). A chart table belongs to one gateway: two gateways on one database need different table prefixes. |
 | Admin role | Users with this role open, change and delete every chart. |
 | Roles that may save | Empty: every signed-in user. Anonymous sessions never save. |
 | Roles that may share | Empty: everyone who may save. |
@@ -505,9 +505,12 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   gets the focus back (at most every 30 seconds). It does not poll.
 - At most 500 favourites per user and configuration.
 - A save, rename, share, delete or star the gateway stored is answered as done, also when the
-  configuration or your access changed right after (the chart then says what you may still do with
-  it). One the gateway did not finish in time says that it may still have been saved: look in the
-  Charts tab before saving again, so the chart is not saved twice.
+  configuration or your access changed right after, or the reads that complete its answer (its
+  star, its count) did not finish in time (the chart then says what you may still do with it; a
+  chart you may no longer read is answered by its id alone). One the gateway did not finish storing
+  in time says that it may still have been saved: look in the Charts tab before saving again, so the
+  chart is not saved twice. A note stored or removed is answered so too, also when the component
+  switched to another configuration meanwhile.
 - A chart's owner name is kept to 255 characters; a username or identity provider name longer
   than that cannot save or star charts, and is told why.
 - Every check runs on the gateway. The browser only hides buttons that would be

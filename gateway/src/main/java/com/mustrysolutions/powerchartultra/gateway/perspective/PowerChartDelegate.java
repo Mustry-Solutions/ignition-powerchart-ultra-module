@@ -16,9 +16,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
@@ -35,6 +33,7 @@ import com.inductiveautomation.perspective.gateway.api.WebAuthStatus;
 import com.inductiveautomation.perspective.gateway.messages.EventFiredMsg;
 import com.inductiveautomation.perspective.gateway.property.PropertyTree;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.Json;
 import com.mustrysolutions.powerchartultra.gateway.overlays.AlarmOverlay;
@@ -59,7 +58,6 @@ import com.mustrysolutions.powerchartultra.gateway.history.QueryThreads;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 import com.mustrysolutions.powerchartultra.gateway.perspective.ConfigSelection.Selection;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagAccess;
-import com.mustrysolutions.powerchartultra.gateway.tags.TagBrowser;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfo;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagInfoReader;
 import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
@@ -93,6 +91,13 @@ import com.mustrysolutions.powerchartultra.gateway.tags.TagRequests;
  * identity), and checks its own object against that.
  * A read that is still under way when the component switches to another configuration sends
  * nothing.
+ *
+ * <p>Reads and writes are answered apart ({@link Answers}). A read's answer is protected data, sent
+ * through the read publisher only while the component still selects the configuration it was read under. A
+ * write's answer is a {@link Committed}: recorded the moment the write is made and sent as it is
+ * ({@link WorkRequests.Reply#written}), also once the component switched configuration, the user's
+ * access changed or its deadline came (the browser keeps an answer for a chart it no longer shows
+ * off the chart on screen).
  */
 public final class PowerChartDelegate extends ComponentModelDelegate {
 
@@ -117,6 +122,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         this.services = services;
         this.platform = new PlatformResources((type, name) -> services.context().getConfigurationManager()
             .getNamedResource(type, name));
+        this.answers = new Answers(selection, log);
         this.authorization = new Authorization(selection, name -> services.configurations().find(name),
             name -> services.configurations().notRunning(name), this::user, this::clearance, this::noticeActive);
     }
@@ -131,6 +137,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     private PropertyTree.Subscription configSubscription;
     /** What a request may do now (see {@link Authorization}): asked afresh before every answer and write. */
     private final Authorization authorization;
+    /** How answers go out: a read's under the selection, a write's as made, a failure as told. */
+    private final Answers answers;
 
     @Override
     protected void onStartup() {
@@ -354,6 +362,13 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                     to.error(code, message);
                 }
             }
+
+            @Override
+            public void written(Committed answer) {
+                if (!stopped) {
+                    to.written(answer);
+                }
+            }
         };
         // (A saved-chart write still running at its deadline may still be stored: said so, so that a
         // save is not simply made again.)
@@ -382,6 +397,11 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             public void error(String code, String message) {
                 replyError(id, code, message);
             }
+
+            @Override
+            public void written(Committed answer) {
+                replyOk(id, answer.answer());
+            }
         };
     }
 
@@ -390,7 +410,8 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * it starts (also that the session's user is still its identity, else it is stale) and again
      * when its answer goes out, so nothing read or decided under a configuration the component has
      * switched away from reaches the browser. (What the answer may hold was checked by the request
-     * itself right before, through {@link Authorization}.)
+     * itself right before, through {@link Authorization}.) A write that was made is answered as made,
+     * whatever comes after ({@link Committed}).
      */
     private void run(String op, JsonObject req, ChartRequest r, long search, WorkRequests.Reply out) {
         Selection sel = r.selection();
@@ -401,30 +422,21 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 savedCharts(op, req, r, out);
                 return;
             }
+            // (A note stored or removed: answered as made, whatever the selection is by then.)
+            CompletableFuture<Committed> written = dispatchWrite(op, req, r);
+            if (written != null) {
+                answers.written(out, op, written);
+                return;
+            }
             // (History, bars, export pages, notes and alarms answer once read; the rest at once.)
             CompletableFuture<JsonObject> later = dispatchLater(op, req, r);
             if (later != null) {
-                later.whenComplete((data, error) -> {
-                    if (error != null) {
-                        replyFailure(out, op, error);
-                    } else {
-                        publish(out, sel, data);
-                    }
-                });
+                answers.read(out, op, sel, later);
                 return;
             }
-            publish(out, sel, dispatch(op, req, r, search));
+            answers.read(out, sel, dispatch(op, req, r, search));
         } catch (Exception e) {
-            replyFailure(out, op, e);
-        }
-    }
-
-    /** An answer goes out only while the component still selects what it did when the request arrived. */
-    private void publish(WorkRequests.Reply out, Selection sel, JsonObject data) {
-        if (selection.isCurrent(sel)) {
-            out.ok(data);
-        } else {
-            replyFailure(out, "", new ConfigSelection.Changed());
+            answers.failed(out, op, e);
         }
     }
 
@@ -432,13 +444,20 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
      * A saved-chart request ({@link SavedChartRequests}): its answer put together right before it is
      * sent, under the grant and the component's selection then, reading nothing in between (a read
      * whose chart table, configuration or user changed meanwhile is refused as stale; a write that was
-     * made is answered as made). Only after it has gone, a configuration whose chart database just
-     * answered a list is marked healthy: that may wait for the configurations' monitor, which no
-     * answer waits for.
+     * made is answered as made, its acknowledgement recorded on {@code out} the moment it was made, so
+     * that its deadline answers with it too). Only after it has gone, a configuration whose chart
+     * database just answered a list is marked healthy: that may wait for the configurations' monitor,
+     * which no answer waits for.
      */
     private void savedCharts(String op, JsonObject req, ChartRequest r, WorkRequests.Reply out) throws Exception {
-        SavedChartRequests.Answer a = new SavedChartRequests(authorization.charts(r), r.deadline()).answer(op, req);
-        out.ok(a.send(selection.isCurrent(r.selection())));
+        SavedChartRequests charts = new SavedChartRequests(authorization.charts(r), r.deadline(), out::committed);
+        if (SavedChartRequests.writes(op)) {
+            out.written(charts.write(op, req).send(selection.isCurrent(r.selection())));
+            return;
+        }
+        // (Its own check right before it is sent, then the read publisher's.)
+        SavedChartRequests.Read a = charts.read(op, req);
+        answers.read(out, r.selection(), a.send(selection.isCurrent(r.selection())));
         if ("charts.list".equals(op)) {
             services.configurations().markHealthy(r.selection().name(), a.charts());
         }
@@ -461,7 +480,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
     }
 
     /**
-     * The requests answered once read (note writes too), started here; null for every other request.
+     * The reads answered once read, started here; null for every other request.
      * Each is answered by {@code deadline}, stamped when it arrived.
      */
     private CompletableFuture<JsonObject> dispatchLater(String op, JsonObject req, ChartRequest r)
@@ -480,6 +499,23 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
                 yield overlays.notes(access(r), strings(req, "paths"), start, end, lng(req, "focusStart", start),
                     lng(req, "focusEnd", end), deadline);
             }
+            case "alarms" -> {
+                configuration(r);
+                yield overlays.alarms(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
+                    deadline);
+            }
+            default -> null;
+        };
+    }
+
+    /**
+     * The writes answered once made (a note stored or removed), started here; null for every other
+     * request. Each is answered by {@code deadline}, stamped when it arrived, with its acknowledgement
+     * once it was made.
+     */
+    private CompletableFuture<Committed> dispatchWrite(String op, JsonObject req, ChartRequest r) throws Exception {
+        long deadline = r.deadline();
+        return switch (op) {
             case "notes.save" -> {
                 configuration(r);
                 yield overlays.saveNote(access(r), str(req, "path", ""), str(req, "id", ""), lng(req, "noteTime", 0),
@@ -488,11 +524,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
             case "notes.delete" -> {
                 configuration(r);
                 yield overlays.deleteNote(access(r), str(req, "path", ""), str(req, "id", ""), lng(req, "time", 0),
-                    deadline);
-            }
-            case "alarms" -> {
-                configuration(r);
-                yield overlays.alarms(access(r), strings(req, "paths"), lng(req, "start", 0), lng(req, "end", 0),
                     deadline);
             }
             default -> null;
@@ -507,34 +538,6 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         msg.addProperty("ok", true);
         msg.add("data", data);
         fireEvent("response", msg);
-    }
-
-    private void replyFailure(WorkRequests.Reply out, String op, Throwable t) {
-        Throwable e = t instanceof CompletionException && t.getCause() != null ? t.getCause() : t;
-        if (e instanceof ChartException c) {
-            out.error(c.key(), c.getMessage());
-        } else if (e instanceof SecurityException) {
-            out.error("forbidden", e.getMessage());
-        } else if (e instanceof Errors.Invalid) {
-            out.error("invalid", e.getMessage());
-        } else if (e instanceof RejectedExecutionException) {
-            out.error("busy", WorkRequests.BUSY);
-        } else if (e instanceof HistoryService.Busy) {
-            out.error("busy", e.getMessage());
-        } else if (e instanceof HistoryService.TimedOut) {
-            out.error("timeout", e.getMessage());
-        } else if (e instanceof TimeoutException) {
-            // (A tag read that did not end by the request's deadline: browse, search or tag info.)
-            out.error("timeout", "The tag provider did not answer in time.");
-        } else if (e instanceof HistoryService.Superseded || e instanceof TagBrowser.Replaced
-                || e instanceof ConfigSelection.Changed) {
-            out.error("stale", e.getMessage());
-        } else if (e instanceof Errors.Told) {
-            out.error("error", e.getMessage());
-        } else {
-            // (Its own text, which can name hosts and tables, stays in the gateway log.)
-            out.error("error", Errors.logged(log, "The request " + op + " failed", e));
-        }
     }
 
     private void replyError(String id, String code, String message) {
@@ -786,7 +789,7 @@ public final class PowerChartDelegate extends ComponentModelDelegate {
         // (Started while the component switched configuration: its token is dropped with the rest.)
         if (!selection.isCurrent(r.selection())) {
             exports.clear();
-            throw new SecurityException("The chart's configuration changed while the export started.");
+            throw new Errors.Refused("The chart's configuration changed while the export started.");
         }
         return out;
     }

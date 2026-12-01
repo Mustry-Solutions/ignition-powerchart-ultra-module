@@ -85,7 +85,7 @@ public final class ReadAuthorization {
     public interface Access extends Permissions {
         /**
          * The rules in force now, resolved afresh on every call (the component's selection, the
-         * configuration as it is now, the session's levels now); a {@link SecurityException} when the
+         * configuration as it is now, the session's levels now); a {@link Errors.Refused} when the
          * configuration is gone or the component switched to another one.
          */
         Rules rules();
@@ -159,16 +159,16 @@ public final class ReadAuthorization {
             return refused.containsKey(key(t));
         }
 
-        /** A {@link SecurityException} saying why the pass refuses the tag, when it does. */
+        /** A {@link Errors.Refused} saying why the pass refuses the tag, when it does. */
         public void check(TagRef t) {
             String why = refused.get(key(t));
             if (why != null) {
-                throw new SecurityException(why);
+                throw new Errors.Refused(why);
             }
         }
 
         /**
-         * The tag as allowed before, now paired with this pass's levels; a {@link SecurityException}
+         * The tag as allowed before, now paired with this pass's levels; a {@link Errors.Refused}
          * when the pass refuses it.
          */
         public Allowed cleared(Allowed a) {
@@ -302,7 +302,7 @@ public final class ReadAuthorization {
 
     /**
      * A pen path the rules allow, readable under the session's security levels (a {@link Pass}),
-     * with the historian found (each read by {@code deadline}), or a {@link SecurityException}
+     * with the historian found (each read by {@code deadline}), or a {@link Errors.Refused}
      * saying why not.
      */
     public static Allowed allowedTag(Access access, Rules rules, String path, long deadline) throws Exception {
@@ -342,7 +342,7 @@ public final class ReadAuthorization {
         for (TagRef t : tags) {
             String h = historians.get(key(t));
             if (!rules.paths().allowsHistorian(h)) {
-                throw new SecurityException("This tag's historian is not allowed here: " + t.full());
+                throw new Errors.Refused("This tag's historian is not allowed here: " + t.full());
             }
             out.add(new Allowed(t, h, pass.clearance()));
         }
@@ -351,7 +351,7 @@ public final class ReadAuthorization {
 
     private static TagRef inside(Rules rules, String path) {
         return rules.paths().allowedTag(path)
-            .orElseThrow(() -> new SecurityException("This tag is outside the tags this chart may use: " + path));
+            .orElseThrow(() -> new Errors.Refused("This tag is outside the tags this chart may use: " + path));
     }
 
     static String key(TagRef t) {
@@ -398,14 +398,14 @@ public final class ReadAuthorization {
     public static void stillAllowed(Rules now, Allowed a) {
         String path = a.tag().full();
         if (!now.clearance().equals(a.clearance())) {
-            throw new SecurityException("Your security levels changed while this was read, so it is not shown: " + path);
+            throw new Errors.Refused("Your security levels changed while this was read, so it is not shown: " + path);
         }
         if (!now.paths().allowsTag(a.tag())) {
-            throw new SecurityException("This tag is outside the tags this chart may use: " + path);
+            throw new Errors.Refused("This tag is outside the tags this chart may use: " + path);
         }
         if (!now.paths().historians().isEmpty()
                 && (a.historian() == null || !now.paths().allowsHistorian(a.historian()))) {
-            throw new SecurityException("This tag's historian is not allowed here: " + path);
+            throw new Errors.Refused("This tag's historian is not allowed here: " + path);
         }
     }
 }

@@ -112,7 +112,7 @@ public final class TagBrowser {
     Listing children(String path, int max, long waitMs, boolean freshHistory) throws Exception {
         TagRef folder = PathRules.parse(path).orElseThrow(() -> new Errors.Invalid("Not a tag path: " + path));
         if (!rules.allowsBrowse(folder) || !rules.allowsProvider(folder.provider())) {
-            throw new SecurityException("This folder is outside the tags this chart may use.");
+            throw new Errors.Refused("This folder is outside the tags this chart may use.");
         }
         long until = System.currentTimeMillis() + Math.max(1, waitMs);
         Results<NodeDescription> res = tags.browseAsync(TagPathParser.parse(folder.full()), BrowseFilter.NONE,

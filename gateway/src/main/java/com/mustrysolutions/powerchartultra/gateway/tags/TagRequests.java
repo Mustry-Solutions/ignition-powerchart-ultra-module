@@ -89,7 +89,7 @@ public final class TagRequests {
     /** The session still holds the security levels a request read under, right before its answer: else it is refused. */
     private static void sameClearance(Rules rules, TagAccess.Clearance read) {
         if (!read.equals(rules.clearance())) {
-            throw new SecurityException("Your security levels changed while the tags were read. Try again.");
+            throw new Errors.Refused("Your security levels changed while the tags were read. Try again.");
         }
     }
 
@@ -107,7 +107,7 @@ public final class TagRequests {
             sameClearance(rules, c);
             TagRef folder = PathRules.parse(path).orElseThrow();
             if (!now.allowsBrowse(folder) || !now.allowsProvider(folder.provider())) {
-                throw new SecurityException("This folder is outside the tags this chart may use.");
+                throw new Errors.Refused("This folder is outside the tags this chart may use.");
             }
             out.add("items", TagBrowser.toJson(readable.stream().filter(n -> TagBrowser.shown(now, n)).toList()));
             if (l.truncated()) {

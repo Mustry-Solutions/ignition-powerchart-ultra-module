@@ -17,6 +17,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
 import com.mustrysolutions.powerchartultra.gateway.charts.ShareRoles;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
@@ -51,6 +52,11 @@ class WorkRequestsTest {
             @Override
             public void error(String code, String message) {
                 sent.computeIfAbsent(id, k -> new CopyOnWriteArrayList<>()).add(code);
+            }
+
+            @Override
+            public void written(Committed answer) {
+                sent.computeIfAbsent(id, k -> new CopyOnWriteArrayList<>()).add("written");
             }
         };
     }
@@ -113,6 +119,11 @@ class WorkRequestsTest {
             public void error(String code, String message) {
                 said.put(id, code + ": " + message);
             }
+
+            @Override
+            public void written(Committed answer) {
+                said.put(id, "written: " + answer.answer());
+            }
         };
         long start = System.currentTimeMillis();
         // (Three saves whose chart database never answers: they hold the session's three places.)
@@ -137,6 +148,57 @@ class WorkRequestsTest {
         }
         assertTrue(said.get("waiting").startsWith("timeout: ") && !said.get("waiting").contains("may be done"),
             said.get("waiting"));
+    }
+
+    @Test
+    void aWriteMadeIsAnsweredByItsAcknowledgementAtItsDeadlineAndWhenWhatFollowsFails() throws Exception {
+        ReadQueue queue = new ReadQueue(threads, ReadQueue.RUNNING);
+        WorkRequests work = new WorkRequests(queue, scheduler, System::currentTimeMillis);
+        Map<String, String> said = new ConcurrentHashMap<>();
+        java.util.function.Function<String, WorkRequests.Reply> told = id -> new WorkRequests.Reply() {
+            @Override
+            public void ok(JsonObject data) {
+                said.put(id, "ok");
+            }
+
+            @Override
+            public void error(String code, String message) {
+                said.put(id, code + ": " + message);
+            }
+
+            @Override
+            public void written(Committed answer) {
+                said.put(id, "written: " + answer.answer());
+            }
+        };
+        JsonObject ack = new JsonObject();
+        ack.addProperty("id", "c1");
+        long start = System.currentTimeMillis();
+        // (A save stored, then its star read from a chart database that stops answering.)
+        work.submit(start + 300, "may be done", told.apply("stalled"), out -> {
+            out.committed(new Committed(ack));
+            try {
+                userSource.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            out.written(new Committed(new JsonObject()));
+        }, () -> false, out -> out.error("timeout", "not started"));
+        // (A save stored, then the grant asked for its answer fails: the configuration switched.)
+        work.submit(start + 5_000, "may be done", told.apply("failed"), out -> {
+            out.committed(new Committed(ack));
+            out.error("stale", "The chart's configuration changed while this request waited.");
+        }, () -> false, out -> out.error("timeout", "not started"));
+        long until = System.currentTimeMillis() + 5_000;
+        while (said.size() < 2 && System.currentTimeMillis() < until) {
+            Thread.sleep(10);
+        }
+        assertEquals("written: {\"id\":\"c1\"}", said.get("stalled"));
+        assertEquals("written: {\"id\":\"c1\"}", said.get("failed"));
+        // The stalled read ends at last: nothing more is sent.
+        userSource.countDown();
+        Thread.sleep(100);
+        assertEquals("written: {\"id\":\"c1\"}", said.get("stalled"), "answered once");
     }
 
     @Test

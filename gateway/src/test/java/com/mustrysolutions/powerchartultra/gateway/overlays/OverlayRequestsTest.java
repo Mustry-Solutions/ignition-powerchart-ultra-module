@@ -25,6 +25,7 @@ import com.inductiveautomation.ignition.common.sqltags.history.annotations.Annot
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartPermissions;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
@@ -113,7 +114,7 @@ class OverlayRequestsTest {
         public Rules rules() {
             Rules r = rules.get();
             if (r == null) {
-                throw new SecurityException("The chart's configuration changed while this was read.");
+                throw new Errors.Refused("The chart's configuration changed while this was read.");
             }
             return r;
         }
@@ -180,12 +181,12 @@ class OverlayRequestsTest {
 
         java.util.concurrent.CompletableFuture<JsonObject> saveNote(OverlayRequests.Access a, String path, String id,
                 long noteTime, long time, long endTime, String text) throws Exception {
-            return o.saveNote(a, path, id, noteTime, time, endTime, text, due());
+            return o.saveNote(a, path, id, noteTime, time, endTime, text, due()).thenApply(Committed::answer);
         }
 
         java.util.concurrent.CompletableFuture<JsonObject> deleteNote(OverlayRequests.Access a, String path, String id,
                 long time) throws Exception {
-            return o.deleteNote(a, path, id, time, due());
+            return o.deleteNote(a, path, id, time, due()).thenApply(Committed::answer);
         }
     }
 

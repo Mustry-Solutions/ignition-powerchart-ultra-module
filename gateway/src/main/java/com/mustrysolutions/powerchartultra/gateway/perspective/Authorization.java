@@ -8,6 +8,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartException.Code;
 import com.mustrysolutions.powerchartultra.gateway.charts.ChartUser;
@@ -148,14 +149,14 @@ final class Authorization {
         return u;
     }
 
-    /** As {@link #now}, for checks that take no refusal of their own: one goes as a {@link SecurityException}. */
+    /** As {@link #now}, for checks that take no refusal of their own: one goes as an {@link Errors.Refused}. */
     private Grant reading(ChartRequest req) {
         try {
             return now(req);
         } catch (ConfigSelection.Changed e) {
-            throw new SecurityException("The chart's configuration changed while this was read.");
+            throw new Errors.Refused("The chart's configuration changed while this was read.");
         } catch (ChartException e) {
-            throw new SecurityException(e.code() == Code.STALE ? e.getMessage()
+            throw new Errors.Refused(e.code() == Code.STALE ? e.getMessage()
                 : "This chart's configuration no longer exists.");
         }
     }

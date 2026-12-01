@@ -21,6 +21,7 @@ import com.inductiveautomation.ignition.common.gson.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.Errors;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Access;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadAuthorization.Rules;
@@ -108,7 +109,7 @@ class HistoryRequestsTest {
         public Rules rules() {
             Rules r = rules.get();
             if (r == null) {
-                throw new SecurityException("This chart's configuration no longer exists.");
+                throw new Errors.Refused("This chart's configuration no longer exists.");
             }
             return r.under(levels.get());
         }
@@ -164,6 +165,10 @@ class HistoryRequestsTest {
 
         java.util.concurrent.CompletableFuture<JsonObject> queued(Access a, HistoryRequests.Read read) {
             return r.queued(a, due(), read);
+        }
+
+        java.util.concurrent.CompletableFuture<Committed> written(HistoryRequests.Write write) {
+            return r.written(due(), write);
         }
     }
 
@@ -351,6 +356,42 @@ class HistoryRequestsTest {
         historian.hold.countDown();
         Thread.sleep(200);
         assertFalse(ran.get());
+    }
+
+    @Test
+    void aWriteMadeIsAnsweredByItsAcknowledgementWhenItThenFailsOrRunsPastItsDeadline() throws Exception {
+        JsonObject ack = new JsonObject();
+        ack.addProperty("id", "n1");
+        // (Stored, then what follows fails: the acknowledgement.)
+        var failed = requests(1, 10_000).written((cancelled, deadline, committed) -> {
+            committed.accept(new Committed(ack));
+            throw new IllegalStateException("the removal of the old note failed");
+        });
+        assertEquals(ack, failed.get(5, TimeUnit.SECONDS).answer());
+        // (Stored, then what follows outlasts the deadline: the acknowledgement, at the deadline.)
+        CountDownLatch hold = new CountDownLatch(1);
+        long start = System.currentTimeMillis();
+        var stalled = requests(1, 300).written((cancelled, deadline, committed) -> {
+            committed.accept(new Committed(ack));
+            hold.await(10, TimeUnit.SECONDS);
+            return new Committed(new JsonObject());
+        });
+        assertEquals(ack, stalled.get(5, TimeUnit.SECONDS).answer());
+        assertTrue(System.currentTimeMillis() - start < 3_000);
+        hold.countDown();
+        // (Not made by its deadline: a timeout; failed before it was made: the failure.)
+        CountDownLatch never = new CountDownLatch(1);
+        var late = requests(1, 300).written((cancelled, deadline, committed) -> {
+            never.await(2, TimeUnit.SECONDS);
+            return new Committed(ack);
+        });
+        var e = assertThrows(java.util.concurrent.ExecutionException.class, () -> late.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof HistoryService.TimedOut, e.toString());
+        var refused = requests(1, 10_000).written((cancelled, deadline, committed) -> {
+            throw new Errors.Refused("not any more");
+        });
+        e = assertThrows(java.util.concurrent.ExecutionException.class, () -> refused.get(5, TimeUnit.SECONDS));
+        assertTrue(e.getCause() instanceof Errors.Refused, e.toString());
     }
 
     @Test

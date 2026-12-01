@@ -12,6 +12,18 @@ All notable changes to PowerChart Ultra. The format follows
   MariaDB on Linux): the tables were made as `line1_chart` and read as `Line1_chart`. On
   PostgreSQL, SQL Server, Oracle, H2 and SQLite the name is the same table as before, so an
   install with such a prefix keeps its charts.
+- Reads and writes are answered apart. A write records its acknowledgement the moment it is made,
+  before the reads that complete its answer: a save whose star, or a star whose count, could not
+  be read by the deadline is answered as saved, not "may still have been made". A note stored or
+  removed while the component switched to another configuration is answered as stored (before,
+  `stale`, and a move that was not complete lost its `incomplete`). A failure while the final
+  grant of a write's answer is asked (the configuration switched at that moment, say) answers it
+  as made too.
+- A saved chart that was stored but that the user may no longer read is answered by its id alone,
+  `{chart: {id, hidden: true}}`. Before, an admin who lost the admin role during a save of someone
+  else's private chart got its title, folder and owner back.
+- A `SecurityException` from the platform is told by a reference to the gateway log; only the
+  module's own refusals go out with their text.
 
 ### Gateway: review round 29
 

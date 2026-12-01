@@ -5,12 +5,14 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 import com.inductiveautomation.ignition.common.gson.JsonObject;
 
+import com.mustrysolutions.powerchartultra.gateway.Committed;
 import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
 
 /**
@@ -20,6 +22,10 @@ import com.mustrysolutions.powerchartultra.gateway.history.ReadQueue;
  * by its run, or at its deadline with a timeout while the run still goes on, its place on the queue
  * given back then, so a call that never ends holds none of the session's places past it and the
  * session's next requests start. What the run answers after that is not sent.
+ *
+ * <p>A write records its acknowledgement the moment it is made ({@link Reply#committed}): from then
+ * on its request is answered with it, or with the write's own fuller answer, never with a failure or
+ * the deadline's timeout.
  */
 final class WorkRequests {
 
@@ -28,15 +34,31 @@ final class WorkRequests {
 
     /** Where a request's answer goes. */
     interface Reply {
+        /** A read's answer: protected data, sent only while the request may still see it. */
         void ok(JsonObject data);
 
         void error(String code, String message);
+
+        /** A write's answer, once it was made: sent as it is. */
+        void written(Committed answer);
+
+        /**
+         * The write was made: from now on its request is answered with {@code ack} should anything
+         * fail or its deadline come before {@link #written}. (Nothing to record for a reply that is
+         * answered at once.)
+         */
+        default void committed(Committed ack) {
+        }
     }
 
-    /** A reply sent once, whichever comes first; then {@code answered} runs. */
+    /**
+     * A reply sent once, whichever comes first; then {@code answered} runs. Once a write was made
+     * ({@link #committed}), a failure or the deadline answers with its acknowledgement.
+     */
     static final class Once implements Reply {
         private final Reply to;
         private final AtomicBoolean done = new AtomicBoolean();
+        private final AtomicReference<Committed> made = new AtomicReference<>();
         private volatile Runnable answered = () -> { };
 
         Once(Reply to) {
@@ -60,9 +82,24 @@ final class WorkRequests {
 
         @Override
         public void error(String code, String message) {
-            if (first()) {
+            Committed ack = made.get();
+            if (ack != null) {
+                written(ack);
+            } else if (first()) {
                 to.error(code, message);
             }
+        }
+
+        @Override
+        public void written(Committed answer) {
+            if (first()) {
+                to.written(answer);
+            }
+        }
+
+        @Override
+        public void committed(Committed ack) {
+            made.compareAndSet(null, ack);
         }
 
         boolean answered() {
@@ -90,7 +127,8 @@ final class WorkRequests {
      * says {@code late} once the run has started ({@link #LATE} while it has not: it then never starts,
      * and so a write in it never begins past its deadline). Refused at once when the queue has no room
      * (busy); once {@code gone} says so before it starts it never runs, and {@code dropped} says why
-     * (or nothing).
+     * (or nothing). A write the run recorded as made ({@link Reply#committed}) is answered with its
+     * acknowledgement at the deadline, not {@code late}.
      */
     void submit(long deadline, String late, Reply to, Consumer<Reply> run, BooleanSupplier gone,
             Consumer<Reply> dropped) {

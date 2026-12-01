@@ -49,7 +49,7 @@ class HistorianNotesTest {
         return t -> {
             if (asked[0]++ > 0) {
                 before.run();
-                throw new SecurityException("not now");
+                throw new Errors.Refused("not now");
             }
         };
     }
@@ -814,7 +814,7 @@ class HistorianNotesTest {
         // (Refused at the check: nothing written, neither the new note nor the removal.)
         Annotation was = store.stored.get(0);
         assertThrows(SecurityException.class, () -> notes.change(at(FLOW), idOf(was), timeOf(was), 4000, null, "Again", SAME, t -> {
-            throw new SecurityException("not any more");
+            throw new Errors.Refused("not any more");
         }, NO_ONE));
         assertEquals(1, store.stored.size());
         assertEquals("Moved", store.stored.get(0).getData());
@@ -830,7 +830,7 @@ class HistorianNotesTest {
         HistorianNotes.Saved moved = notes.change(at(FLOW), id, 2000, 3000, null, "Moved",
             SAME, t -> {
                 if (asked[0]++ > 0) {
-                    throw new SecurityException("You may not add or change notes here.");
+                    throw new Errors.Refused("You may not add or change notes here.");
                 }
             }, NO_ONE);
         assertEquals(2, asked[0]);
@@ -970,7 +970,7 @@ class HistorianNotesTest {
         steps.clear();
         String id = store.stored.get(0).getStorageId().toString();
         assertThrows(SecurityException.class, () -> notes.delete(onCore, id, 1_000, SAME, t -> {
-            throw new SecurityException("not any more");
+            throw new Errors.Refused("not any more");
         }));
         // (The note read again in its turn, by its tag; then the write's place, refused there.)
         assertEquals(List.of("place by tag", "left", "place Core", "left"), steps);
