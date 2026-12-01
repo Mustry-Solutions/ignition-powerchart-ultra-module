@@ -571,7 +571,7 @@ export class SidePanel extends React.Component<SidePanelProps, State> {
             <li key={c.id} className="pcu-chartrow">
                 <button type="button" className={`pcu-chart${c.id === p.currentChartId ? ' pcu-chart--current' : ''}`}
                     data-testid="pcu-chart-item" data-id={c.id} onClick={() => p.onOpenChart(c.id)}
-                    title={`${c.title}\n${c.visibility === 'roles' ? `Shared with ${c.roles.join(', ')}` : c.visibility === 'everyone'
+                    title={`${c.title}\n${c.visibility === 'roles' ? (c.roles?.length ? `Shared with ${c.roles.join(', ')}` : 'Shared with roles') : c.visibility === 'everyone'
                         ? 'Shared with everyone' : 'Private'}${c.mine ? '' : `\nBy ${c.owner}`}${c.folder ? `\nIn ${c.folder}` : ''}`}>
                     <span className="pcu-chart__vis" aria-hidden="true">{VIS_ICON[c.visibility] ?? null}</span>
                     {/* (Who and where on a line of its own: a long title then leaves the owner whole.) */}
