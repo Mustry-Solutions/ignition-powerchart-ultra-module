@@ -197,7 +197,10 @@ activation, no fee per gateway.
   one without storing a third, also from another session and before the historian lists
   the new one; moves of one note are made one at a time, over every configuration, and a
   move of a note another move or a delete took away is refused; a note already at the new
-  time with the same text is someone else's and stays). Annotations you bind (batches, shifts, ...) show too. A chart
+  time with the same text is someone else's and stays). A note the historian keeps no id
+  for, or one longer than the chart shows (its text ends in an ellipsis), is shown but
+  changed only where it is stored; a change that can no longer be stored (your note
+  permissions went meanwhile) keeps its draft and says so. Annotations you bind (batches, shifts, ...) show too. A chart
   shows the newest 1,000 notes of its range over all its pens, those of the range on
   screen first, the margin read around it only filling what they leave; since the historian
   hands over a range's notes as one list, the gateway reads each pen's notes back
@@ -772,7 +775,8 @@ gives no usable aggregate for (none, or one marked bad, such as a minimum of 0 a
 count marked bad or uncertain, or a count of 0 beside a sum, values its Count left out), or a slice the historian gave no row for at
 all (except on the TimescaleDB historian, which leaves a slice with nothing stored out), then has
 no bar, rather than the total of the rest of it; the legend tooltip says "Some periods
-have no bar". At most
+have no bar". Both warnings stay only while bars they were said of are on screen: once a refresh
+reads those periods again whole, or they leave the view, they go. At most
 5,000 bars per pen, and 200,000 bars in one answer over all the chart's bar pens (40 pens of 5,000):
 a pen past that is refused with why, unread. The periods at both ends are read whole, so a read reaches up to one period
 beyond each end of the range; the whole read must fit the configuration's maximum range (a bar of
