@@ -135,33 +135,39 @@ export type DecodeResult = { ok: true; state: ChartState } | { ok: false; reason
 /**
  * A chart's entry in the address: its state (kept, see keptState) and, for a chart that does not
  * own the page's path, the saved chart on screen (`chartId`), which the path cannot name for it.
- * A saved chart left as saved has its id only (state null).
+ * A saved chart left as saved has its id only (state null). `unsaved`: the state is of a chart
+ * that is no saved chart, so it opens as one whatever saved chart the page or the path names.
  */
 export interface LinkEntry {
     chartId: string | null;
     state: ChartState | null;
+    unsaved: boolean;
 }
 
 /** The longest saved chart id an entry carries (the gateway's ids are much shorter). */
 const MAX_CHART_ID = 200;
 
-/** An entry's text: the state as encodeState writes it, with the saved chart's id beside it as `chart`; null for neither. */
-export function encodeEntry(state: ChartState | null, chartId: string | null): string | null {
-    if (!chartId) return state ? encodeState(state) : null;
+/**
+ * An entry's text: the state as encodeState writes it, with the saved chart's id beside it as
+ * `chart`, or for an unsaved chart's state the mark `new`; null for neither.
+ */
+export function encodeEntry(state: ChartState | null, chartId: string | null, unsaved = false): string | null {
+    if (!chartId) return !state ? null : unsaved ? encodeRaw({ ...compact(state), new: 1 }) : encodeState(state);
     return encodeRaw({ ...(state ? compact(state) : {}), chart: chartId });
 }
 
 /**
- * An entry read back: a text without `chart` is a state, as decodeState reads it; with `chart`, that
- * saved chart, with the state on top when the entry lists pens (else as saved).
+ * An entry read back: a text without `chart` is a state, as decodeState reads it (marked `new`: an
+ * unsaved chart's; a link made before the mark has none); with `chart`, that saved chart, with
+ * the state on top when the entry lists pens (else as saved).
  */
 export function decodeEntry(text: string, now: number): { ok: true; entry: LinkEntry } | { ok: false; reason: 'invalid' | 'newer' } {
     const r = decodeRaw(text);
     if (!r.ok) return r;
     const id = r.raw.chart;
-    if (id === undefined) return { ok: true, entry: { chartId: null, state: stateOfRaw(r.raw, now) } };
+    if (id === undefined) return { ok: true, entry: { chartId: null, state: stateOfRaw(r.raw, now), unsaved: r.raw.new === 1 } };
     if (typeof id !== 'string' || !id || id.length > MAX_CHART_ID) return { ok: false, reason: 'invalid' };
-    return { ok: true, entry: { chartId: id, state: 'pens' in r.raw ? stateOfRaw(r.raw, now) : null } };
+    return { ok: true, entry: { chartId: id, state: 'pens' in r.raw ? stateOfRaw(r.raw, now) : null, unsaved: false } };
 }
 
 /**

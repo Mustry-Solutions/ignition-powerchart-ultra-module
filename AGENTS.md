@@ -381,12 +381,15 @@ Perspective session.
     of the form `newPenId` makes (`PEN_ID`: another gets a new id, its calculations following
     it, so no `__proto__` keys a record), chart note
     ids of their own form, used once (`newNoteId`), a tag path as the gateway's `PathRules`
-    reads it, held so from where a chart state is built (`tagPath`), and the one rule of a
+    reads it, held so from where a chart state is built (`tagPath`), a pen of the view's
+    `initial.pens` by the same rules as a state's pens (`viewPen`: text only as text, a colour only
+    in a colour's form), and the one rule of a
     comparison's offset for the editor, a binding and a link (`compareShiftOk`: a second to a
     century).
   - `urlState.ts`: URL state (the state the address and a copied link keep, by one rule,
     `keptState`, pinned x-traces counted though they never mark a chart Changed, `sameInAddress`;
-    an entry with a saved chart's id beside it, `encodeEntry`, `decodeEntry`).
+    an entry with a saved chart's id beside it, or an unsaved chart's marked `new`, `encodeEntry`,
+    `decodeEntry`).
   - `timeModel.ts`: the time model, with a fixed range's final read after its end
     (`finalReadDue`), a view's empty chart as of the time the chart on screen was made from it,
     for the address (`viewBlank`), a chart snapshot as it opens under the configuration now
@@ -462,7 +465,8 @@ Perspective session.
     a chart says as it starts (`startNotice`: nothing of the chart a saved chart opening replaces),
     and the one rule of a dialog about a saved chart: the chart generation and saved chart (id,
     revision) it opened on, `Asked`, still on screen (`stillAsked`).
-  - `editor.ts`: where an editor opens and its step from pen to pen.
+  - `editor.ts`: where an editor opens and its step from pen to pen, and the chart generation it
+    edits (`ChartScoped`, `editorOn`).
   - `focusStack.ts`: the modal parts open in a window, the newest per chart keeping the focus.
   - `layout.ts`: the pixel geometry of plots, lanes and axes.
   - `marks.ts`: bars and points at one spacing.
@@ -483,17 +487,19 @@ Perspective session.
     always in its link (also the chart its own `chartId` asks for: the recipient's may ask for
     another) and in its address with a state (`idInEntry`);
     for such a chart, an entry it applied or wrote that browser Back takes away brings back its
-    own `chartId` or the view's chart), with a host handed in; a state it reads from the
-    address goes on screen through the component's one path for it (`showLinked`: within the
-    limits now, reads reset, the notice), at the start, for a pasted link and for browser Back
-    and Forward alike (an address write the browser refuses leaves the address as it is, and
-    the chart change goes on, `setAddress`); the one owner of which saved chart the chart is
-    asked for, at the start, on a change of its `chartId` (`reroute`), a switch of configuration
-    and a pasted link (`requestedChartId`): for the chart that owns the path, the saved chart
-    its route names counts first, also while its `chartId` binding has not come yet; for any
-    other, the saved chart a link's entry named as it read it, while its entry in the address
-    still names it and no other chart was shown (`linkedId`), also over a `chartId` binding
-    that comes after it opened).
+    own `chartId` or the view's chart), with a host handed in; the one owner of where the chart
+    goes, one typed answer (`Navigation`: a saved chart with a link's state on top or as saved,
+    `saved`; an unsaved chart's state, `linked`; the view's chart, `view`) at the start
+    (`atStart`), on a change of its `chartId` (`onChartIdChange`, null when nothing changes),
+    for a pasted link and browser Back and Forward (`host.go`), which the component puts on screen
+    through its one chart transition (an address write the browser refuses leaves the address as
+    it is, and the chart change goes on, `setAddress`): a link's entry counts first while the
+    chart's entry in the address still names its chart and no other chart was shown (`taken`),
+    also over a `chartId` binding that comes after it opened; an entry marked unsaved (any
+    chart's), or a second chart's entry without a saved chart, is an unsaved chart, never the
+    saved chart the path or the `chartId` names; else for the chart that owns the path, the saved
+    chart its route names, also while its `chartId` binding has not come yet, and for any other
+    its `chartId` (`pageChartId`, `asked`).
   - `SyncLink.ts`: the same for its sync group and the Time Range it follows (time, traces and
     hover shared and taken, the clip of a shorter maximum range, the range prop followed and
     written back, only to the Time Range whose id its value names (`source`), worked out in
@@ -506,7 +512,9 @@ Perspective session.
     wholly after now empty until it starts, nothing read), with the request function and the chart's view and state handed in (its races
     are Jest tested; its state updates have no effects of their own, what it keeps changes once
     one applied; it alone decides, as a batch comes and never in an update, whether live values
-    are drawn or held for a pen's history that is still on its way, `drawn`; a live chart whose read failed waits 10 s and up to a minute before it reads
+    are drawn or held for a pen's history that is still on its way, `drawn`, held within
+    `LIVE_HELD_PEN` points per pen and `LIVE_HELD_CHART` per chart, past which a pen's held values
+    are dropped and read again as skipped ones, `boundHeld`; a live chart whose read failed waits 10 s and up to a minute before it reads
     the same again; a pen the live subscription refused says so; a `truncated` live batch reads
     the range again once, `LIVE_SKIPPED_READ_MS` later, however many came, and the values it
     skipped are said once unless that read is raw and whole with values reaching across them,
@@ -564,7 +572,10 @@ Perspective session.
     at an export's range (`capture`, `hold`, `release`; the export checks its bound pens against
     that same range), and the end a range-bound pen should cover (`coverWanted`).
   - `PowerChartUltra.tsx`: the component: its state, the classes above wired to it, and render
-    (what it draws kept while its inputs are the same, `chart/chartModel.ts`).
+    (what it draws kept while its inputs are the same, `chart/chartModel.ts`); the one chart
+    transition of `Address`'s `Navigation` (`go`), and the chart generation, moved on for every
+    chart put on screen (`newGeneration`), which closes the editors of the chart before (a
+    calculated pen's draft too) and refuses their submits.
   - `props.ts`: the component's props, read from the property tree (bound pens, annotations and
     comparison times the same copy while their JSON text is, `plainProp`), and whether it is drawn
     in the Designer (`inDesigner`), where neither component writes its props: the Designer saves every

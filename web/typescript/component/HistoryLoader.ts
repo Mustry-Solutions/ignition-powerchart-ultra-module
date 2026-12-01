@@ -78,6 +78,14 @@ export interface LoaderHost {
  */
 export const LIVE_SKIPPED_READ_MS = 5_000;
 
+/**
+ * The most live points held for one pen while its history is on its way, and for all the chart's
+ * pens together (see onLive): past either, a pen's held values are dropped and read again as
+ * skipped values are (boundHeld).
+ */
+export const LIVE_HELD_PEN = 20_000;
+export const LIVE_HELD_CHART = 100_000;
+
 /** The range a comparison's read covers, as the chart shows it, what for and how it was read. */
 interface CompareCover {
     /** What it was read for (see compareKeyOf). */
@@ -170,8 +178,11 @@ export class HistoryLoader {
     private compareSeq = -1;
     /** Each comparison's read and cover, by its place on the chart. */
     private compareSlots: Record<number, CompareSlot> = {};
-    /** Live values that arrived before a pen's history, applied when it comes (see drawn). */
-    private liveBuffer: Record<string, PenData[]> = {};
+    /**
+     * Live values that arrived before a pen's history, applied when it comes (see drawn), with how
+     * many points they hold (within LIVE_HELD_PEN and LIVE_HELD_CHART, boundHeld).
+     */
+    private liveBuffer: Record<string, { batches: PenData[]; points: number }> = {};
     private liveBufferKey = '';
     /**
      * The last history read, when it failed: a live chart asking for the same again (only moved
@@ -646,7 +657,7 @@ export class HistoryLoader {
         if (r.data) this.drawn.add(key);
         // A reduced discrete lane is re-read when zoomed in, like aggregated data.
         if (r.data?.mode === 'agg' || r.data?.reduced) this.pendingAgg = true;
-        const buffered = this.liveBuffer[key];
+        const buffered = this.liveBuffer[key]?.batches;
         delete this.liveBuffer[key];
         const readEnd = this.queryEnd;
         const readStart = this.queryStart;
@@ -692,10 +703,16 @@ export class HistoryLoader {
                     // (All of them came in live, for this read: no earlier read is a cutoff.)
                     d = appendLive(withLiveTail(d, buf, readEnd, -Infinity), emptyData(), keepFrom);
                 }
-                // Live values the gateway skipped are back once this read holds their whole time.
-                if (d.overrun && gap && this.holdsGap(r.data, gap, readStart, readEnd)) {
-                    d = { ...d };
-                    delete d.overrun;
+                // Live values the gateway skipped are back once this read holds their whole time;
+                // until then the pen says some were skipped (also live values held for this read and
+                // dropped for their budget, boundHeld).
+                if (gap && this.holdsGap(r.data, gap, readStart, readEnd)) {
+                    if (d.overrun) {
+                        d = { ...d };
+                        delete d.overrun;
+                    }
+                } else if (gap && !d.overrun) {
+                    d = { ...d, overrun: true };
                 }
                 result = { data: d };
             } else if (!r.data && buffered && (s.chart.live || this.queryLive)) {
@@ -719,21 +736,50 @@ export class HistoryLoader {
      * value to the first value of a later one.
      */
     private noteSkipped(incoming: Record<string, PenData>): void {
-        let cut = false;
         for (const [key, d] of Object.entries(incoming)) {
             const g = this.skipped[key];
             if (g && g.to === null && d.t.length) g.to = d.t[0];
-            if (!d.truncated || !d.t.length) continue;
-            cut = true;
-            this.skipped[key] = { from: Math.min(g?.from ?? Infinity, d.t[d.t.length - 1]), to: null };
+            if (d.truncated && d.t.length) this.markSkipped(key, d.t[d.t.length - 1]);
         }
-        if (!cut || this.skippedTimer) return;
+    }
+
+    /**
+     * Live values of a pen were skipped after `from` (its last value kept, or its first value
+     * dropped): their time runs to the first value of a later batch, and the one read for them is
+     * asked (see noteSkipped).
+     */
+    private markSkipped(key: string, from: number): void {
+        const g = this.skipped[key];
+        this.skipped[key] = { from: Math.min(g?.from ?? Infinity, from), to: null };
+        if (this.skippedTimer) return;
         this.skippedTimer = setTimeout(() => {
             this.skippedTimer = null;
             if (!this.host.mounted() || !this.host.state().chart.live) return;
             this.skippedAsked = true;
             this.schedule(true);
         }, LIVE_SKIPPED_READ_MS);
+    }
+
+    /**
+     * Live values held for pens whose history is on its way stay within LIVE_HELD_PEN per pen and
+     * LIVE_HELD_CHART for the chart: past them a pen's held values are dropped (past the chart's,
+     * the pen holding the most first), and their time is read again as values the gateway skipped
+     * are (markSkipped: one history read again later; said, and the pen marked, when that read does
+     * not show them stored). No values are dropped quietly.
+     */
+    private boundHeld(): void {
+        const drop = (key: string) => {
+            const held = this.liveBuffer[key];
+            delete this.liveBuffer[key];
+            this.markSkipped(key, held.batches[0].t[0]);
+            return held.points;
+        };
+        let total = 0;
+        for (const [key, held] of Object.entries(this.liveBuffer)) total += held.points > LIVE_HELD_PEN ? (drop(key), 0) : held.points;
+        while (total > LIVE_HELD_CHART) {
+            const [key] = Object.entries(this.liveBuffer).reduce((a, b) => (b[1].points > a[1].points ? b : a));
+            total -= drop(key);
+        }
     }
 
     /**
@@ -800,15 +846,18 @@ export class HistoryLoader {
             if (!refused && this.liveSince[key] === undefined && d.t.length) this.liveSince[key] = d.t[0];
         }
         // Values of pens whose history is not here yet are kept for when it comes, now: the
-        // history's update takes them (the last few hundred batches: a pen whose history never
-        // comes does not grow forever).
+        // history's update takes them (within a budget of points per pen and per chart, boundHeld:
+        // a pen whose history is slow to come does not grow without bound).
         for (const key of Object.keys(incoming)) {
             if (this.received.has(key) || this.drawn.has(key)) continue;
-            const held = (this.liveBuffer[key] ||= []);
-            held.push(incoming[key]);
-            if (held.length > 500) held.splice(0, held.length - 500);
+            const d = incoming[key];
             delete incoming[key];
+            if (!d.t.length) continue;
+            const held = (this.liveBuffer[key] ||= { batches: [], points: 0 });
+            held.batches.push(d);
+            held.points += d.t.length;
         }
+        this.boundHeld();
         // (What the update finds, acted on once it applied: the update itself changes nothing here.)
         let working = false;
         this.host.update((s) => {

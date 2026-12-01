@@ -133,7 +133,9 @@ activation, no fee per gateway.
   reads the history of the range again a few seconds later for the ones skipped.
   The mark goes only when that read is raw and its stored values reach across
   the whole skipped time; otherwise the pen keeps it and the chart says the
-  history does not show that all of them were stored. A tag with neither setting (on change, or a
+  history does not show that all of them were stored. Live values that come while a
+  pen's history is still on its way are kept for it up to 20,000 per pen and 100,000
+  per chart; past that they are dropped and read again the same way. A tag with neither setting (on change, or a
   deadband) has no gaps: a long time without a stored value is the value
   holding, drawn as a line between its neighbours (an outage shows only when bad
   quality was stored for it). To have a gap shown for such a tag, give it a Max
@@ -435,7 +437,13 @@ and MariaDB `utf8mb4`, Oracle `AL32UTF8`). Checked on PostgreSQL (UTF8), H2 and 
   recipient's chart opens it, with its access checked, whatever their own
   binding asks for, also when that binding comes after the link opened: the
   link's chart stays while its entry is the chart's, until the user shows
-  another chart there.
+  another chart there. A link of a chart that is not saved is marked so (`new`
+  in its entry): it opens as an unsaved chart, never on a saved chart the
+  recipient's page or `chartId` names, so Save makes a new chart of it, and it
+  opens also when the recipient may not read their own chart there.
+- Another chart on screen (opened, from a link, New, or browser Back and
+  Forward) closes the pen editor, the calculated pen editor with its draft, the
+  comparisons and chart settings, and the dialogs of the chart before.
 
 ### Favourites
 
@@ -604,7 +612,7 @@ times… or from Chart settings.
 | `newChartUrl` | `/trends` | Page URL of a new chart (after New and Delete). |
 | `urlState` | `true` | Keep the full chart in the URL after `#pcu=`. |
 | `timeZone` | `""` | IANA zone such as `Europe/Brussels` for the axis, x-trace and export. Empty: the browser's zone. |
-| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
+| `initial` | 8 h, live | The chart shown without a saved chart or link: `pens` (`[{path, name?, color?, unit?, format?, limits?}]`, `limits` as in the chart state, see *Limits*; `name`, `unit` and `format` are text and `color` a colour, as in a link, else left out), `span` (a number with `s`, `m`, `h`, `d`, `w`, `M` or `mo` for a month of 30 days, or `y` for 365 days: `15m`, `8h`, `7d`, `1M`), `live`, `stacked`. |
 | `boundPens` | `[]` | Pens whose data you bind (see below). |
 | `annotations` | `[]` | Bound annotations: `[{time, endTime?, text, color?}]`. |
 | `compareTo` | `[]` | Earlier starts to compare with, such as the starts of the last batches: epoch milliseconds or ISO text. Each is a comparison of the chart's span from that time, lined up with the chart's start (see *Comparisons*). At most 4 comparisons in all, with the ones picked on the chart. |
