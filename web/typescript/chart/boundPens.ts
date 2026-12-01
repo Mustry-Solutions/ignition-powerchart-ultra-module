@@ -110,7 +110,7 @@ export type TimeUnit = 'ms' | 's';
 const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /** ISO 8601 text as an instant, or null when it is not such text or names a day or time there is not. */
-function isoTime(s: string): number | null {
+export function isoTime(s: string): number | null {
     const m = ISO_TIME.exec(s);
     if (!m) return null;
     const [y, mo, d, h, mi, sec] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)));
